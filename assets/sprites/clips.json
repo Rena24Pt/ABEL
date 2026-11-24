@@ -1,0 +1,17 @@
+{
+ "clips": [
+  {
+   "name": "idle",
+   "count": 16,
+   "fps": 8,
+   "cellWidth": 240,
+   "cellHeight": 384,
+   "columns": 16,
+   "rows": 1,
+   "pivotX": 0.5,
+   "pivotY": 0.0547,
+   "loop": true,
+   "source": "Leonardo AI (Hailuo 03 image-to-video) from mr-kiri-v1-kling.png; frames 1-144 resampled to 16"
+  }
+ ]
+}
