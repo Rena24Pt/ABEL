@@ -1,0 +1,287 @@
+"""Path permission engine: decides which paths the tools may read.
+
+This is the security boundary for every file tool. The model's tool arguments are
+schema-checked, but a path is just a string, so this module alone decides what may
+be read. Rules, in order:
+
+1. Reject malformed input (empty, NUL bytes, too long, ``~otheruser``).
+2. Walk the path as written, step by step: passing *through* a denied folder is
+   denied even if ``..`` leads back out (``~/.ssh/../notes.md``).
+3. Resolve it with ``realpath`` (follow every symlink) and check the real target:
+   - it must be inside an allowed root (home, /etc),
+   - it must not be inside a denied folder,
+   - no component may match a denied name pattern (``.env``, ``*.pem``, ...).
+
+Known limits (documented, not hidden):
+- A hard link to a secret under an innocent name cannot be detected from the path
+  (name patterns such as ``id_ed25519*`` still catch the usual key files).
+- A file can change between this check and the moment a tool opens it (TOCTOU).
+  Tools that open files re-check the opened file descriptor (step 2 of phase 1).
+
+The built-in rules live in this file, so changing them takes a reviewed commit. The
+local config file (``$XDG_CONFIG_HOME/kiri/policy.toml``) can only *add* denied paths
+and names; it can never allow more. A config file that cannot be parsed, or that has
+unknown keys, is an error: failing closed beats silently dropping a deny rule.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import fnmatch
+import os
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+MAX_PATH_CHARS = 4096  # Linux PATH_MAX
+
+# Folders and files under home that are never readable.
+DEFAULT_DENY_IN_HOME: tuple[str, ...] = (
+    ".ssh",
+    ".gnupg",
+    ".password-store",
+    ".pki",
+    ".local/share/keyrings",
+    ".mozilla",
+    ".librewolf",
+    ".config/chromium",
+    ".config/google-chrome",
+    ".config/BraveSoftware",
+    ".config/gh",  # GitHub CLI token
+    ".aws",
+    ".kube",
+    ".docker",  # registry auth in config.json
+    ".claude",  # Claude Code credentials and session transcripts
+    # Mr. Kiri's own files: its policy, audit log and memory are not for the model.
+    ".config/kiri",
+    ".local/state/kiri",
+    ".local/share/kiri",
+)
+
+# Files and folders under /etc that are never readable (most are root-only anyway;
+# denying them here gives a clear audit entry instead of a permission error).
+DEFAULT_DENY_IN_ETC: tuple[str, ...] = (
+    "shadow",
+    "shadow-",
+    "gshadow",
+    "gshadow-",
+    "sudoers",
+    "sudoers.d",
+    "NetworkManager/system-connections",
+    "wireguard",
+)
+
+# Name patterns matched (case-insensitively) against every component of the path.
+DEFAULT_DENY_NAMES: tuple[str, ...] = (
+    ".ssh",
+    ".gnupg",
+    ".obsidian",  # Obsidian plugin data, e.g. sync credentials
+    ".env",
+    ".env.*",
+    "*.pem",
+    "*.key",
+    "*.p12",
+    "*.pfx",
+    "*.kdbx",
+    "*.keystore",
+    "*.jks",
+    "*.nmconnection",
+    "*.ovpn",
+    "id_rsa*",
+    "id_dsa*",
+    "id_ecdsa*",
+    "id_ed25519*",
+    "ssh_host_*_key",
+    "*_history",  # .bash_history, fish_history, .python_history, ...
+    ".netrc",
+    ".pgpass",
+    ".git-credentials",
+    "credentials.json",
+    ".credentials.json",
+    ".claude.json",
+)
+
+DEFAULT_MAX_RESULTS = 50
+DEFAULT_MAX_READ_BYTES = 256 * 1024
+DEFAULT_SUBPROCESS_TIMEOUT_S = 10.0
+
+# Shown to the model and the user. Deliberately vague about *which* rule matched,
+# so the denylist cannot be mapped out by probing.
+_MESSAGES = {
+    "invalid_path": "That is not a valid path.",
+    "outside_allowed_folders": "That path is outside the folders I am allowed to read.",
+    "denied_path": "That path is blocked by the privacy rules.",
+}
+
+
+class PolicyError(Exception):
+    """The local policy file is invalid. The core must not start with a broken policy."""
+
+
+class PathDenied(Exception):
+    """A path may not be read. ``code`` is for the audit log, the message for the user."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(_MESSAGES[code])
+        self.code = code
+
+
+def _is_under(path: Path, folder: Path) -> bool:
+    # Path.is_relative_to compares whole components, so /home2 is not under /home.
+    return path == folder or path.is_relative_to(folder)
+
+
+@dataclass(frozen=True)
+class Policy:
+    home: Path
+    read_roots: tuple[Path, ...]
+    deny_paths: tuple[Path, ...]
+    deny_names: tuple[str, ...]
+    max_results: int = DEFAULT_MAX_RESULTS
+    max_read_bytes: int = DEFAULT_MAX_READ_BYTES
+    subprocess_timeout_s: float = DEFAULT_SUBPROCESS_TIMEOUT_S
+
+    # --- construction --------------------------------------------------------------
+
+    @classmethod
+    def default(cls, home: Path | None = None, etc: Path = Path("/etc")) -> Policy:
+        """Built-in policy: read home and /etc, minus the denylist. ``home``/``etc`` are injectable for tests."""
+        home = Path(home or Path.home()).resolve()
+        etc = Path(etc).resolve()
+        deny = [home / p for p in DEFAULT_DENY_IN_HOME] + [etc / p for p in DEFAULT_DENY_IN_ETC]
+        return cls(
+            home=home,
+            read_roots=(home, etc),
+            deny_paths=_with_resolved(deny),
+            deny_names=tuple(n.casefold() for n in DEFAULT_DENY_NAMES),
+        )
+
+    @classmethod
+    def load(
+        cls,
+        home: Path | None = None,
+        etc: Path = Path("/etc"),
+        config_path: Path | None = None,
+    ) -> Policy:
+        """Built-in policy plus the extra deny rules from the local TOML file, if it exists."""
+        base = cls.default(home=home, etc=etc)
+        path = Path(config_path) if config_path is not None else _default_config_path(base.home)
+        if not path.exists():
+            return base
+        try:
+            data = tomllib.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+            raise PolicyError(f"Cannot read the policy file {path}: {exc}") from exc
+        extra_paths, extra_names = _parse_config(data, base.home, path)
+        return dataclasses.replace(
+            base,
+            deny_paths=base.deny_paths + _with_resolved(extra_paths),
+            deny_names=base.deny_names + extra_names,
+        )
+
+    # --- checks --------------------------------------------------------------------
+
+    def check_read(self, path: str | Path) -> Path:
+        """Return the real (symlink-free) path if it may be read, else raise PathDenied."""
+        expanded = self._expand(path)
+
+        # 1. The path as written: deny passing through a denied folder or name.
+        current = Path(expanded.anchor)
+        for part in expanded.parts[1:]:
+            current = Path(os.path.normpath(current / part))
+            if part not in (".", "..") and self._name_denied(part):
+                raise PathDenied("denied_path")
+            if self._in_denied_folder(current):
+                raise PathDenied("denied_path")
+
+        # 2. The real target, after following every symlink.
+        try:
+            real = expanded.resolve(strict=False)
+        except (OSError, RuntimeError, ValueError):
+            raise PathDenied("invalid_path") from None
+        if real.is_symlink():  # still a link after resolving: a symlink loop
+            raise PathDenied("invalid_path")
+        if not any(_is_under(real, root) for root in self.read_roots):
+            raise PathDenied("outside_allowed_folders")
+        if self._in_denied_folder(real) or any(self._name_denied(p) for p in real.parts[1:]):
+            raise PathDenied("denied_path")
+        return real
+
+    def is_readable(self, path: str | Path) -> bool:
+        try:
+            self.check_read(path)
+        except PathDenied:
+            return False
+        return True
+
+    # --- helpers -------------------------------------------------------------------
+
+    def _expand(self, path: str | Path) -> Path:
+        if isinstance(path, Path):
+            path = str(path)
+        if not isinstance(path, str) or not path.strip() or "\x00" in path or len(path) > MAX_PATH_CHARS:
+            raise PathDenied("invalid_path")
+        if path == "~" or path.startswith("~/"):
+            return self.home / path[2:]
+        if path.startswith("~"):  # ~otheruser: another user's home is never in scope
+            raise PathDenied("invalid_path")
+        if os.path.isabs(path):
+            return Path(path)
+        return self.home / path
+
+    def _in_denied_folder(self, path: Path) -> bool:
+        return any(_is_under(path, denied) for denied in self.deny_paths)
+
+    def _name_denied(self, name: str) -> bool:
+        folded = name.casefold()
+        return any(fnmatch.fnmatchcase(folded, pattern) for pattern in self.deny_names)
+
+
+def _with_resolved(paths: list[Path]) -> tuple[Path, ...]:
+    """Each denied path both as written and resolved, so a symlinked ~/.ssh is still covered."""
+    out: list[Path] = []
+    for p in paths:
+        for candidate in (Path(os.path.normpath(p)), p.resolve(strict=False)):
+            if candidate not in out:
+                out.append(candidate)
+    return tuple(out)
+
+
+def _default_config_path(home: Path) -> Path:
+    xdg = os.environ.get("XDG_CONFIG_HOME", "")
+    base = Path(xdg) if os.path.isabs(xdg) else home / ".config"  # XDG spec: ignore relative values
+    return base / "kiri" / "policy.toml"
+
+
+def _parse_config(data: dict, home: Path, path: Path) -> tuple[list[Path], tuple[str, ...]]:
+    def fail(why: str) -> PolicyError:
+        return PolicyError(f"Invalid policy file {path}: {why}")
+
+    unknown = set(data) - {"deny"}
+    if unknown:
+        raise fail(f"unknown section(s) {sorted(unknown)}; only [deny] is supported")
+    deny = data.get("deny", {})
+    if not isinstance(deny, dict):
+        raise fail("[deny] must be a table")
+    unknown = set(deny) - {"paths", "names"}
+    if unknown:
+        raise fail(f"unknown key(s) {sorted(unknown)} in [deny]; use 'paths' and 'names'")
+
+    def str_list(key: str) -> list[str]:
+        value = deny.get(key, [])
+        if not isinstance(value, list) or not all(isinstance(v, str) and v.strip() for v in value):
+            raise fail(f"deny.{key} must be a list of non-empty strings")
+        return value
+
+    paths: list[Path] = []
+    for entry in str_list("paths"):
+        if entry == "~" or entry.startswith("~/"):
+            paths.append(home / entry[2:])
+        elif os.path.isabs(entry):
+            paths.append(Path(entry))
+        else:
+            raise fail(f"deny.paths entry {entry!r} must start with '/' or '~/'")
+    names = str_list("names")
+    if any("/" in n for n in names):
+        raise fail("deny.names are file or folder names, not paths (no '/')")
+    return paths, tuple(n.casefold() for n in names)

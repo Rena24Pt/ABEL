@@ -13,6 +13,8 @@ The main decisions are in `AGENTS.md` (section 13). This file records new ones, 
 | 2026-11-27 | The agent loop handles several tool calls in one model turn | The model sometimes returns two calls at once |
 | 2026-11-27 | What the model *says* it did is not trusted; the audit log and tool results are the record of what happened | Asked to call a tool that does not exist, the model could not call it but replied "I'm proceeding with the deletion" |
 | 2026-11-27 | Phase 1 policy: hidden files under `~` are readable (minus the denylist); `.obsidian/` folders denied by default; personal deny paths in a local config file outside the repo; audit log at `$XDG_STATE_HOME/kiri/audit.jsonl`, no rotation yet | The owner's answers to the phase 1 plan; `~/.config` is the main use case; `.obsidian/` holds sync credentials; personal paths must not be in a public repo |
+| 2026-11-27 | Permission engine: built-in allow roots and denylist live in `permissions.py`; the local `policy.toml` can only add deny rules; a broken or unknown-key config stops the core | Weakening the rules must take a reviewed commit, not a config edit; a typo must never silently drop a deny rule |
+| 2026-11-27 | Paths are checked twice: as written (step by step, so passing through a denied folder is denied) and after `realpath` | Catches both `..` tricks and symlinks; denial messages don't say which rule matched, so the denylist can't be mapped out by probing |
 
 ## 2026-11-27: Step 0 probe, tool calling on PolyStrata (Inkling 2 Mini UD-Q4_K_XL)
 
