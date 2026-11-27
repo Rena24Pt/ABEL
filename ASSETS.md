@@ -1,10 +1,10 @@
-# Assets: origem e licença
+# Assets: origin and licences
 
-| Asset | Ferramenta / modelo | Data | Termos | Alterações |
+| Asset | Tool / model | Date | Terms | Changes |
 |---|---|---|---|---|
-| `assets/concept/mr-kiri-v1-kling.png` | Kling AI (texto→imagem) | 2026-11-24 | Plano grátis; uso público permitido (confirmado pelo the owner) | Nenhuma (tem marca d'água KlingAI) |
-| `assets/concept/mr-kiri-v1-model-sheet.mp4` | Kling AI (imagem→vídeo, Prompt 2) | 2026-11-24 | Idem | Nenhuma |
-| `assets/concept/mr-kiri-v1-model-sheet.png` | Frames do vídeo acima | 2026-11-24 | Idem | Montagem de 5 frames |
-| `assets/concept/mr-kiri-v1-profile.png`, `mr-kiri-v1-three-quarter.png` | Kling AI (Prompt de perfil) | 2026-11-24 | Idem | Nenhuma |
-| `assets/faces/*.png` | Kling AI (Prompt 3, folha de expressões 1) | 2026-11-24 | Idem | Isoladas, sem glitch/scanlines/moldura, fundo transparente, ampliadas 4× |
-| `assets/sprites/idle.png` | Leonardo AI, Hailuo 03 (imagem→vídeo a partir de `mr-kiri-v1-kling.png`) | 2026-11-24 | Plano grátis; uso público permitido (confirmado pelo the owner) | Fundo removido, 16 frames 240×384 reamostrados dos frames 1–144 |
+| `assets/concept/mr-kiri-v1-kling.png` | Kling AI (text-to-image) | 2026-11-24 | Free plan; public use allowed (confirmed by the owner) | None (has KlingAI watermark) |
+| `assets/concept/mr-kiri-v1-model-sheet.mp4` | Kling AI (image-to-video, Prompt 2) | 2026-11-24 | Same | None |
+| `assets/concept/mr-kiri-v1-model-sheet.png` | Frames from the video above | 2026-11-24 | Same | Montage of 5 frames |
+| `assets/concept/mr-kiri-v1-profile.png`, `mr-kiri-v1-three-quarter.png` | Kling AI (profile prompt) | 2026-11-24 | Same | None |
+| `assets/faces/*.png` | Kling AI (Prompt 3, expression sheet 1) | 2026-11-24 | Same | Isolated; glitch, scanlines and bezel removed; transparent background; upscaled 4× |
+| `assets/sprites/idle.png` | Leonardo AI, Hailuo 03 (image-to-video from `mr-kiri-v1-kling.png`) | 2026-11-24 | Free plan; public use allowed (confirmed by the owner) | Background removed; 16 frames 240×384 resampled from frames 1–144 |

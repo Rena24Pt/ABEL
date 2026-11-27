@@ -1,8 +1,9 @@
-# Decisões
+# Decisions
 
-As decisões principais estão em `AGENTS.md` (secção 13). Este ficheiro regista as novas, com data e motivo.
+The main decisions are in `AGENTS.md` (section 13). This file records new ones, with date and reason.
 
-| Data | Decisão | Porquê |
+| Date | Decision | Why |
 |---|---|---|
-| 2026-11-24 | Pacote Python provisório `kiri_core` | O nome do projeto ainda está em aberto; fácil de renomear |
-| 2026-11-24 | Testes da fase 0 com um servidor falso local | Correm sem LM Studio e sem GPU, por isso funcionam em CI |
+| 2026-11-24 | Provisional Python package name `kiri_core` | The project name is still open; easy to rename |
+| 2026-11-24 | Phase 0 tests use a local fake server | They run without a model server or GPU, so they work in CI |
+| 2026-11-27 | Everything in English (program, docs, code, agent conversation) | The owner's choice; public portfolio |

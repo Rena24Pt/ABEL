@@ -1,4 +1,4 @@
-"""Client for the local model served by LM Studio (OpenAI-compatible API).
+"""Client for the local model server (OpenAI-compatible API: PolyStrata or LM Studio).
 
 Phase 0: send a prompt, get text back, and fail with a clear message when the
 server is down (e.g. the model was unloaded to play games).
@@ -38,7 +38,7 @@ class LLMConfig:
 class LocalLLM:
     def __init__(self, config: LLMConfig | None = None) -> None:
         self.config = config or LLMConfig.from_env()
-        # LM Studio ignores the API key, but the client requires a value.
+        # Local servers ignore the API key, but the client requires a value.
         self._client = OpenAI(
             base_url=self.config.base_url,
             api_key="local",
@@ -51,8 +51,8 @@ class LocalLLM:
             return [m.id for m in self._client.models.list().data]
         except openai.APIConnectionError as exc:
             raise LLMUnavailableError(
-                f"Não consegui ligar ao LM Studio em {self.config.base_url}. "
-                "Confirma que o servidor local está ligado e que há um modelo carregado."
+                f"Could not reach the local model server at {self.config.base_url}. "
+                "Check that the server is running and a model is loaded."
             ) from exc
 
     def _model(self) -> str:
@@ -60,7 +60,7 @@ class LocalLLM:
             return self.config.model
         models = self.loaded_models()
         if not models:
-            raise LLMUnavailableError("O LM Studio está ligado mas não tem nenhum modelo carregado.")
+            raise LLMUnavailableError("The model server is running but no model is loaded.")
         return models[0]
 
     def ask(self, prompt: str, system: str | None = None) -> str:
@@ -72,13 +72,13 @@ class LocalLLM:
             resp = self._client.chat.completions.create(model=self._model(), messages=messages)
         except openai.APIConnectionError as exc:
             raise LLMUnavailableError(
-                f"Perdi a ligação ao LM Studio em {self.config.base_url}."
+                f"Lost the connection to the local model server at {self.config.base_url}."
             ) from exc
         except openai.APITimeoutError as exc:
             raise LLMUnavailableError(
-                f"O modelo não respondeu em {self.config.timeout_s:.0f} s."
+                f"The model did not answer within {self.config.timeout_s:.0f} s."
             ) from exc
         content = resp.choices[0].message.content if resp.choices else None
         if not content:
-            raise LLMUnavailableError("O modelo devolveu uma resposta vazia.")
+            raise LLMUnavailableError("The model returned an empty reply.")
         return content.strip()

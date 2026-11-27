@@ -1,18 +1,19 @@
 # Mr. Kiri
 
-Assistente pessoal de desktop que corre com um modelo de IA local, com um avatar animado e segurança por design.
+A desktop assistant that runs on a local AI model, with an animated avatar and security by design.
 
-> Em desenvolvimento: fase 0 (ligação ao modelo local). Contexto completo para agentes de IA em [`AGENTS.md`](AGENTS.md).
+> Work in progress: phase 0 (connecting to the local model). Full context for AI agents in [`AGENTS.md`](AGENTS.md).
 
-## Fase 0: testar a ligação ao LM Studio
+## Phase 0: test the connection to the local model server
 
-Requisitos: [uv](https://docs.astral.sh/uv/) e um servidor local compatível com OpenAI com um modelo carregado (PolyStrata em `http://127.0.0.1:8080/v1`, ou LM Studio).
+Requirements: [uv](https://docs.astral.sh/uv/) and a local OpenAI-compatible server with a model loaded (PolyStrata at `http://127.0.0.1:8080/v1`, or LM Studio).
 
 ```bash
 cd core
 uv sync
-uv run pytest                       # testes (não precisam do LM Studio)
-uv run python -m kiri_core "Olá!"   # pergunta ao modelo local
+uv run pytest                                   # tests (no model server needed)
+KIRI_LLM_BASE_URL=http://127.0.0.1:8080/v1 \
+  uv run python -m kiri_core "Hi, who are you?"   # ask the local model
 ```
 
-Variáveis opcionais: `KIRI_LLM_BASE_URL` (por defeito `http://localhost:1234/v1`, do LM Studio; para o PolyStrata usa `http://127.0.0.1:8080/v1`), `KIRI_LLM_MODEL`, `KIRI_LLM_TIMEOUT_S`.
+Optional environment variables: `KIRI_LLM_BASE_URL` (default `http://localhost:1234/v1`, LM Studio; for PolyStrata use `http://127.0.0.1:8080/v1`), `KIRI_LLM_MODEL`, `KIRI_LLM_TIMEOUT_S`.
