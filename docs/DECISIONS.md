@@ -27,6 +27,7 @@ The main decisions are in `AGENTS.md` (section 13). This file records new ones, 
 | 2026-11-27 | Dev terminal shows the tool calls that actually ran (from the agent's record) under each answer, and escapes control characters in everything it prints | The model's text is not evidence of what happened; model output can carry escape sequences from files it read (OSC 52 clipboard writes, screen rewrites) |
 | 2026-11-27 | One-shot `python -m kiri_core "..."` now goes through the agent and tools (phase 0 used a plain prompt) | One code path for both modes; exit codes 0 ok, 1 request failed, 2 bad configuration |
 | 2026-11-27 | Tests run with `XDG_STATE_HOME`/`XDG_CONFIG_HOME` pointed at a temporary folder (autouse fixture) | No test may write to the real audit log or read the real policy file |
+| 2026-11-27 | Vision and roadmap revised after phase 1 (living companion, staged cloud agent, new phases 2-10) | See `AGENTS.md` sections 1, 7, 9.5, 11 and 13 |
 
 ## 2026-11-27: Step 0 probe, tool calling on PolyStrata (Inkling 2 Mini UD-Q4_K_XL)
 
