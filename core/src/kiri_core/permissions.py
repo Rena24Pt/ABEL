@@ -103,7 +103,7 @@ DEFAULT_DENY_NAMES: tuple[str, ...] = (
 )
 
 DEFAULT_MAX_RESULTS = 50
-DEFAULT_MAX_READ_BYTES = 256 * 1024
+DEFAULT_MAX_READ_BYTES = 32 * 1024  # about 8-10K tokens; the model context is 32K
 DEFAULT_SUBPROCESS_TIMEOUT_S = 10.0
 
 # Shown to the model and the user. Deliberately vague about *which* rule matched,

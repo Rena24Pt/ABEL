@@ -285,7 +285,7 @@ def test_default_config_path_follows_xdg_config_home(fs, monkeypatch) -> None:
 
 def test_policy_has_phase_1_limits(policy: Policy) -> None:
     assert policy.max_results == 50
-    assert policy.max_read_bytes > 0
+    assert policy.max_read_bytes == 32 * 1024  # 32K-token model context: a 256 KB file would not fit
     assert policy.subprocess_timeout_s > 0
 
 

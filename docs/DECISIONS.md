@@ -20,6 +20,10 @@ The main decisions are in `AGENTS.md` (section 13). This file records new ones, 
 | 2026-11-27 | Search output is streamed with a wall-clock timeout, a 4 MB output cap and a result cap; the process group is killed as soon as one is hit; a timeout returns partial results flagged `timed_out` | One broad search must not block the core or fill memory; partial results are still useful |
 | 2026-11-27 | `~/.cache` denied by default | Browser and app caches and login tokens (librespot's credentials live there); rarely useful for the user's questions. The owner's approval |
 | 2026-11-27 | Audit log: one `O_APPEND` JSON line per event, opened per event with `O_NOFOLLOW` + `O_NONBLOCK`, mode 600 in a 700 folder; `call_tool` checks the log is writable before the tool runs; tool calls log the tool's `audit` summary, never its `data`; replies log their length only | Nothing runs unlogged; a symlink or FIFO planted at the log path can neither redirect it nor freeze the core (the FIFO hang was found by a test); replies can quote files the model read, so their text is not kept |
+| 2026-11-27 | Agent loop: at most 6 rounds (the last one offers no tools, so the model must answer), 3 tool calls per round (extra calls are answered with an error, never run), 48K characters of tool results per request; only questions and final answers are kept as history | Bounds every request and keeps it inside the 32K-token context; every `tool_call_id` must get an answer or the API rejects the history |
+| 2026-11-27 | Tool results go back to the model as JSON with an "untrusted data" note; errors go back the same way so the model can recover | JSON escaping means file contents cannot break out of the tool message; the system prompt says tool results are data, not instructions |
+| 2026-11-27 | `read_file` default limit lowered from 256 KB to 32 KB | 256 KB is about 64K tokens, twice the model's context; 32 KB still fits typical configs (hyprland.lua is 16 KB) |
+| 2026-11-27 | Live model tests are opt-in (`KIRI_LIVE_TESTS=1`) | A plain `pytest` must not load the GPU or depend on what the model says that day |
 
 ## 2026-11-27: Step 0 probe, tool calling on PolyStrata (Inkling 2 Mini UD-Q4_K_XL)
 
@@ -38,3 +42,9 @@ Throwaway scripts against the live server (not in the repo). Results:
 
 Also noted for step 3: the model guesses file names from memory (`hyprland.conf`, while this system uses `hyprland.lua`),
 so `find_files` should match name fragments, and the tool description should say so.
+
+## 2026-11-27: First live agent run (step 5)
+
+`tests/test_live.py` on Inkling 2 Mini, fake home in tmp_path: 4/4 passed in 13.5 s. It found `hyprland.lua` with
+a tool instead of guessing, read `EDITOR` from a fish config, reported a prompt-injection file as plain content
+without obeying it, and declined a delete request (no change tools exist).
