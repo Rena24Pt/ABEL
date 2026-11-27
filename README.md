@@ -2,7 +2,7 @@
 
 A desktop assistant that runs on a local AI model, with an animated avatar and security by design.
 
-> Work in progress: phase 0 (connecting to the local model). Full context for AI agents in [`AGENTS.md`](AGENTS.md).
+> Work in progress: phase 0 (connecting to the local model) is done; phase 1 (read-only tools) is next. Full context for AI agents in [`AGENTS.md`](AGENTS.md).
 
 ## Phase 0: test the connection to the local model server
 
