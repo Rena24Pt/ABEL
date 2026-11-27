@@ -142,6 +142,8 @@ def test_denies_system_paths(policy: Policy) -> None:
         "~/.bash_history",
         "~/Notes Vault/.obsidian/plugins/obsidian-livesync/data.json",
         "~/.config/kiri/policy.toml",
+        "~/.cache",
+        "~/.cache/librewolf/cache2/entries/ABC123",
     ],
 )
 def test_denylist_blocks_sensitive_files(policy: Policy, path: str) -> None:
