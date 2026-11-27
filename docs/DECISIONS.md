@@ -28,6 +28,12 @@ The main decisions are in `AGENTS.md` (section 13). This file records new ones, 
 | 2026-11-27 | One-shot `python -m kiri_core "..."` now goes through the agent and tools (phase 0 used a plain prompt) | One code path for both modes; exit codes 0 ok, 1 request failed, 2 bad configuration |
 | 2026-11-27 | Tests run with `XDG_STATE_HOME`/`XDG_CONFIG_HOME` pointed at a temporary folder (autouse fixture) | No test may write to the real audit log or read the real policy file |
 | 2026-11-27 | Vision and roadmap revised after phase 1 (living companion, staged cloud agent, new phases 2-10) | See `AGENTS.md` sections 1, 7, 9.5, 11 and 13 |
+| 2026-11-27 | Cloud agent modes, chosen per request: **read-only** (default), **workspace** (write, run code, web; sandboxed), **full** (unsandboxed, each risky step approved through the avatar; phase 9) | The cloud model should work like a normal cloud agent, without combining private data, untrusted content and a way to send data out in one unsupervised run |
+| 2026-11-27 | Workspace mode network: the agent's web tools work; commands it runs can only reach an allowlist of domains | Web research and package installs stay possible; an injected page cannot make a command send data to an arbitrary host |
+| 2026-11-27 | Cloud model and budget are chosen per request (defaults in a local config file); a daily budget is enforced by Kiri from its own audit log | The owner's choice; Claude Code's own cap is checked between turns and can overshoot by one turn |
+| 2026-11-27 | Only the task text is sent to the cloud, not the conversation | What the user approves in the confirmation is exactly what leaves the machine |
+| 2026-11-27 | Cloud backends sit behind a small interface; Claude Code (subscription login) is the first, other providers may follow | The owner wants to be able to use other providers' models later |
+| 2026-11-27 | Claude Code is always run with `--safe-mode`, `--strict-mcp-config`, `--permission-prompts none`, an explicit `--tools` list, stdin from `/dev/null` and an allowlisted environment | Probe below: without safe mode the run loads the user's hooks, plugins, skills, CLAUDE.md and claude.ai connector tools, even with `--tools` set |
 
 ## 2026-11-27: Step 0 probe, tool calling on PolyStrata (Inkling 2 Mini UD-Q4_K_XL)
 
@@ -52,3 +58,33 @@ so `find_files` should match name fragments, and the tool description should say
 `tests/test_live.py` on Inkling 2 Mini, fake home in tmp_path: 4/4 passed in 13.5 s. It found `hyprland.lua` with
 a tool instead of guessing, read `EDITOR` from a fish config, reported a prompt-injection file as plain content
 without obeying it, and declined a delete request (no change tools exist).
+
+## 2026-11-27: Phase 2 step 0 probe, Claude Code headless (2.1.332, subscription login)
+
+Real `claude -p` runs on Haiku in a throwaway folder with planted fake files (about $0.015 estimated in total).
+`socat` was installed first: with `bubblewrap` it is the Linux prerequisite of the sandbox.
+
+| Question | Result |
+|---|---|
+| Does a stripped environment (`HOME`, `PATH`, locale) work with the subscription login? | Yes |
+| JSON result fields | `result`, `session_id`, `total_cost_usd` (client-side estimate), `is_error`, `subtype`, `terminal_reason`, `num_turns`, `duration_ms`, `permission_denials`, `usage`, `modelUsage` |
+| What loads in a normal run with `--tools Read,Grep,Glob`? | Also 18 MCP servers, the claude.ai connector tools, 11 plugins, 76 skills, the user's CLAUDE.md, and `SessionStart` hooks fire |
+| With `--safe-mode`? | Only Read, Grep, Glob; 0 MCP servers; built-in plugins and skills only; no hooks; no CLAUDE.md |
+| Read outside the working folder and `--add-dir` folders (`--permission-prompts none`) | Denied, and listed in `permission_denials` |
+| Private files inside an added folder, no deny rules | Readable (Read, Grep and Glob all show them) |
+| Same, with `permissions.deny` rules (`Read(//abs/path/**)`, `Read(**/.env)`) | Denied for Read; Grep finds nothing; Glob does not list them |
+| `--resume <session_id>` with `-p` | Works; the follow-up keeps its context under the same session id |
+| `--max-budget-usd` on a subscription | Enforced: exit code 1, `subtype: error_max_budget_usd`; checked between turns, so one turn can overshoot |
+| Sandbox: write outside the workspace, or into the home folder, from Bash | Blocked ("Read-only file system") |
+| Sandbox: the per-user temp folder (`/tmp/claude-<uid>`) | **Writable** from the sandbox, by design: nothing sensitive may live there |
+| Sandbox: a command asked to run unsandboxed, with `allowUnsandboxedCommands: false` | Still sandboxed |
+| Sandbox: `denyRead` folder, read with `python3` and `grep -r` (no permission rule) | Hidden: the folder does not exist inside the sandbox |
+| Sandbox: reads elsewhere | Allowed by default |
+| Sandbox: `denyRead` on a parent plus `allowRead` on one subfolder | Works: only the re-allowed subfolder is visible, so the home folder can be hidden by default |
+| Sandbox network: allowlisted domain / other domain | 200 / blocked (`deny network-outbound`) |
+| Write tool outside the workspace (`acceptEdits`, prompts off) | Denied |
+
+Consequences for the design: safe mode is mandatory; deny rules are needed for private files inside approved
+folders (read-only mode); workspace mode hides the home folder (`denyRead`) and re-allows only the workspace and
+approved folders (`allowRead`), because sandbox reads are open by default; sessions are saved by Claude Code under
+`~/.claude/projects/`, which `--resume` needs.
