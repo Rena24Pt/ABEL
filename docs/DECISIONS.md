@@ -35,6 +35,9 @@ The main decisions are in `AGENTS.md` (section 13). This file records new ones, 
 | 2026-11-27 | Cloud backends sit behind a small interface; Claude Code (subscription login) is the first, other providers may follow | The owner wants to be able to use other providers' models later |
 | 2026-11-27 | Claude Code is always run with `--safe-mode`, `--strict-mcp-config`, `--permission-prompts none`, an explicit `--tools` list, stdin from `/dev/null` and an allowlisted environment | Probe below: without safe mode the run loads the user's hooks, plugins, skills, CLAUDE.md and claude.ai connector tools, even with `--tools` set |
 | 2026-11-27 | Confirmation framework: `cloud`-level tools describe themselves, the registry asks a `Confirmer`, and only a literal `True` runs the tool; no confirmer, any other answer or a crashing confirmer mean No; a tool's own pre-checks run before the user is asked; `change` tools never run, whatever the answer, until phase 9; question and answer are both audited | Fail closed at every step; the user is never asked to approve something that would be refused anyway; the audit log shows exactly what was approved |
+| 2026-11-27 | Cloud tasks reach Claude Code on stdin, never as an argument | Arguments are visible to other processes (`ps`) and a leading `-` could be read as an option; verified to work with `claude -p` |
+| 2026-11-27 | A cloud request is refused when a denied folder inside an approved folder cannot be written as a Claude Code deny rule | Running without the rule would expose the private folder; refusing asks the user to share something narrower |
+| 2026-11-27 | Cloud settings live in `~/.config/kiri/cloud.toml` (default model, budgets, timeout, workspace), parsed as strictly as the policy file | A typo must not silently change a budget or a model |
 
 ## 2026-11-27: Step 0 probe, tool calling on PolyStrata (Inkling 2 Mini UD-Q4_K_XL)
 
