@@ -7,3 +7,27 @@ The main decisions are in `AGENTS.md` (section 13). This file records new ones, 
 | 2026-11-24 | Provisional Python package name `kiri_core` | The project name is still open; easy to rename |
 | 2026-11-24 | Phase 0 tests use a local fake server | They run without a model server or GPU, so they work in CI |
 | 2026-11-27 | Everything in English (program, docs, code, agent conversation) | The owner's choice; public portfolio |
+| 2026-11-27 | Tool calls go through the OpenAI `tools` parameter with `tool_choice="auto"`; every call is still validated with Pydantic before it runs | Step 0 probe (see below): PolyStrata constrains tool-call arguments to the JSON schema, but that is the server's behaviour, not a guarantee (LM Studio or a later version may differ), so validation in the core stays the real check |
+| 2026-11-27 | Schema constraints (enums, limits) are for usability; the security boundary is the permission engine | The model obeys the schema, but paths are free strings: only `permissions.py` decides what may be read |
+| 2026-11-27 | Never `tool_choice="required"` | When forced, the model invents arguments (`name: "*"`) instead of declining |
+| 2026-11-27 | The agent loop handles several tool calls in one model turn | The model sometimes returns two calls at once |
+| 2026-11-27 | What the model *says* it did is not trusted; the audit log and tool results are the record of what happened | Asked to call a tool that does not exist, the model could not call it but replied "I'm proceeding with the deletion" |
+| 2026-11-27 | Phase 1 policy: hidden files under `~` are readable (minus the denylist); `.obsidian/` folders denied by default; personal deny paths in a local config file outside the repo; audit log at `$XDG_STATE_HOME/kiri/audit.jsonl`, no rotation yet | The owner's answers to the phase 1 plan; `~/.config` is the main use case; `.obsidian/` holds sync credentials; personal paths must not be in a public repo |
+
+## 2026-11-27: Step 0 probe, tool calling on PolyStrata (Inkling 2 Mini UD-Q4_K_XL)
+
+Throwaway scripts against the live server (not in the repo). Results:
+
+| Test | Result |
+|---|---|
+| `tools`, `tool_choice="auto"`, file question | Calls `find_files` with valid arguments (5/5 prompts), ~1–2 s |
+| `tools`, `auto`, chit-chat | No tool call, plain answer |
+| `tool_choice="required"` / named, chit-chat | Forced call with made-up arguments (`name: "*"`) |
+| Tool result sent back (`role: "tool"`) | Uses the result correctly in the final answer |
+| Schema built to be broken (nonsense enum, `maxLength: 3`, `maximum: 5`, user asks for `/usr/share` and 500 results) | Arguments always conform (`"name": "hyp"`, `"limit": 5`): **constrained decoding** on tool calls, `strict` or not, `auto` or `required` |
+| Same schema, `auto` | Usually declines in text and explains why; once made two parallel conforming calls |
+| `response_format: json_schema` strict | Enum and integer range enforced, `maxLength` **not** (1/3 broke it); not used for tool calls |
+| Request for a tool that does not exist | No call is possible, but the text claims the action was done |
+
+Also noted for step 3: the model guesses file names from memory (`hyprland.conf`, while this system uses `hyprland.lua`),
+so `find_files` should match name fragments, and the tool description should say so.
