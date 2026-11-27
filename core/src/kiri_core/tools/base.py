@@ -85,6 +85,10 @@ class ToolRegistry:
     def names(self) -> list[str]:
         return list(self._tools)
 
+    def level_of(self, name: str) -> PermissionLevel | None:
+        tool = self._tools.get(name)
+        return tool.level if tool else None
+
     def schemas(self) -> list[dict[str, Any]]:
         """Tool definitions in the OpenAI ``tools`` format."""
         return [

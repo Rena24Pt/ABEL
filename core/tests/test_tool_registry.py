@@ -202,3 +202,8 @@ def test_tool_errors_carry_a_code_and_a_safe_message() -> None:
 
 def test_tool_result_data_is_json_serialisable(registry: ToolRegistry) -> None:
     json.dumps(registry.call("echo", '{"text": "hi"}').data)
+
+
+def test_level_of_a_registered_and_an_unknown_tool(registry: ToolRegistry) -> None:
+    assert registry.level_of("echo") is PermissionLevel.READ
+    assert registry.level_of("delete_file") is None

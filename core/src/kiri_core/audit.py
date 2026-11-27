@@ -1,0 +1,164 @@
+"""Audit log: a JSON Lines record of what Mr. Kiri was asked and what it actually did.
+
+AGENTS.md principle 8. What the model *says* it did is not evidence (see the step 0
+probe in docs/DECISIONS.md); this file is. One JSON object per line:
+
+    {"ts": "2026-11-27T21:04:05.123+00:00", "event": "tool_call", "request_id": "...", ...}
+
+Rules:
+- **Private:** ``$XDG_STATE_HOME/kiri/audit.jsonl`` (default ``~/.local/state``), folder
+  mode 700, file mode 600 (tightened if it was looser). The file tools cannot read it:
+  the folder is on the built-in denylist.
+- **No redirection:** opened with ``O_NOFOLLOW``, so a symlink planted in place of the log
+  cannot make us append to another file; ``O_NONBLOCK`` plus a regular-file check, so a FIFO
+  planted there cannot freeze the core.
+- **No forged lines:** JSON escapes newlines, so one event is always exactly one line.
+- **No file contents:** tool calls record the tool's ``audit`` summary (paths, counts,
+  sizes), never its ``data``; replies record their length only, because a reply can
+  quote a file the model just read. Long values are cut.
+- **Fail closed:** if the log cannot be written, ``AuditError`` is raised, and
+  ``call_tool`` checks this *before* running the tool, so nothing runs unlogged.
+
+Each event opens and closes the file: simple, and two processes appending at once is
+safe because every line is a single ``O_APPEND`` write. No rotation yet (phase 1).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+import time
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from kiri_core.tools.base import ToolError, ToolRegistry, ToolResult
+
+MAX_FIELD_CHARS = 2000
+_CUT_MARK = "…[cut]"
+
+
+class AuditError(RuntimeError):
+    """The audit log cannot be written. The core must not act without it."""
+
+
+def default_audit_path(home: Path | None = None) -> Path:
+    xdg = os.environ.get("XDG_STATE_HOME", "")
+    base = Path(xdg) if os.path.isabs(xdg) else Path(home or Path.home()) / ".local/state"  # XDG: ignore relative
+    return base / "kiri" / "audit.jsonl"
+
+
+def new_request_id() -> str:
+    return uuid.uuid4().hex
+
+
+class AuditLog:
+    def __init__(self, path: Path | None = None) -> None:
+        self.path = Path(path) if path is not None else default_audit_path()
+
+    # --- events --------------------------------------------------------------------
+
+    def log(self, event: str, **fields: Any) -> None:
+        record = {"ts": datetime.now(UTC).isoformat(timespec="milliseconds"), "event": event, **fields}
+        line = json.dumps(_clean(record), ensure_ascii=False, separators=(",", ":")) + "\n"
+        fd = self._open()
+        try:
+            data = line.encode("utf-8")
+            while data:
+                written = os.write(fd, data)
+                data = data[written:]
+        except OSError as exc:
+            raise AuditError(f"Cannot write the audit log {self.path}: {exc.strerror}") from exc
+        finally:
+            os.close(fd)
+
+    def request(self, request_id: str, text: str, source: str = "terminal") -> None:
+        self.log("request", request_id=request_id, source=source, text=text)
+
+    def reply(self, request_id: str, text: str) -> None:
+        self.log("reply", request_id=request_id, chars=len(text))
+
+    def model_call(self, request_id: str, **fields: Any) -> None:
+        self.log("model_call", request_id=request_id, **fields)
+
+    def error(self, request_id: str | None, code: str, message: str) -> None:
+        self.log("error", request_id=request_id, code=code, message=message)
+
+    def call_tool(
+        self, registry: ToolRegistry, request_id: str, name: str, arguments: str | dict[str, Any]
+    ) -> ToolResult:
+        """Run a tool through the registry and log the outcome, whatever it is."""
+        os.close(self._open())  # fail before the tool runs, not after
+        level = registry.level_of(name)
+        base = {
+            "request_id": request_id,
+            "tool": name,
+            "level": level.value if level else None,
+            "arguments": _arguments_for_log(arguments),
+        }
+        start = time.monotonic()
+
+        def elapsed_ms() -> int:
+            return int((time.monotonic() - start) * 1000)
+
+        try:
+            result = registry.call(name, arguments)
+        except ToolError as exc:
+            self.log("tool_call", **base, outcome="error", error_code=exc.code, message=str(exc),
+                     duration_ms=elapsed_ms())  # fmt: skip
+            raise
+        except Exception as exc:
+            self.log("tool_call", **base, outcome="crash", error_code=type(exc).__name__, duration_ms=elapsed_ms())
+            raise
+        self.log("tool_call", **base, outcome="ok", summary=result.audit, duration_ms=elapsed_ms())
+        return result
+
+    # --- file ----------------------------------------------------------------------
+
+    def _open(self) -> int:
+        folder = self.path.parent
+        try:
+            folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if stat.S_IMODE(folder.stat().st_mode) & 0o077:
+                folder.chmod(0o700)
+            # O_NONBLOCK: a FIFO planted in place of the log fails at once (ENXIO) instead of
+            # blocking until someone reads it; the regular-file check below rejects it otherwise.
+            flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+            fd = os.open(self.path, flags, 0o600)
+        except OSError as exc:
+            raise AuditError(f"Cannot open the audit log {self.path}: {exc.strerror}") from exc
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                raise AuditError(f"The audit log {self.path} is not a regular file")
+            if stat.S_IMODE(st.st_mode) & 0o077:
+                os.fchmod(fd, 0o600)
+        except BaseException:
+            os.close(fd)
+            raise
+        return fd
+
+
+def _arguments_for_log(arguments: str | dict[str, Any]) -> Any:
+    """Parsed arguments when they are a JSON object, else the raw text (it is evidence too)."""
+    if isinstance(arguments, dict):
+        return arguments
+    try:
+        parsed = json.loads(arguments)
+    except (TypeError, ValueError):
+        return arguments
+    return parsed if isinstance(parsed, dict) else arguments
+
+
+def _clean(value: Any) -> Any:
+    """Make a value JSON-safe and cut long strings, recursively."""
+    if isinstance(value, dict):
+        return {str(k): _clean(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_clean(v) for v in value]
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    text = value if isinstance(value, str) else str(value)
+    return text if len(text) <= MAX_FIELD_CHARS else text[:MAX_FIELD_CHARS] + _CUT_MARK
