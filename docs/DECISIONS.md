@@ -15,6 +15,7 @@ The main decisions are in `AGENTS.md` (section 13). This file records new ones, 
 | 2026-11-27 | Phase 1 policy: hidden files under `~` are readable (minus the denylist); `.obsidian/` folders denied by default; personal deny paths in a local config file outside the repo; audit log at `$XDG_STATE_HOME/kiri/audit.jsonl`, no rotation yet | The owner's answers to the phase 1 plan; `~/.config` is the main use case; `.obsidian/` holds sync credentials; personal paths must not be in a public repo |
 | 2026-11-27 | Permission engine: built-in allow roots and denylist live in `permissions.py`; the local `policy.toml` can only add deny rules; a broken or unknown-key config stops the core | Weakening the rules must take a reviewed commit, not a config edit; a typo must never silently drop a deny rule |
 | 2026-11-27 | Paths are checked twice: as written (step by step, so passing through a denied folder is denied) and after `realpath` | Catches both `..` tricks and symlinks; denial messages don't say which rule matched, so the denylist can't be mapped out by probing |
+| 2026-11-27 | File tools open paths with `O_NOFOLLOW` + `O_NONBLOCK`, verify the opened file via `/proc/self/fd`, then use only the descriptor; `list_dir` leaves denied entries out entirely; `change` tools fail closed until phase 6 | Closes the gap between permission check and open (symlink swaps), FIFOs can't hang the core, and the model can't learn the names of private files |
 
 ## 2026-11-27: Step 0 probe, tool calling on PolyStrata (Inkling 2 Mini UD-Q4_K_XL)
 
