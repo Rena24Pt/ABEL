@@ -6,9 +6,11 @@
 Under every answer it lists the tool calls that actually ran, from the agent's own
 record: what the model *says* it did is not evidence (see docs/DECISIONS.md, step 0).
 
-Everything printed is passed through ``sanitize``: model output can contain text from
-files it read, and a terminal escape sequence in it could rewrite the screen or set the
-clipboard (OSC 52). Control characters other than newline and tab are shown escaped.
+Everything printed is passed through ``sanitize`` (``text.py``): model output can contain
+text from files it read, and a terminal escape sequence in it could rewrite the screen or
+set the clipboard (OSC 52). Control characters other than newline and tab are shown escaped.
+
+Actions above the read level ask for a yes in the terminal first (``TerminalConfirmer``).
 
 Exit codes: 0 ok, 1 the request failed (e.g. model server down), 2 bad configuration.
 """
@@ -22,8 +24,10 @@ from typing import TextIO
 
 from kiri_core.agent import Agent, AgentReply, ToolAction, build_registry
 from kiri_core.audit import AuditLog
+from kiri_core.confirm import TerminalConfirmer
 from kiri_core.llm import LLMConfig, LocalLLM
 from kiri_core.permissions import Policy, PolicyError
+from kiri_core.text import sanitize
 
 MAX_INPUT_CHARS = 4000
 _ARG_PREVIEW_CHARS = 120
@@ -39,18 +43,6 @@ Anything else is sent to Mr. Kiri. Ctrl-C cancels the current question."""
 def build_agent() -> Agent:
     policy = Policy.load()  # raises PolicyError on a broken policy file
     return Agent(LocalLLM(LLMConfig.from_env()), build_registry(policy), AuditLog())
-
-
-def sanitize(text: str) -> str:
-    """Escape C0/C1 control characters (ESC, BEL, CR, NUL, CSI, ...), keeping newline and tab."""
-    out = []
-    for ch in text:
-        code = ord(ch)
-        if ch in "\n\t" or not (code < 0x20 or code == 0x7F or 0x80 <= code <= 0x9F):
-            out.append(ch)
-        else:
-            out.append(f"\\x{code:02x}")
-    return "".join(out)
 
 
 def main(
@@ -69,6 +61,8 @@ def main(
     except PolicyError as exc:
         print(f"[error] {sanitize(str(exc))}", file=err)
         return 2
+    if agent.confirmer is None:
+        agent.confirmer = TerminalConfirmer(input_fn, out)
 
     if args:
         reply = agent.handle(" ".join(args))

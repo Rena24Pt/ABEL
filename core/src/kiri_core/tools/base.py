@@ -10,7 +10,11 @@ A tool is a class with:
 
 The registry is the single entry point (``call``). Invalid JSON, unknown tools, extra
 or wrongly typed fields all stop there, so a bad call never partially executes.
-``change`` tools fail closed until the confirmation flow exists (phase 6).
+
+Levels above ``read`` need the user's yes. ``cloud`` tools describe themselves
+(``describe``), the registry asks a ``Confirmer``, and only a literal ``True`` lets the
+tool run: no confirmer, any other answer or a crash in the confirmer all mean No.
+``change`` tools still fail closed, whatever the confirmer says, until phase 9.
 """
 
 from __future__ import annotations
@@ -18,10 +22,11 @@ from __future__ import annotations
 import inspect
 import json
 import re
+import uuid
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Protocol
 
 from pydantic import BaseModel, ValidationError
 
@@ -30,7 +35,8 @@ _NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 
 class PermissionLevel(StrEnum):
     READ = "read"  # runs without asking
-    CHANGE = "change"  # needs the user's confirmation
+    CHANGE = "change"  # changes something on the PC: needs confirmation (not available before phase 9)
+    CLOUD = "cloud"  # sends data off the machine and costs money: needs confirmation every time
     # "forbidden" is deliberately not a level: forbidden actions do not exist as tools.
 
 
@@ -48,6 +54,21 @@ class ToolResult:
     audit: dict[str, Any] = field(default_factory=dict)  # summary for the audit log: never file contents
 
 
+@dataclass(frozen=True)
+class ConfirmRequest:
+    """What the user is shown before a tool above the ``read`` level runs."""
+
+    id: str
+    action: str  # the tool's name
+    level: PermissionLevel
+    summary: str  # one line
+    details: tuple[tuple[str, str], ...] = ()  # (label, value) pairs, e.g. ("Task", the exact text sent)
+
+
+class Confirmer(Protocol):
+    def confirm(self, request: ConfirmRequest) -> bool: ...
+
+
 class Tool(ABC):
     name: ClassVar[str]
     level: ClassVar[PermissionLevel]
@@ -55,6 +76,14 @@ class Tool(ABC):
 
     @abstractmethod
     def run(self, params: BaseModel) -> ToolResult: ...
+
+    def describe(self, params: BaseModel) -> tuple[str, list[tuple[str, str]]]:
+        """For tools above ``read``: a one-line summary and (label, value) details for the confirmation.
+
+        Runs before the user is asked, so it is also where a tool refuses a request outright
+        (raise ``ToolError``): the user is never asked about something that cannot be done.
+        """
+        raise NotImplementedError
 
     @classmethod
     def description(cls) -> str:
@@ -80,6 +109,8 @@ class ToolRegistry:
             raise ValueError(f"Tool {name!r}: Params must set extra='forbid'")
         if not tool.description():
             raise ValueError(f"Tool {name!r} has no description (docstring)")
+        if tool.level is PermissionLevel.CLOUD and type(tool).describe is Tool.describe:
+            raise ValueError(f"Tool {name!r} needs confirmation, so it must implement describe()")
         self._tools[name] = tool
 
     def names(self) -> list[str]:
@@ -103,13 +134,35 @@ class ToolRegistry:
             for t in self._tools.values()
         ]
 
-    def call(self, name: str, arguments: str | dict[str, Any]) -> ToolResult:
+    def call(
+        self, name: str, arguments: str | dict[str, Any], confirm: Confirmer | None = None
+    ) -> ToolResult:
         tool = self._tools.get(name)
         if tool is None:
             raise ToolError("unknown_tool", f"There is no tool called {name!r}.")
         params = _validate(tool, arguments)
-        if tool.level is not PermissionLevel.READ:
+        if tool.level is PermissionLevel.READ:
+            return tool.run(params)
+        if tool.level is not PermissionLevel.CLOUD:
+            # change tools: no approval flow yet, so nobody is even asked.
             raise ToolError("needs_confirmation", "That action needs your confirmation, which is not available yet.")
+
+        summary, details = tool.describe(params)  # the tool's own pre-checks run here
+        if confirm is None:
+            raise ToolError("needs_confirmation", "That action needs your confirmation, and nobody can be asked.")
+        request = ConfirmRequest(
+            id=uuid.uuid4().hex[:12],
+            action=tool.name,
+            level=tool.level,
+            summary=str(summary),
+            details=tuple((str(label), str(value)) for label, value in details),
+        )
+        try:
+            approved = confirm.confirm(request) is True  # a literal True, nothing "truthy"
+        except Exception:
+            approved = False
+        if not approved:
+            raise ToolError("declined", "The user declined that action.")
         return tool.run(params)
 
 

@@ -34,7 +34,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from kiri_core.tools.base import ToolError, ToolRegistry, ToolResult
+from kiri_core.tools.base import Confirmer, ConfirmRequest, ToolError, ToolRegistry, ToolResult
 
 MAX_FIELD_CHARS = 2000
 _CUT_MARK = "…[cut]"
@@ -87,9 +87,18 @@ class AuditLog:
         self.log("error", request_id=request_id, code=code, message=message)
 
     def call_tool(
-        self, registry: ToolRegistry, request_id: str, name: str, arguments: str | dict[str, Any]
+        self,
+        registry: ToolRegistry,
+        request_id: str,
+        name: str,
+        arguments: str | dict[str, Any],
+        confirm: Confirmer | None = None,
     ) -> ToolResult:
-        """Run a tool through the registry and log the outcome, whatever it is."""
+        """Run a tool through the registry and log the outcome, whatever it is.
+
+        A confirmation, if the tool needs one, is logged too: what the user was shown
+        (``confirm_request``) and what they answered (``confirm_response``).
+        """
         os.close(self._open())  # fail before the tool runs, not after
         level = registry.level_of(name)
         base = {
@@ -104,7 +113,8 @@ class AuditLog:
             return int((time.monotonic() - start) * 1000)
 
         try:
-            result = registry.call(name, arguments)
+            audited = _AuditedConfirmer(self, request_id, confirm) if confirm is not None else None
+            result = registry.call(name, arguments, confirm=audited)
         except ToolError as exc:
             self.log("tool_call", **base, outcome="error", error_code=exc.code, message=str(exc),
                      duration_ms=elapsed_ms())  # fmt: skip
@@ -139,6 +149,42 @@ class AuditLog:
             os.close(fd)
             raise
         return fd
+
+
+class _AuditedConfirmer:
+    """Wraps a confirmer so that the question and the answer both reach the audit log."""
+
+    def __init__(self, audit: AuditLog, request_id: str, inner: Confirmer) -> None:
+        self._audit = audit
+        self._request_id = request_id
+        self._inner = inner
+
+    def confirm(self, request: ConfirmRequest) -> bool:
+        self._audit.log(
+            "confirm_request",
+            request_id=self._request_id,
+            confirm_id=request.id,
+            tool=request.action,
+            level=request.level.value,
+            summary=request.summary,
+            details=[list(pair) for pair in request.details],
+        )
+        start = time.monotonic()
+        extra: dict[str, Any] = {}
+        try:
+            approved = self._inner.confirm(request) is True
+        except Exception as exc:  # a broken confirmer is a No, and the log says why
+            approved = False
+            extra["error"] = type(exc).__name__
+        self._audit.log(
+            "confirm_response",
+            request_id=self._request_id,
+            confirm_id=request.id,
+            approved=approved,
+            duration_ms=int((time.monotonic() - start) * 1000),
+            **extra,
+        )
+        return approved
 
 
 def _arguments_for_log(arguments: str | dict[str, Any]) -> Any:

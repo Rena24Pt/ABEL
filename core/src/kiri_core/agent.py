@@ -30,7 +30,7 @@ from typing import Any, Protocol
 from kiri_core.audit import AuditError, AuditLog, new_request_id
 from kiri_core.llm import ChatReply, LLMError, LLMUnavailableError, ToolCall
 from kiri_core.permissions import Policy
-from kiri_core.tools import ToolError, ToolRegistry
+from kiri_core.tools import Confirmer, ToolError, ToolRegistry
 from kiri_core.tools.files import ListDir, ReadFile
 from kiri_core.tools.search import FindFiles, SearchText
 
@@ -101,10 +101,12 @@ class Agent:
         max_calls_per_round: int = DEFAULT_MAX_CALLS_PER_ROUND,
         tool_budget_chars: int = DEFAULT_TOOL_BUDGET_CHARS,
         max_history_turns: int = DEFAULT_MAX_HISTORY_TURNS,
+        confirmer: Confirmer | None = None,
     ) -> None:
         self.llm = llm
         self.registry = registry
         self.audit = audit
+        self.confirmer = confirmer  # asked before any tool above the read level runs; None = nobody to ask
         self.max_rounds = max_rounds
         self.max_calls_per_round = max_calls_per_round
         self.tool_budget_chars = tool_budget_chars
@@ -189,7 +191,9 @@ class Agent:
 
     def _run_tool(self, request_id: str, call: ToolCall) -> dict[str, Any]:
         try:
-            result = self.audit.call_tool(self.registry, request_id, call.name, call.arguments)
+            result = self.audit.call_tool(
+                self.registry, request_id, call.name, call.arguments, confirm=self.confirmer
+            )
         except ToolError as exc:
             self._actions.append(ToolAction(call.name, call.arguments, "error", exc.code))
             return _error(call, exc.code, str(exc))
