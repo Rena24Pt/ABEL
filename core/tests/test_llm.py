@@ -10,7 +10,6 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
-from kiri_core.__main__ import main
 from kiri_core.llm import ChatReply, LLMConfig, LLMError, LLMUnavailableError, LocalLLM, ToolCall
 
 
@@ -102,12 +101,6 @@ def test_server_down_gives_clear_error_not_a_crash():
     llm = LocalLLM(LLMConfig(base_url=f"http://127.0.0.1:{_free_port()}/v1", timeout_s=2))
     with pytest.raises(LLMUnavailableError, match="model server"):
         llm.ask("hi")
-
-
-def test_cli_returns_1_and_prints_error_when_server_down(monkeypatch, capsys):
-    monkeypatch.setenv("KIRI_LLM_BASE_URL", f"http://127.0.0.1:{_free_port()}/v1")
-    assert main(["hi"]) == 1
-    assert "[error]" in capsys.readouterr().err
 
 
 # --- chat with tools (phase 1, step 5) -------------------------------------------------

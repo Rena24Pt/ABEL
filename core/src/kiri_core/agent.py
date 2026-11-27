@@ -63,12 +63,23 @@ class ChatModel(Protocol):
 
 
 @dataclass(frozen=True)
+class ToolAction:
+    """A tool call as it actually happened: the interface shows these, not the model's claims."""
+
+    tool: str
+    arguments: str  # raw JSON text from the model
+    outcome: str  # "ok", "error" or "skipped"
+    error_code: str | None = None
+
+
+@dataclass(frozen=True)
 class AgentReply:
     text: str
     request_id: str
     error_code: str | None = None
     tool_calls: int = 0
     rounds: int = 0
+    actions: tuple[ToolAction, ...] = ()
 
 
 def build_registry(policy: Policy) -> ToolRegistry:
@@ -120,6 +131,7 @@ class Agent:
 
         budget = self.tool_budget_chars
         tool_calls = 0
+        self._actions: list[ToolAction] = []
         for round_no in range(1, self.max_rounds + 1):
             last_round = round_no == self.max_rounds
             try:
@@ -136,7 +148,7 @@ class Agent:
                                       round_no)  # fmt: skip
                 self.audit.reply(request_id, answer)
                 self.history.append((user_text, answer))
-                return AgentReply(answer, request_id, None, tool_calls, round_no)
+                return AgentReply(answer, request_id, None, tool_calls, round_no, tuple(self._actions))
 
             if last_round:
                 break
@@ -179,20 +191,24 @@ class Agent:
         try:
             result = self.audit.call_tool(self.registry, request_id, call.name, call.arguments)
         except ToolError as exc:
+            self._actions.append(ToolAction(call.name, call.arguments, "error", exc.code))
             return _error(call, exc.code, str(exc))
         except AuditError:
             raise
         except Exception:  # a bug in a tool: already logged as "crash" by call_tool
+            self._actions.append(ToolAction(call.name, call.arguments, "error", "tool_crashed"))
             return _error(call, "tool_crashed", "The tool failed unexpectedly.")
+        self._actions.append(ToolAction(call.name, call.arguments, "ok"))
         return {"tool": call.name, "ok": True, "note": UNTRUSTED_NOTE, "result": result.data}
 
     def _skip(self, request_id: str, call: ToolCall, code: str, message: str) -> dict[str, Any]:
         self.audit.log("tool_skipped", request_id=request_id, tool=call.name, reason=code)
+        self._actions.append(ToolAction(call.name, call.arguments, "skipped", code))
         return _error(call, code, message)
 
     def _fail(self, request_id: str, code: str, message: str, tool_calls: int, rounds: int) -> AgentReply:
         self.audit.error(request_id, code, message)
-        return AgentReply(message, request_id, code, tool_calls, rounds)
+        return AgentReply(message, request_id, code, tool_calls, rounds, tuple(self._actions))
 
 
 def _assistant_message(reply: ChatReply) -> dict[str, Any]:

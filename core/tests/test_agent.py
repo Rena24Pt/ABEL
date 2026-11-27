@@ -6,51 +6,19 @@ check exactly what reaches the model (and what never does, such as a private key
 
 from __future__ import annotations
 
-import copy
 import json
 from pathlib import Path
 
 import pytest
 from pydantic import BaseModel, ConfigDict
 
-from kiri_core.agent import SYSTEM_PROMPT, UNTRUSTED_NOTE, Agent, build_registry
+from kiri_core.agent import SYSTEM_PROMPT, UNTRUSTED_NOTE, Agent, ToolAction, build_registry
 from kiri_core.audit import AuditLog
-from kiri_core.llm import ChatReply, LLMError, LLMUnavailableError, ToolCall
+from kiri_core.llm import LLMError, LLMUnavailableError
 from kiri_core.permissions import Policy
 from kiri_core.tools import PermissionLevel, Tool, ToolResult
 
-
-class FakeLLM:
-    def __init__(self, *script) -> None:
-        self.script = list(script)
-        self.calls: list[dict] = []
-
-    def chat(self, messages, tools=None) -> ChatReply:
-        self.calls.append({"messages": copy.deepcopy(messages), "tools": copy.deepcopy(tools)})
-        step = self.script.pop(0)
-        if isinstance(step, Exception):
-            raise step
-        return step
-
-    def sent(self) -> str:
-        """Everything the model ever received, as one string."""
-        return json.dumps([c["messages"] for c in self.calls])
-
-
-def text(content: str) -> ChatReply:
-    return ChatReply(content=content, finish_reason="stop", model="fake", prompt_tokens=10, completion_tokens=2)
-
-
-def calls(*pairs: tuple[str, dict | str]) -> ChatReply:
-    return ChatReply(
-        content=None,
-        tool_calls=[
-            ToolCall(id=f"call_{i}", name=name, arguments=args if isinstance(args, str) else json.dumps(args))
-            for i, (name, args) in enumerate(pairs)
-        ],
-        finish_reason="tool_calls",
-        model="fake",
-    )
+from fakes import FakeLLM, calls, text
 
 
 class _NoParams(BaseModel):
@@ -364,3 +332,24 @@ def test_failed_requests_are_not_kept_in_history(policy, audit) -> None:
     agent.handle("second")
     users = [m["content"] for m in llm.calls[-1]["messages"] if m["role"] == "user"]
     assert users == ["second"]
+
+
+# --- what actually ran (shown by the interface, instead of trusting the model's text) ---
+
+
+def test_reply_lists_the_actions_that_actually_ran(policy, audit) -> None:
+    llm = FakeLLM(
+        calls(("read_file", {"path": "~/Documents/notes.md"}), ("read_file", {"path": "~/.ssh/id_ed25519"})),
+        text("I deleted your key."),  # the model's text claims something no tool did
+    )
+    reply = make_agent(llm, policy, audit).handle("notes and key")
+    assert reply.actions == (
+        ToolAction("read_file", '{"path": "~/Documents/notes.md"}', "ok", None),
+        ToolAction("read_file", '{"path": "~/.ssh/id_ed25519"}', "error", "denied_path"),
+    )
+
+
+def test_skipped_calls_are_listed_as_skipped(policy, audit) -> None:
+    llm = FakeLLM(calls(*[("list_dir", {"folder": "~"})] * 2), text("ok"))
+    reply = make_agent(llm, policy, audit, max_calls_per_round=1).handle("list twice")
+    assert [a.outcome for a in reply.actions] == ["ok", "skipped"]
