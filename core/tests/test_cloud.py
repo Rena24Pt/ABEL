@@ -225,14 +225,144 @@ def test_resume_needs_a_real_session_id(policy, tmp_path) -> None:
         backend(policy, tmp_path, fake).run(CloudRequest(task="x", resume="--continue"))
 
 
-def test_workspace_mode_is_not_built_yet(policy, tmp_path) -> None:
+def test_unknown_modes_are_refused(policy, tmp_path) -> None:
+    fake = Fake(tmp_path)
+    with pytest.raises(ToolError) as info:
+        backend(policy, tmp_path, fake).run(CloudRequest(task="x", mode="full"))
+    assert info.value.code == "invalid_arguments"
+    assert not fake.log.exists()
+
+
+# --- workspace mode: write, run code and use the web, inside a sandbox ----------------
+
+
+def workspace_backend(policy, tmp_path, fake, home, **config) -> ClaudeCodeBackend:
+    config.setdefault("workspace", home / "KiriWorkspace")
+    return backend(policy, tmp_path, fake, **config)
+
+
+def test_workspace_run_keeps_isolation_and_adds_the_working_tools(policy, tmp_path, home) -> None:
+    fake = Fake(tmp_path)
+    workspace_backend(policy, tmp_path, fake, home).run(CloudRequest(task="build it", mode="workspace"))
+    args = fake.args
+    for flag in ["--safe-mode", "--strict-mcp-config"]:
+        assert flag in args
+    assert fake.value_after("--permission-prompts") == "none"
+    assert fake.value_after("--tools") == "Read,Grep,Glob,Write,Edit,Bash,WebSearch,WebFetch"
+    assert fake.value_after("--allowedTools") == "Bash,WebSearch,WebFetch"
+    assert fake.value_after("--permission-mode") == "acceptEdits"
+    assert "--add-dir" not in args
+    assert "--dangerously-skip-permissions" not in args
+    assert fake.stdin == "build it"
+
+
+def test_workspace_run_tells_the_agent_about_the_sandbox(policy, tmp_path, home) -> None:
+    # Seen in the probe: a write outside the workspace "succeeds" inside the sandbox and is then discarded.
+    fake = Fake(tmp_path)
+    workspace_backend(policy, tmp_path, fake, home).run(CloudRequest(task="x", mode="workspace"))
+    note = fake.value_after("--append-system-prompt").lower()
+    assert "current folder" in note and "discarded" in note
+    fake2 = Fake(tmp_path)
+    backend(policy, tmp_path, fake2).run(CloudRequest(task="x"))
+    assert "--append-system-prompt" not in fake2.args
+
+
+def test_workspace_run_happens_in_the_workspace_folder(policy, tmp_path, home) -> None:
+    fake = Fake(tmp_path)
+    workspace_backend(policy, tmp_path, fake, home).run(CloudRequest(task="x", mode="workspace"))
+    workspace = (home / "KiriWorkspace").resolve()
+    assert fake.cwd == workspace
+    assert stat.S_IMODE(workspace.stat().st_mode) == 0o700  # created on first use, private
+
+
+def test_workspace_sandbox_hides_home_and_limits_the_network(policy, tmp_path, home) -> None:
+    fake = Fake(tmp_path)
+    b = workspace_backend(policy, tmp_path, fake, home, allowed_domains=("pypi.org", "crates.io"))
+    b.run(CloudRequest(task="x", mode="workspace"))
+    settings = json.loads(fake.value_after("--settings"))
+    sandbox = settings["sandbox"]
+    assert sandbox["enabled"] is True
+    assert sandbox["failIfUnavailable"] is True  # never run unsandboxed by accident
+    assert sandbox["allowUnsandboxedCommands"] is False
+    assert str(home.resolve()) in sandbox["filesystem"]["denyRead"]
+    assert sandbox["filesystem"]["allowRead"] == [str((home / "KiriWorkspace").resolve())]
+    assert sandbox["network"]["allowedDomains"] == ["pypi.org", "crates.io"]
+    assert "Read(**/.env)" in settings["permissions"]["deny"]  # the denylist still applies to its Read tool
+
+
+def test_read_only_runs_have_no_sandbox_section(policy, tmp_path) -> None:
+    fake = Fake(tmp_path)
+    backend(policy, tmp_path, fake).run(CloudRequest(task="x"))
+    assert "sandbox" not in json.loads(fake.value_after("--settings"))
+
+
+def test_workspace_mode_takes_no_extra_folders(policy, tmp_path, home) -> None:
+    # Claude Code makes --add-dir folders writable in the sandbox: sharing one would grant write access.
+    fake = Fake(tmp_path)
+    with pytest.raises(ToolError) as info:
+        workspace_backend(policy, tmp_path, fake, home).run(
+            CloudRequest(task="x", mode="workspace", folders=((home / "project").resolve(),))
+        )
+    assert info.value.code == "invalid_arguments"
+    assert not fake.log.exists()
+
+
+@pytest.mark.parametrize("where", ["home", "home/.ssh/ws", "home/.cache/ws", "outside/ws"])
+def test_a_bad_workspace_location_is_refused(policy, tmp_path, home, where: str) -> None:
+    fake = Fake(tmp_path)
+    with pytest.raises(ToolError) as info:
+        workspace_backend(policy, tmp_path, fake, home, workspace=tmp_path / where).run(
+            CloudRequest(task="x", mode="workspace")
+        )
+    assert info.value.code == "bad_workspace"
+    assert not fake.log.exists()
+    assert not (tmp_path / "outside/ws").exists()
+
+
+def test_workspace_mode_needs_a_configured_workspace(policy, tmp_path) -> None:
     fake = Fake(tmp_path)
     with pytest.raises(ToolError) as info:
         backend(policy, tmp_path, fake).run(CloudRequest(task="x", mode="workspace"))
+    assert info.value.code == "bad_workspace"
+
+
+def test_workspace_mode_needs_the_sandbox_programs(policy, tmp_path, home, monkeypatch) -> None:
+    monkeypatch.setattr("kiri_core.cloud.sandbox_ready", lambda: False)
+    fake = Fake(tmp_path)
+    with pytest.raises(ToolError) as info:
+        workspace_backend(policy, tmp_path, fake, home).run(CloudRequest(task="x", mode="workspace"))
     assert info.value.code == "mode_unavailable"
-    with pytest.raises(ToolError):
-        backend(policy, tmp_path, fake).run(CloudRequest(task="x", mode="full"))
     assert not fake.log.exists()
+
+
+def test_extra_readable_folders_for_toolchains(policy, tmp_path, home) -> None:
+    (home / ".cargo").mkdir()
+    fake = Fake(tmp_path)
+    workspace_backend(policy, tmp_path, fake, home, sandbox_allow_read=(home / ".cargo",)).run(
+        CloudRequest(task="x", mode="workspace")
+    )
+    allow = json.loads(fake.value_after("--settings"))["sandbox"]["filesystem"]["allowRead"]
+    assert allow == [str((home / "KiriWorkspace").resolve()), str((home / ".cargo").resolve())]
+
+
+def test_a_denied_folder_cannot_be_made_readable_for_the_sandbox(policy, tmp_path, home) -> None:
+    fake = Fake(tmp_path)
+    with pytest.raises(ToolError) as info:
+        workspace_backend(policy, tmp_path, fake, home, sandbox_allow_read=(home / ".ssh",)).run(
+            CloudRequest(task="x", mode="workspace")
+        )
+    assert info.value.code == "denied_path"
+    assert not fake.log.exists()
+
+
+def test_check_runs_the_same_validation_without_starting_anything(policy, tmp_path, home) -> None:
+    fake = Fake(tmp_path)
+    b = workspace_backend(policy, tmp_path, fake, home)
+    b.check(CloudRequest(task="x", mode="workspace"))  # fine
+    with pytest.raises(ToolError):
+        b.check(CloudRequest(task="x", mode="workspace", folders=((home / "project").resolve(),)))
+    assert not fake.log.exists()
+    assert not (home / "KiriWorkspace").exists()  # checking creates nothing
 
 
 # --- reading the result ---------------------------------------------------------------
@@ -380,3 +510,32 @@ def test_money_formatting() -> None:
     assert eur.money(0.0015) == "€0.0012"  # fractions of a cent keep their digits
     assert eur.money(12.5) == "€10.00"
     assert CloudConfig(currency="CHF", usd_per_unit=1.1).money(1.1) == "CHF 1.00"
+
+
+def test_network_allowlist_and_toolchain_folders_from_toml(home, tmp_path) -> None:
+    default = CloudConfig.load(home=home, config_path=home / "nope.toml")
+    assert "pypi.org" in default.allowed_domains and "github.com" in default.allowed_domains
+    assert default.sandbox_allow_read == ()
+    path = tmp_path / "cloud.toml"
+    path.write_text('[cloud]\nallowed_domains = ["crates.io", "*.rust-lang.org"]\nsandbox_allow_read = ["~/.cargo", "/opt/sdk"]\n')
+    cfg = CloudConfig.load(home=home, config_path=path)
+    assert cfg.allowed_domains == ("crates.io", "*.rust-lang.org")
+    assert cfg.sandbox_allow_read == (home / ".cargo", Path("/opt/sdk"))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '[cloud]\nallowed_domains = "pypi.org"\n',
+        '[cloud]\nallowed_domains = ["https://pypi.org"]\n',
+        '[cloud]\nallowed_domains = ["a b.com"]\n',
+        '[cloud]\nallowed_domains = ["*"]\n',
+        '[cloud]\nsandbox_allow_read = ["relative"]\n',
+        '[cloud]\nsandbox_allow_read = "~/.cargo"\n',
+    ],
+)
+def test_bad_sandbox_settings_fail_closed(home, tmp_path, text: str) -> None:
+    path = tmp_path / "cloud.toml"
+    path.write_text(text)
+    with pytest.raises(CloudConfigError):
+        CloudConfig.load(home=home, config_path=path)

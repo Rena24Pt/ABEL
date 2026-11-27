@@ -44,6 +44,9 @@ The main decisions are in `AGENTS.md` (section 13). This file records new ones, 
 | 2026-11-27 | Guidance to the local model: call `escalate_to_cloud` directly, do not ask in text first | Live run: told to "propose" escalation, the model asked in plain text, so the user was asked twice |
 | 2026-11-27 | On its last round the agent adds a step-limit note (answer with what you have, no more tools); a reply containing chat-template tokens (`<\|...\|>`) is a `bad_reply`, never shown | Live run: with no tools offered on the last round, the model wrote its tool call as text and that markup was shown as the answer |
 | 2026-11-27 | Amounts are shown and configured in the user's currency (`currency`, `usd_per_unit` in `cloud.toml`); internally and towards Claude Code everything stays in US dollars | The owner works in euros; Claude Code reports and caps in dollars. The rate is a setting, not fetched: the core has no network access of its own, and the costs are estimates anyway |
+| 2026-11-27 | Workspace mode: one workspace folder and no extra read folders; the sandbox hides the whole home folder (`denyRead`) and re-allows only the workspace (plus `sandbox_allow_read` toolchain folders that pass the permission engine); commands reach only `allowed_domains`; `failIfUnavailable` on, unsandboxed commands off | Claude Code makes `--add-dir` folders writable in the sandbox, so sharing one would grant write access; sandbox reads are open by default, so hiding home beats a denylist |
+| 2026-11-27 | Only the user can choose workspace mode (`/cloud --mode workspace`); the model's `escalate_to_cloud` is always read-only | Granting write and run access is the user's decision, never the local model's |
+| 2026-11-27 | Each cloud mode keeps its own conversation | Claude Code stores sessions per working folder, and the two modes run in different folders |
 
 ## 2026-11-27: Step 0 probe, tool calling on PolyStrata (Inkling 2 Mini UD-Q4_K_XL)
 
@@ -98,3 +101,16 @@ Consequences for the design: safe mode is mandatory; deny rules are needed for p
 folders (read-only mode); workspace mode hides the home folder (`denyRead`) and re-allows only the workspace and
 approved folders (`allowRead`), because sandbox reads are open by default; sessions are saved by Claude Code under
 `~/.claude/projects/`, which `--resume` needs.
+
+## 2026-11-27: Workspace mode probe (phase 2 step 3b)
+
+One real run in `~/KiriWorkspace` on Haiku ($0.003), then a run through the dev terminal.
+
+| Check | Result |
+|---|---|
+| Write and run Python in the workspace; `python3 -m venv` + `pip install` | Works (pypi.org is allowlisted) |
+| Home folder as seen by its commands | Hidden: `~` contains only the workspace |
+| Read tool / Write tool on a home file outside the workspace | Denied by Claude Code (`permission_denials`) |
+| Shell write into the hidden home | "Succeeds" inside the sandbox but lands in its throwaway overlay: nothing reaches the real disk. The agent is told to keep its work in the current folder |
+| Allowlisted domain / other domain from a command | 200 / blocked |
+| WebFetch | Works |

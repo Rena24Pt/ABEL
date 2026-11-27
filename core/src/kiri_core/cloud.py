@@ -18,6 +18,12 @@ step 0 probe in docs/DECISIONS.md):
   approved folder stay unreadable (Read, Grep and Glob all honour them).
 - The task goes in on stdin: never in the argument list, where other processes could see
   it and a leading ``-`` could be taken for an option.
+- **Workspace mode** adds Write, Edit, Bash and the web tools, inside Claude Code's sandbox
+  (bubblewrap): its commands see the workspace folder and nothing else of the home folder
+  (``denyRead`` on home, ``allowRead`` on the workspace), can write only there, and can
+  reach only an allowlist of domains. Write/Edit are limited to the workspace by Claude
+  Code itself. It takes no extra folders: ``--add-dir`` folders become writable in the
+  sandbox, so sharing one would quietly grant write access.
 - An allowlisted environment (HOME, PATH, LANG), a per-request budget, and a wall-clock
   timeout that kills the whole process group.
 
@@ -40,7 +46,7 @@ from typing import Any, Protocol
 
 from kiri_core.audit import AuditLog, default_audit_path
 from kiri_core.outgoing import check_folders, check_task
-from kiri_core.permissions import Policy, PolicyError
+from kiri_core.permissions import PathDenied, Policy, PolicyError
 from kiri_core.tools.base import ToolError
 
 READ_ONLY = "read_only"
@@ -48,6 +54,22 @@ WORKSPACE = "workspace"
 MODES = (READ_ONLY, WORKSPACE)
 
 READ_ONLY_TOOLS = "Read,Grep,Glob"
+WORKSPACE_TOOLS = "Read,Grep,Glob,Write,Edit,Bash,WebSearch,WebFetch"
+WORKSPACE_AUTO_ALLOWED = "Bash,WebSearch,WebFetch"  # Bash is sandboxed; Write/Edit are covered by acceptEdits
+WORKSPACE_NOTE = (
+    "You are working in a sandbox. Only the current folder is visible and writable: the rest of the "
+    "home folder is hidden, and anything written outside the current folder is discarded. Commands "
+    "can reach only a few allowlisted sites (package registries, GitHub). Keep all your work in the "
+    "current folder."
+)
+DEFAULT_ALLOWED_DOMAINS = (
+    "pypi.org", "files.pythonhosted.org",
+    "crates.io", "static.crates.io", "index.crates.io",
+    "registry.npmjs.org",
+    "github.com", "raw.githubusercontent.com", "objects.githubusercontent.com",
+)  # fmt: skip
+_OTHER_DATA_ROOTS = ("/mnt", "/media", "/run/media", "/srv")  # hidden from the sandbox too, when they exist
+_DOMAIN_RE = re.compile(r"^(\*\.)?[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$")
 MAX_OUTPUT_BYTES = 2 * 1024 * 1024
 _MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,63}$")
 _SESSION_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -73,6 +95,8 @@ class CloudConfig:
     workspace: Path | None = None  # where workspace mode may write
     currency: str = "USD"
     usd_per_unit: float = 1.0  # how many US dollars one unit of ``currency`` is worth
+    allowed_domains: tuple[str, ...] = DEFAULT_ALLOWED_DOMAINS  # what workspace-mode commands may reach
+    sandbox_allow_read: tuple[Path, ...] = ()  # extra folders the sandbox may read (toolchains, e.g. ~/.cargo)
 
     def to_usd(self, amount: float) -> float:
         """An amount in the user's currency, as US dollars."""
@@ -130,6 +154,11 @@ class CloudBackend(Protocol):
     def run(self, request: CloudRequest) -> CloudResult: ...
 
 
+def sandbox_ready() -> bool:
+    """Claude Code's sandbox needs bubblewrap and socat on Linux."""
+    return all(shutil.which(tool, path="/usr/bin:/bin") for tool in ("bwrap", "socat"))
+
+
 def deny_rules(policy: Policy) -> list[str]:
     """The permission engine's denylist as Claude Code ``permissions.deny`` rules.
 
@@ -150,7 +179,7 @@ def deny_rules(policy: Policy) -> list[str]:
 
 class ClaudeCodeBackend:
     name = "claude-code"
-    modes = (READ_ONLY,)
+    modes = MODES
 
     def __init__(
         self,
@@ -165,12 +194,16 @@ class ClaudeCodeBackend:
         self._binary = binary
         self._state_dir = Path(state_dir) if state_dir is not None else default_audit_path(policy.home).parent
 
+    def check(self, request: CloudRequest) -> None:
+        """Validate a request without starting or creating anything (raises ``ToolError``)."""
+        self._arguments(request)
+
     def run(self, request: CloudRequest) -> CloudResult:
         argv = self._arguments(request)  # validates the request: raises ToolError before anything starts
         binary = self._find_binary()
         if binary is None:
             return CloudResult("Claude Code is not installed (could not find 'claude').", False, "unavailable")
-        cwd = self._working_folder()
+        cwd = self._working_folder(request)
         env = {
             "HOME": str(self.policy.home),
             "PATH": f"{self.policy.home}/.local/bin:/usr/local/bin:/usr/bin:/bin",
@@ -201,9 +234,7 @@ class ClaudeCodeBackend:
     # --- building the call ---------------------------------------------------------
 
     def _arguments(self, request: CloudRequest) -> list[str]:
-        if request.mode == WORKSPACE:
-            raise ToolError("mode_unavailable", "Workspace mode is not available yet.")
-        if request.mode != READ_ONLY:
+        if request.mode not in MODES:
             raise ToolError("invalid_arguments", f"Unknown cloud mode {request.mode!r}.")
         model = request.model if request.model is not None else self.config.default_model
         if model is not None and not _MODEL_RE.fullmatch(model):
@@ -212,26 +243,71 @@ class ClaudeCodeBackend:
             raise ToolError("invalid_arguments", "That is not a valid session id.")
         if not (isinstance(request.budget_usd, (int, float)) and request.budget_usd > 0):
             raise ToolError("invalid_arguments", "The budget must be a positive amount.")
-        self._unprotectable(request.folders)
-
-        settings = {"permissions": {"deny": deny_rules(self.policy)}}
+        settings: dict[str, Any] = {"permissions": {"deny": deny_rules(self.policy)}}
         argv = [
             "-p",
             "--output-format", "json",
             "--safe-mode",
             "--strict-mcp-config",
             "--permission-prompts", "none",
-            "--tools", READ_ONLY_TOOLS,
             "--max-budget-usd", f"{float(request.budget_usd):g}",
-            "--settings", json.dumps(settings),
         ]  # fmt: skip
+        if request.mode == WORKSPACE:
+            settings["sandbox"] = self._sandbox_settings(request)
+            argv += [
+                "--tools", WORKSPACE_TOOLS,
+                "--allowedTools", WORKSPACE_AUTO_ALLOWED,
+                "--permission-mode", "acceptEdits",  # edits inside the working folder only
+                "--append-system-prompt", WORKSPACE_NOTE,
+            ]  # fmt: skip
+        else:
+            self._unprotectable(request.folders)
+            argv += ["--tools", READ_ONLY_TOOLS]
+        argv += ["--settings", json.dumps(settings)]
         if model is not None:
             argv += ["--model", model]
         if request.resume is not None:
             argv += ["--resume", request.resume]
-        for folder in request.folders:  # absolute paths, so they cannot look like options
+        for folder in request.folders:  # read-only mode; absolute paths, so they cannot look like options
             argv += ["--add-dir", str(folder)]
         return argv
+
+    def _sandbox_settings(self, request: CloudRequest) -> dict[str, Any]:
+        if request.folders:
+            raise ToolError(
+                "invalid_arguments",
+                "Workspace mode works only in the workspace folder. Copy what it needs there, "
+                "or share folders in read-only mode.",
+            )
+        if not sandbox_ready():
+            raise ToolError("mode_unavailable", "Workspace mode needs the 'bubblewrap' and 'socat' packages.")
+        workspace = self._workspace()
+        readable = [workspace]
+        for extra in self.config.sandbox_allow_read:
+            try:
+                readable.append(self.policy.check_read(extra))
+            except PathDenied as exc:
+                raise ToolError(exc.code, f"sandbox_allow_read: {exc}") from None
+        hidden = [str(self.policy.home)] + [root for root in _OTHER_DATA_ROOTS if os.path.isdir(root)]
+        return {
+            "enabled": True,
+            "failIfUnavailable": True,  # never fall back to running unsandboxed
+            "allowUnsandboxedCommands": False,
+            "filesystem": {"denyRead": hidden, "allowRead": [str(p) for p in readable]},
+            "network": {"allowedDomains": list(self.config.allowed_domains)},
+        }
+
+    def _workspace(self) -> Path:
+        """The workspace folder's real path: inside the home folder, not the home folder, not denied."""
+        if self.config.workspace is None:
+            raise ToolError("bad_workspace", "No workspace folder is configured.")
+        try:
+            real = self.policy.check_read(self.config.workspace)
+        except PathDenied:
+            raise ToolError("bad_workspace", "The configured workspace folder is not an allowed place.") from None
+        if real == self.policy.home or not real.is_relative_to(self.policy.home):
+            raise ToolError("bad_workspace", "The workspace must be a folder inside your home folder.")
+        return real
 
     def _unprotectable(self, folders: tuple[Path, ...]) -> None:
         """Refuse when a denied path inside an approved folder cannot be expressed as a deny rule."""
@@ -243,7 +319,13 @@ class ClaudeCodeBackend:
                     "Share a more specific folder.",
                 )
 
-    def _working_folder(self) -> Path:
+    def _working_folder(self, request: CloudRequest) -> Path:
+        """Read-only runs get a private empty folder; workspace runs happen in the workspace."""
+        if request.mode == WORKSPACE:
+            folder = self._workspace()
+            if not folder.exists():
+                folder.mkdir(mode=0o700, parents=True)  # created on first use; an existing one keeps its mode
+            return folder
         folder = self._state_dir / "cloud-cwd"
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         folder.chmod(0o700)
@@ -272,7 +354,9 @@ class CloudService:
         self.config = config
         self.backend = backend
         self.audit = audit
-        self.last_session: str | None = None
+        # One cloud conversation per mode: Claude Code stores sessions per working folder, and the
+        # two modes run in different folders.
+        self._sessions: dict[str, str] = {}
 
     def prepare(
         self,
@@ -290,6 +374,12 @@ class CloudService:
             raise ToolError("invalid_arguments", f"Unknown cloud mode {mode!r}.")
         if mode not in self.backend.modes:
             raise ToolError("mode_unavailable", f"The cloud mode {mode!r} is not available yet.")
+        if mode == WORKSPACE and folders:
+            raise ToolError(
+                "invalid_arguments",
+                "Workspace mode works only in the workspace folder. Copy what it needs there, "
+                "or share folders in read-only mode.",
+            )
         real_folders = check_folders(self.policy, list(folders))
         model = model if model is not None else self.config.default_model
         if model is not None and not _MODEL_RE.fullmatch(model):
@@ -304,14 +394,18 @@ class CloudService:
                 f"That would go over today's cloud budget: {money(spent)} of {money(cap)} is used, "
                 f"and this request may use up to {money(budget)}.",
             )
-        return CloudRequest(
+        request = CloudRequest(
             task=text,
             mode=mode,
             folders=tuple(real_folders),
             model=model,
             budget_usd=float(budget),
-            resume=None if new_session else self.last_session,
+            resume=None if new_session else self._sessions.get(mode),
         )
+        check = getattr(self.backend, "check", None)  # backend-specific checks, before the user is asked
+        if check is not None:
+            check(request)
+        return request
 
     def describe(self, request: CloudRequest, reason: str | None = None) -> tuple[str, list[tuple[str, str]]]:
         folders = ", ".join(self._short(f) for f in request.folders) or "no folders (only the task text)"
@@ -319,9 +413,20 @@ class CloudService:
         details = [("Task", request.task)]
         if reason:
             details.append(("Why", reason))
+        if request.mode == WORKSPACE:
+            workspace = self._short(self.config.workspace) if self.config.workspace else "the workspace folder"
+            details += [
+                ("Mode", "workspace (it can write files, run code and use the web, inside a sandbox)"),
+                ("Works in", f"{workspace} (the rest of your home folder is hidden from its commands)"),
+                ("Network", "web search and fetch; its commands can reach only: "
+                            + ", ".join(self.config.allowed_domains)),
+            ]  # fmt: skip
+        else:
+            details += [
+                ("Mode", "read-only (it can read the folders below and change nothing)"),
+                ("May read", folders),
+            ]
         details += [
-            ("Mode", "read-only (it can read the folders below and change nothing)"),
-            ("May read", folders),
             ("Model", request.model or "the cloud agent's default"),
             ("Budget", f"up to {money(request.budget_usd)} for this request "
                        f"(today: {money(spent)} of {money(cap)} used; estimates)"),
@@ -351,7 +456,7 @@ class CloudService:
             answer_chars=len(result.text),
         )
         if result.ok and result.session_id:
-            self.last_session = result.session_id
+            self._sessions[request.mode] = result.session_id
         return result
 
     def spent_today(self) -> float:
@@ -371,8 +476,8 @@ class CloudService:
         return total
 
     def forget(self) -> None:
-        """Start the next cloud request as a new conversation."""
-        self.last_session = None
+        """Start the next cloud request, in either mode, as a new conversation."""
+        self._sessions.clear()
 
     def _short(self, path: Path) -> str:
         return f"~/{path.relative_to(self.policy.home)}" if path.is_relative_to(self.policy.home) else str(path)
@@ -434,7 +539,7 @@ def _parse_config(data: dict, home: Path, path: Path) -> dict[str, Any]:
     if not isinstance(cloud, dict):
         raise fail("[cloud] must be a table")
     known = {"default_model", "budget_per_request", "budget_per_day", "timeout_s", "workspace",
-             "currency", "usd_per_unit"}  # fmt: skip
+             "currency", "usd_per_unit", "allowed_domains", "sandbox_allow_read"}  # fmt: skip
     if set(cloud) - known:
         raise fail(f"unknown key(s) {sorted(set(cloud) - known)} in [cloud]")
 
@@ -478,4 +583,23 @@ def _parse_config(data: dict, home: Path, path: Path) -> dict[str, Any]:
         if not isinstance(workspace, str) or not (workspace.startswith("~/") or os.path.isabs(workspace)):
             raise fail("workspace must start with '/' or '~/'")
         out["workspace"] = home / workspace[2:] if workspace.startswith("~/") else Path(workspace)
+
+    def strings(key: str) -> list[str] | None:
+        if key not in cloud:
+            return None
+        value = cloud[key]
+        if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+            raise fail(f"{key} must be a list of strings")
+        return value
+
+    domains = strings("allowed_domains")
+    if domains is not None:
+        if not all(_DOMAIN_RE.fullmatch(d) for d in domains):
+            raise fail("allowed_domains entries must be plain domain names, e.g. 'pypi.org' or '*.rust-lang.org'")
+        out["allowed_domains"] = tuple(domains)
+    extra = strings("sandbox_allow_read")
+    if extra is not None:
+        if not all(e.startswith("~/") or os.path.isabs(e) for e in extra):
+            raise fail("sandbox_allow_read entries must start with '/' or '~/'")
+        out["sandbox_allow_read"] = tuple(home / e[2:] if e.startswith("~/") else Path(e) for e in extra)
     return out

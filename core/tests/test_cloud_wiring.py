@@ -457,3 +457,74 @@ def test_cloud_command_budget_is_in_the_users_currency(policy, audit) -> None:
     assert "€0.40" in out  # euros in the confirmation
     assert "about €0.04" in out  # and in the cost line
     assert "$" not in out
+
+
+# --- workspace mode through the service and /cloud -----------------------------------
+
+
+def both_modes(*results) -> FakeBackend:
+    backend = FakeBackend(*results)
+    backend.modes = ("read_only", "workspace")
+    return backend
+
+
+def test_prepare_workspace_mode(policy, audit, home) -> None:
+    svc = service(policy, audit, both_modes(), workspace=home / "KiriWorkspace")
+    assert svc.prepare("build a script", mode="workspace").mode == "workspace"
+    with pytest.raises(ToolError) as info:
+        svc.prepare("x", mode="workspace", folders=["~/project"])
+    assert info.value.code == "invalid_arguments"
+
+
+def test_prepare_asks_the_backend_to_check_before_the_user_is_asked(policy, audit) -> None:
+    backend = both_modes()
+    backend.check = lambda request: (_ for _ in ()).throw(ToolError("bad_workspace", "nope"))
+    with pytest.raises(ToolError) as info:
+        service(policy, audit, backend).prepare("x", mode="workspace")
+    assert info.value.code == "bad_workspace"
+
+
+def test_describe_workspace_mode_says_where_it_works_and_what_it_can_reach(policy, audit, home) -> None:
+    svc = service(policy, audit, both_modes(), workspace=home / "KiriWorkspace", allowed_domains=("pypi.org",))
+    _, pairs = svc.describe(svc.prepare("build a script", mode="workspace"))
+    shown = dict(pairs)
+    assert "workspace" in shown["Mode"] and "write" in shown["Mode"]
+    assert "~/KiriWorkspace" in shown["Works in"]
+    assert "pypi.org" in shown["Network"]
+    assert "May read" not in shown
+
+
+def test_each_mode_keeps_its_own_cloud_conversation(policy, audit, home) -> None:
+    # Claude Code stores sessions per working folder, so a read-only session cannot be resumed in the workspace.
+    svc = service(policy, audit, both_modes(answer(session=S1), answer(session=S2)), workspace=home / "KiriWorkspace")
+    svc.execute(svc.prepare("read something"))
+    assert svc.prepare("build", mode="workspace").resume is None
+    svc.execute(svc.prepare("build", mode="workspace"))
+    assert svc.prepare("read more").resume == S1
+    assert svc.prepare("build more", mode="workspace").resume == S2
+    svc.forget()
+    assert svc.prepare("again").resume is None and svc.prepare("again", mode="workspace").resume is None
+
+
+def test_cloud_command_mode_flag(policy, audit, home) -> None:
+    backend = both_modes()
+    agent = make_agent(FakeLLM(), policy, audit, service(policy, audit, backend, workspace=home / "KiriWorkspace"))
+    out, _ = run_cli(agent, "/cloud --mode workspace write a script", "y", "/cloud --mode read-only explain", "y")
+    assert [r.mode for r in backend.requests] == ["workspace", "read_only"]
+    assert "Works in" in out
+
+
+def test_cloud_command_rejects_an_unknown_mode(policy, audit) -> None:
+    backend = both_modes()
+    agent = make_agent(FakeLLM(), policy, audit, service(policy, audit, backend))
+    out, _ = run_cli(agent, "/cloud --mode banana do it")
+    assert "Usage: /cloud" in out
+    assert backend.requests == []
+
+
+def test_the_local_model_cannot_pick_workspace_mode(policy, audit, home) -> None:
+    backend = both_modes()
+    llm = FakeLLM(calls(("escalate_to_cloud", {"task": "x", "reason": "y", "mode": "workspace"})), text("ok"))
+    make_agent(llm, policy, audit, service(policy, audit, backend, workspace=home / "KiriWorkspace"),
+               Recorder(True)).handle("do it")  # fmt: skip
+    assert backend.requests == []  # an extra "mode" argument is invalid for the model's tool

@@ -37,7 +37,10 @@ from kiri_core.text import sanitize
 MAX_INPUT_CHARS = 4000
 _ARG_PREVIEW_CHARS = 120
 
-CLOUD_USAGE = "Usage: /cloud [--model NAME] [--budget AMOUNT] [--folder PATH]... [--new] <task>"
+CLOUD_USAGE = (
+    "Usage: /cloud [--mode read-only|workspace] [--model NAME] [--budget AMOUNT] [--folder PATH]... [--new] <task>"
+)
+_CLOUD_MODES = {"read-only": "read_only", "read_only": "read_only", "workspace": "workspace"}
 
 HELP = f"""\
 Commands:
@@ -45,7 +48,10 @@ Commands:
   /reset   forget the conversation so far (the cloud one too)
   /cloud   send a task straight to the cloud brain; you confirm before anything is sent
            {CLOUD_USAGE}
-           --folder: a folder it may read (repeatable)   --new: start a new cloud conversation
+           --mode: read-only (default) reads the folders you share; workspace lets it write, run
+                   code and use the web inside a sandbox, in your workspace folder only
+           --folder: a folder it may read (repeatable, read-only mode)
+           --new: start a new cloud conversation
   /quit    leave (Ctrl-D works too)
 Anything else is sent to Mr. Kiri. Ctrl-C cancels the current question."""
 
@@ -75,11 +81,15 @@ def parse_cloud_command(line: str) -> dict | None:
             options["new_session"] = True
             i += 1
             continue
-        if flag not in ("--model", "--budget", "--folder") or i + 1 >= len(tokens):
+        if flag not in ("--model", "--budget", "--folder", "--mode") or i + 1 >= len(tokens):
             return None
         value = tokens[i + 1]
         if flag == "--model":
             options["model"] = value
+        elif flag == "--mode":
+            if value not in _CLOUD_MODES:
+                return None
+            options["mode"] = _CLOUD_MODES[value]
         elif flag == "--folder":
             options["folders"].append(value)
         else:
