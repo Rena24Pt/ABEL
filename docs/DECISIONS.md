@@ -47,6 +47,8 @@ The main decisions are in `AGENTS.md` (section 13). This file records new ones, 
 | 2026-11-27 | Workspace mode: one workspace folder and no extra read folders; the sandbox hides the whole home folder (`denyRead`) and re-allows only the workspace (plus `sandbox_allow_read` toolchain folders that pass the permission engine); commands reach only `allowed_domains`; `failIfUnavailable` on, unsandboxed commands off | Claude Code makes `--add-dir` folders writable in the sandbox, so sharing one would grant write access; sandbox reads are open by default, so hiding home beats a denylist |
 | 2026-11-27 | Only the user can choose workspace mode (`/cloud --mode workspace`); the model's `escalate_to_cloud` is always read-only | Granting write and run access is the user's decision, never the local model's |
 | 2026-11-27 | Each cloud mode keeps its own conversation | Claude Code stores sessions per working folder, and the two modes run in different folders |
+| 2026-11-27 | Direction after phase 2: a daily-assistant phase (2b) and brain profiles (2c) before the avatar; security principles reworded (see `AGENTS.md` sections 5, 11, 13) | The owner: everyday requests in plain words, git push, vault access, model choice |
+| 2026-11-27 | The vault stays denied in the local policy until the local-only rule exists in code | Making it readable today would also let the model propose it to the cloud; the rule and the policy change ship together in phase 2b |
 
 ## 2026-11-27: Step 0 probe, tool calling on PolyStrata (Inkling 2 Mini UD-Q4_K_XL)
 
