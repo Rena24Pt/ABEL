@@ -52,6 +52,9 @@ class ToolError(Exception):
 class ToolResult:
     data: dict[str, Any]  # sent to the model (JSON)
     audit: dict[str, Any] = field(default_factory=dict)  # summary for the audit log: never file contents
+    # Set when the result *is* the reply to the user (a cloud answer): the agent returns it as is,
+    # instead of handing it to the local model to rewrite.
+    final_answer: str | None = None
 
 
 @dataclass(frozen=True)

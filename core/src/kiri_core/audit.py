@@ -30,6 +30,7 @@ import os
 import stat
 import time
 import uuid
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -73,6 +74,20 @@ class AuditLog:
             raise AuditError(f"Cannot write the audit log {self.path}: {exc.strerror}") from exc
         finally:
             os.close(fd)
+
+    def read(self) -> Iterator[dict[str, Any]]:
+        """Yield the log's events, oldest first. Lines that are not valid JSON objects are skipped."""
+        try:
+            with open(self.path, encoding="utf-8", errors="replace") as handle:
+                for line in handle:
+                    try:
+                        event = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(event, dict):
+                        yield event
+        except FileNotFoundError:
+            return
 
     def request(self, request_id: str, text: str, source: str = "terminal") -> None:
         self.log("request", request_id=request_id, source=source, text=text)

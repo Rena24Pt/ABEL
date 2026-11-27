@@ -353,3 +353,51 @@ def test_skipped_calls_are_listed_as_skipped(policy, audit) -> None:
     llm = FakeLLM(calls(*[("list_dir", {"folder": "~"})] * 2), text("ok"))
     reply = make_agent(llm, policy, audit, max_calls_per_round=1).handle("list twice")
     assert [a.outcome for a in reply.actions] == ["ok", "skipped"]
+
+
+# --- found in a live run: the last round and leaked tool-call markup --------------------
+
+
+def test_last_round_tells_the_model_to_answer_with_what_it_has(policy, audit) -> None:
+    llm = FakeLLM(calls(("list_dir", {"folder": "~"})), text("Here is what I found."))
+    make_agent(llm, policy, audit, max_rounds=2).handle("explore")
+    last = llm.calls[1]
+    assert last["tools"] is None
+    nudge = last["messages"][-1]
+    assert nudge["role"] == "user"
+    assert "step limit" in nudge["content"].lower()
+    assert "do not call" in nudge["content"].lower()
+
+
+def test_the_step_limit_note_is_not_kept_as_conversation_history(policy, audit) -> None:
+    llm = FakeLLM(calls(("list_dir", {"folder": "~"})), text("Found it."), text("You're welcome."))
+    agent = make_agent(llm, policy, audit, max_rounds=2)
+    agent.handle("explore")
+    agent.handle("thanks")
+    assert all("step limit" not in str(m.get("content", "")).lower() for m in llm.calls[2]["messages"])
+
+
+@pytest.mark.parametrize(
+    "leak",
+    [
+        '<|message_model|>read_file<|content_invoke_tool_json|>{"name":"read_file","args":{"path":"~/x"}}',
+        'Sure.<|tool_call|>{"name": "list_dir"}<|end|>',
+    ],
+)
+def test_leaked_tool_call_markup_is_never_shown_as_an_answer(policy, audit, leak: str) -> None:
+    # Seen live: with no tools offered, the model wrote its tool call as text.
+    reply = make_agent(FakeLLM(text(leak)), policy, audit).handle("explore")
+    assert reply.error_code == "bad_reply"
+    assert "<|" not in reply.text
+    assert agent_history_is_empty(policy, audit, leak)
+
+
+def agent_history_is_empty(policy, audit, leak: str) -> bool:
+    agent = make_agent(FakeLLM(text(leak)), policy, audit)
+    agent.handle("explore")
+    return agent.history == []
+
+
+def test_ordinary_angle_brackets_are_fine(policy, audit) -> None:
+    reply = make_agent(FakeLLM(text("Use `a < b | c > d` or <b>bold</b> or x <| y.")), policy, audit).handle("hi")
+    assert reply.error_code is None

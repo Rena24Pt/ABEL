@@ -34,10 +34,12 @@ import signal
 import subprocess
 import tomllib
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
 
-from kiri_core.audit import default_audit_path
+from kiri_core.audit import AuditLog, default_audit_path
+from kiri_core.outgoing import check_folders, check_task
 from kiri_core.permissions import Policy, PolicyError
 from kiri_core.tools.base import ToolError
 
@@ -104,6 +106,7 @@ class CloudResult:
 
 class CloudBackend(Protocol):
     name: str
+    modes: tuple[str, ...]  # the modes this backend can run
 
     def run(self, request: CloudRequest) -> CloudResult: ...
 
@@ -128,6 +131,7 @@ def deny_rules(policy: Policy) -> list[str]:
 
 class ClaudeCodeBackend:
     name = "claude-code"
+    modes = (READ_ONLY,)
 
     def __init__(
         self,
@@ -233,6 +237,125 @@ class ClaudeCodeBackend:
             search = f"{self.policy.home}/.local/bin:/usr/local/bin:/usr/bin:/bin"
             path = shutil.which("claude", path=search) or ""
         return path if path and os.path.isfile(path) and os.access(path, os.X_OK) else None
+
+
+class CloudService:
+    """What both routes to the cloud share: the model's ``escalate_to_cloud`` and the user's ``/cloud``.
+
+    ``prepare`` runs every check that needs no user (outgoing check, mode, model name, budget
+    against what was already spent today). ``describe`` turns the prepared request into what
+    the confirmation shows. ``execute`` runs it, logs a ``cloud_run`` event (cost, session,
+    never the answer text) and remembers the session so a follow-up continues it.
+    """
+
+    def __init__(self, policy: Policy, config: CloudConfig, backend: CloudBackend, audit: AuditLog) -> None:
+        self.policy = policy
+        self.config = config
+        self.backend = backend
+        self.audit = audit
+        self.last_session: str | None = None
+
+    def prepare(
+        self,
+        task: str,
+        *,
+        mode: str | None = None,
+        folders: list[str] | tuple[str, ...] = (),
+        model: str | None = None,
+        budget_usd: float | None = None,
+        new_session: bool = False,
+    ) -> CloudRequest:
+        text = check_task(task)
+        mode = mode or READ_ONLY
+        if mode not in MODES:
+            raise ToolError("invalid_arguments", f"Unknown cloud mode {mode!r}.")
+        if mode not in self.backend.modes:
+            raise ToolError("mode_unavailable", f"The cloud mode {mode!r} is not available yet.")
+        real_folders = check_folders(self.policy, list(folders))
+        model = model if model is not None else self.config.default_model
+        if model is not None and not _MODEL_RE.fullmatch(model):
+            raise ToolError("invalid_arguments", "That is not a valid model name.")
+        budget = self.config.budget_per_request_usd if budget_usd is None else budget_usd
+        if isinstance(budget, bool) or not isinstance(budget, (int, float)) or budget <= 0:
+            raise ToolError("invalid_arguments", "The budget must be a positive amount.")
+        spent, cap = self.spent_today(), self.config.budget_per_day_usd
+        if spent + budget > cap:
+            raise ToolError(
+                "budget_exceeded",
+                f"That would go over today's cloud budget: ${spent:.2f} of ${cap:.2f} is used, "
+                f"and this request may use up to ${budget:.2f}.",
+            )
+        return CloudRequest(
+            task=text,
+            mode=mode,
+            folders=tuple(real_folders),
+            model=model,
+            budget_usd=float(budget),
+            resume=None if new_session else self.last_session,
+        )
+
+    def describe(self, request: CloudRequest, reason: str | None = None) -> tuple[str, list[tuple[str, str]]]:
+        folders = ", ".join(self._short(f) for f in request.folders) or "no folders (only the task text)"
+        spent, cap = self.spent_today(), self.config.budget_per_day_usd
+        details = [("Task", request.task)]
+        if reason:
+            details.append(("Why", reason))
+        details += [
+            ("Mode", "read-only (it can read the folders below and change nothing)"),
+            ("May read", folders),
+            ("Model", request.model or "the cloud agent's default"),
+            ("Budget", f"up to ${request.budget_usd:.2f} for this request (today: ${spent:.2f} of ${cap:.2f} used)"),
+            ("Conversation", "continues the earlier cloud conversation" if request.resume else "new"),
+            ("Note", "this leaves your machine and uses your cloud account"),
+        ]
+        return "Send this task to the cloud?", details
+
+    def execute(self, request: CloudRequest, request_id: str | None = None) -> CloudResult:
+        result = self.backend.run(request)
+        self.audit.log(
+            "cloud_run",
+            request_id=request_id,
+            backend=self.backend.name,
+            mode=request.mode,
+            model=result.model or request.model,
+            folders=[str(f) for f in request.folders],
+            resumed=request.resume is not None,
+            budget_usd=request.budget_usd,
+            ok=result.ok,
+            error_code=result.error_code,
+            session_id=result.session_id,
+            cost_usd=result.cost_usd,
+            turns=result.turns,
+            duration_ms=result.duration_ms,
+            denials=result.denials,
+            answer_chars=len(result.text),
+        )
+        if result.ok and result.session_id:
+            self.last_session = result.session_id
+        return result
+
+    def spent_today(self) -> float:
+        """Estimated cloud spend since local midnight, from the audit log's ``cloud_run`` events."""
+        today = datetime.now().astimezone().date()
+        total = 0.0
+        for event in self.audit.read():
+            if event.get("event") != "cloud_run":
+                continue
+            try:
+                when = datetime.fromisoformat(str(event.get("ts"))).astimezone().date()
+                cost = float(event.get("cost_usd") or 0.0)
+            except (TypeError, ValueError):
+                continue
+            if when == today:
+                total += cost
+        return total
+
+    def forget(self) -> None:
+        """Start the next cloud request as a new conversation."""
+        self.last_session = None
+
+    def _short(self, path: Path) -> str:
+        return f"~/{path.relative_to(self.policy.home)}" if path.is_relative_to(self.policy.home) else str(path)
 
 
 # --- helpers -------------------------------------------------------------------------

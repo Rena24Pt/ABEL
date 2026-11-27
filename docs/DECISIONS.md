@@ -38,6 +38,11 @@ The main decisions are in `AGENTS.md` (section 13). This file records new ones, 
 | 2026-11-27 | Cloud tasks reach Claude Code on stdin, never as an argument | Arguments are visible to other processes (`ps`) and a leading `-` could be read as an option; verified to work with `claude -p` |
 | 2026-11-27 | A cloud request is refused when a denied folder inside an approved folder cannot be written as a Claude Code deny rule | Running without the rule would expose the private folder; refusing asks the user to share something narrower |
 | 2026-11-27 | Cloud settings live in `~/.config/kiri/cloud.toml` (default model, budgets, timeout, workspace), parsed as strictly as the policy file | A typo must not silently change a budget or a model |
+| 2026-11-27 | Both routes to the cloud share one `CloudService`: the model's `escalate_to_cloud(task, reason, folders)` and the user's `/cloud` (which also takes model, budget and new-session); the `/cloud` tool lives in a separate registry that is never offered to the model | The local model must not choose the cloud model, the budget or the mode; one code path for checks, confirmation and audit |
+| 2026-11-27 | A cloud answer is returned to the user as it is (marked as from the cloud); the local model does not rewrite it. Only a shortened copy is kept as conversation history | The stronger model's answer should not be degraded by the weaker one; long answers would fill the local context |
+| 2026-11-27 | The daily cloud budget is computed from the audit log's `cloud_run` events (estimated cost, failed runs included) | One source of truth; a failed or over-budget run still spent something |
+| 2026-11-27 | Guidance to the local model: call `escalate_to_cloud` directly, do not ask in text first | Live run: told to "propose" escalation, the model asked in plain text, so the user was asked twice |
+| 2026-11-27 | On its last round the agent adds a step-limit note (answer with what you have, no more tools); a reply containing chat-template tokens (`<\|...\|>`) is a `bad_reply`, never shown | Live run: with no tools offered on the last round, the model wrote its tool call as text and that markup was shown as the answer |
 
 ## 2026-11-27: Step 0 probe, tool calling on PolyStrata (Inkling 2 Mini UD-Q4_K_XL)
 

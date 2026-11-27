@@ -3,6 +3,9 @@
     uv run python -m kiri_core                      # interactive (REPL)
     uv run python -m kiri_core "where is my hyprland config?"   # one question
 
+In the REPL, ``/cloud <task>`` sends a task straight to the cloud brain (after a
+confirmation that shows exactly what leaves the machine).
+
 Under every answer it lists the tool calls that actually ran, from the agent's own
 record: what the model *says* it did is not evidence (see docs/DECISIONS.md, step 0).
 
@@ -18,12 +21,14 @@ Exit codes: 0 ok, 1 the request failed (e.g. model server down), 2 bad configura
 from __future__ import annotations
 
 import json
+import shlex
 import sys
 from collections.abc import Callable
 from typing import TextIO
 
 from kiri_core.agent import Agent, AgentReply, ToolAction, build_registry
 from kiri_core.audit import AuditLog
+from kiri_core.cloud import ClaudeCodeBackend, CloudConfig, CloudService
 from kiri_core.confirm import TerminalConfirmer
 from kiri_core.llm import LLMConfig, LocalLLM
 from kiri_core.permissions import Policy, PolicyError
@@ -32,17 +37,62 @@ from kiri_core.text import sanitize
 MAX_INPUT_CHARS = 4000
 _ARG_PREVIEW_CHARS = 120
 
-HELP = """\
+CLOUD_USAGE = "Usage: /cloud [--model NAME] [--budget USD] [--folder PATH]... [--new] <task>"
+
+HELP = f"""\
 Commands:
   /help    show this help
-  /reset   forget the conversation so far
+  /reset   forget the conversation so far (the cloud one too)
+  /cloud   send a task straight to the cloud brain; you confirm before anything is sent
+           {CLOUD_USAGE}
+           --folder: a folder it may read (repeatable)   --new: start a new cloud conversation
   /quit    leave (Ctrl-D works too)
 Anything else is sent to Mr. Kiri. Ctrl-C cancels the current question."""
 
 
 def build_agent() -> Agent:
     policy = Policy.load()  # raises PolicyError on a broken policy file
-    return Agent(LocalLLM(LLMConfig.from_env()), build_registry(policy), AuditLog())
+    config = CloudConfig.load(policy.home)  # raises CloudConfigError (a PolicyError) on a broken cloud.toml
+    audit = AuditLog()
+    cloud = CloudService(policy, config, ClaudeCodeBackend(policy, config), audit)
+    return Agent(LocalLLM(LLMConfig.from_env()), build_registry(policy, cloud=cloud), audit, cloud=cloud)
+
+
+def parse_cloud_command(line: str) -> dict | None:
+    """Options and task of a ``/cloud`` line, or None when it is not valid.
+
+    Options come first; everything after them is the task, so a task may contain dashes.
+    """
+    try:
+        tokens = shlex.split(line)[1:]
+    except ValueError:  # an unbalanced quote: fall back to plain words
+        tokens = line.split()[1:]
+    options: dict = {"folders": []}
+    i = 0
+    while i < len(tokens) and tokens[i].startswith("--"):
+        flag = tokens[i]
+        if flag == "--new":
+            options["new_session"] = True
+            i += 1
+            continue
+        if flag not in ("--model", "--budget", "--folder") or i + 1 >= len(tokens):
+            return None
+        value = tokens[i + 1]
+        if flag == "--model":
+            options["model"] = value
+        elif flag == "--folder":
+            options["folders"].append(value)
+        else:
+            try:
+                options["budget_usd"] = float(value)
+            except ValueError:
+                return None
+        i += 2
+    task = " ".join(tokens[i:])
+    if not task:
+        return None
+    options["task"] = task
+    return options
 
 
 def main(
@@ -92,8 +142,20 @@ def _repl(agent: Agent, input_fn: Callable[[str], str], out: TextIO, err: TextIO
             if line == "/help":
                 print(HELP, file=out)
             elif line == "/reset":
-                agent.history.clear()
+                agent.reset()
                 print("Conversation forgotten.", file=out)
+            elif line == "/cloud" or line.startswith("/cloud "):
+                options = parse_cloud_command(line)
+                if options is None:
+                    print(CLOUD_USAGE, file=out)
+                    continue
+                task = options.pop("task")
+                try:
+                    reply = agent.handle_cloud(task, **options)
+                except KeyboardInterrupt:
+                    print("[interrupted]", file=out)
+                    continue
+                _show(reply, out, err, prefix="kiri> ")
             else:
                 print(f"Unknown command {sanitize(line.split()[0])!r}. Type /help.", file=out)
             continue
@@ -113,8 +175,14 @@ def _show(reply: AgentReply, out: TextIO, err: TextIO, prefix: str) -> None:
         print(f"  · {_describe(action)}", file=out)
     if reply.error_code:
         print(f"[error] {sanitize(reply.text)}", file=err)
-    else:
-        print(f"{prefix}{sanitize(reply.text)}", file=out)
+        return
+    if reply.source == "cloud":
+        cost = "cost unknown"
+        if reply.cost_usd is not None:  # fractions of a cent need more digits than "$0.00"
+            cost = f"about ${reply.cost_usd:.2f}" if reply.cost_usd >= 0.01 else f"about ${reply.cost_usd:.4f}"
+        print(f"  · cloud run: {cost} (estimate)", file=out)
+        prefix = "kiri (cloud)> " if prefix else prefix
+    print(f"{prefix}{sanitize(reply.text)}", file=out)
 
 
 def _describe(action: ToolAction) -> str:
