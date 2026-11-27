@@ -52,6 +52,10 @@ MAX_OUTPUT_BYTES = 2 * 1024 * 1024
 _MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,63}$")
 _SESSION_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 _RULE_UNSAFE = set("()\n\r")
+_CURRENCY_RE = re.compile(r"^[A-Z]{3}$")
+_CURRENCY_SYMBOLS = {"USD": "$", "EUR": "€", "GBP": "£"}
+_DEFAULT_BUDGET_PER_REQUEST = 0.50  # in the configured currency
+_DEFAULT_BUDGET_PER_DAY = 2.00
 
 
 class CloudConfigError(PolicyError):
@@ -61,10 +65,25 @@ class CloudConfigError(PolicyError):
 @dataclass(frozen=True)
 class CloudConfig:
     default_model: str | None = None  # None = the backend's own default
-    budget_per_request_usd: float = 0.50
-    budget_per_day_usd: float = 2.00
+    # Budgets are kept in US dollars, the unit Claude Code reports and caps in. The config file
+    # and everything shown to the user use ``currency``; ``usd_per_unit`` converts between them.
+    budget_per_request_usd: float = _DEFAULT_BUDGET_PER_REQUEST
+    budget_per_day_usd: float = _DEFAULT_BUDGET_PER_DAY
     timeout_s: float = 300.0
     workspace: Path | None = None  # where workspace mode may write
+    currency: str = "USD"
+    usd_per_unit: float = 1.0  # how many US dollars one unit of ``currency`` is worth
+
+    def to_usd(self, amount: float) -> float:
+        """An amount in the user's currency, as US dollars."""
+        return float(amount) * self.usd_per_unit
+
+    def money(self, usd: float) -> str:
+        """A US dollar amount, shown in the user's currency (an estimate: the rate is a setting)."""
+        amount = float(usd) / self.usd_per_unit
+        digits = 2 if amount == 0 or amount >= 0.01 else 4  # fractions of a cent keep their digits
+        symbol = _CURRENCY_SYMBOLS.get(self.currency)
+        return f"{symbol}{amount:.{digits}f}" if symbol else f"{self.currency} {amount:.{digits}f}"
 
     @classmethod
     def load(cls, home: Path | None = None, config_path: Path | None = None) -> CloudConfig:
@@ -177,7 +196,7 @@ class ClaudeCodeBackend:
             return CloudResult(
                 f"The cloud agent did not finish within {self.config.timeout_s:.0f} s.", False, "timeout"
             )
-        return _parse_result(stdout, request)
+        return _parse_result(stdout, request, self.config)
 
     # --- building the call ---------------------------------------------------------
 
@@ -278,12 +297,12 @@ class CloudService:
         budget = self.config.budget_per_request_usd if budget_usd is None else budget_usd
         if isinstance(budget, bool) or not isinstance(budget, (int, float)) or budget <= 0:
             raise ToolError("invalid_arguments", "The budget must be a positive amount.")
-        spent, cap = self.spent_today(), self.config.budget_per_day_usd
+        spent, cap, money = self.spent_today(), self.config.budget_per_day_usd, self.config.money
         if spent + budget > cap:
             raise ToolError(
                 "budget_exceeded",
-                f"That would go over today's cloud budget: ${spent:.2f} of ${cap:.2f} is used, "
-                f"and this request may use up to ${budget:.2f}.",
+                f"That would go over today's cloud budget: {money(spent)} of {money(cap)} is used, "
+                f"and this request may use up to {money(budget)}.",
             )
         return CloudRequest(
             task=text,
@@ -296,7 +315,7 @@ class CloudService:
 
     def describe(self, request: CloudRequest, reason: str | None = None) -> tuple[str, list[tuple[str, str]]]:
         folders = ", ".join(self._short(f) for f in request.folders) or "no folders (only the task text)"
-        spent, cap = self.spent_today(), self.config.budget_per_day_usd
+        spent, cap, money = self.spent_today(), self.config.budget_per_day_usd, self.config.money
         details = [("Task", request.task)]
         if reason:
             details.append(("Why", reason))
@@ -304,7 +323,8 @@ class CloudService:
             ("Mode", "read-only (it can read the folders below and change nothing)"),
             ("May read", folders),
             ("Model", request.model or "the cloud agent's default"),
-            ("Budget", f"up to ${request.budget_usd:.2f} for this request (today: ${spent:.2f} of ${cap:.2f} used)"),
+            ("Budget", f"up to {money(request.budget_usd)} for this request "
+                       f"(today: {money(spent)} of {money(cap)} used; estimates)"),
             ("Conversation", "continues the earlier cloud conversation" if request.resume else "new"),
             ("Note", "this leaves your machine and uses your cloud account"),
         ]
@@ -361,7 +381,7 @@ class CloudService:
 # --- helpers -------------------------------------------------------------------------
 
 
-def _parse_result(stdout: bytes, request: CloudRequest) -> CloudResult:
+def _parse_result(stdout: bytes, request: CloudRequest, config: CloudConfig) -> CloudResult:
     bad = CloudResult("The cloud agent returned something I could not read.", False, "bad_output")
     if len(stdout) > MAX_OUTPUT_BYTES:
         return bad
@@ -383,7 +403,7 @@ def _parse_result(stdout: bytes, request: CloudRequest) -> CloudResult:
         "model": next(iter(usage), None) if isinstance(usage, dict) else None,
     }
     if data.get("subtype") == "error_max_budget_usd":
-        message = f"The cloud agent stopped: it reached this request's budget (${request.budget_usd:.2f})."
+        message = f"The cloud agent stopped: it reached this request's budget ({config.money(request.budget_usd)})."
         return CloudResult(message, False, "budget_exhausted", **common)
     if data.get("is_error") or data.get("subtype") != "success":
         return CloudResult(text or "The cloud agent reported an error.", False, "cloud_error", **common)
@@ -413,21 +433,41 @@ def _parse_config(data: dict, home: Path, path: Path) -> dict[str, Any]:
     cloud = data.get("cloud", {})
     if not isinstance(cloud, dict):
         raise fail("[cloud] must be a table")
-    known = {"default_model", "budget_per_request_usd", "budget_per_day_usd", "timeout_s", "workspace"}
+    known = {"default_model", "budget_per_request", "budget_per_day", "timeout_s", "workspace",
+             "currency", "usd_per_unit"}  # fmt: skip
     if set(cloud) - known:
         raise fail(f"unknown key(s) {sorted(set(cloud) - known)} in [cloud]")
 
+    def positive(key: str, default: float | None = None) -> float | None:
+        if key not in cloud:
+            return default
+        value = cloud[key]
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+            raise fail(f"{key} must be a positive number")
+        return float(value)
+
     out: dict[str, Any] = {}
-    for key in ("budget_per_request_usd", "budget_per_day_usd", "timeout_s"):
-        if key in cloud:
-            value = cloud[key]
-            if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
-                raise fail(f"{key} must be a positive number")
-            out[key] = float(value)
-    per_request = out.get("budget_per_request_usd", CloudConfig.budget_per_request_usd)
-    per_day = out.get("budget_per_day_usd", CloudConfig.budget_per_day_usd)
+    currency = cloud.get("currency", "USD")
+    if not isinstance(currency, str) or not _CURRENCY_RE.fullmatch(currency):
+        raise fail("currency must be a three-letter code such as 'EUR'")
+    rate = positive("usd_per_unit")
+    if currency == "USD":
+        if rate is not None:
+            raise fail("usd_per_unit is only for a currency other than USD")
+        rate = 1.0
+    elif rate is None:
+        raise fail(f"currency = {currency!r} needs usd_per_unit (how many US dollars one {currency} is worth)")
+    out["currency"], out["usd_per_unit"] = currency, rate
+
+    # Budgets are written in the user's currency and kept in dollars.
+    per_request = positive("budget_per_request", _DEFAULT_BUDGET_PER_REQUEST)
+    per_day = positive("budget_per_day", _DEFAULT_BUDGET_PER_DAY)
     if per_request > per_day:
-        raise fail("budget_per_request_usd cannot be larger than budget_per_day_usd")
+        raise fail("budget_per_request cannot be larger than budget_per_day")
+    out["budget_per_request_usd"], out["budget_per_day_usd"] = per_request * rate, per_day * rate
+    timeout = positive("timeout_s")
+    if timeout is not None:
+        out["timeout_s"] = timeout
     if "default_model" in cloud:
         model = cloud["default_model"]
         if not isinstance(model, str) or not _MODEL_RE.fullmatch(model):

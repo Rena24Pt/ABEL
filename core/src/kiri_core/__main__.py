@@ -37,7 +37,7 @@ from kiri_core.text import sanitize
 MAX_INPUT_CHARS = 4000
 _ARG_PREVIEW_CHARS = 120
 
-CLOUD_USAGE = "Usage: /cloud [--model NAME] [--budget USD] [--folder PATH]... [--new] <task>"
+CLOUD_USAGE = "Usage: /cloud [--model NAME] [--budget AMOUNT] [--folder PATH]... [--new] <task>"
 
 HELP = f"""\
 Commands:
@@ -84,7 +84,7 @@ def parse_cloud_command(line: str) -> dict | None:
             options["folders"].append(value)
         else:
             try:
-                options["budget_usd"] = float(value)
+                options["budget"] = float(value)  # in the user's currency
             except ValueError:
                 return None
         i += 2
@@ -116,7 +116,7 @@ def main(
 
     if args:
         reply = agent.handle(" ".join(args))
-        _show(reply, out, err, prefix="")
+        _show(reply, out, err, prefix="", money=_money(agent))
         return 1 if reply.error_code else 0
     return _repl(agent, input_fn, out, err)
 
@@ -150,12 +150,15 @@ def _repl(agent: Agent, input_fn: Callable[[str], str], out: TextIO, err: TextIO
                     print(CLOUD_USAGE, file=out)
                     continue
                 task = options.pop("task")
+                if "budget" in options:  # the user types their own currency; the cloud brain counts in dollars
+                    amount = options.pop("budget")
+                    options["budget_usd"] = agent.cloud.config.to_usd(amount) if agent.cloud else amount
                 try:
                     reply = agent.handle_cloud(task, **options)
                 except KeyboardInterrupt:
                     print("[interrupted]", file=out)
                     continue
-                _show(reply, out, err, prefix="kiri> ")
+                _show(reply, out, err, prefix="kiri> ", money=_money(agent))
             else:
                 print(f"Unknown command {sanitize(line.split()[0])!r}. Type /help.", file=out)
             continue
@@ -167,10 +170,17 @@ def _repl(agent: Agent, input_fn: Callable[[str], str], out: TextIO, err: TextIO
         except KeyboardInterrupt:
             print("[interrupted]", file=out)
             continue
-        _show(reply, out, err, prefix="kiri> ")
+        _show(reply, out, err, prefix="kiri> ", money=_money(agent))
 
 
-def _show(reply: AgentReply, out: TextIO, err: TextIO, prefix: str) -> None:
+def _money(agent: Agent) -> Callable[[float], str]:
+    """Format a dollar amount in the user's currency (plain dollars when no cloud brain is set up)."""
+    return agent.cloud.config.money if agent.cloud else (lambda usd: f"${usd:.2f}")
+
+
+def _show(
+    reply: AgentReply, out: TextIO, err: TextIO, prefix: str, money: Callable[[float], str] | None = None
+) -> None:
     for action in reply.actions:
         print(f"  · {_describe(action)}", file=out)
     if reply.error_code:
@@ -178,8 +188,8 @@ def _show(reply: AgentReply, out: TextIO, err: TextIO, prefix: str) -> None:
         return
     if reply.source == "cloud":
         cost = "cost unknown"
-        if reply.cost_usd is not None:  # fractions of a cent need more digits than "$0.00"
-            cost = f"about ${reply.cost_usd:.2f}" if reply.cost_usd >= 0.01 else f"about ${reply.cost_usd:.4f}"
+        if reply.cost_usd is not None:
+            cost = "about " + (money(reply.cost_usd) if money else f"${reply.cost_usd:.4f}")
         print(f"  · cloud run: {cost} (estimate)", file=out)
         prefix = "kiri (cloud)> " if prefix else prefix
     print(f"{prefix}{sanitize(reply.text)}", file=out)

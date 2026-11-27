@@ -430,3 +430,30 @@ def test_guidance_tells_the_model_to_call_the_tool_not_to_ask_in_text() -> None:
     guidance = CLOUD_GUIDANCE.lower()
     assert "call escalate_to_cloud" in guidance
     assert "do not ask" in guidance
+
+
+# --- another currency (the user's amounts are converted, Claude Code still gets dollars) ----
+
+
+def test_confirmation_and_budget_errors_use_the_users_currency(policy, audit) -> None:
+    svc = service(policy, audit, FakeBackend(answer(cost=1.0), answer(cost=1.0)), currency="EUR", usd_per_unit=1.25,
+                  budget_per_request_usd=0.5, budget_per_day_usd=2.25)  # fmt: skip
+    _, pairs = svc.describe(svc.prepare("x"))
+    budget_line = dict(pairs)["Budget"]
+    assert "€0.40" in budget_line and "€1.80" in budget_line and "$" not in budget_line
+    svc.execute(svc.prepare("spend"))
+    svc.execute(svc.prepare("spend again"))
+    with pytest.raises(ToolError) as info:
+        svc.prepare("too much")
+    assert "€1.60" in str(info.value) and "$" not in str(info.value)
+
+
+def test_cloud_command_budget_is_in_the_users_currency(policy, audit) -> None:
+    backend = FakeBackend(answer("Euro answer.", cost=0.05))
+    agent = make_agent(FakeLLM(), policy, audit,
+                       service(policy, audit, backend, currency="EUR", usd_per_unit=1.25, budget_per_day_usd=2.5))  # fmt: skip
+    out, _ = run_cli(agent, "/cloud --budget 0.40 explain", "y")
+    assert backend.requests[0].budget_usd == pytest.approx(0.50)  # dollars for Claude Code
+    assert "€0.40" in out  # euros in the confirmation
+    assert "about €0.04" in out  # and in the cost line
+    assert "$" not in out

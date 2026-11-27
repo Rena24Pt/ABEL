@@ -43,6 +43,7 @@ The main decisions are in `AGENTS.md` (section 13). This file records new ones, 
 | 2026-11-27 | The daily cloud budget is computed from the audit log's `cloud_run` events (estimated cost, failed runs included) | One source of truth; a failed or over-budget run still spent something |
 | 2026-11-27 | Guidance to the local model: call `escalate_to_cloud` directly, do not ask in text first | Live run: told to "propose" escalation, the model asked in plain text, so the user was asked twice |
 | 2026-11-27 | On its last round the agent adds a step-limit note (answer with what you have, no more tools); a reply containing chat-template tokens (`<\|...\|>`) is a `bad_reply`, never shown | Live run: with no tools offered on the last round, the model wrote its tool call as text and that markup was shown as the answer |
+| 2026-11-27 | Amounts are shown and configured in the user's currency (`currency`, `usd_per_unit` in `cloud.toml`); internally and towards Claude Code everything stays in US dollars | The owner works in euros; Claude Code reports and caps in dollars. The rate is a setting, not fetched: the core has no network access of its own, and the costs are estimates anyway |
 
 ## 2026-11-27: Step 0 probe, tool calling on PolyStrata (Inkling 2 Mini UD-Q4_K_XL)
 

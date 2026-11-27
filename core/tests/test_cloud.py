@@ -302,7 +302,7 @@ def test_config_defaults(home) -> None:
 def test_config_from_toml(home, tmp_path) -> None:
     path = tmp_path / "cloud.toml"
     path.write_text(
-        '[cloud]\ndefault_model = "sonnet"\nbudget_per_request_usd = 1.5\nbudget_per_day_usd = 10\n'
+        '[cloud]\ndefault_model = "sonnet"\nbudget_per_request = 1.5\nbudget_per_day = 10\n'
         'timeout_s = 120\nworkspace = "~/Work/kiri"\n'
     )
     cfg = CloudConfig.load(home=home, config_path=path)
@@ -317,9 +317,14 @@ def test_config_from_toml(home, tmp_path) -> None:
         "not = [valid",
         "[cloud]\nbudget = 1\n",  # unknown key
         "[clowd]\ndefault_model = 'x'\n",  # unknown section
-        "[cloud]\nbudget_per_request_usd = -1\n",
-        "[cloud]\nbudget_per_request_usd = 'lots'\n",
-        "[cloud]\nbudget_per_request_usd = 5\nbudget_per_day_usd = 1\n",  # request above the daily cap
+        "[cloud]\nbudget_per_request = -1\n",
+        "[cloud]\nbudget_per_request = 'lots'\n",
+        "[cloud]\nbudget_per_request = 5\nbudget_per_day = 1\n",  # request above the daily cap
+        "[cloud]\nbudget_per_request_usd = 1\n",  # the old key name: unknown now, must not be ignored
+        "[cloud]\ncurrency = 'EUR'\n",  # another currency needs its dollar rate
+        "[cloud]\ncurrency = 'EUR'\nusd_per_unit = 0\n",
+        "[cloud]\ncurrency = 'euros'\nusd_per_unit = 1.1\n",
+        "[cloud]\nusd_per_unit = 1.1\n",  # a rate without a currency makes no sense
         "[cloud]\ntimeout_s = 0\n",
         "[cloud]\ndefault_model = '--bare'\n",
         "[cloud]\nworkspace = 'relative/path'\n",
@@ -338,3 +343,40 @@ def test_default_config_path_follows_xdg(home, tmp_path, monkeypatch) -> None:
     (xdg / "kiri/cloud.toml").write_text('[cloud]\ndefault_model = "opus"\n')
     monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
     assert CloudConfig.load(home=home).default_model == "opus"
+
+
+# --- currency ------------------------------------------------------------------------
+
+
+def test_default_currency_is_dollars(home) -> None:
+    cfg = CloudConfig.load(home=home, config_path=home / "nope.toml")
+    assert (cfg.currency, cfg.usd_per_unit) == ("USD", 1.0)
+    assert cfg.money(0.5) == "$0.50"
+    assert cfg.to_usd(0.5) == 0.5
+
+
+def test_budgets_in_another_currency_are_converted_to_dollars(home, tmp_path) -> None:
+    path = tmp_path / "cloud.toml"
+    path.write_text('[cloud]\ncurrency = "EUR"\nusd_per_unit = 1.25\nbudget_per_request = 0.40\nbudget_per_day = 2\n')
+    cfg = CloudConfig.load(home=home, config_path=path)
+    assert cfg.currency == "EUR"
+    assert cfg.budget_per_request_usd == pytest.approx(0.50)  # what Claude Code is told
+    assert cfg.budget_per_day_usd == pytest.approx(2.50)
+    assert cfg.to_usd(0.40) == pytest.approx(0.50)
+    assert cfg.money(0.50) == "€0.40"  # what the user is shown
+
+
+def test_default_budgets_are_in_the_chosen_currency(home, tmp_path) -> None:
+    path = tmp_path / "cloud.toml"
+    path.write_text('[cloud]\ncurrency = "EUR"\nusd_per_unit = 1.25\n')
+    cfg = CloudConfig.load(home=home, config_path=path)
+    assert cfg.money(cfg.budget_per_request_usd) == "€0.50"
+    assert cfg.money(cfg.budget_per_day_usd) == "€2.00"
+
+
+def test_money_formatting() -> None:
+    eur = CloudConfig(currency="EUR", usd_per_unit=1.25)
+    assert eur.money(0) == "€0.00"
+    assert eur.money(0.0015) == "€0.0012"  # fractions of a cent keep their digits
+    assert eur.money(12.5) == "€10.00"
+    assert CloudConfig(currency="CHF", usd_per_unit=1.1).money(1.1) == "CHF 1.00"
