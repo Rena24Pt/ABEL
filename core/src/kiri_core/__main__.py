@@ -31,6 +31,7 @@ from kiri_core.agent import Agent, AgentReply, ToolAction, build_registry
 from kiri_core.audit import AuditLog
 from kiri_core.cloud import ClaudeCodeBackend, CloudConfig, CloudService
 from kiri_core.confirm import TerminalConfirmer
+from kiri_core.context import Context
 from kiri_core.llm import LLMConfig, LocalLLM
 from kiri_core.models import ModelError, ModelManager
 from kiri_core.permissions import Policy, PolicyError
@@ -54,6 +55,7 @@ Commands:
                    code and use the web inside a sandbox, in your workspace folder only
            --folder: a folder it may read (repeatable, read-only mode)
            --new: start a new cloud conversation
+  /cd      show the current folder; /cd PATH sets it ("this repo", "here")
   /model   list the local models; /model NAME switches; /model unload frees the memory
   /quit    leave (Ctrl-D works too)
 Anything else is sent to Mr. Kiri. Ctrl-C cancels the current question."""
@@ -69,7 +71,29 @@ def build_agent() -> Agent:
         models: ModelManager | None = ModelManager(llm_config.base_url)
     except ModelError:
         models = None
-    return Agent(LocalLLM(llm_config), build_registry(policy, cloud=cloud), audit, cloud=cloud, models=models)
+    context = Context()
+    return Agent(
+        LocalLLM(llm_config), build_registry(policy, cloud=cloud, context=context), audit,
+        cloud=cloud, models=models, context=context, policy=policy,
+    )  # fmt: skip
+
+
+def _cd_command(agent: Agent, line: str, out: TextIO) -> None:
+    """/cd: show or set the folder that "here" and "this repo" refer to."""
+    if agent.context is None or agent.policy is None:
+        print("A current folder is not available here.", file=out)
+        return
+    argument = line.split(maxsplit=1)[1].strip() if " " in line.strip() else ""
+    if argument:
+        try:
+            agent.context.change(agent.policy, argument)
+        except ValueError as exc:
+            print(sanitize(str(exc)), file=out)
+            return
+    if agent.context.cwd is None:
+        print("No current folder. Set one with /cd PATH.", file=out)
+    else:
+        print(sanitize(f"Current folder: {agent._short(agent.context.cwd)}"), file=out)
 
 
 def _model_command(agent: Agent, line: str, out: TextIO) -> None:
@@ -197,6 +221,8 @@ def _repl(agent: Agent, input_fn: Callable[[str], str], out: TextIO, err: TextIO
             elif line == "/reset":
                 agent.reset()
                 print("Conversation forgotten.", file=out)
+            elif line == "/cd" or line.startswith("/cd "):
+                _cd_command(agent, line, out)
             elif line == "/model" or line.startswith("/model "):
                 try:
                     _model_command(agent, line, out)

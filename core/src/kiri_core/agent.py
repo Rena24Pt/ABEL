@@ -31,12 +31,14 @@ from typing import Any, Protocol
 
 from kiri_core.audit import AuditError, AuditLog, new_request_id
 from kiri_core.cloud import CloudService
+from kiri_core.context import Context
 from kiri_core.llm import ChatReply, LLMError, LLMUnavailableError, ToolCall
 from kiri_core.models import ModelManager
 from kiri_core.permissions import Policy
 from kiri_core.tools import Confirmer, ToolError, ToolRegistry, ToolResult
 from kiri_core.tools.cloud import CloudCommand, EscalateToCloud
 from kiri_core.tools.files import ListDir, ReadFile
+from kiri_core.tools.git import GitDiff, GitLog, GitRunner, GitStatus
 from kiri_core.tools.search import FindFiles, SearchText
 
 SYSTEM_PROMPT = """\
@@ -113,11 +115,21 @@ class AgentReply:
     cost_usd: float | None = None  # estimated cost of a cloud answer
 
 
-def build_registry(policy: Policy, cloud: CloudService | None = None) -> ToolRegistry:
-    """The tools offered to the local model: four read-only ones, plus escalation if a cloud brain exists."""
+def build_registry(
+    policy: Policy, cloud: CloudService | None = None, context: Context | None = None
+) -> ToolRegistry:
+    """The tools offered to the local model.
+
+    Always the four read-only file tools. With a ``context`` (a notion of "the current folder"),
+    the git tools too. With a cloud brain, escalation.
+    """
     registry = ToolRegistry()
     for tool in (FindFiles(policy), SearchText(policy), ReadFile(policy), ListDir(policy)):
         registry.register(tool)
+    if context is not None:
+        git = GitRunner(policy, context)
+        for tool in (GitStatus(git), GitDiff(git), GitLog(git)):
+            registry.register(tool)
     if cloud is not None:
         registry.register(EscalateToCloud(cloud))
     return registry
@@ -137,8 +149,12 @@ class Agent:
         confirmer: Confirmer | None = None,
         cloud: CloudService | None = None,
         models: ModelManager | None = None,
+        context: Context | None = None,
+        policy: Policy | None = None,
     ) -> None:
         self.llm = llm
+        self.context = context  # the current folder, set by the user (/cd)
+        self.policy = policy  # for the user's own commands that take a path
         self.models = models  # for the user's /model command; never offered to the model as a tool
         self.registry = registry
         self.audit = audit
@@ -215,8 +231,19 @@ class Agent:
 
     @property
     def system_prompt(self) -> str:
-        offers_cloud = ESCALATE_TOOL in self.registry.names()
-        return SYSTEM_PROMPT + "\n" + CLOUD_GUIDANCE if offers_cloud else SYSTEM_PROMPT
+        prompt = SYSTEM_PROMPT
+        if ESCALATE_TOOL in self.registry.names():
+            prompt += "\n" + CLOUD_GUIDANCE
+        if self.context is not None and self.context.cwd is not None:
+            prompt += (
+                f"\n- The user's current folder is {self._short(self.context.cwd)}. When they say \"here\", "
+                "\"this repo\" or \"this project\", or name no folder, they mean that one."
+            )
+        return prompt
+
+    def _short(self, path: Path) -> str:
+        home = self.policy.home if self.policy is not None else Path.home()
+        return f"~/{path.relative_to(home)}" if path.is_relative_to(home) and path != home else str(path)
 
     # --- the loop ------------------------------------------------------------------
 
@@ -354,7 +381,7 @@ class Agent:
         """Did this tool result come from a local-only folder (a file read, a listing, a search hit)?"""
         if self.cloud is None or not self.cloud.policy.local_only_paths:
             return False
-        paths = [result.data.get("path"), result.data.get("folder")]
+        paths = [result.data.get("path"), result.data.get("folder"), result.data.get("repo")]
         matches = result.data.get("matches")
         if isinstance(matches, list):
             paths += [m.get("path") for m in matches if isinstance(m, dict)]
