@@ -37,12 +37,14 @@ from kiri_core.context import Context
 from kiri_core.llm import ChatReply, LLMError, LLMUnavailableError, ToolCall
 from kiri_core.models import ModelManager
 from kiri_core.permissions import Policy
+from kiri_core.reminders import Reminders
 from kiri_core.tools import Confirmer, ToolError, ToolRegistry, ToolResult
 from kiri_core.tools.cloud import CloudCommand, EscalateToCloud
 from kiri_core.tools.files import ListDir, ReadFile
 from kiri_core.tools.git import GitCommit, GitDiff, GitLog, GitPush, GitRunner, GitStatus
 from kiri_core.tools.notes import AddNote
 from kiri_core.tools.opening import ListApps, OpenApp, Opener, OpenPath, OpenUrl
+from kiri_core.tools.reminders import AddReminder, CancelReminder, ListReminders
 from kiri_core.tools.system import SystemMap, SystemStatus
 from kiri_core.tools.search import FindFiles, SearchText
 
@@ -71,6 +73,7 @@ _ABILITIES = (  # (a tool that proves the ability exists, how to say it)
     ("open_path", "open files, folders, links and installed apps on the user's screen "
                   "(open_path, open_url, open_app; list_apps shows what is installed)"),
     ("add_note", "save a note for the user (add_note)"),
+    ("add_reminder", "set and cancel reminders (add_reminder, cancel_reminder; list_reminders shows them)"),
 )  # fmt: skip
 assert READ_ONLY_RULE in SYSTEM_PROMPT  # replaced by change_rule() when tools that change things exist
 
@@ -152,6 +155,7 @@ def build_registry(
     desktop: Opener | None = None,
     assistant: bool = False,
     clock: Callable[[], datetime] | None = None,
+    reminders: Reminders | None = None,
 ) -> ToolRegistry:
     """The tools offered to the local model.
 
@@ -176,6 +180,9 @@ def build_registry(
             registry.register(SystemMap(policy))
         if policy.notes_file is not None:
             registry.register(AddNote(policy, clock))
+    if reminders is not None:
+        for tool in (AddReminder(reminders), ListReminders(reminders), CancelReminder(reminders)):
+            registry.register(tool)
     if cloud is not None:
         registry.register(EscalateToCloud(cloud))
     return registry
@@ -197,8 +204,10 @@ class Agent:
         models: ModelManager | None = None,
         context: Context | None = None,
         policy: Policy | None = None,
+        clock: Callable[[], datetime] | None = None,
     ) -> None:
         self.llm = llm
+        self.clock = clock or datetime.now
         self.context = context  # the current folder, set by the user (/cd)
         self.policy = policy  # for the user's own commands that take a path
         self.models = models  # for the user's /model command; never offered to the model as a tool
@@ -283,6 +292,8 @@ class Agent:
             prompt = prompt.replace(READ_ONLY_RULE, rule)
         if ESCALATE_TOOL in self.registry.names():
             prompt += "\n" + CLOUD_GUIDANCE
+        if "add_reminder" in self.registry.names():
+            prompt += f"\n- It is now {self.clock():%A, %d %B %Y, %H:%M} (the user's local time)."
         if self.context is not None and self.context.cwd is not None:
             prompt += (
                 f"\n- The user's current folder is {self._short(self.context.cwd)}. When they say \"here\", "

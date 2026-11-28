@@ -35,6 +35,7 @@ from kiri_core.context import Context
 from kiri_core.llm import LLMConfig, LocalLLM
 from kiri_core.models import ModelError, ModelManager
 from kiri_core.permissions import Policy, PolicyError
+from kiri_core.reminders import Reminders
 from kiri_core.text import sanitize
 from kiri_core.tools.opening import Opener
 
@@ -74,7 +75,8 @@ def build_agent() -> Agent:
         models = None
     context = Context()
     return Agent(
-        LocalLLM(llm_config), build_registry(policy, cloud=cloud, context=context, desktop=Opener(policy), assistant=True),
+        LocalLLM(llm_config), build_registry(policy, cloud=cloud, context=context, desktop=Opener(policy), assistant=True,
+                       reminders=Reminders()),
         audit,
         cloud=cloud, models=models, context=context, policy=policy,
     )  # fmt: skip
