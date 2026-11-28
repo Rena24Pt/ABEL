@@ -239,6 +239,11 @@ A server that needs an API key gets `key = "NAME"` in its brain; the key itself 
 `/brain key NAME` (typed hidden) in `~/.config/kiri/keys.toml`, a private file no tool can read. It is never
 shown or logged, a remote brain with a key must use `https`, and redirects are not followed.
 
+A model paid per token can be given its prices (`usd_per_mtok_in`, `usd_per_mtok_out`, as providers list
+them). Every call is then counted, each answer shows about what it cost, and two caps apply: the daily budget,
+shared with the cloud agent, and a budget per request. `python -m kiri_core.evaluation --brain NAME` checks how
+well a new model uses the tools, on a made-up home folder.
+
 `cloud.toml`: the cloud brain.
 
 ```toml
@@ -297,6 +302,7 @@ with 23 tools on offer.
 | 8 | Voice (local speech-to-text and text-to-speech) | planned |
 | 9 | Cloud full mode, each risky step approved through the avatar | planned |
 | 10 | The avatar as the body of running coding-agent sessions | planned |
+| Later | Mr. Kiri as an always-on agent on a home server, with cloud models only, reachable from other devices | idea |
 
 Inspired by [capri-syn](https://github.com/HaseebKhalid1507/capri-syn) and
 [capri-desktop](https://github.com/lachydotmcg/capri-desktop) (ideas only: no code or art from either;
