@@ -132,6 +132,7 @@ class CloudRequest:
     model: str | None = None
     budget_usd: float = 0.50
     resume: str | None = None  # session id of an earlier run to continue
+    shielded: tuple[Path, ...] = ()  # local-only folders the user did not share: denied for this run
 
 
 @dataclass(frozen=True)
@@ -243,7 +244,10 @@ class ClaudeCodeBackend:
             raise ToolError("invalid_arguments", "That is not a valid session id.")
         if not (isinstance(request.budget_usd, (int, float)) and request.budget_usd > 0):
             raise ToolError("invalid_arguments", "The budget must be a positive amount.")
-        settings: dict[str, Any] = {"permissions": {"deny": deny_rules(self.policy)}}
+        deny = deny_rules(self.policy)
+        for path in request.shielded:  # local-only folders inside what was shared
+            deny += [f"Read(/{path})", f"Read(/{path}/**)"]
+        settings: dict[str, Any] = {"permissions": {"deny": list(dict.fromkeys(deny))}}
         argv = [
             "-p",
             "--output-format", "json",
@@ -261,7 +265,7 @@ class ClaudeCodeBackend:
                 "--append-system-prompt", WORKSPACE_NOTE,
             ]  # fmt: skip
         else:
-            self._unprotectable(request.folders)
+            self._unprotectable(request.folders, request.shielded)
             argv += ["--tools", READ_ONLY_TOOLS]
         argv += ["--settings", json.dumps(settings)]
         if model is not None:
@@ -309,9 +313,9 @@ class ClaudeCodeBackend:
             raise ToolError("bad_workspace", "The workspace must be a folder inside your home folder.")
         return real
 
-    def _unprotectable(self, folders: tuple[Path, ...]) -> None:
-        """Refuse when a denied path inside an approved folder cannot be expressed as a deny rule."""
-        for denied in self.policy.deny_paths:
+    def _unprotectable(self, folders: tuple[Path, ...], shielded: tuple[Path, ...] = ()) -> None:
+        """Refuse when a denied or shielded path inside an approved folder cannot be expressed as a deny rule."""
+        for denied in (*self.policy.deny_paths, *shielded):
             if _RULE_UNSAFE & set(str(denied)) and any(denied.is_relative_to(f) for f in folders):
                 raise ToolError(
                     "cannot_protect",
@@ -367,7 +371,9 @@ class CloudService:
         model: str | None = None,
         budget_usd: float | None = None,
         new_session: bool = False,
+        by_user: bool = False,
     ) -> CloudRequest:
+        """``by_user``: the user typed this request (``/cloud``), so they may share local-only folders."""
         text = check_task(task)
         mode = mode or READ_ONLY
         if mode not in MODES:
@@ -380,7 +386,17 @@ class CloudService:
                 "Workspace mode works only in the workspace folder. Copy what it needs there, "
                 "or share folders in read-only mode.",
             )
-        real_folders = check_folders(self.policy, list(folders))
+        real_folders = check_folders(self.policy, list(folders), by_user=by_user)
+        # A local-only folder is shared only when it (or a part of it) was named. One that merely sits
+        # inside a shared parent folder stays shielded.
+        shielded = tuple(
+            dict.fromkeys(
+                local
+                for local in self.policy.local_only_paths
+                if not any(f.is_relative_to(local) for f in real_folders)
+                and any(local.is_relative_to(f) for f in real_folders)
+            )
+        )
         model = model if model is not None else self.config.default_model
         if model is not None and not _MODEL_RE.fullmatch(model):
             raise ToolError("invalid_arguments", "That is not a valid model name.")
@@ -401,6 +417,7 @@ class CloudService:
             model=model,
             budget_usd=float(budget),
             resume=None if new_session else self._sessions.get(mode),
+            shielded=shielded,
         )
         check = getattr(self.backend, "check", None)  # backend-specific checks, before the user is asked
         if check is not None:
@@ -426,6 +443,9 @@ class CloudService:
                 ("Mode", "read-only (it can read the folders below and change nothing)"),
                 ("May read", folders),
             ]
+            if request.shielded:
+                kept = ", ".join(self._short(p) for p in request.shielded)
+                details.append(("Not shared", f"{kept} (local-only, stays on this machine)"))
         details += [
             ("Model", request.model or "the cloud agent's default"),
             ("Budget", f"up to {money(request.budget_usd)} for this request "

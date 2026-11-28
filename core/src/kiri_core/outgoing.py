@@ -84,8 +84,12 @@ def check_task(text: str) -> str:
     return text
 
 
-def check_folders(policy: Policy, folders: list[str]) -> list[Path]:
-    """Return the real paths of the folders the cloud agent may read, or raise ``ToolError``."""
+def check_folders(policy: Policy, folders: list[str], *, by_user: bool = False) -> list[Path]:
+    """Return the real paths of the folders the cloud agent may read, or raise ``ToolError``.
+
+    A local-only folder (the user's notes vault, for example) is refused unless the user is the one
+    sharing it (``by_user``): the local model may read such folders but never propose them.
+    """
     if len(folders) > MAX_FOLDERS:
         raise ToolError("invalid_arguments", f"At most {MAX_FOLDERS} folders can be shared in one request.")
     checked: list[Path] = []
@@ -94,6 +98,12 @@ def check_folders(policy: Policy, folders: list[str]) -> list[Path]:
             real = policy.check_read(folder)
         except PathDenied as exc:
             raise ToolError(exc.code, str(exc)) from None
+        if not by_user and policy.is_local_only(real):
+            raise ToolError(
+                "local_only",
+                "That folder is local-only, so I can't propose sending it to the cloud. "
+                "You can share it yourself with /cloud --folder.",
+            )
         if real == policy.home or policy.home.is_relative_to(real):
             raise ToolError("folder_too_broad", "The whole home folder is too much to share. Pick a sub-folder.")
         if not real.exists():

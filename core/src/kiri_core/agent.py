@@ -26,6 +26,7 @@ import json
 import re
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Protocol
 
 from kiri_core.audit import AuditError, AuditLog, new_request_id
@@ -144,6 +145,10 @@ class Agent:
         if cloud is not None:
             self._user_tools.register(CloudCommand(cloud))
         self._actions: list[ToolAction] = []
+        # Set once a tool result came from a local-only folder; cleared by reset(). While it is set the
+        # model cannot escalate: the notes are in this conversation (tool results, earlier answers) and
+        # could leave inside a task text.
+        self._local_only_seen = False
         self.confirmer = confirmer  # asked before any tool above the read level runs; None = nobody to ask
         self.max_rounds = max_rounds
         self.max_calls_per_round = max_calls_per_round
@@ -201,6 +206,7 @@ class Agent:
     def reset(self) -> None:
         """Forget the conversation, including the cloud brain's side of it."""
         self.history.clear()
+        self._local_only_seen = False
         if self.cloud is not None:
             self.cloud.forget()
 
@@ -318,6 +324,12 @@ class Agent:
         )  # fmt: skip
 
     def _run_tool(self, request_id: str, call: ToolCall) -> tuple[dict[str, Any], ToolResult | None]:
+        if call.name == ESCALATE_TOOL and self._local_only_seen:
+            return self._skip(
+                request_id, call, "local_only",
+                "This conversation has read local-only notes, so nothing from it can be sent to the cloud. "
+                "The user can send a task themselves with /cloud, or start over with /reset.",
+            ), None  # fmt: skip
         try:
             result = self.audit.call_tool(
                 self.registry, request_id, call.name, call.arguments, confirm=self.confirmer
@@ -331,7 +343,19 @@ class Agent:
             self._actions.append(ToolAction(call.name, call.arguments, "error", "tool_crashed"))
             return _error(call, "tool_crashed", "The tool failed unexpectedly."), None
         self._actions.append(ToolAction(call.name, call.arguments, "ok"))
+        if self._touches_local_only(result):
+            self._local_only_seen = True
         return {"tool": call.name, "ok": True, "note": UNTRUSTED_NOTE, "result": result.data}, result
+
+    def _touches_local_only(self, result: ToolResult) -> bool:
+        """Did this tool result come from a local-only folder (a file read, a listing, a search hit)?"""
+        if self.cloud is None or not self.cloud.policy.local_only_paths:
+            return False
+        paths = [result.data.get("path"), result.data.get("folder")]
+        matches = result.data.get("matches")
+        if isinstance(matches, list):
+            paths += [m.get("path") for m in matches if isinstance(m, dict)]
+        return any(isinstance(p, str) and self.cloud.policy.is_local_only(Path(p)) for p in paths)
 
     def _skip(self, request_id: str, call: ToolCall, code: str, message: str) -> dict[str, Any]:
         self.audit.log("tool_skipped", request_id=request_id, tool=call.name, reason=code)

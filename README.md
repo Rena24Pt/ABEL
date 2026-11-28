@@ -119,13 +119,19 @@ Environment variables: `KIRI_LLM_BASE_URL` (default `http://localhost:1234/v1`, 
 Two optional files in `~/.config/kiri/`. Both are parsed strictly: a mistake or an unknown key stops the
 core instead of being ignored.
 
-`policy.toml`: extra private folders and file names. It can only **add** rules.
+`policy.toml`: extra private folders and file names. It can only **add** restrictions.
 
 ```toml
-[deny]
+[deny]                           # nobody reads these
 paths = ["~/Documents/private"]
 names = ["*.secret"]
+
+[local_only]                     # the local model may read these; a cloud brain never gets them
+paths = ["~/Documents/Notes"]    # unless you share one yourself with /cloud --folder
 ```
+
+Once a conversation has read from a local-only folder, the local model can no longer propose sending
+anything from that conversation to the cloud (until `/reset`): notes cannot leave inside a task text.
 
 `cloud.toml`: the cloud brain.
 

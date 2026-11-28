@@ -292,3 +292,37 @@ def test_policy_has_phase_1_limits(policy: Policy) -> None:
 def test_symlink_loop_check_does_not_hang(policy: Policy, fs) -> None:
     os.symlink("self", fs["home"] / "self")
     assert denied(policy, "~/self").code == "invalid_path"
+
+
+# --- local-only folders (phase 2b): readable here, never proposed to a cloud brain -----
+
+
+def test_local_only_folders_from_the_config(fs) -> None:
+    cfg = write_config(fs["tmp"], '[local_only]\npaths = ["~/Notes Vault"]\n')
+    policy = Policy.load(home=fs["home"], etc=fs["etc"], config_path=cfg)
+    vault = (fs["home"] / "Notes Vault").resolve()
+    assert policy.is_readable("~/Notes Vault/todo.md")  # local-only is not denied
+    assert policy.is_local_only(vault / "todo.md")
+    assert policy.is_local_only(vault)
+    assert not policy.is_local_only((fs["home"] / "Documents/notes.md").resolve())
+    assert not policy.is_local_only((fs["home"] / "Notes Vault 2").resolve())  # same prefix, other folder
+
+
+def test_no_local_only_folders_by_default(policy: Policy, fs) -> None:
+    assert policy.local_only_paths == ()
+    assert not policy.is_local_only((fs["home"] / "Notes Vault/todo.md").resolve())
+
+
+def test_private_plugin_data_inside_a_local_only_folder_stays_denied(fs) -> None:
+    cfg = write_config(fs["tmp"], '[local_only]\npaths = ["~/Notes Vault"]\n')
+    policy = Policy.load(home=fs["home"], etc=fs["etc"], config_path=cfg)
+    assert denied(policy, "~/Notes Vault/.obsidian/plugins/obsidian-livesync/data.json").code == "denied_path"
+
+
+@pytest.mark.parametrize(
+    "text",
+    ['[local_only]\npaths = ["relative"]\n', '[local_only]\npaths = "~/x"\n', '[local_only]\nfolders = ["~/x"]\n'],
+)
+def test_bad_local_only_config_fails_closed(fs, text: str) -> None:
+    with pytest.raises(PolicyError):
+        Policy.load(home=fs["home"], etc=fs["etc"], config_path=write_config(fs["tmp"], text))

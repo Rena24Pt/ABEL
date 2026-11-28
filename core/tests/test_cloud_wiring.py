@@ -574,3 +574,137 @@ def test_other_tools_are_not_run_at_the_step_limit(policy, audit) -> None:
     reply = agent.handle("explore forever")
     assert reply.error_code == "max_rounds"
     assert sum(1 for e in events(audit) if e["event"] == "tool_call") == 2  # the third list_dir never ran
+
+
+# --- local-only folders (phase 2b): the vault never reaches the cloud unless the user shares it ---
+
+
+@pytest.fixture
+def vault_policy(home: Path, tmp_path: Path) -> Policy:
+    for f, content in [
+        (home / "Documents/Notes Vault/study/tcp.md", "VAULTMARKER: TCP uses a three-way handshake.\n"),
+        (home / "Documents/plain.md", "nothing special\n"),
+    ]:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(content)
+    cfg = tmp_path / "vault-policy.toml"
+    cfg.write_text('[local_only]\npaths = ["~/Documents/Notes Vault"]\n')
+    return Policy.load(home=home, etc=tmp_path / "etc", config_path=cfg)
+
+
+def test_the_model_cannot_propose_a_local_only_folder(vault_policy, audit) -> None:
+    svc = service(vault_policy, audit)
+    for folder in ["~/Documents/Notes Vault", "~/Documents/Notes Vault/study"]:
+        with pytest.raises(ToolError) as info:
+            svc.prepare("summarise my notes", folders=[folder])
+        assert info.value.code == "local_only"
+
+
+def test_the_user_can_share_a_local_only_folder_themselves(vault_policy, audit, home) -> None:
+    request = service(vault_policy, audit).prepare("summarise", folders=["~/Documents/Notes Vault"], by_user=True)
+    assert request.folders == ((home / "Documents/Notes Vault").resolve(),)
+    assert request.shielded == ()
+
+
+def test_sharing_a_parent_folder_keeps_the_local_only_folder_shielded(vault_policy, audit, home) -> None:
+    vault = (home / "Documents/Notes Vault").resolve()
+    for by_user in (False, True):
+        request = service(vault_policy, audit).prepare("look at my documents", folders=["~/Documents"], by_user=by_user)
+        assert request.shielded == (vault,)
+    _, pairs = service(vault_policy, audit).describe(request)
+    assert "Notes Vault" in dict(pairs)["Not shared"]
+
+
+def test_shielded_folders_become_deny_rules_for_the_cloud_agent(vault_policy, tmp_path, home) -> None:
+    from kiri_core.cloud import ClaudeCodeBackend, CloudRequest
+
+    script = tmp_path / "fake-claude"
+    log = tmp_path / "args.txt"
+    script.write_text(f'#!/bin/sh\nfor a in "$@"; do printf "%s\\n" "$a"; done > {log}\ncat > /dev/null\necho "{{}}"\n')
+    script.chmod(0o755)
+    vault = (home / "Documents/Notes Vault").resolve()
+    backend = ClaudeCodeBackend(vault_policy, CloudConfig(), binary=script, state_dir=tmp_path / "state")
+    backend.run(CloudRequest(task="x", folders=((home / "Documents").resolve(),), shielded=(vault,)))
+    args = log.read_text().splitlines()
+    deny = json.loads(args[args.index("--settings") + 1])["permissions"]["deny"]
+    assert f"Read(/{vault}/**)" in deny and f"Read(/{vault})" in deny
+
+
+def vault_agent(llm, vault_policy, audit, backend=None, confirmer=None) -> Agent:
+    return make_agent(llm, vault_policy, audit, service(vault_policy, audit, backend), confirmer or Recorder(True))
+
+
+def test_after_reading_local_only_notes_the_model_cannot_escalate(vault_policy, audit) -> None:
+    backend, confirmer = FakeBackend(), Recorder(True)
+    llm = FakeLLM(
+        calls(("read_file", {"path": "~/Documents/Notes Vault/study/tcp.md"})),
+        calls(("escalate_to_cloud", {"task": "Explain: TCP uses a three-way handshake.", "reason": "deep"})),
+        text("I can't send that to the cloud."),
+    )
+    vault_agent(llm, vault_policy, audit, backend, confirmer).handle("explain my TCP note in depth")
+    assert backend.requests == [] and confirmer.asked == []
+    assert json.loads(llm.calls[2]["messages"][-1]["content"])["error_code"] == "local_only"
+    assert any(e["event"] == "tool_skipped" and e["reason"] == "local_only" for e in events(audit))
+
+
+def test_a_search_hit_inside_a_local_only_folder_counts_too(vault_policy, audit) -> None:
+    backend = FakeBackend()
+    llm = FakeLLM(
+        calls(("search_text", {"text": "handshake", "folder": "~/Documents"})),
+        calls(("escalate_to_cloud", {"task": "explain handshakes", "reason": "deep"})),
+        text("ok"),
+    )
+    vault_agent(llm, vault_policy, audit, backend).handle("where did I write about handshakes?")
+    assert backend.requests == []
+
+
+def test_the_block_lasts_for_the_conversation_and_reset_lifts_it(vault_policy, audit) -> None:
+    backend = FakeBackend()
+    llm = FakeLLM(
+        calls(("read_file", {"path": "~/Documents/Notes Vault/study/tcp.md"})), text("It is about TCP."),
+        calls(("escalate_to_cloud", {"task": "explain TCP", "reason": "deep"})), text("Can't."),
+        calls(("escalate_to_cloud", {"task": "explain TCP", "reason": "deep"})),
+    )  # fmt: skip
+    agent = vault_agent(llm, vault_policy, audit, backend)
+    agent.handle("what is my TCP note about?")
+    agent.handle("now explain it in depth")  # a later turn: the earlier answer is still in the conversation
+    assert backend.requests == []
+    agent.reset()
+    assert agent.handle("explain TCP in depth").source == "cloud"
+
+
+def test_other_reads_do_not_block_escalation(vault_policy, audit) -> None:
+    backend = FakeBackend()
+    llm = FakeLLM(calls(("read_file", {"path": "~/Documents/plain.md"})),
+                  calls(("escalate_to_cloud", {"task": "explain this", "reason": "deep"})))  # fmt: skip
+    assert vault_agent(llm, vault_policy, audit, backend).handle("explain").source == "cloud"
+
+
+def test_the_user_can_still_send_a_task_themselves_after_local_only_reads(vault_policy, audit) -> None:
+    backend = FakeBackend()
+    llm = FakeLLM(calls(("read_file", {"path": "~/Documents/Notes Vault/study/tcp.md"})), text("It is about TCP."))
+    agent = vault_agent(llm, vault_policy, audit, backend)
+    agent.handle("what is my TCP note about?")
+    assert agent.handle_cloud("explain TCP handshakes").source == "cloud"  # the user's own words, the user's choice
+
+
+def test_handing_over_at_the_step_limit_is_blocked_too(vault_policy, audit) -> None:
+    backend = FakeBackend()
+    llm = FakeLLM(
+        calls(("read_file", {"path": "~/Documents/Notes Vault/study/tcp.md"})),
+        calls(("escalate_to_cloud", {"task": "explain TCP", "reason": "too big"})),
+        text("Here is what I have."),
+    )
+    reply = make_agent(llm, vault_policy, audit, service(vault_policy, audit, backend), Recorder(True),
+                       max_rounds=2).handle("explain in depth")  # fmt: skip
+    assert backend.requests == []
+    assert reply.text == "Here is what I have."
+
+
+def test_the_cloud_command_lets_the_user_share_a_local_only_folder(vault_policy, audit, home) -> None:
+    backend, confirmer = FakeBackend(), Recorder(True)
+    agent = vault_agent(FakeLLM(), vault_policy, audit, backend, confirmer)
+    reply = agent.handle_cloud("summarise my study notes", folders=["~/Documents/Notes Vault"])
+    assert reply.source == "cloud" and reply.error_code is None
+    assert backend.requests[0].folders == ((home / "Documents/Notes Vault").resolve(),)
+    assert "Notes Vault" in details(confirmer.asked[0])["May read"]  # and the confirmation says so

@@ -20,7 +20,9 @@ Known limits (documented, not hidden):
 
 The built-in rules live in this file, so changing them takes a reviewed commit. The
 local config file (``$XDG_CONFIG_HOME/kiri/policy.toml``) can only *add* denied paths
-and names; it can never allow more. A config file that cannot be parsed, or that has
+and names; it can never allow more. It can also mark folders as **local-only**
+(``[local_only] paths``): the local model may read them, but they are never proposed to
+a cloud brain, and a conversation that read from one cannot be escalated by the model. A config file that cannot be parsed, or that has
 unknown keys, is an error: failing closed beats silently dropping a deny rule.
 """
 
@@ -138,6 +140,7 @@ class Policy:
     read_roots: tuple[Path, ...]
     deny_paths: tuple[Path, ...]
     deny_names: tuple[str, ...]
+    local_only_paths: tuple[Path, ...] = ()  # readable here, never proposed to a cloud brain
     max_results: int = DEFAULT_MAX_RESULTS
     max_read_bytes: int = DEFAULT_MAX_READ_BYTES
     subprocess_timeout_s: float = DEFAULT_SUBPROCESS_TIMEOUT_S
@@ -173,11 +176,12 @@ class Policy:
             data = tomllib.loads(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
             raise PolicyError(f"Cannot read the policy file {path}: {exc}") from exc
-        extra_paths, extra_names = _parse_config(data, base.home, path)
+        extra_paths, extra_names, local_only = _parse_config(data, base.home, path)
         return dataclasses.replace(
             base,
             deny_paths=base.deny_paths + _with_resolved(extra_paths),
             deny_names=base.deny_names + extra_names,
+            local_only_paths=_with_resolved(local_only),
         )
 
     # --- checks --------------------------------------------------------------------
@@ -207,6 +211,10 @@ class Policy:
         if self._in_denied_folder(real) or any(self._name_denied(p) for p in real.parts[1:]):
             raise PathDenied("denied_path")
         return real
+
+    def is_local_only(self, path: Path) -> bool:
+        """Is this (real) path inside a local-only folder?"""
+        return any(_is_under(Path(path), folder) for folder in self.local_only_paths)
 
     def is_readable(self, path: str | Path) -> bool:
         try:
@@ -254,35 +262,42 @@ def _default_config_path(home: Path) -> Path:
     return base / "kiri" / "policy.toml"
 
 
-def _parse_config(data: dict, home: Path, path: Path) -> tuple[list[Path], tuple[str, ...]]:
+def _parse_config(data: dict, home: Path, path: Path) -> tuple[list[Path], tuple[str, ...], list[Path]]:
     def fail(why: str) -> PolicyError:
         return PolicyError(f"Invalid policy file {path}: {why}")
 
-    unknown = set(data) - {"deny"}
+    unknown = set(data) - {"deny", "local_only"}
     if unknown:
-        raise fail(f"unknown section(s) {sorted(unknown)}; only [deny] is supported")
+        raise fail(f"unknown section(s) {sorted(unknown)}; only [deny] and [local_only] are supported")
     deny = data.get("deny", {})
-    if not isinstance(deny, dict):
-        raise fail("[deny] must be a table")
+    local_only = data.get("local_only", {})
+    if not isinstance(deny, dict) or not isinstance(local_only, dict):
+        raise fail("[deny] and [local_only] must be tables")
     unknown = set(deny) - {"paths", "names"}
     if unknown:
         raise fail(f"unknown key(s) {sorted(unknown)} in [deny]; use 'paths' and 'names'")
+    unknown = set(local_only) - {"paths"}
+    if unknown:
+        raise fail(f"unknown key(s) {sorted(unknown)} in [local_only]; use 'paths'")
 
-    def str_list(key: str) -> list[str]:
-        value = deny.get(key, [])
+    def str_list(section: dict, name: str, key: str) -> list[str]:
+        value = section.get(key, [])
         if not isinstance(value, list) or not all(isinstance(v, str) and v.strip() for v in value):
-            raise fail(f"deny.{key} must be a list of non-empty strings")
+            raise fail(f"{name}.{key} must be a list of non-empty strings")
         return value
 
-    paths: list[Path] = []
-    for entry in str_list("paths"):
-        if entry == "~" or entry.startswith("~/"):
-            paths.append(home / entry[2:])
-        elif os.path.isabs(entry):
-            paths.append(Path(entry))
-        else:
-            raise fail(f"deny.paths entry {entry!r} must start with '/' or '~/'")
-    names = str_list("names")
+    def folders(section: dict, name: str) -> list[Path]:
+        found: list[Path] = []
+        for entry in str_list(section, name, "paths"):
+            if entry == "~" or entry.startswith("~/"):
+                found.append(home / entry[2:])
+            elif os.path.isabs(entry):
+                found.append(Path(entry))
+            else:
+                raise fail(f"{name}.paths entry {entry!r} must start with '/' or '~/'")
+        return found
+
+    names = str_list(deny, "deny", "names")
     if any("/" in n for n in names):
         raise fail("deny.names are file or folder names, not paths (no '/')")
-    return paths, tuple(n.casefold() for n in names)
+    return folders(deny, "deny"), tuple(n.casefold() for n in names), folders(local_only, "local_only")

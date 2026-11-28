@@ -95,6 +95,7 @@ class CloudCommand(Tool):
             model=params.model,
             budget_usd=params.budget_usd,
             new_session=params.new_session,
+            by_user=True,  # the user typed this: they may share a local-only folder themselves
         )
 
 
