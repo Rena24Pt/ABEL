@@ -226,6 +226,8 @@ class Agent:
         self.session = None
         # True while the brain is on another machine: secret-shaped text is then not sent to it.
         self.off_machine = False
+        self._cost = 0.0  # what this request has cost so far, on a priced brain (US dollars, estimated)
+        self._day_spent = 0.0  # what today had cost when this request started
         self.clock = clock or datetime.now
         self.context = context  # the current folder, set by the user (/cd)
         self.policy = policy  # for the user's own commands that take a path
@@ -335,6 +337,9 @@ class Agent:
                 "That message looks like it contains a secret, and this brain runs on another machine, so "
                 "I did not send it. Remove the secret, or switch to a brain on this machine with /brain.", 0, 0,
             )  # fmt: skip
+        self._cost = 0.0
+        if self._priced:
+            self._day_spent = self.cloud.spent_today() if self.cloud is not None else 0.0
         messages: list[dict[str, Any]] = [{"role": "system", "content": self.system_prompt}]
         for question, answer in self.history[-self.max_history_turns :]:
             messages += [{"role": "user", "content": question}, {"role": "assistant", "content": answer}]
@@ -370,6 +375,8 @@ class Agent:
                     reply = self._ask_model(request_id, messages, tools=None)
                     if reply.tool_calls:
                         break
+            except _OverBudget as exc:
+                return self._fail(request_id, "budget_exceeded", str(exc), tool_calls, round_no)
             except LLMUnavailableError as exc:
                 return self._fail(request_id, "llm_unavailable", str(exc), tool_calls, round_no)
             except LLMError as exc:
@@ -386,7 +393,8 @@ class Agent:
                                       "more specific.", tool_calls, round_no)  # fmt: skip
                 self.audit.reply(request_id, answer)
                 self.history.append((user_text, answer))
-                return AgentReply(answer, request_id, None, tool_calls, round_no, tuple(self._actions))
+                return AgentReply(answer, request_id, None, tool_calls, round_no, tuple(self._actions),
+                                  cost_usd=self._cost if self._priced else None)  # fmt: skip
             messages.append(_assistant_message(reply))
             for i, call in enumerate(reply.tool_calls):
                 if i >= self.max_calls_per_round:
@@ -411,10 +419,23 @@ class Agent:
                           tool_calls, self.max_rounds)  # fmt: skip
 
     def _ask_model(self, request_id: str, messages: list[dict[str, Any]], tools: list[dict] | None) -> ChatReply:
+        self._check_budget()
         start = time.monotonic()
         reply = self.llm.chat(messages, tools=tools)
+        cost: dict[str, Any] = {}
+        if self._priced:
+            prompt, completion, estimated = reply.prompt_tokens, reply.completion_tokens, False
+            if prompt is None or completion is None:
+                # The server did not say: count from the text, generously, never as free.
+                prompt = len(json.dumps(messages, ensure_ascii=False)) // 3 + 1
+                completion = len(reply.content or "") // 3 + sum(len(c.arguments) for c in reply.tool_calls) // 3 + 1
+                estimated = True
+            spent = (prompt * self.brain.usd_per_mtok_in + completion * self.brain.usd_per_mtok_out) / 1_000_000
+            self._cost += spent
+            cost = {"brain": self.brain.name, "cost_usd": spent, "cost_estimated": estimated}
         self.audit.model_call(
             request_id,
+            **cost,
             model=reply.model,
             duration_ms=int((time.monotonic() - start) * 1000),
             finish_reason=reply.finish_reason,
@@ -424,6 +445,32 @@ class Agent:
             completion_tokens=reply.completion_tokens,
         )
         return reply
+
+    @property
+    def _priced(self) -> bool:
+        """Does the brain in use cost money per token?"""
+        return getattr(self.brain, "usd_per_mtok_in", None) is not None
+
+    def _check_budget(self) -> None:
+        """Before every call to a priced brain: is there budget left today, and for this request?"""
+        if not self._priced or self.cloud is None:
+            return
+        config = self.cloud.config
+        day_cap = config.budget_per_day_usd
+        if self._day_spent + self._cost >= day_cap:
+            raise _OverBudget(
+                f"Today's budget is used up ({config.money(self._day_spent + self._cost)} of {config.money(day_cap)}), "
+                f"so I did not ask {self.brain.name}. It starts again tomorrow; a brain on this machine costs "
+                "nothing (/brain)."
+            )
+        own = self.brain.budget_per_request
+        cap = config.to_usd(own) if own is not None else config.budget_per_request_usd
+        if self._cost >= cap:
+            raise _OverBudget(
+                f"That request reached its budget of {config.money(cap)} (it has cost about "
+                f"{config.money(self._cost)}), so I stopped. Ask for something more specific, or raise "
+                f"budget_per_request for {self.brain.name}."
+            )
 
     def _finish(
         self, request_id: str, user_text: str, result: ToolResult, tool_calls: int, rounds: int
@@ -504,6 +551,10 @@ def _assistant_message(reply: ChatReply) -> dict[str, Any]:
             for c in reply.tool_calls
         ],
     }
+
+
+class _OverBudget(Exception):
+    """A priced brain may not be asked (again): the day's or the request's budget is reached."""
 
 
 def _strings(value: Any):

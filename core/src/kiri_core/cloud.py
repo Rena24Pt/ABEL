@@ -508,11 +508,12 @@ class CloudService:
         return result
 
     def spent_today(self) -> float:
-        """Estimated cloud spend since local midnight, from the audit log's ``cloud_run`` events."""
+        """Estimated spend since local midnight, from the audit log: cloud runs (``cloud_run``) and the
+        model calls of priced brains (``model_call`` events that carry a cost)."""
         today = datetime.now().astimezone().date()
         total = 0.0
         for event in self.audit.read():
-            if event.get("event") != "cloud_run":
+            if event.get("event") not in ("cloud_run", "model_call"):
                 continue
             try:
                 when = datetime.fromisoformat(str(event.get("ts"))).astimezone().date()

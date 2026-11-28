@@ -43,8 +43,10 @@ from kiri_core.agent import Agent, AgentReply, ChatModel, build_registry
 from kiri_core.audit import AuditLog
 from kiri_core.cloud import READ_ONLY, CloudConfig, CloudRequest, CloudResult, CloudService
 from kiri_core.context import Context
+from kiri_core.brains import BrainError, Brains
+from kiri_core.keys import read_key
 from kiri_core.llm import LLMConfig, LLMError, LocalLLM
-from kiri_core.permissions import Policy
+from kiri_core.permissions import Policy, PolicyError
 from kiri_core.reminders import Reminders
 from kiri_core.tools import ConfirmRequest
 from kiri_core.tools.opening import Opener
@@ -448,8 +450,18 @@ def render_report(outcomes: list[Outcome], *, model: str, date: str) -> str:
 # --- command line --------------------------------------------------------------------
 
 
-def _make_llm() -> tuple[ChatModel, str]:
-    llm = LocalLLM(LLMConfig.from_env())
+def _make_llm(brain_name: str | None = None) -> tuple[ChatModel, str]:
+    """The model to evaluate: a brain from brains.toml by name, else the one from the environment."""
+    if brain_name is not None:
+        brain = Brains.load().all.get(brain_name)
+        if brain is None or brain.kind != "tools":
+            raise BrainError("not_found", f"There is no brain called {brain_name!r} that can be talked to.")
+        llm = LocalLLM(LLMConfig(base_url=brain.url or "", model=brain.model, timeout_s=brain.timeout_s or 60.0,
+                                 api_key=read_key(brain.key) if brain.key else None))  # fmt: skip
+        if brain.model:
+            return llm, brain.model
+    else:
+        llm = LocalLLM(LLMConfig.from_env())
     models = llm.loaded_models()  # raises LLMUnavailableError when the server is down
     return llm, llm.config.model or (models[0] if models else "unknown-model")
 
@@ -460,12 +472,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, default=None, help="folder for the report (default: next to the cases)")
     parser.add_argument("--repeats", type=int, default=1, help="run every case this many times")
     parser.add_argument("--only", default=None, help="run only this case id or category")
+    parser.add_argument("--brain", default=None, help="evaluate this brain from brains.toml (it runs on a "
+                        "made-up home folder, so none of your files are sent; a paid brain costs money)")  # fmt: skip
     args = parser.parse_args(argv)
 
     try:
         cases = load_cases(args.cases)
-        llm, model = _make_llm()
-    except (CaseError, OSError, LLMError) as exc:
+        llm, model = _make_llm(args.brain) if args.brain else _make_llm()
+    except (CaseError, OSError, LLMError, PolicyError) as exc:
         print(f"[error] {exc}", file=sys.stderr)
         return 2
     if args.only:

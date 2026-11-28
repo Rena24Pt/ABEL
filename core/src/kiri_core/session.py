@@ -106,6 +106,10 @@ class Session:
                 ("Address", brain.url or ""),
                 ("Connection", "encrypted (https)" if encrypted
                  else "not encrypted (http): others on the network path could read it"),
+                ("Cost", "not known: no prices are set for this brain, so it is not counted in the budget"
+                 if brain.usd_per_mtok_in is None
+                 else f"${brain.usd_per_mtok_in:g} in / ${brain.usd_per_mtok_out:g} out per million tokens, "
+                      "counted in your daily budget"),
                 ("Sent there", "everything you type, and whatever its tools read for it"),
                 ("Kept here", "local-only folders, the system map, and anything shaped like a secret"),
             ),

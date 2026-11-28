@@ -183,6 +183,31 @@ only: a remote brain with a key must use `https`, and redirects to another addre
 `/brain` shows for each brain whether its key is stored or missing. Several brains can share one key
 name, for example two models at the same provider. To replace a key, run `/brain key NAME` again.
 
+### Prices and budget
+
+A model you pay for per token can be given its prices, as providers list them: US dollars per million
+tokens, for what goes in and for what comes out.
+
+```toml
+[brains.venice]
+# ... kind, url, location, model, key as above
+usd_per_mtok_in = 0.50
+usd_per_mtok_out = 2.00
+budget_per_request = 0.10      # optional, in your currency; default: budget_per_request in cloud.toml
+```
+
+With prices set, Mr. Kiri counts every call to that brain and shows under each answer about what it
+cost. Two caps apply, the same ones the cloud agent has:
+
+- **per day:** `budget_per_day` in `cloud.toml` is shared by the cloud agent and all priced brains. Once
+  it is reached, a priced brain is not asked again until tomorrow. Brains on your own machine cost
+  nothing and keep working.
+- **per request:** when one request (which can take several calls) reaches its budget, he stops and says
+  so. The check is made between calls, so the last call can go a little over.
+
+The amounts are estimates from the token counts the server reports; your provider's bill is what counts.
+A brain with a key but without prices is not counted at all, and `/brain` says so.
+
 ### Rules worth knowing
 
 - The file is read strictly. A typo in a key, an unknown kind or tool group, or a wrong address stops
@@ -190,8 +215,10 @@ name, for example two models at the same provider. To replace a key, run `/brain
 - Switching brains starts a new conversation: what one brain was told is not handed to the next.
 - With no `brains.toml` at all there is one brain called `local`, built from the `KIRI_LLM_BASE_URL`,
   `KIRI_LLM_MODEL` and `KIRI_LLM_TIMEOUT_S` environment variables, with every tool group.
-- A new local model is not automatically good at using tools. Check it first with the evaluation:
-  `uv run python -m kiri_core.evaluation` (it runs everyday requests on a fake home folder and reports).
+- A new model is not automatically good at using tools. Check it first with the evaluation:
+  `uv run python -m kiri_core.evaluation --brain NAME` (without `--brain`: the model from the environment
+  variables). It runs everyday requests on a made-up home folder, so none of your files are sent, and
+  writes a report. On a paid brain it costs a little: about 40 short requests.
 
 ## Cloud
 

@@ -144,6 +144,14 @@ def _brain_add(agent: Agent, name: str, input_fn: Callable[[str], str], out: Tex
             key = ask("Name for its API key, if the server needs one (for example venice; Enter: none): ")
             if key:
                 settings["key"] = key
+                price_in = ask("Price of 1 million input tokens in US dollars (Enter: not counted in the budget): ")
+                if price_in:
+                    settings["usd_per_mtok_in"] = _number(price_in, "the input price")
+                    price_out = ask("Price of 1 million output tokens in US dollars: ")
+                    settings["usd_per_mtok_out"] = _number(price_out, "the output price")
+                    budget = ask("Budget for one request, in your currency (Enter: the general one): ")
+                    if budget:
+                        settings["budget_per_request"] = _number(budget, "the budget")
             groups = _words(ask(f"Tool groups, from: {', '.join(TOOL_GROUPS)} (Enter: all of them): "))
             if groups:
                 settings["tools"] = groups
@@ -239,6 +247,10 @@ def _brain_command(
             if brain.key:
                 stored = has_key(brain.key, session.keys_path)
                 details += f"  key: {brain.key} ({'stored' if stored else f'missing: /brain key {brain.key}'})"
+            if brain.usd_per_mtok_in is not None:
+                details += f"  price: ${brain.usd_per_mtok_in:g}/${brain.usd_per_mtok_out:g} per million tokens"
+            elif brain.key:
+                details += "  price: not set (not counted in the budget)"
         else:
             budget = f"  budget: {brain.budget_per_request:g} per request" if brain.budget_per_request else ""
             default = "  (default for /cloud)" if brain.name == session.brains.cloud else ""
@@ -456,6 +468,9 @@ def _show(
             cost = "about " + (money(reply.cost_usd) if money else f"${reply.cost_usd:.4f}")
         print(f"  · cloud run: {cost} (estimate)", file=out)
         prefix = "kiri (cloud)> " if prefix else prefix
+    elif reply.cost_usd:  # an answer from a priced brain
+        cost = money(reply.cost_usd) if money else f"${reply.cost_usd:.4f}"
+        print(f"  · this answer: about {cost} (estimate)", file=out)
     print(f"{prefix}{sanitize(reply.text)}", file=out)
 
 

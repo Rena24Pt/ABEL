@@ -335,3 +335,28 @@ def test_the_keys_file_is_owned_by_the_user(tmp_path) -> None:
     path = tmp_path / "keys.toml"
     save_key("provider", KEY, path)
     assert path.stat().st_uid == os.geteuid()
+
+
+# --- the evaluation can be pointed at a brain ---------------------------------------------------
+
+
+def test_the_evaluation_can_use_a_named_brain_with_its_key(tmp_path, monkeypatch) -> None:
+    from kiri_core import evaluation
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    (tmp_path / "kiri").mkdir()
+    (tmp_path / "kiri/brains.toml").write_text(BRAINS)
+    save_key("provider", KEY)
+    llm, model = evaluation._make_llm("venice")
+    assert (llm.config.base_url, llm.config.api_key, model) == ("https://api.example.org/v1", KEY, "big-model")
+
+
+@pytest.mark.parametrize("name", ["ghost", "venice"])  # unknown; known but its key is not stored
+def test_the_evaluation_stops_cleanly_on_a_brain_it_cannot_use(tmp_path, monkeypatch, capsys, name: str) -> None:
+    from kiri_core import evaluation
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    (tmp_path / "kiri").mkdir()
+    (tmp_path / "kiri/brains.toml").write_text(BRAINS)
+    assert evaluation.main(["--brain", name]) == 2
+    assert "[error]" in capsys.readouterr().err

@@ -49,7 +49,8 @@ _MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:\[\]/-]{0,95}$")
 _URL_RE = re.compile(r"^[!-~]{1,2000}$")  # printable ASCII, no spaces
 _RESERVED_NAMES = {"add", "key"}  # words the /brain command uses itself
 _KEYS = {
-    "tools": {"kind", "url", "model", "timeout_s", "tools", "location", "key"},
+    "tools": {"kind", "url", "model", "timeout_s", "tools", "location", "key", "budget_per_request",
+              "usd_per_mtok_in", "usd_per_mtok_out"},
     "claude-code": {"kind", "model", "modes", "budget_per_request", "timeout_s"},
 }
 
@@ -74,6 +75,10 @@ class Brain:
     modes: tuple[str, ...] = CLOUD_MODES  # what a "claude-code" brain may be used for
     budget_per_request: float | None = None  # in the user's currency; None: the cloud default
     key: str | None = None  # the name of this brain's API key in keys.toml (never the key itself)
+    # What a "tools" brain costs, in US dollars per million tokens (how providers list prices).
+    # None: not priced, so nothing is counted. Both are set, or neither.
+    usd_per_mtok_in: float | None = None
+    usd_per_mtok_out: float | None = None
 
 
 def is_this_machine(url: str) -> bool:
@@ -158,6 +163,14 @@ def _parse(data: dict, path: Path) -> Brains:
                 if isinstance(number, bool) or not isinstance(number, (int, float)) or number <= 0:
                     raise fail(f"brains.{name}.{key} must be a positive number")
                 values[key] = float(number)
+        for key in ("usd_per_mtok_in", "usd_per_mtok_out"):
+            if key in table:
+                number = table[key]
+                if isinstance(number, bool) or not isinstance(number, (int, float)) or number < 0:
+                    raise fail(f"brains.{name}.{key} must be a number, zero or more")
+                values[key] = float(number)
+        if ("usd_per_mtok_in" in table) != ("usd_per_mtok_out" in table):
+            raise fail(f"brains.{name} needs both usd_per_mtok_in and usd_per_mtok_out, or neither")
         if kind == "tools":
             url = table.get("url", "")
             parts = urlsplit(url)
@@ -205,7 +218,8 @@ def _choices(table: dict, key: str, allowed: tuple[str, ...], name: str, fail) -
 
 # --- adding a brain -----------------------------------------------------------------------
 
-_KEY_ORDER = ("kind", "url", "location", "model", "key", "tools", "modes", "budget_per_request", "timeout_s")
+_KEY_ORDER = ("kind", "url", "location", "model", "key", "tools", "modes", "usd_per_mtok_in", "usd_per_mtok_out",
+              "budget_per_request", "timeout_s")
 
 
 def _toml(value: Any) -> str:
@@ -236,7 +250,7 @@ def _settings_of(brain: Brain) -> dict[str, Any]:
             settings["tools"] = list(brain.tools)
     elif brain.modes != CLOUD_MODES:
         settings["modes"] = list(brain.modes)
-    for key in ("model", "key", "budget_per_request", "timeout_s"):
+    for key in ("model", "key", "usd_per_mtok_in", "usd_per_mtok_out", "budget_per_request", "timeout_s"):
         if getattr(brain, key) is not None:
             settings[key] = getattr(brain, key)
     return settings
