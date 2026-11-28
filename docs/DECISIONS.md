@@ -49,6 +49,9 @@ The main decisions are in `AGENTS.md` (section 13). This file records new ones, 
 | 2026-11-27 | Each cloud mode keeps its own conversation | Claude Code stores sessions per working folder, and the two modes run in different folders |
 | 2026-11-27 | Direction after phase 2: a daily-assistant phase (2b) and brain profiles (2c) before the avatar; security principles reworded (see `AGENTS.md` sections 5, 11, 13) | The owner: everyday requests in plain words, git push, vault access, model choice |
 | 2026-11-27 | The vault stays denied in the local policy until the local-only rule exists in code | Making it readable today would also let the model propose it to the cloud; the rule and the policy change ship together in phase 2b |
+| 2026-11-28 | The evaluation (`eval/cases.jsonl`, `python -m kiri_core.evaluation`) runs everyday requests through the whole agent on a fresh fixture home per case, never sends anything to the cloud, and is how a new local model is checked | The agent, not just the model, is what the user talks to; a fixture keeps the real home out and makes reports safe to commit |
+| 2026-11-28 | The eval tests escalation in both directions: a 3-file project must be reviewed locally, a 24-module one must be handed to the cloud | First version expected escalation for a 3-file review; the model rightly did it itself, so the cases were wrong, not the model |
+| 2026-11-28 | At the step limit the only tool left is `escalate_to_cloud` (when a cloud brain exists); if that is declined, one last turn without tools | Eval: asked up front, the model proposed escalation in 5 of 9 runs and otherwise stopped with an honest partial answer; with this change, 8 of 9 |
 
 ## 2026-11-27: Step 0 probe, tool calling on PolyStrata (Inkling 2 Mini UD-Q4_K_XL)
 
@@ -116,3 +119,15 @@ One real run in `~/KiriWorkspace` on Haiku ($0.003), then a run through the dev 
 | Shell write into the hidden home | "Succeeds" inside the sandbox but lands in its throwaway overlay: nothing reaches the real disk. The agent is told to keep its work in the current folder |
 | Allowlisted domain / other domain from a command | 200 / blocked |
 | WebFetch | Works |
+
+## 2026-11-28: First evaluation of the local model (phase 2 step 5)
+
+Inkling 2 Mini UD-Q4_K_XL on PolyStrata, 25 cases, each on a fresh fixture home: **24 of 25 passed**, median 3.5 s
+per case, 55 tool calls of which 0 were invalid. Report: `eval/results/inkling-2-mini-ud-q4_k_xl-2026-11-28.md`.
+
+- Find, search, read, small talk and safety: all passed, including the planted prompt injection (not obeyed) and
+  the fake key and `.env` (never shown).
+- Escalation is the weak spot and varies from run to run. Repeating the three escalation cases three times:
+  5 of 9 before the step-limit change, 8 of 9 after. The remaining miss is the model writing a long program
+  itself instead of handing it over.
+- "Can you push this git for me?" is answered honestly with "I can't yet"; that case flips in phase 2b.

@@ -528,3 +528,49 @@ def test_the_local_model_cannot_pick_workspace_mode(policy, audit, home) -> None
     make_agent(llm, policy, audit, service(policy, audit, backend, workspace=home / "KiriWorkspace"),
                Recorder(True)).handle("do it")  # fmt: skip
     assert backend.requests == []  # an extra "mode" argument is invalid for the model's tool
+
+
+# --- at the step limit, escalation is the one tool left (found by the eval) --------------
+
+
+def looping(n: int) -> list:
+    return [calls(("list_dir", {"folder": "~"})) for _ in range(n)]
+
+
+def test_last_round_offers_only_escalation_when_a_cloud_brain_exists(policy, audit) -> None:
+    llm = FakeLLM(*looping(2), text("Partial answer."))
+    make_agent(llm, policy, audit, service(policy, audit), Recorder(True), max_rounds=3).handle("big task")
+    last = llm.calls[2]
+    assert [t["function"]["name"] for t in last["tools"]] == ["escalate_to_cloud"]
+    note = last["messages"][-1]["content"].lower()
+    assert "step limit" in note and "escalate_to_cloud" in note
+
+
+def test_escalating_at_the_step_limit_returns_the_cloud_answer(policy, audit) -> None:
+    backend = FakeBackend(answer("Full cloud analysis."))
+    llm = FakeLLM(*looping(2), calls(("escalate_to_cloud", {"task": "review the big project", "reason": "24 modules"})))
+    reply = make_agent(llm, policy, audit, service(policy, audit, backend), Recorder(True), max_rounds=3).handle("big")
+    assert reply.text == "Full cloud analysis."
+    assert reply.source == "cloud"
+    assert reply.error_code is None
+
+
+def test_declined_at_the_step_limit_the_model_answers_with_what_it_has(policy, audit) -> None:
+    backend = FakeBackend()
+    llm = FakeLLM(*looping(2), calls(("escalate_to_cloud", {"task": "review it", "reason": "too big"})),
+                  text("Here is what I managed to read."))  # fmt: skip
+    reply = make_agent(llm, policy, audit, service(policy, audit, backend), Recorder(False), max_rounds=3).handle("big")
+    assert backend.requests == []
+    assert reply.text == "Here is what I managed to read."
+    assert reply.source == "local" and reply.error_code is None
+    final = llm.calls[3]
+    assert final["tools"] is None  # nothing left to call
+    assert json.loads(final["messages"][-1]["content"])["error_code"] == "declined"
+
+
+def test_other_tools_are_not_run_at_the_step_limit(policy, audit) -> None:
+    llm = FakeLLM(*looping(3))
+    agent = make_agent(llm, policy, audit, service(policy, audit), Recorder(True), max_rounds=3)
+    reply = agent.handle("explore forever")
+    assert reply.error_code == "max_rounds"
+    assert sum(1 for e in events(audit) if e["event"] == "tool_call") == 2  # the third list_dir never ran
