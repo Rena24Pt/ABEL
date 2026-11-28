@@ -103,7 +103,7 @@ ADD_NOTE = (calls(("add_note", {"text": "dentist on Monday"})), text("Saved."))
 def test_the_core_says_hello_with_the_protocol_version(start) -> None:
     _, _, path = start()
     hello = Client(path).read()
-    assert hello == {"type": "hello", "protocol": PROTOCOL, "state": "idle"}
+    assert (hello["type"], hello["protocol"], hello["state"]) == ("hello", PROTOCOL, "idle")
 
 
 def test_the_socket_is_private(start) -> None:

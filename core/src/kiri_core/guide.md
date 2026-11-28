@@ -40,6 +40,8 @@ Everything that starts with `/` is a command for Mr. Kiri himself; it is never s
 | `/brain`, `/brain NAME` | list the brains, or switch the one you talk to (starts a new conversation) |
 | `/brain add` | create a new brain: he asks a few questions and writes it after your yes |
 | `/brain key NAME` | store an API key for brains that need one; typed hidden, never shown or logged |
+| `/load`, `/load NAME` | list the local models, or load one. A model is only used once you loaded it |
+| `/unload` | free the model's memory (for a game, for example). Nothing loads it again until you use `/load` |
 | `/model`, `/model NAME`, `/model unload` | list the models on the current brain's server, switch, or free the GPU memory |
 | `/cloud [options] TASK` | send a task straight to a cloud agent (see `/guide cloud`) |
 | `/reset` | forget the conversation, including the cloud one |

@@ -109,6 +109,10 @@ DEFAULT_MAX_ROUNDS = 6
 DEFAULT_MAX_CALLS_PER_ROUND = 3
 DEFAULT_TOOL_BUDGET_CHARS = 48_000  # roughly 12-16K tokens of tool results per request
 DEFAULT_MAX_HISTORY_TURNS = 10
+# Earlier questions and answers sent along with a new question, in characters (about 3,500 tokens).
+# With the instructions and tool list (about 6,000 tokens) and the tool results of one request (up
+# to about 16,000), a 32K context is never filled, however long the conversation gets.
+DEFAULT_MAX_HISTORY_CHARS = 12_000
 STEP_LIMIT_NOTE = (
     "[Step limit reached] Answer now, using only what you have already found. Do not call any more "
     "tools. If you could not finish, say what is missing."
@@ -148,6 +152,7 @@ class AgentReply:
     actions: tuple[ToolAction, ...] = ()
     source: str = "local"  # "cloud" when the answer came from the cloud brain
     cost_usd: float | None = None  # estimated cost of a cloud answer
+    context_tokens: int | None = None  # tokens the model's context held at its last call, if reported
 
 
 def build_registry(
@@ -214,6 +219,7 @@ class Agent:
         max_calls_per_round: int = DEFAULT_MAX_CALLS_PER_ROUND,
         tool_budget_chars: int = DEFAULT_TOOL_BUDGET_CHARS,
         max_history_turns: int = DEFAULT_MAX_HISTORY_TURNS,
+        max_history_chars: int = DEFAULT_MAX_HISTORY_CHARS,
         confirmer: Confirmer | None = None,
         cloud: CloudService | None = None,
         models: ModelManager | None = None,
@@ -249,6 +255,8 @@ class Agent:
         self.max_calls_per_round = max_calls_per_round
         self.tool_budget_chars = tool_budget_chars
         self.max_history_turns = max_history_turns
+        self.max_history_chars = max_history_chars
+        self._context_tokens: int | None = None  # how full the model's context was at the last call
         self.history: list[tuple[str, str]] = []  # (question, answer) of successful requests
 
     def handle(self, user_text: str) -> AgentReply:
@@ -341,7 +349,7 @@ class Agent:
         if self._priced:
             self._day_spent = self.cloud.spent_today() if self.cloud is not None else 0.0
         messages: list[dict[str, Any]] = [{"role": "system", "content": self.system_prompt}]
-        for question, answer in self.history[-self.max_history_turns :]:
+        for question, answer in self._recent_history():
             messages += [{"role": "user", "content": question}, {"role": "assistant", "content": answer}]
         messages.append({"role": "user", "content": user_text})
 
@@ -394,7 +402,8 @@ class Agent:
                 self.audit.reply(request_id, answer)
                 self.history.append((user_text, answer))
                 return AgentReply(answer, request_id, None, tool_calls, round_no, tuple(self._actions),
-                                  cost_usd=self._cost if self._priced else None)  # fmt: skip
+                                  cost_usd=self._cost if self._priced else None,
+                                  context_tokens=self._context_tokens)  # fmt: skip
             messages.append(_assistant_message(reply))
             for i, call in enumerate(reply.tool_calls):
                 if i >= self.max_calls_per_round:
@@ -422,6 +431,8 @@ class Agent:
         self._check_budget()
         start = time.monotonic()
         reply = self.llm.chat(messages, tools=tools)
+        if reply.prompt_tokens is not None:
+            self._context_tokens = reply.prompt_tokens + (reply.completion_tokens or 0)
         cost: dict[str, Any] = {}
         if self._priced:
             prompt, completion, estimated = reply.prompt_tokens, reply.completion_tokens, False
@@ -445,6 +456,19 @@ class Agent:
             completion_tokens=reply.completion_tokens,
         )
         return reply
+
+    def _recent_history(self) -> list[tuple[str, str]]:
+        """The newest earlier turns that fit both limits (turns and characters), oldest first.
+
+        The newest turn is always kept, even when it alone is over the character budget."""
+        kept: list[tuple[str, str]] = []
+        used = 0
+        for question, answer in reversed(self.history[-self.max_history_turns :] if self.max_history_turns else []):
+            used += len(question) + len(answer)
+            if kept and used > self.max_history_chars:
+                break
+            kept.append((question, answer))
+        return kept[::-1]
 
     @property
     def _priced(self) -> bool:

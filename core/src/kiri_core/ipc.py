@@ -29,11 +29,14 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from kiri_core.agent import Agent
+from kiri_core import commands
+from kiri_core.agent import Agent, AgentReply
 from kiri_core.confirm import DenyAll
 from kiri_core.tools.base import ConfirmRequest
 
-PROTOCOL = 1
+PROTOCOL = 2
+MAX_TYPED_CHARS = 200  # how much typed text a suggestion request may carry
+CONTEXT_SIZE_TTL_S = 30.0
 MAX_LINE_BYTES = 64 * 1024
 MAX_TEXT_CHARS = 4000  # the same limit as the dev terminal
 DEFAULT_CONFIRM_TIMEOUT_S = 300.0
@@ -74,7 +77,22 @@ class _Reset(_Strict):
     type: Literal["reset"]
 
 
-_INCOMING = {"user_message": _UserMessage, "confirm_response": _ConfirmResponse, "reset": _Reset}
+class _Command(_Strict):
+    """One of Mr. Kiri's own commands ("/load ..."), typed in the chat box. Never sent to a model."""
+
+    type: Literal["command"]
+    text: str = Field(min_length=1, max_length=MAX_TEXT_CHARS)
+
+
+class _Complete(_Strict):
+    """What the user has typed so far; the core answers with suggestions."""
+
+    type: Literal["complete"]
+    text: str = Field(max_length=MAX_TYPED_CHARS)
+
+
+_INCOMING = {"user_message": _UserMessage, "confirm_response": _ConfirmResponse, "reset": _Reset,
+             "command": _Command, "complete": _Complete}  # fmt: skip
 
 
 def _parse(line: bytes) -> _Strict | None:
@@ -199,6 +217,7 @@ class IpcServer:
         self._active = threading.Lock()  # held while an avatar is connected
         self._current: socket.socket | None = None
         self._closed = False
+        self._context_size: tuple[float, int | None] = (0.0, None)  # (when it was asked, the answer)
 
     def start(self) -> None:
         """Create the socket. Raises ``IpcError`` when the path is taken or is not ours to replace."""
@@ -293,7 +312,10 @@ class IpcServer:
                 self._active.release()
 
     def _converse(self, link: _Link) -> None:
-        link.send({"type": "hello", "protocol": PROTOCOL, "state": "idle"})
+        link.send({
+            "type": "hello", "protocol": PROTOCOL, "state": "idle",
+            "commands": [{"name": name, "usage": usage, "help": what} for name, usage, what in commands.COMMANDS],
+        })  # fmt: skip
         while not self._closed:
             try:
                 line = link.read_line(None)
@@ -310,8 +332,61 @@ class IpcServer:
             elif isinstance(message, _Reset):
                 self.agent.reset()
                 link.send({"type": "reset_done"})
+            elif isinstance(message, _Complete):
+                try:
+                    items = commands.complete(self.agent, message.text)
+                except Exception:  # suggestions are a convenience: never worth an error
+                    items = []
+                link.send({"type": "completions", "for": message.text, "items": items})
+            elif isinstance(message, _Command):
+                self._command(link, message.text.strip())
             else:
                 self._answer(link, message.text)
+
+    def _command(self, link: _Link, line: str) -> None:
+        if line == "/reset":
+            self.agent.reset()
+            link.send({"type": "reset_done"})
+            return
+        if line == "/cloud" or line.startswith("/cloud "):
+            options = commands.parse_cloud_command(line)
+            if options is None:
+                link.send({"type": "command_result", "text": commands.CLOUD_USAGE})
+                return
+            task = options.pop("task")
+            if "budget" in options:  # typed in the user's currency; the cloud brain counts in dollars
+                amount = options.pop("budget")
+                options["budget_usd"] = self.agent.cloud.config.to_usd(amount) if self.agent.cloud else amount
+            link.send({"type": "state", "value": "thinking"})
+            try:
+                reply = self.agent.handle_cloud(task, **options)
+            except Exception:
+                link.send(_error("internal_error", "Something went wrong inside Mr. Kiri."))
+                link.send({"type": "state", "value": "idle"})
+                return
+            self._send_reply(link, reply)
+            return
+        link.send({"type": "state", "value": "thinking"})  # loading a model takes a few seconds
+        try:
+            text = commands.run_text_command(self.agent, line)
+        except Exception:
+            text = "That command failed unexpectedly."
+        link.send({"type": "command_result", "text": text})
+        link.send({"type": "state", "value": "idle"})
+
+    def _model_context(self) -> int | None:
+        """The loaded model's context size in tokens, asked from the model server now and then."""
+        asked, size = self._context_size
+        if time.monotonic() - asked < CONTEXT_SIZE_TTL_S:
+            return size
+        size = None
+        try:
+            if self.agent.models is not None:
+                size = next((m.context for m in self.agent.models.list() if m.current), None)
+        except Exception:
+            size = None
+        self._context_size = (time.monotonic(), size)
+        return size
 
     def _answer(self, link: _Link, text: str) -> None:
         link.send({"type": "state", "value": "thinking"})
@@ -321,6 +396,9 @@ class IpcServer:
             link.send(_error("internal_error", "Something went wrong inside Mr. Kiri."))
             link.send({"type": "state", "value": "idle"})
             return
+        self._send_reply(link, reply)
+
+    def _send_reply(self, link: _Link, reply: AgentReply) -> None:
         if reply.error_code:
             link.send(_error(reply.error_code, reply.text, request_id=reply.request_id))
             link.send({"type": "state", "value": "offline" if reply.error_code == "llm_unavailable" else "idle"})
@@ -329,5 +407,7 @@ class IpcServer:
             "type": "assistant_message", "text": reply.text, "request_id": reply.request_id, "source": reply.source,
             "actions": [{"tool": a.tool, "outcome": a.outcome, "error_code": a.error_code} for a in reply.actions],
             "cost_usd": reply.cost_usd,
+            "context_used": reply.context_tokens,
+            "context_size": self._model_context() if reply.context_tokens is not None else None,
         })  # fmt: skip
         link.send({"type": "state", "value": "idle"})

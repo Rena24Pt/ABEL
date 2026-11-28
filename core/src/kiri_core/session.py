@@ -76,8 +76,10 @@ class Session:
     def _llm(self, brain: Brain, api_key: str | None) -> ChatModel:
         if self.llm_factory is not None:
             return self.llm_factory(brain)
-        return LocalLLM(LLMConfig(base_url=brain.url or "", model=brain.model,
-                                  timeout_s=brain.timeout_s or DEFAULT_TIMEOUT_S, api_key=api_key))  # fmt: skip
+        # On this machine a model is only used when the user has loaded it; a provider's server
+        # manages its own models.
+        return LocalLLM(LLMConfig(base_url=brain.url or "", model=brain.model, timeout_s=brain.timeout_s or DEFAULT_TIMEOUT_S,
+                                  api_key=api_key, require_loaded=brain.location == "local"))  # fmt: skip
 
     def use(self, brains: Brains) -> None:
         """Take a changed set of brains (after one was added) into use everywhere."""

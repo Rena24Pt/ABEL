@@ -35,6 +35,16 @@ from kiri_core.agent import Agent, AgentReply, ToolAction, build_registry
 from kiri_core.audit import AuditLog
 from kiri_core.brains import CLOUD_MODES, TOOL_GROUPS, BrainError, Brains, is_this_machine, prepare_brain, write_brains
 from kiri_core.cloud import ClaudeCodeBackend, CloudConfig, CloudService
+from kiri_core.commands import (  # noqa: F401  (HELP and the parser are part of this module's interface)
+    CLOUD_USAGE,
+    HELP,
+    _brain_command,
+    _cd_command,
+    _guide_command,
+    _model_command,
+    normalise,
+    parse_cloud_command,
+)
 from kiri_core.confirm import TerminalConfirmer
 from kiri_core.context import Context
 from kiri_core.ipc import IpcError, IpcServer, default_socket_path
@@ -50,32 +60,6 @@ from kiri_core.tools.opening import Opener
 MAX_INPUT_CHARS = 4000
 _ARG_PREVIEW_CHARS = 120
 
-CLOUD_USAGE = (
-    "Usage: /cloud [--brain NAME] [--mode read-only|workspace] [--model NAME] [--budget AMOUNT] "
-    "[--folder PATH]... [--new] <task>"
-)
-_CLOUD_MODES = {"read-only": "read_only", "read_only": "read_only", "workspace": "workspace"}
-
-HELP = f"""\
-Commands:
-  /help    show this help
-  /guide   the user guide: how to use and set up Mr. Kiri; /guide TOPIC shows one topic
-  /reset   forget the conversation so far (the cloud one too)
-  /cloud   send a task straight to the cloud brain; you confirm before anything is sent
-           {CLOUD_USAGE}
-           --mode: read-only (default) reads the folders you share; workspace lets it write, run
-                   code and use the web inside a sandbox, in your workspace folder only
-           --folder: a folder it may read (repeatable, read-only mode)
-           --new: start a new cloud conversation
-  /cd      show the current folder; /cd PATH sets it ("this repo", "here")
-  /brain   list the brains (models with their own settings and tools); /brain NAME switches;
-           /brain add creates a new one: it asks a few questions and writes it after your yes
-           /brain key NAME stores an API key (you type it hidden; it is never shown or logged)
-  /model   list the local models; /model NAME switches; /model unload frees the memory
-  /quit    leave (Ctrl-D works too)
-Anything else is sent to Mr. Kiri. Ctrl-C cancels the current question."""
-
-
 def build_agent() -> Agent:
     policy = Policy.load()  # raises PolicyError on a broken policy file
     config = CloudConfig.load(policy.home)  # raises CloudConfigError (a PolicyError) on a broken cloud.toml
@@ -85,278 +69,6 @@ def build_agent() -> Agent:
     session = Session(policy=policy, audit=audit, brains=brains, context=Context(), cloud=cloud,
                       desktop=Opener(policy), reminders=Reminders())  # fmt: skip
     return session.agent()
-
-
-def _guide_command(line: str, out: TextIO) -> None:
-    """/guide: list the guide's topics, or show one."""
-    topics = guide.topics()
-    wanted = line.split(maxsplit=1)[1].strip().lower() if " " in line.strip() else ""
-    if wanted in topics:
-        print(topics[wanted], file=out)
-        return
-    if wanted:
-        print(sanitize(f"There is no topic called {wanted!r}."), file=out)
-    print("The guide has these topics:", file=out)
-    for name, section in topics.items():
-        print(f"  /guide {name:14} {guide.summary(section)}", file=out)
-
-
-class _Cancelled(Exception):
-    """The user gave up on /brain add, or an answer cannot be used."""
-
-
-def _words(answer: str) -> list[str]:
-    return [word for word in answer.replace(",", " ").split() if word]
-
-
-def _number(answer: str, what: str) -> float:
-    try:
-        return float(answer.replace(",", "."))
-    except ValueError:
-        raise _Cancelled(f"{answer!r} is not a number ({what}).") from None
-
-
-def _brain_add(agent: Agent, name: str, input_fn: Callable[[str], str], out: TextIO) -> None:
-    """/brain add: ask what the new brain is, show the entry, and write it after a yes."""
-    session = agent.session
-
-    def ask(question: str) -> str:
-        try:
-            return input_fn(question).strip()
-        except (EOFError, KeyboardInterrupt):
-            print(file=out)
-            raise _Cancelled("Cancelled.") from None
-
-    try:
-        name = name or ask("Name for the new brain (lowercase, for example qwen): ")
-        if not name:
-            raise _Cancelled("No name given.")
-        prepare_brain(session.brains, name, {"kind": "claude-code"})  # the name alone: valid and free?
-        print("What kind of brain is it?", file=out)
-        print("  1  a model server you talk to (OpenAI-compatible: PolyStrata, LM Studio, llama.cpp, Ollama)", file=out)
-        print("  2  a cloud agent you send tasks to (Claude Code)", file=out)
-        kind = {"": "tools", "1": "tools", "2": "claude-code"}.get(ask("Kind [1]: "))
-        if kind is None:
-            raise _Cancelled("That is not one of the kinds.")
-        settings: dict = {"kind": kind}
-        if kind == "tools":
-            settings["url"] = ask("Address of the server (for example http://localhost:1234/v1): ")
-            if not is_this_machine(settings["url"]):
-                settings["location"] = "remote"
-            model = ask("Model name (Enter: whatever the server has loaded): ")
-            key = ask("Name for its API key, if the server needs one (for example venice; Enter: none): ")
-            if key:
-                settings["key"] = key
-                price_in = ask("Price of 1 million input tokens in US dollars (Enter: not counted in the budget): ")
-                if price_in:
-                    settings["usd_per_mtok_in"] = _number(price_in, "the input price")
-                    price_out = ask("Price of 1 million output tokens in US dollars: ")
-                    settings["usd_per_mtok_out"] = _number(price_out, "the output price")
-                    budget = ask("Budget for one request, in your currency (Enter: the general one): ")
-                    if budget:
-                        settings["budget_per_request"] = _number(budget, "the budget")
-            groups = _words(ask(f"Tool groups, from: {', '.join(TOOL_GROUPS)} (Enter: all of them): "))
-            if groups:
-                settings["tools"] = groups
-        else:
-            model = ask("Model (for example sonnet or opus; Enter: the default one): ")
-            modes = [m.replace("-", "_") for m in _words(ask(f"Modes, from: {', '.join(CLOUD_MODES)} (Enter: both): "))]
-            if modes:
-                settings["modes"] = modes
-            budget = ask("Budget for one request, in your currency (Enter: the general one): ")
-            if budget:
-                settings["budget_per_request"] = _number(budget, "the budget")
-        if model:
-            settings["model"] = model
-        timeout = ask("Seconds to wait for an answer (Enter: the usual): ")
-        if timeout:
-            settings["timeout_s"] = _number(timeout, "the seconds to wait")
-        text, block, brains = prepare_brain(session.brains, name, settings)
-        print(sanitize(f"This will be added to {session.brains.path}:\n\n{block}"), file=out)
-        if settings.get("location") == "remote":
-            print("That address is another machine, so it is marked remote: what this brain reads is sent there.", file=out)
-        if ask("Write it? [y/N] ").lower() not in ("y", "yes"):
-            raise _Cancelled("Not confirmed.")
-        write_brains(session.brains.path, text)
-    except (_Cancelled, BrainError, OSError) as exc:
-        agent.audit.log("brain_add", brain=name, ok=False, error=getattr(exc, "code", "cancelled"))
-        print(sanitize(f"{exc} Nothing was written."), file=out)
-        return
-    session.use(brains)
-    agent.audit.log("brain_add", brain=name, kind=kind, location=brains.all[name].location, ok=True)
-    how = f"/brain {name}" if kind == "tools" else f"/cloud --brain {name} TASK"
-    print(sanitize(f"Added {name}. Use it with {how}."), file=out)
-    needs = brains.all[name].key
-    if needs and not has_key(needs, session.keys_path):
-        print(sanitize(f"First store its key with /brain key {needs}."), file=out)
-
-
-def _brain_key(agent: Agent, argument: str, secret_fn: Callable[[str], str], out: TextIO) -> None:
-    """/brain key NAME: store an API key. It is typed hidden and goes to the keys file only."""
-    parts = argument.split()
-    if len(parts) != 2:  # also when a key was typed on the command line: that would end up on the screen
-        print("Usage: /brain key NAME   (you are then asked for the key; what you type is not shown)", file=out)
-        return
-    name = parts[1]
-    try:
-        check_name(name)
-        try:
-            value = secret_fn(f"Key for {name} (not shown while you type or paste): ").strip()
-        except (EOFError, KeyboardInterrupt):
-            value = ""
-        if not value:
-            raise BrainError("cancelled", "No key given.")
-        path = save_key(name, value, agent.session.keys_path)
-    except (BrainError, OSError) as exc:
-        agent.audit.log("brain_key", key=name, ok=False, error=getattr(exc, "code", "os_error"))
-        print(sanitize(f"{exc} Nothing was saved."), file=out)
-        return
-    agent.audit.log("brain_key", key=name, ok=True)
-    print(sanitize(f"Stored the key {name} in {path} (only you can read it)."), file=out)
-
-
-def _brain_command(
-    agent: Agent, line: str, out: TextIO, input_fn: Callable[[str], str] = input,
-    secret_fn: Callable[[str], str] = getpass.getpass,
-) -> None:  # fmt: skip
-    """/brain: list the brain profiles, switch the one you are talking to, or add one."""
-    session = agent.session
-    if session is None:
-        print("Brain profiles are not available here.", file=out)
-        return
-    argument = line.split(maxsplit=1)[1].strip() if " " in line.strip() else ""
-    if argument == "add" or argument.startswith("add "):
-        _brain_add(agent, argument[3:].strip(), input_fn, out)
-        return
-    if argument == "key" or argument.startswith("key "):
-        _brain_key(agent, argument, secret_fn, out)
-        return
-    if argument:
-        try:
-            brain = session.switch(agent, argument)
-        except BrainError as exc:
-            agent.audit.log("brain_switch", brain=argument, ok=False, error=exc.code)
-            print(sanitize(str(exc)), file=out)
-            return
-        agent.audit.log("brain_switch", brain=brain.name, ok=True, location=brain.location)
-        where = "" if brain.location == "local" else " It runs on another machine: what you type is sent there."
-        print(sanitize(f"Now talking to {brain.name}. This is a new conversation.{where}"), file=out)
-        return
-    for brain in session.brains.all.values():
-        mark = "*" if agent.brain is not None and brain.name == agent.brain.name else " "
-        if brain.kind == "tools":
-            where = "this machine" if brain.location == "local" else "another machine"
-            details = f"{brain.url} ({where})  tools: {', '.join(brain.tools)}"
-            if brain.key:
-                stored = has_key(brain.key, session.keys_path)
-                details += f"  key: {brain.key} ({'stored' if stored else f'missing: /brain key {brain.key}'})"
-            if brain.usd_per_mtok_in is not None:
-                details += f"  price: ${brain.usd_per_mtok_in:g}/${brain.usd_per_mtok_out:g} per million tokens"
-            elif brain.key:
-                details += "  price: not set (not counted in the budget)"
-        else:
-            budget = f"  budget: {brain.budget_per_request:g} per request" if brain.budget_per_request else ""
-            default = "  (default for /cloud)" if brain.name == session.brains.cloud else ""
-            details = f"cloud agent  model: {brain.model or 'default'}  modes: {', '.join(brain.modes)}{budget}{default}"
-        print(sanitize(f"{mark} {brain.name}  [{brain.kind}]  {details}"), file=out)
-    print("Switch with /brain NAME. Cloud agents are used with /cloud. Create one with /brain add.", file=out)
-
-
-def _cd_command(agent: Agent, line: str, out: TextIO) -> None:
-    """/cd: show or set the folder that "here" and "this repo" refer to."""
-    if agent.context is None or agent.policy is None:
-        print("A current folder is not available here.", file=out)
-        return
-    argument = line.split(maxsplit=1)[1].strip() if " " in line.strip() else ""
-    if argument:
-        try:
-            agent.context.change(agent.policy, argument)
-        except ValueError as exc:
-            print(sanitize(str(exc)), file=out)
-            return
-    if agent.context.cwd is None:
-        print("No current folder. Set one with /cd PATH.", file=out)
-    else:
-        print(sanitize(f"Current folder: {agent._short(agent.context.cwd)}"), file=out)
-
-
-def _model_command(agent: Agent, line: str, out: TextIO) -> None:
-    """/model: list the local models, switch to one, or unload the current one."""
-    if agent.models is None:
-        why = "this brain runs on another machine" if agent.off_machine else "no model server is configured"
-        print(f"Choosing a model is not available: {why}.", file=out)
-        return
-    argument = line.split(maxsplit=1)[1].strip() if " " in line.strip() else ""
-    try:
-        if not argument:
-            for m in agent.models.list():
-                context = f"{m.context // 1024}K context" if m.context else ""
-                vram = f"VRAM {m.vram_gb[0]:g}-{m.vram_gb[1]:g} GB" if m.vram_gb else ""
-                details = "  ".join(x for x in (m.status, context, vram, m.problem or "") if x)
-                print(sanitize(f"{'*' if m.current else ' '} {m.id}  ({m.name})  {details}"), file=out)
-            print("Switch with /model NAME. Free the memory with /model unload.", file=out)
-        elif argument == "unload":
-            agent.models.unload()
-            agent.audit.log("model_unload", ok=True)
-            print("Model unloaded: its memory is free. The next question loads it again.", file=out)
-        else:
-            print(sanitize(f"Loading {argument}... (this can take a while)"), file=out)
-            start = time.monotonic()
-            try:
-                info = agent.models.switch(argument)
-            except ModelError as exc:
-                agent.audit.log("model_switch", model=argument, ok=False, error=exc.code)
-                raise
-            use_model = getattr(agent.llm, "use_model", None)
-            if use_model is not None:
-                use_model(info.id)
-            agent.audit.log("model_switch", model=info.id, ok=True, duration_ms=int((time.monotonic() - start) * 1000))
-            print(sanitize(f"Now using {info.id} ({info.name})."), file=out)
-    except ModelError as exc:
-        print(sanitize(str(exc)), file=out)
-
-
-def parse_cloud_command(line: str) -> dict | None:
-    """Options and task of a ``/cloud`` line, or None when it is not valid.
-
-    Options come first; everything after them is the task, so a task may contain dashes.
-    """
-    try:
-        tokens = shlex.split(line)[1:]
-    except ValueError:  # an unbalanced quote: fall back to plain words
-        tokens = line.split()[1:]
-    options: dict = {"folders": []}
-    i = 0
-    while i < len(tokens) and tokens[i].startswith("--"):
-        flag = tokens[i]
-        if flag == "--new":
-            options["new_session"] = True
-            i += 1
-            continue
-        if flag not in ("--model", "--budget", "--folder", "--mode", "--brain") or i + 1 >= len(tokens):
-            return None
-        value = tokens[i + 1]
-        if flag == "--model":
-            options["model"] = value
-        elif flag == "--brain":
-            options["brain"] = value
-        elif flag == "--mode":
-            if value not in _CLOUD_MODES:
-                return None
-            options["mode"] = _CLOUD_MODES[value]
-        elif flag == "--folder":
-            options["folders"].append(value)
-        else:
-            try:
-                options["budget"] = float(value)  # in the user's currency
-            except ValueError:
-                return None
-        i += 2
-    task = " ".join(tokens[i:])
-    if not task:
-        return None
-    options["task"] = task
-    return options
 
 
 def main(
@@ -431,6 +143,7 @@ def _repl(
         if not line:
             continue
         if line.startswith("/"):
+            line = normalise(line)  # /load and /unload are /model
             if line in ("/quit", "/exit"):
                 return 0
             if line == "/help":

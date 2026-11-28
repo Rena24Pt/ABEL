@@ -38,6 +38,10 @@ class LLMConfig:
     model: str | None = None  # None = use the first model the server reports as loaded
     timeout_s: float = DEFAULT_TIMEOUT_S
     api_key: str | None = field(default=None, repr=False)  # for servers that need one; never printed
+    # Only ask a model that is loaded right now. A server like PolyStrata loads a model by itself when
+    # a request names it; with this set, an unloaded model means "say so", not "load it": loading is
+    # the user's decision (it takes most of the GPU's memory).
+    require_loaded: bool = False
 
     @classmethod
     def from_env(cls) -> "LLMConfig":
@@ -92,7 +96,7 @@ class LocalLLM:
         self.config = dataclasses.replace(self.config, model=name)
 
     def _model(self) -> str:
-        if self.config.model:
+        if self.config.model and not self.config.require_loaded:
             return self.config.model
         try:
             models = self._client.models.list().data
@@ -105,12 +109,20 @@ class LocalLLM:
             raise LLMUnavailableError("The model server is running but no model is loaded.")
         # With several models installed the first one listed is not necessarily the one in memory:
         # prefer the model the server reports as loaded.
+        states = {}
         for model in models:
             status = getattr(model, "status", None)
-            value = status.get("value") if isinstance(status, dict) else status
-            if value == "loaded":
-                return model.id
-        return models[0].id
+            states[model.id] = status.get("value") if isinstance(status, dict) else status
+        loaded = [name for name, state in states.items() if state == "loaded"]
+        reports_states = any(state is not None for state in states.values())
+        if self.config.require_loaded and reports_states:
+            if not loaded:
+                raise LLMUnavailableError("No model is loaded. Load one with /load NAME (/load lists them).")
+            if self.config.model and self.config.model not in loaded:
+                raise LLMUnavailableError(f"The model {self.config.model} is not loaded. Load it with /load {self.config.model}.")
+        if self.config.model:
+            return self.config.model
+        return loaded[0] if loaded else models[0].id
 
     def ask(self, prompt: str, system: str | None = None) -> str:
         messages = []
