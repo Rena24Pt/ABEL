@@ -1,0 +1,333 @@
+"""The core's side of the connection to the avatar: a Unix socket, one JSON object per line.
+
+The avatar shows things and passes on what the user typed or clicked. It decides nothing:
+every message it sends is validated here, and a confirmation is approved only by a
+``confirm_response`` with the right id and a literal ``true``. The protocol is described in
+``docs/ipc-protocol.md``.
+
+Safety properties of the server:
+
+- the socket lives in ``$XDG_RUNTIME_DIR`` (a per-user folder), is created with mode 600, and a
+  connection from another user id is dropped (``SO_PEERCRED``);
+- one avatar at a time; a second connection is told the core is busy;
+- lines are limited in length; a bad message gets an error and never reaches the model;
+- no avatar connected, a hang-up, a timeout or anything unexpected during a confirmation
+  all mean "no".
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import socket
+import stat
+import struct
+import threading
+import time
+from pathlib import Path
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from kiri_core.agent import Agent
+from kiri_core.confirm import DenyAll
+from kiri_core.tools.base import ConfirmRequest
+
+PROTOCOL = 1
+MAX_LINE_BYTES = 64 * 1024
+MAX_TEXT_CHARS = 4000  # the same limit as the dev terminal
+DEFAULT_CONFIRM_TIMEOUT_S = 300.0
+SOCKET_NAME = "kiri.sock"
+
+
+class IpcError(Exception):
+    """The IPC server cannot start."""
+
+
+def default_socket_path() -> Path:
+    runtime = os.environ.get("XDG_RUNTIME_DIR", "")
+    if not os.path.isabs(runtime):
+        # No fallback to a shared folder such as /tmp: another user could put a socket there first.
+        raise IpcError("XDG_RUNTIME_DIR is not set, so there is no private place for the socket.")
+    return Path(runtime) / SOCKET_NAME
+
+
+# --- messages from the avatar ------------------------------------------------------------
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class _UserMessage(_Strict):
+    type: Literal["user_message"]
+    text: str = Field(min_length=1, max_length=MAX_TEXT_CHARS)
+
+
+class _ConfirmResponse(_Strict):
+    type: Literal["confirm_response"]
+    id: str = Field(min_length=1, max_length=64)
+    approved: Any = None  # kept as sent: only a literal true approves, and that is checked by identity
+
+
+class _Reset(_Strict):
+    type: Literal["reset"]
+
+
+_INCOMING = {"user_message": _UserMessage, "confirm_response": _ConfirmResponse, "reset": _Reset}
+
+
+def _parse(line: bytes) -> _Strict | None:
+    """The message in this line, or None when it is not one the core accepts."""
+    try:
+        data = json.loads(line.decode("utf-8"))
+        return _INCOMING[data["type"]].model_validate(data)
+    except (UnicodeDecodeError, ValueError, KeyError, TypeError, ValidationError):
+        return None
+
+
+# --- one connection ----------------------------------------------------------------------
+
+
+class _TooLong(Exception):
+    pass
+
+
+class _Link:
+    """Line-based reading and writing on one connection."""
+
+    def __init__(self, sock: socket.socket) -> None:
+        self._sock = sock
+        self._buffer = b""
+        self._write_lock = threading.Lock()
+
+    def read_line(self, timeout: float | None) -> bytes | None:
+        """The next line; None when the other side hung up. Raises ``TimeoutError`` or ``_TooLong``."""
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while b"\n" not in self._buffer:
+            if len(self._buffer) > MAX_LINE_BYTES:
+                raise _TooLong
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError
+                self._sock.settimeout(remaining)
+            else:
+                self._sock.settimeout(None)
+            try:
+                chunk = self._sock.recv(65536)
+            except TimeoutError:
+                raise
+            except OSError:
+                return None
+            if not chunk:
+                return None
+            self._buffer += chunk
+        line, _, self._buffer = self._buffer.partition(b"\n")
+        if len(line) > MAX_LINE_BYTES:
+            raise _TooLong
+        return line
+
+    def send(self, message: dict[str, Any]) -> None:
+        data = (json.dumps(message, ensure_ascii=False) + "\n").encode("utf-8")
+        with self._write_lock:
+            try:
+                self._sock.settimeout(10)
+                self._sock.sendall(data)
+            except OSError:
+                pass  # the avatar is gone; the reading side notices and ends the connection
+
+
+class _IpcConfirmer:
+    """Asks the avatar. Anything but a matching ``confirm_response`` with a literal true is a no."""
+
+    def __init__(self, link: _Link, timeout_s: float) -> None:
+        self._link = link
+        self._timeout_s = timeout_s
+
+    def confirm(self, request: ConfirmRequest) -> bool:
+        self._link.send({"type": "state", "value": "confirm_request"})
+        self._link.send({
+            "type": "confirm_request", "id": request.id, "action": request.action, "level": request.level.value,
+            "summary": request.summary, "details": [[label, value] for label, value in request.details],
+        })  # fmt: skip
+        approved = self._wait(request.id)
+        self._link.send({"type": "state", "value": "thinking"})
+        return approved
+
+    def _wait(self, request_id: str) -> bool:
+        deadline = time.monotonic() + self._timeout_s
+        while True:
+            try:
+                line = self._link.read_line(max(deadline - time.monotonic(), 0.0))
+            except (TimeoutError, _TooLong):
+                return False
+            if line is None:
+                return False
+            message = _parse(line)
+            if isinstance(message, _ConfirmResponse) and message.id == request_id:
+                return message.approved is True
+            if isinstance(message, _ConfirmResponse):
+                self._link.send(_error("nothing_to_confirm", "That is not the confirmation that is open."))
+            elif message is None:
+                self._link.send(_error("bad_message", "That message is not valid."))
+            else:  # a new question or a reset while a confirmation is open: dropped, never queued
+                self._link.send(_error("waiting_for_confirmation", "Answer the open confirmation first."))
+
+
+def _error(code: str, message: str, **extra: Any) -> dict[str, Any]:
+    return {"type": "error", "code": code, "message": message, **extra}
+
+
+# --- the server ----------------------------------------------------------------------------
+
+
+class IpcServer:
+    def __init__(
+        self,
+        agent: Agent,
+        path: Path,
+        *,
+        confirm_timeout_s: float = DEFAULT_CONFIRM_TIMEOUT_S,
+        allowed_uid: int | None = None,
+    ) -> None:
+        self.agent = agent
+        self.path = Path(path)
+        self.confirm_timeout_s = confirm_timeout_s
+        self.allowed_uid = os.geteuid() if allowed_uid is None else allowed_uid
+        self._listener: socket.socket | None = None
+        self._active = threading.Lock()  # held while an avatar is connected
+        self._current: socket.socket | None = None
+        self._closed = False
+
+    def start(self) -> None:
+        """Create the socket. Raises ``IpcError`` when the path is taken or is not ours to replace."""
+        self._clear_stale()
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        old_umask = os.umask(0o177)  # the socket file is born with mode 600
+        try:
+            listener.bind(str(self.path))
+        except OSError as exc:
+            listener.close()
+            raise IpcError(f"Cannot create the socket {self.path}: {exc}") from exc
+        finally:
+            os.umask(old_umask)
+        listener.listen(4)
+        self._listener = listener
+        self.agent.confirmer = DenyAll()  # until an avatar connects there is nobody to ask
+
+    def _clear_stale(self) -> None:
+        try:
+            info = os.lstat(self.path)
+        except FileNotFoundError:
+            return
+        if not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.geteuid():
+            raise IpcError(f"{self.path} exists and is not a socket of yours; it was left alone.")
+        probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        probe.settimeout(1)
+        try:
+            probe.connect(str(self.path))
+        except (ConnectionRefusedError, FileNotFoundError):
+            pass  # nobody listens: a leftover from a core that did not exit cleanly
+        except OSError as exc:
+            raise IpcError(f"Cannot tell whether {self.path} is in use: {exc}") from exc
+        else:
+            raise IpcError(f"Mr. Kiri is already running (something is listening on {self.path}).")
+        finally:
+            probe.close()
+        os.unlink(self.path)
+
+    def serve_forever(self) -> None:
+        assert self._listener is not None, "start() first"
+        while not self._closed:
+            try:
+                conn, _ = self._listener.accept()
+            except OSError:
+                break  # closed
+            threading.Thread(target=self._handle, args=(conn,), daemon=True).start()
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        for sock in (self._listener, self._current):
+            if sock is not None:
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+                sock.close()
+        if self._listener is not None:
+            try:
+                if stat.S_ISSOCK(os.lstat(self.path).st_mode):
+                    os.unlink(self.path)
+            except OSError:
+                pass
+
+    # --- one avatar ------------------------------------------------------------------------
+
+    def _handle(self, conn: socket.socket) -> None:
+        with conn:
+            try:
+                _, uid, _ = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))
+            except OSError:
+                return
+            if uid != self.allowed_uid:
+                return  # another user: not a word
+            link = _Link(conn)
+            if not self._active.acquire(blocking=False):
+                link.send(_error("busy", "Another avatar is already connected."))
+                return
+            try:
+                self._current = conn
+                self.agent.audit.log("ipc_connect")
+                self.agent.confirmer = _IpcConfirmer(link, self.confirm_timeout_s)
+                self._converse(link)
+            finally:
+                self.agent.confirmer = DenyAll()
+                self._current = None
+                try:
+                    self.agent.audit.log("ipc_disconnect")
+                except Exception:  # an unwritable audit log must not keep the lock held
+                    pass
+                self._active.release()
+
+    def _converse(self, link: _Link) -> None:
+        link.send({"type": "hello", "protocol": PROTOCOL, "state": "idle"})
+        while not self._closed:
+            try:
+                line = link.read_line(None)
+            except _TooLong:
+                link.send(_error("line_too_long", "That message is too long."))
+                return
+            if line is None:
+                return
+            message = _parse(line)
+            if message is None:
+                link.send(_error("bad_message", "That message is not valid."))
+            elif isinstance(message, _ConfirmResponse):
+                link.send(_error("nothing_to_confirm", "There is no open confirmation."))
+            elif isinstance(message, _Reset):
+                self.agent.reset()
+                link.send({"type": "reset_done"})
+            else:
+                self._answer(link, message.text)
+
+    def _answer(self, link: _Link, text: str) -> None:
+        link.send({"type": "state", "value": "thinking"})
+        try:
+            reply = self.agent.handle(text)
+        except Exception:  # a bug in the core: say so, stay up
+            link.send(_error("internal_error", "Something went wrong inside Mr. Kiri."))
+            link.send({"type": "state", "value": "idle"})
+            return
+        if reply.error_code:
+            link.send(_error(reply.error_code, reply.text, request_id=reply.request_id))
+            link.send({"type": "state", "value": "offline" if reply.error_code == "llm_unavailable" else "idle"})
+            return
+        link.send({
+            "type": "assistant_message", "text": reply.text, "request_id": reply.request_id, "source": reply.source,
+            "actions": [{"tool": a.tool, "outcome": a.outcome, "error_code": a.error_code} for a in reply.actions],
+            "cost_usd": reply.cost_usd,
+        })  # fmt: skip
+        link.send({"type": "state", "value": "idle"})

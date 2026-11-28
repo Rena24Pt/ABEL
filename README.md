@@ -294,7 +294,7 @@ with 23 tools on offer.
 | 2 | Cloud brain: confirmation, outgoing check, read-only and workspace modes, budgets, evaluation | done |
 | 2b | Daily assistant: local-only folders, model switching, git with confirmation, opening things, system information, notes and reminders | done |
 | 2c | Brain profiles: settings and permissions per model (local, cloud, self-hosted) | done |
-| 3 | Avatar: a transparent, click-through character on the desktop with a chat box (Rust, Wayland) | planned |
+| 3 | Avatar: a transparent, click-through character on the desktop with a chat box (Rust, Wayland) | in progress (the core's side of the connection is done: `--serve`, [`docs/ipc-protocol.md`](docs/ipc-protocol.md)) |
 | 4 | Behaviour: wandering, perching on windows, napping, asking for attention | planned |
 | 5 | Memory and personality | planned |
 | 6 | Proactive messages and reminders | planned |

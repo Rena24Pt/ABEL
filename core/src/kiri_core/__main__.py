@@ -2,6 +2,7 @@
 
     uv run python -m kiri_core                      # interactive (REPL)
     uv run python -m kiri_core "where is my hyprland config?"   # one question
+    uv run python -m kiri_core --serve              # no terminal: serve the avatar over the socket
 
 In the REPL, ``/cloud <task>`` sends a task straight to the cloud brain (after a
 confirmation that shows exactly what leaves the machine).
@@ -23,6 +24,7 @@ from __future__ import annotations
 import getpass
 import json
 import shlex
+import signal
 import sys
 import time
 from collections.abc import Callable
@@ -35,6 +37,7 @@ from kiri_core.brains import CLOUD_MODES, TOOL_GROUPS, BrainError, Brains, is_th
 from kiri_core.cloud import ClaudeCodeBackend, CloudConfig, CloudService
 from kiri_core.confirm import TerminalConfirmer
 from kiri_core.context import Context
+from kiri_core.ipc import IpcError, IpcServer, default_socket_path
 from kiri_core.keys import check_name, has_key, keys_path, save_key
 from kiri_core.llm import LLMConfig, LocalLLM
 from kiri_core.models import ModelError, ModelManager
@@ -373,6 +376,8 @@ def main(
     except PolicyError as exc:
         print(f"[error] {sanitize(str(exc))}", file=err)
         return 2
+    if args == ["--serve"]:
+        return serve(agent, out)
     if agent.confirmer is None:
         agent.confirmer = TerminalConfirmer(input_fn, out)
 
@@ -381,6 +386,30 @@ def main(
         _show(reply, out, err, prefix="", money=_money(agent))
         return 1 if reply.error_code else 0
     return _repl(agent, input_fn, out, err, secret_fn)
+
+
+def serve(agent: Agent, out: TextIO) -> int:
+    """--serve: no terminal; wait for the avatar on the Unix socket until Ctrl-C."""
+    try:
+        server = IpcServer(agent, default_socket_path())
+        server.start()
+    except IpcError as exc:
+        print(f"[error] {sanitize(str(exc))}", file=out)
+        return 2
+    print(sanitize(f"Mr. Kiri is listening on {server.path}. Ctrl-C stops him."), file=out, flush=True)
+
+    def stop(signum: int, frame: object) -> None:  # a plain "stop" (systemd, kill) ends as cleanly as Ctrl-C
+        raise KeyboardInterrupt
+
+    previous = signal.signal(signal.SIGTERM, stop)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+        server.close()  # removes the socket file
+    return 0
 
 
 def _repl(
