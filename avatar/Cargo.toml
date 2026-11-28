@@ -1,0 +1,17 @@
+[package]
+name = "kiri-avatar"
+version = "0.1.0"
+edition = "2024"
+description = "Mr. Kiri's body: a transparent desktop character that talks to the core over a Unix socket"
+publish = false
+
+[dependencies]
+gtk4 = { version = "0.11", features = ["v4_12"] }
+gtk4-layer-shell = "0.9"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+
+[profile.release]
+opt-level = "s"     # small code: the work is done by GTK, not by hot loops of ours
+lto = "thin"
+strip = true

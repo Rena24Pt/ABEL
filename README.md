@@ -285,6 +285,22 @@ Every case runs on a fresh fake home folder, and every confirmation is declined,
 sent anywhere. Reports are in [`eval/results/`](eval/results/); the latest: Inkling 2 Mini passes 39 of 40
 with 23 tools on offer.
 
+## The avatar (work in progress)
+
+`avatar/` is a small Rust program (GTK4 with layer-shell) that shows Mr. Kiri on the desktop: a transparent
+window on the compositor's overlay layer, pinned to a screen corner, playing the idle animation. Clicks go
+through everywhere except on the character. It needs a Wayland compositor with layer-shell (Hyprland, Sway and
+others) and the `gtk4` and `gtk4-layer-shell` libraries.
+
+```bash
+cd avatar
+cargo run --release        # cargo test runs its unit tests
+```
+
+It is built to cost little while it is always on: with the idle animation it uses about 20 MB of memory,
+about 0.1% of one CPU core and no video memory (it draws with the CPU by default, so the local model keeps the
+GPU; set `GSK_RENDERER` to choose another renderer). It does not talk to the core yet.
+
 ## Roadmap
 
 | Phase | What | Status |
@@ -294,7 +310,7 @@ with 23 tools on offer.
 | 2 | Cloud brain: confirmation, outgoing check, read-only and workspace modes, budgets, evaluation | done |
 | 2b | Daily assistant: local-only folders, model switching, git with confirmation, opening things, system information, notes and reminders | done |
 | 2c | Brain profiles: settings and permissions per model (local, cloud, self-hosted) | done |
-| 3 | Avatar: a transparent, click-through character on the desktop with a chat box (Rust, Wayland) | in progress (the core's side of the connection is done: `--serve`, [`docs/ipc-protocol.md`](docs/ipc-protocol.md)) |
+| 3 | Avatar: a transparent, click-through character on the desktop with a chat box (Rust, Wayland) | in progress (done: the core's side of the connection, [`docs/ipc-protocol.md`](docs/ipc-protocol.md); the avatar window with the idle animation and click-through) |
 | 4 | Behaviour: wandering, perching on windows, napping, asking for attention | planned |
 | 5 | Memory and personality | planned |
 | 6 | Proactive messages and reminders | planned |
