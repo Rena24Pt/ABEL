@@ -27,6 +27,7 @@ Two rules are enforced when the file is read:
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import tomllib
@@ -44,6 +45,8 @@ CLOUD_MODES = ("read_only", "workspace")
 DEFAULT_URL = "http://localhost:1234/v1"
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 _MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:\[\]/-]{0,95}$")
+_URL_RE = re.compile(r"^[!-~]{1,2000}$")  # printable ASCII, no spaces
+_RESERVED_NAMES = {"add"}  # words the /brain command uses itself
 _KEYS = {
     "tools": {"kind", "url", "model", "timeout_s", "tools", "location"},
     "claude-code": {"kind", "model", "modes", "budget_per_request", "timeout_s"},
@@ -81,6 +84,7 @@ class Brains:
     all: dict[str, Brain]
     chat: str  # the default brain to talk to (a "tools" brain)
     cloud: str | None = None  # the default cloud agent, if any
+    path: Path | None = None  # the brains file these came from (or would be written to)
 
     @classmethod
     def load(
@@ -93,7 +97,7 @@ class Brains:
             timeout = float(env["KIRI_LLM_TIMEOUT_S"]) if env.get("KIRI_LLM_TIMEOUT_S") else None
             local = Brain("local", "tools", "local" if is_this_machine(url) else "remote", url,
                           env.get("KIRI_LLM_MODEL") or None, timeout)  # fmt: skip
-            return cls({"local": local}, chat="local")
+            return cls({"local": local}, chat="local", path=path)
         try:
             data = tomllib.loads(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
@@ -122,6 +126,8 @@ def _parse(data: dict, path: Path) -> Brains:
     for name, table in tables.items():
         if not _NAME_RE.fullmatch(name) or not isinstance(table, dict):
             raise fail(f"{name!r} is not a valid brain name (lowercase letters, digits, - and _)")
+        if name in _RESERVED_NAMES:
+            raise fail(f"a brain cannot be called {name!r}: /brain uses that word itself")
         kind = table.get("kind")
         if kind not in KINDS:
             raise fail(f"brains.{name}.kind must be one of {list(KINDS)}")
@@ -144,7 +150,7 @@ def _parse(data: dict, path: Path) -> Brains:
         if kind == "tools":
             url = table.get("url", "")
             parts = urlsplit(url)
-            if parts.scheme not in ("http", "https") or not parts.netloc:
+            if parts.scheme not in ("http", "https") or not parts.netloc or not _URL_RE.fullmatch(url):
                 raise fail(f"brains.{name}.url must be an http(s) address")
             location = table.get("location", "local")
             if location not in ("local", "remote"):
@@ -166,7 +172,7 @@ def _parse(data: dict, path: Path) -> Brains:
         raise fail("defaults.chat must name a brain of kind 'tools' (there must be at least one)")
     if cloud is not None and cloud not in cloud_brains:
         raise fail("defaults.cloud must name a brain of kind 'claude-code'")
-    return Brains(brains, chat=chat, cloud=cloud)
+    return Brains(brains, chat=chat, cloud=cloud, path=path)
 
 
 def _choices(table: dict, key: str, allowed: tuple[str, ...], name: str, fail) -> tuple[str, ...]:
@@ -176,3 +182,98 @@ def _choices(table: dict, key: str, allowed: tuple[str, ...], name: str, fail) -
     if not isinstance(chosen, list) or not chosen or not all(c in allowed for c in chosen):
         raise fail(f"brains.{name}.{key} must be a list from {list(allowed)}")
     return tuple(dict.fromkeys(chosen))
+
+
+# --- adding a brain -----------------------------------------------------------------------
+
+_KEY_ORDER = ("kind", "url", "location", "model", "tools", "modes", "budget_per_request", "timeout_s")
+
+
+def _toml(value: Any) -> str:
+    """A TOML value. Text is written as a quoted, escaped string, so it cannot add lines of its own."""
+    if isinstance(value, str):
+        return json.dumps(value)
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return repr(float(value))
+    if isinstance(value, (list, tuple)) and all(isinstance(item, str) for item in value):
+        return "[" + ", ".join(json.dumps(item) for item in value) + "]"
+    raise BrainError("bad_config", "A brain setting must be text, a number or a list of words.")
+
+
+def _block(name: str, settings: Mapping[str, Any]) -> str:
+    lines = [f"[brains.{name}]"]
+    lines += [f"{key} = {_toml(settings[key])}" for key in _KEY_ORDER if key in settings]
+    return "\n".join(lines) + "\n"
+
+
+def _settings_of(brain: Brain) -> dict[str, Any]:
+    """A brain back as the settings that would produce it (defaults left out)."""
+    settings: dict[str, Any] = {"kind": brain.kind}
+    if brain.kind == "tools":
+        settings["url"] = brain.url
+        if brain.location == "remote":
+            settings["location"] = "remote"
+        if brain.tools != TOOL_GROUPS:
+            settings["tools"] = list(brain.tools)
+    elif brain.modes != CLOUD_MODES:
+        settings["modes"] = list(brain.modes)
+    for key in ("model", "budget_per_request", "timeout_s"):
+        if getattr(brain, key) is not None:
+            settings[key] = getattr(brain, key)
+    return settings
+
+
+def prepare_brain(brains: Brains, name: str, settings: Mapping[str, Any]) -> tuple[str, str, Brains]:
+    """What adding the brain ``name`` would do: (the whole new file, the new block, the brains after).
+
+    Writes nothing. The new block is appended to the file as it is (comments and all), and the
+    result is read back by the same strict parser that reads the file at start, so a brain that
+    could not be loaded cannot be written. Raises ``BrainError``.
+    """
+    if brains.path is None:
+        raise BrainError("not_available", "These brains do not come from a brains file, so none can be added.")
+    if not isinstance(name, str) or not _NAME_RE.fullmatch(name):
+        raise BrainError("bad_config", "A brain name is lowercase letters, digits, - and _ (up to 32, starting with a letter).")
+    if name in brains.all:
+        raise BrainError("exists", f"There is already a brain called {name}.")
+    unknown = set(settings) - set(_KEY_ORDER)
+    if unknown:
+        raise BrainError("bad_config", f"Unknown brain setting(s) {sorted(unknown)}.")
+    block = _block(name, settings)
+    if brains.path.exists():
+        try:
+            base = brains.path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            raise BrainError("bad_config", f"Cannot read the brains file {brains.path}: {exc}") from exc
+    else:  # no file yet: write down the brains in use first, so they stay as they are
+        defaults = [f"chat = {_toml(brains.chat)}"] + ([f"cloud = {_toml(brains.cloud)}"] if brains.cloud else [])
+        base = (
+            "# Mr. Kiri's brains: the models he can think with. Explained in /guide brains.\n\n"
+            "[defaults]\n" + "\n".join(defaults) + "\n\n"
+            + "\n".join(_block(b.name, _settings_of(b)) for b in brains.all.values())
+        )  # fmt: skip
+    text = base.rstrip("\n") + "\n\n" + block
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise BrainError("bad_config", f"That brain cannot be written: {exc}") from exc
+    after = _parse(data, brains.path)
+    if list(after.all) != [*brains.all, name]:  # exactly one brain more, and it is this one
+        raise BrainError("bad_config", "That brain cannot be written.")
+    return text, block, after
+
+
+def write_brains(path: Path, text: str) -> None:
+    """Replace the brains file in one step (a private temporary file, then a rename)."""
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    temp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp, path)
+    except BaseException:
+        temp.unlink(missing_ok=True)
+        raise

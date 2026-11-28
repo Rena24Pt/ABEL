@@ -38,6 +38,7 @@ Everything that starts with `/` is a command for Mr. Kiri himself; it is never s
 | `/guide`, `/guide TOPIC` | this guide, or one topic of it |
 | `/cd`, `/cd PATH` | show or set the current folder: what "here" and "this repo" mean |
 | `/brain`, `/brain NAME` | list the brains, or switch the one you talk to (starts a new conversation) |
+| `/brain add` | create a new brain: he asks a few questions and writes it after your yes |
 | `/model`, `/model NAME`, `/model unload` | list the models on the current brain's server, switch, or free the GPU memory |
 | `/cloud [options] TASK` | send a task straight to a cloud agent (see `/guide cloud`) |
 | `/reset` | forget the conversation, including the cloud one |
@@ -111,8 +112,13 @@ budget_per_request = 1.50
 timeout_s = 600
 ```
 
-To add a brain: copy a block, give it a new name (lowercase letters, digits, `-` and `_`), change the
-values, and start Mr. Kiri again. `/brain` then lists it and `/brain NAME` switches to it.
+The easy way to add a brain is `/brain add` (or `/brain add NAME`). Mr. Kiri asks what kind it is, its
+address or model, which tool groups or modes it gets, and its limits; Enter skips an optional answer. He
+then shows the block he would write and adds it to the file only after you answer `y`. The rest of the
+file, your comments included, stays as it is, and the new brain can be used at once.
+
+By hand: copy a block, give it a new name (lowercase letters, digits, `-` and `_`), change the values,
+and start Mr. Kiri again. `/brain` then lists it and `/brain NAME` switches to it.
 
 ### Tool groups
 

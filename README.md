@@ -226,7 +226,8 @@ budget_per_request = 1.50
 A cloud brain has its own model, budget, time limit and allowed modes; `/cloud --brain NAME` picks one, and
 each keeps its own cloud conversation.
 
-`/brain` lists them and `/brain NAME` switches (a switch starts a new conversation). A brain may be called
+`/brain` lists them and `/brain NAME` switches (a switch starts a new conversation). `/brain add` creates a new one:
+it asks a few questions, shows the entry and writes it after a yes. A brain may be called
 local only if its address is this machine; one on another host must be declared `location = "remote"`.
 
 `cloud.toml`: the cloud brain.

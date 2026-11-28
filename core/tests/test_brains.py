@@ -233,3 +233,138 @@ def test_brain_command_with_an_unknown_name(tmp_path, policy) -> None:
 def test_help_lists_the_brain_command(tmp_path, policy) -> None:
     s, _ = session(tmp_path, policy)
     assert "/brain" in run_cli(s, "/help")
+
+
+# --- adding a brain (phase 2c, step 3) -------------------------------------------------
+
+from kiri_core.brains import prepare_brain, write_brains  # noqa: E402
+
+WITH_COMMENT = "# my own comment\n" + TWO_LOCAL
+
+
+def test_a_new_brain_is_appended_and_the_rest_of_the_file_is_kept(tmp_path) -> None:
+    brains = load(tmp_path, WITH_COMMENT)
+    text, block, new = prepare_brain(brains, "qwen", {"kind": "tools", "url": "http://localhost:1234/v1",
+                                                      "tools": ["files"]})  # fmt: skip
+    assert text.startswith(WITH_COMMENT.rstrip()) and block in text and "[brains.qwen]" in block
+    assert new.all["qwen"].tools == ("files",)
+    write_brains(brains.path, text)
+    assert list(load(tmp_path, None).all) == ["main", "reader", "qwen"]
+    assert (tmp_path / "brains.toml").stat().st_mode & 0o777 == 0o600
+    assert [p.name for p in tmp_path.iterdir() if p.name.startswith("brains")] == ["brains.toml"]  # no temp left
+
+
+def test_without_a_file_the_current_brain_is_written_too(tmp_path) -> None:
+    brains = load(tmp_path, None, {"KIRI_LLM_BASE_URL": "http://127.0.0.1:8080/v1", "KIRI_LLM_MODEL": "m1"})
+    text, _, new = prepare_brain(brains, "claude", {"kind": "claude-code", "model": "sonnet", "budget_per_request": 0.5})
+    assert not (tmp_path / "brains.toml").exists()  # preparing writes nothing
+    write_brains(brains.path, text)
+    again = load(tmp_path, None)
+    assert list(again.all) == ["local", "claude"] and again.chat == "local" and again.cloud == "claude"
+    assert (again.all["local"].url, again.all["local"].model) == ("http://127.0.0.1:8080/v1", "m1")
+    assert again.all["claude"].budget_per_request == 0.5
+
+
+@pytest.mark.parametrize(
+    "name, settings, code",
+    [
+        ("main", {"kind": "tools", "url": "http://127.0.0.1:1/v1"}, "exists"),
+        ("add", {"kind": "tools", "url": "http://127.0.0.1:1/v1"}, "bad_config"),  # reserved: /brain add
+        ("Bad Name", {"kind": "tools", "url": "http://127.0.0.1:1/v1"}, "bad_config"),
+        ("x", {"kind": "tools", "url": "http://192.0.2.5:1/v1"}, "bad_config"),  # remote, not declared
+        ("x", {"kind": "tools", "url": "http://127.0.0.1:1/v1", "tools": ["sudo"]}, "bad_config"),
+        ("x", {"kind": "tools", "url": 'http://127.0.0.1:1/v1"\n[brains.evil]\nkind = "claude-code'}, "bad_config"),
+        ("x", {"kind": "tools", "url": "http://127.0.0.1:1/v1 x"}, "bad_config"),
+        ("x", {"kind": "claude-code", "model": 'opus"\nmodes = ["workspace"]\nx = "'}, "bad_config"),
+        ("x", {"kind": "claude-code", "budget_per_request": -1.0}, "bad_config"),
+        ("x]\n[brains.evil", {"kind": "claude-code"}, "bad_config"),
+        ('x]\nkind = "claude-code"\n[brains.evil', {"kind": "claude-code"}, "bad_config"),
+    ],
+)
+def test_a_bad_new_brain_is_refused(tmp_path, name: str, settings: dict, code: str) -> None:
+    brains = load(tmp_path, TWO_LOCAL)
+    with pytest.raises(BrainError) as info:
+        prepare_brain(brains, name, settings)
+    assert info.value.code == code
+
+
+def test_brains_built_in_code_cannot_be_added_to(tmp_path) -> None:
+    brains = Brains(dict(load(tmp_path, TWO_LOCAL).all), chat="main")  # no file behind it
+    with pytest.raises(BrainError) as info:
+        prepare_brain(brains, "x", {"kind": "claude-code"})
+    assert info.value.code == "not_available"
+
+
+def test_brain_add_asks_the_questions_and_writes_after_a_yes(tmp_path, policy) -> None:
+    s, _ = session(tmp_path, policy)
+    out = run_cli(s, "/brain add", "qwen", "1", "http://localhost:1234/v1", "small", "files, system", "25", "y",
+                  "/brain", "/brain qwen", "hi")  # fmt: skip
+    assert "[brains.qwen]" in out  # shown before asking
+    assert "kiri> hello from qwen" in out
+    qwen = load(tmp_path, None).all["qwen"]
+    assert (qwen.url, qwen.model, qwen.tools, qwen.timeout_s) == ("http://localhost:1234/v1", "small", ("files", "system"), 25.0)
+    events = [json.loads(line) for line in (tmp_path / "audit.jsonl").read_text().splitlines()]
+    added = next(e for e in events if e["event"] == "brain_add")
+    assert (added["brain"], added["kind"], added["ok"]) == ("qwen", "tools", True)
+
+
+def test_brain_add_with_enter_for_the_optional_answers(tmp_path, policy) -> None:
+    s, _ = session(tmp_path, policy)
+    run_cli(s, "/brain add fast", "", "http://127.0.0.1:9000/v1", "", "", "", "yes")
+    fast = load(tmp_path, None).all["fast"]
+    assert (fast.kind, fast.model, fast.tools, fast.timeout_s) == ("tools", None, TOOL_GROUPS, None)
+
+
+def test_brain_add_a_cloud_agent(tmp_path, policy) -> None:
+    s, _ = session(tmp_path, policy)
+    out = run_cli(s, "/brain add", "strong", "2", "opus", "read-only", "1.5", "600", "y", "/brain")
+    strong = load(tmp_path, None).all["strong"]
+    assert (strong.kind, strong.model, strong.modes, strong.budget_per_request, strong.timeout_s) == (
+        "claude-code", "opus", ("read_only",), 1.5, 600.0)  # fmt: skip
+    assert "/cloud --brain strong" in out
+
+
+def test_brain_add_marks_another_machine_as_remote_and_says_so(tmp_path, policy) -> None:
+    s, _ = session(tmp_path, policy)
+    out = run_cli(s, "/brain add", "homelab", "1", "http://192.0.2.5:8080/v1", "", "", "", "y")
+    assert load(tmp_path, None).all["homelab"].location == "remote"
+    assert "another machine" in out
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        ("qwen", "1", "http://localhost:1234/v1", "", "", "", "n"),  # said no
+        ("qwen", "1", "http://localhost:1234/v1", "", "", "", ""),  # Enter is no
+        ("qwen", "1", "http://localhost:1234/v1"),  # the input ended half-way
+        ("",),  # no name
+        ("main",),  # exists already
+        ("qwen", "3"),  # not a kind
+        ("qwen", "1", "ftp://x/v1", "", "", "", "y"),
+        ("qwen", "1", "http://localhost:1234/v1", "", "files, sudo", "", "y"),
+        ("qwen", "1", "http://localhost:1234/v1", "", "", "soon", "y"),
+        ("qwen", "2", "opus", "", "lots", "", "y"),
+    ],
+)
+def test_brain_add_writes_nothing_unless_everything_is_right_and_confirmed(tmp_path, policy, answers) -> None:
+    s, _ = session(tmp_path, policy)
+    before = (tmp_path / "brains.toml").read_text()
+    out = run_cli(s, "/brain add", *answers)
+    assert (tmp_path / "brains.toml").read_text() == before
+    assert "nothing was written" in out.lower()
+
+
+def test_help_and_guide_explain_brain_add() -> None:
+    from kiri_core import guide
+    from kiri_core.__main__ import HELP
+
+    assert "/brain add" in HELP and "/brain add" in guide.topics()["brains"]
+
+
+@pytest.mark.parametrize("value", ['plain', 'a "quoted" word', 'two\nlines = "x"', "back\\slash", "tab\there", "ünïcode"])
+def test_text_is_written_so_that_it_reads_back_as_the_same_text(value: str) -> None:
+    import tomllib
+
+    from kiri_core.brains import _block
+
+    assert tomllib.loads(_block("x", {"kind": value}))["brains"]["x"] == {"kind": value}

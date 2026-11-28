@@ -94,6 +94,7 @@ The project's decisions, with date and reason. The security principles they refe
 | 2026-11-28 | Cloud brains carry their own model, allowed modes, budget (in the user's currency) and time limit; `/cloud --brain NAME` picks one, the local model's escalations use the default one, and an explicit `--model` or `--budget` still wins for one request | Different cloud models are trusted and priced differently; a strong, expensive one can be kept read-only |
 | 2026-11-28 | One cloud conversation per brain and mode | Two brains should not continue each other's conversation |
 | 2026-11-28 | One user guide, `guide.md` inside the package, shown by `/guide` and linked from the README; tests check that every command, tool group and settings file is covered | The owner asked for a tutorial both as Markdown and inside Mr. Kiri; one text cannot drift from itself |
+| 2026-11-28 | `/brain add` writes a new brain into `brains.toml`: it asks questions, shows the entry, and appends it only after a yes. The entry is rendered with escaped strings, appended to the file as it is, and the whole result is read back by the strict parser (and must contain exactly one more brain) before anything is written; the file is replaced in one step, mode 600 | The owner wants to create brains without hand-writing TOML; a brain that could not be loaded must never be written, and typed text must not be able to add settings of its own |
 
 ## 2026-11-27: Step 0 probe, tool calling on PolyStrata (Inkling 2 Mini UD-Q4_K_XL)
 

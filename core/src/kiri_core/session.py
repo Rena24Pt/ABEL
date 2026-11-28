@@ -55,6 +55,12 @@ class Session:
         agent.reset()
         return brain
 
+    def use(self, brains: Brains) -> None:
+        """Take a changed set of brains (after one was added) into use everywhere."""
+        self.brains = brains
+        if self.cloud is not None:
+            self.cloud.brains = brains
+
     def _chat_brain(self, name: str) -> Brain:
         brain = self.brains.all.get(name)
         if brain is None:
