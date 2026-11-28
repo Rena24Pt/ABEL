@@ -77,16 +77,7 @@ pub fn blink_patch(frame: &[u8], width: usize, height: usize, region: Rect) -> O
         return None;
     }
     let all = shapes(frame, width, x0, y0, x1, y1);
-    // One eye per column of shapes: of the shapes above one another, the lowest is the eye itself.
-    let mut eyes: Vec<&Shape> = Vec::new();
-    for shape in &all {
-        let same_column = |other: &&Shape| shape.left <= other.right && other.left <= shape.right;
-        match eyes.iter().position(same_column) {
-            Some(i) if shape.bottom > eyes[i].bottom => eyes[i] = shape,
-            Some(_) => {}
-            None => eyes.push(shape),
-        }
-    }
+    let eyes = eyes_among(&all);
     if eyes.is_empty() {
         return None;
     }
@@ -141,6 +132,126 @@ pub fn blink_patch(frame: &[u8], width: usize, height: usize, region: Rect) -> O
     Some(Layer { x: x0 as i32, y: y0 as i32, width: w as i32, height: h as i32, pixels })
 }
 
+/// One eye per column of shapes: of the shapes above one another, the lowest is the eye itself.
+fn eyes_among(all: &[Shape]) -> Vec<&Shape> {
+    let mut eyes: Vec<&Shape> = Vec::new();
+    for shape in all {
+        let same_column = |other: &&Shape| shape.left <= other.right && other.left <= shape.right;
+        match eyes.iter().position(same_column) {
+            Some(i) if shape.bottom > eyes[i].bottom => eyes[i] = shape,
+            Some(_) => {}
+            None => eyes.push(shape),
+        }
+    }
+    eyes
+}
+
+fn clip_region(region: Rect, width: usize, height: usize) -> Option<(usize, usize, usize, usize)> {
+    let (x0, y0) = (region.0.max(0) as usize, region.1.max(0) as usize);
+    let (x1, y1) = (((region.0 + region.2).max(0) as usize).min(width), ((region.1 + region.3).max(0) as usize).min(height));
+    (x1 > x0 && y1 > y0).then_some((x0, y0, x1, y1))
+}
+
+/// Lift his whole face (eyes, brows, mouth) off the screen, so it can be drawn shifted.
+///
+/// `face_region` is the screen with its dark edge; `eye_region` holds the eyes and brows only.
+/// The frame is repaired to an empty screen. Returns the face with open eyes and the face with
+/// closed eyes, both as layers the size of `face_region`. None when no face is found.
+pub fn lift_face(frame: &mut [u8], width: usize, height: usize, face_region: Rect, eye_region: Option<Rect>) -> Option<(Layer, Layer)> {
+    if frame.len() < width * height * 4 {
+        return None;
+    }
+    let (x0, y0, x1, y1) = clip_region(face_region, width, height)?;
+    let all = shapes(frame, width, x0, y0, x1, y1);
+    if all.is_empty() {
+        return None;
+    }
+    let (w, h) = (x1 - x0, y1 - y0);
+    let spot = |x: usize, y: usize| (y - y0) * w + (x - x0);
+    let snapshot = frame.to_vec();
+    // The soft edge taken along with each shape. Two pixels: the enlarged head has wider edges, and
+    // anything left behind shows as a ghost of the face when the face moves.
+    let grow = |shape: &Shape, mask: &mut Vec<bool>| {
+        for &(x, y) in &shape.pixels {
+            mask[spot(x, y)] = true;
+            for ny in y.saturating_sub(FACE_EDGE).max(y0)..=(y + FACE_EDGE).min(y1 - 1) {
+                for nx in x.saturating_sub(FACE_EDGE).max(x0)..=(x + FACE_EDGE).min(x1 - 1) {
+                    // Only the light ring around the shape: a dark pixel that is not part of it
+                    // belongs to something else (the screen's frame) and stays.
+                    let px = &snapshot[(ny * width + nx) * 4..(ny * width + nx) * 4 + 4];
+                    if (px[0] as u32 + px[1] as u32 + px[2] as u32) / 3 >= DARK {
+                        mask[spot(nx, ny)] = true;
+                    }
+                }
+            }
+        }
+    };
+    let mut covered = vec![false; w * h]; // the face with its soft edge, one pixel around
+    for shape in &all {
+        grow(shape, &mut covered);
+    }
+
+    let mut open = vec![0u8; w * h * 4];
+    for y in y0..y1 {
+        for x in x0..x1 {
+            if covered[spot(x, y)] {
+                open[spot(x, y) * 4..spot(x, y) * 4 + 4].copy_from_slice(&frame[(y * width + x) * 4..(y * width + x) * 4 + 4]);
+            }
+        }
+    }
+
+    // The same face with the eyes closed: each eye taken out, a line drawn in its place.
+    let mut closed = open.clone();
+    if let Some((ex0, ey0, ex1, ey1)) = eye_region.and_then(|r| clip_region(r, width, height)) {
+        let in_eye_region = shapes(frame, width, ex0.max(x0), ey0.max(y0), ex1.min(x1), ey1.min(y1));
+        for eye in eyes_among(&in_eye_region) {
+            let mut gone = vec![false; w * h];
+            grow(eye, &mut gone);
+            for (i, _) in gone.iter().enumerate().filter(|(_, g)| **g) {
+                closed[i * 4..i * 4 + 4].fill(0);
+            }
+            let line = eye.top + (eye.bottom - eye.top) * 6 / 10;
+            let thick = if eye.bottom - eye.top >= 4 { 2 } else { 1 };
+            for y in line..(line + thick).min(y1) {
+                for x in eye.left..=eye.right {
+                    closed[spot(x, y) * 4..spot(x, y) * 4 + 4].copy_from_slice(&LID);
+                }
+            }
+        }
+    }
+
+    // Repair the screen under the face: the nearest light pixel above or below that is not face.
+    let original = snapshot;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            if !covered[spot(x, y)] {
+                continue;
+            }
+            let free = |yy: usize| {
+                let px = &original[(yy * width + x) * 4..(yy * width + x) * 4 + 4];
+                let light = px[3] >= SOLID && (px[0] as u32 + px[1] as u32 + px[2] as u32) / 3 >= 150;
+                light && (yy < y0 || yy >= y1 || !covered[spot(x, yy)])
+            };
+            let nearest = |ok: &dyn Fn(usize) -> bool| match ((0..y).rev().find(|&yy| ok(yy)), (y + 1..height).find(|&yy| ok(yy))) {
+                (Some(a), Some(b)) => Some(if y - a <= b - y { a } else { b }),
+                (a, b) => a.or(b),
+            };
+            // Where the face fills the column from edge to edge, any clearly bright pixel of the
+            // column will do (the thin ring around a shape is screen too).
+            let bright = |yy: usize| {
+                let px = &original[(yy * width + x) * 4..(yy * width + x) * 4 + 4];
+                px[3] >= SOLID && (px[0] as u32 + px[1] as u32 + px[2] as u32) / 3 >= 180
+            };
+            if let Some(yy) = nearest(&free).or_else(|| nearest(&bright)) {
+                frame[(y * width + x) * 4..(y * width + x) * 4 + 4].copy_from_slice(&original[(yy * width + x) * 4..(yy * width + x) * 4 + 4]);
+            }
+        }
+    }
+    let layer = |pixels: Vec<u8>| Layer { x: x0 as i32, y: y0 as i32, width: w as i32, height: h as i32, pixels };
+    Some((layer(open), layer(closed)))
+}
+
+const FACE_EDGE: usize = 2;
 const OPEN_MIN_MS: u64 = 2200;
 const OPEN_SPAN_MS: u32 = 4300;
 const CLOSED_MIN_MS: u64 = 110;
@@ -229,6 +340,56 @@ mod tests {
         assert_eq!(&seen[8][3..7], "....");
         assert_eq!(&seen[6][13..17], "####"); // the other eye too
         assert_eq!(seen[0].trim(), ""); // the screen's dark frame touches the region's edge: left alone
+    }
+
+    #[test]
+    fn the_whole_face_is_lifted_and_the_screen_is_left_empty() {
+        let rows = [
+            "####################",
+            "#..................#",
+            "#..####......####..#", // brows: rows 2 to 4
+            "#..####......####..#",
+            "#..####......####..#",
+            "#..................#",
+            "#..####......####..#", // eyes: rows 6 to 10
+            "#..####......####..#",
+            "#..####......####..#",
+            "#..####......####..#",
+            "#..####......####..#",
+            "#..................#",
+            "#......######......#", // mouth: rows 12 to 14
+            "#......######......#",
+            "#......######......#",
+            "#..................#",
+            "####################",
+        ];
+        let (mut frame, w, h) = picture(&rows);
+        let (open, closed) = lift_face(&mut frame, w, h, (0, 0, w as i32, h as i32), Some((0, 0, w as i32, 12))).unwrap();
+        // The screen is empty now; its dark edge is untouched.
+        let empty: Vec<&str> = rows.iter().map(|r| if r.starts_with("##") { *r } else { "#..................#" }).collect();
+        let after: Vec<String> = frame.chunks(w * 4).map(|row| row.chunks(4).map(|px| if px[0] < 90 { '#' } else { '.' }).collect()).collect();
+        assert_eq!(after, empty, "the screen is not empty after lifting the face");
+        let (open, closed) = (drawn(&open), drawn(&closed));
+        assert_eq!(&open[3][3..7], "####"); // brows, eyes and mouth are all in the lifted face
+        assert_eq!(&open[8][3..7], "####");
+        assert_eq!(&open[13][7..13], "######");
+        assert_eq!(open[0].trim(), ""); // the edge is not part of it
+        assert_eq!(&closed[3][3..7], "####"); // closed: brows and mouth as before,
+        assert_eq!(&closed[13][7..13], "######");
+        assert!(!closed[6].contains('#') && !closed[7].contains('#')); // the eyes gone,
+        assert_eq!(&closed[8][3..7], "####"); // a line in their place,
+        assert_eq!(&closed[9][3..7], "####");
+        assert!(!closed[10].contains('#'));
+    }
+
+    #[test]
+    fn lifting_a_face_that_is_not_there_changes_nothing() {
+        let (original, w, h) = picture(&["####", "#..#", "####"]);
+        let mut frame = original.clone();
+        assert_eq!(lift_face(&mut frame, w, h, (0, 0, 4, 3), None), None);
+        assert_eq!(frame, original);
+        assert_eq!(lift_face(&mut frame[..5].to_vec(), w, h, (0, 0, 4, 3), None), None);
+        assert_eq!(lift_face(&mut frame, w, h, (10, 10, 4, 4), None), None);
     }
 
     #[test]

@@ -308,7 +308,15 @@ frames on a transparent background) and an entry in `clips.json` with `name`, `c
 frame) marks where the red and cyan glitch marks on the head are; the avatar lifts them out of the drawing
 and animates them. The region must cover the head in every frame and stay clear of other colour (the tie).
 An optional `eyeRegion` holds his eyes and brows (not the whole mouth) and lets him blink.
+`headRegion` (his head in the first frame) and `faceRegion` (the TV's screen, edge included) make head mode
+possible.
 `cargo run --release -- --clip NAME` previews one clip in a loop.
+
+**Head mode:** a right click on him switches between the full body and only his head (the TV), a little
+bigger. Drag the head anywhere on its monitor and it stays there, also after a restart; his face looks toward
+the mouse pointer. `--head` starts in head mode. There is no extra art for it: the head is cut from the idle
+frame and enlarged, and the face is lifted off the screen so it can shift. To know where the pointer is, the
+avatar asks Hyprland (`cursorpos`, read-only), ten times a second; head mode needs Hyprland for that.
 
 `tools/sprite_from_video.py` turns a video of the character on a plain light background into a strip: it cuts
 him out of every frame (including background enclosed between an arm and the body), finds the frames that

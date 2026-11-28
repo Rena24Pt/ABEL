@@ -32,12 +32,22 @@ pub struct Mark {
     pub texture: gdk::Texture,
 }
 
+/// His face lifted off the screen (head mode): drawn shifted toward the pointer, open or closed.
+pub struct Face {
+    pub x: i32,
+    pub y: i32,
+    pub open: gdk::Texture,
+    pub closed: gdk::Texture,
+}
+
 /// One frame: the body, the glitch marks lifted out of it (red, cyan) and the patch that closes
-/// his eyes, where the frame has them.
+/// his eyes, where the frame has them. With a lifted `face`, the body's screen is empty and the
+/// face is drawn on top instead of the blink patch.
 pub struct Frame {
     pub body: gdk::Texture,
     pub marks: [Option<Mark>; 2],
     pub blink: Option<Mark>,
+    pub face: Option<Face>,
 }
 
 fn random_below(n: u32) -> u32 {
@@ -60,6 +70,8 @@ mod imp {
         pub frame_timer: RefCell<Option<glib::SourceId>>,
         pub glitch_timer: RefCell<Option<glib::SourceId>>,
         pub eyes_closed: Cell<bool>,
+        /// How far the lifted face is shifted (toward the pointer).
+        pub look: Cell<(i32, i32)>,
         pub blink_clock: RefCell<BlinkClock>,
         pub blink_timer: RefCell<Option<glib::SourceId>>,
     }
@@ -99,7 +111,10 @@ mod imp {
                 snapshot.append_texture(texture, &bounds);
             };
             draw(&frame.body, 0, 0);
-            if let Some(patch) = frame.blink.as_ref().filter(|_| self.eyes_closed.get()) {
+            if let Some(face) = frame.face.as_ref() {
+                let (dx, dy) = self.look.get();
+                draw(if self.eyes_closed.get() { &face.closed } else { &face.open }, face.x + dx, face.y + dy);
+            } else if let Some(patch) = frame.blink.as_ref().filter(|_| self.eyes_closed.get()) {
                 draw(&patch.texture, patch.x, patch.y);
             }
             let twitch = self.twitch.get();
@@ -133,8 +148,9 @@ impl SpriteView {
             timer.remove();
         }
         let has_marks = frames.iter().any(|f| f.marks.iter().any(Option::is_some));
-        let has_eyes = frames.iter().any(|f| f.blink.is_some());
+        let has_eyes = frames.iter().any(|f| f.blink.is_some() || f.face.is_some());
         imp.eyes_closed.set(false);
+        imp.look.set((0, 0));
         imp.blink_clock.replace(BlinkClock::default());
         imp.frame.set(0);
         imp.twitch.set(Twitch::REST);
@@ -164,6 +180,13 @@ impl SpriteView {
             view.schedule_blink(lasts_ms);
         });
         self.imp().blink_timer.replace(Some(timer));
+    }
+
+    /// Shift the lifted face by this much (head mode: toward the pointer).
+    pub fn set_look(&self, look: (i32, i32)) {
+        if self.imp().look.replace(look) != look {
+            self.redraw();
+        }
     }
 
     fn redraw(&self) {

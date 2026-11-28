@@ -27,6 +27,13 @@ pub struct Clip {
     /// with a little room around, and must not hold the whole mouth. Lets him blink.
     #[serde(default)]
     pub eye_region: Option<[i32; 4]>,
+    /// His head (the TV) in the first frame, with a little room around: what head mode shows.
+    #[serde(default)]
+    pub head_region: Option<[i32; 4]>,
+    /// The screen of the TV in the first frame, edge included: everything dark inside it that does
+    /// not touch the edge is his face, which head mode turns toward the pointer.
+    #[serde(default)]
+    pub face_region: Option<[i32; 4]>,
 }
 
 #[derive(Deserialize)]
@@ -72,11 +79,11 @@ impl Clip {
         if self.columns > MAX_FRAMES || self.rows > MAX_FRAMES {
             return bad("the grid is too large");
         }
-        for region in [self.glitch_region, self.eye_region].into_iter().flatten() {
+        for region in [self.glitch_region, self.eye_region, self.head_region, self.face_region].into_iter().flatten() {
             let [x, y, w, h] = region;
             let inside = x >= 0 && y >= 0 && w > 0 && h > 0 && x.saturating_add(w) <= self.cell_width as i32 && y.saturating_add(h) <= self.cell_height as i32;
             if !inside {
-                return bad("glitchRegion and eyeRegion must lie inside a frame");
+                return bad("a region (glitch, eye, head, face) must lie inside a frame");
             }
         }
         Ok(())
