@@ -42,6 +42,9 @@ class Overwrite(Tool):
     def __init__(self) -> None:
         self.ran = False
 
+    def describe(self, params) -> tuple[str, list[tuple[str, str]]]:
+        return "Overwrite something", []
+
     def run(self, params: EchoParams) -> ToolResult:
         self.ran = True
         return ToolResult(data={}, audit={})

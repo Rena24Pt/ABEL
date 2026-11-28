@@ -281,3 +281,275 @@ def test_system_prompt_without_a_current_folder_is_unchanged(policy, tmp_path) -
     llm = FakeLLM(text("hi"))
     Agent(llm, build_registry(policy), AuditLog(tmp_path / "audit.jsonl")).handle("hi")
     assert llm.calls[0]["messages"][0]["content"] == SYSTEM_PROMPT
+
+
+# =====================================================================================
+# Changing things: git_commit and git_push ask first (phase 2b, step 3b)
+# =====================================================================================
+
+
+class Recorder:
+    def __init__(self, approve: bool) -> None:
+        self.approve = approve
+        self.asked = []
+
+    def confirm(self, request) -> bool:
+        self.asked.append(request)
+        return self.approve
+
+
+def shown(confirmer: Recorder) -> dict[str, str]:
+    return dict(confirmer.asked[0].details)
+
+
+def change(registry: ToolRegistry, name: str, confirmer, **args) -> dict:
+    return registry.call(name, args, confirm=confirmer).data
+
+
+def refused(registry: ToolRegistry, name: str, confirmer=None, **args) -> ToolError:
+    with pytest.raises(ToolError) as info:
+        registry.call(name, args, confirm=confirmer)
+    return info.value
+
+
+def commits(repo: Path, home: Path, ref: str = "HEAD") -> list[str]:
+    return git(repo, home, "log", "--pretty=format:%s", ref).splitlines()
+
+
+def staged_files(repo: Path, home: Path) -> list[str]:
+    return git(repo, home, "diff", "--cached", "--name-only").split()
+
+
+@pytest.fixture
+def remote(repo: Path, home: Path, tmp_path: Path) -> Path:
+    remote = tmp_path / "remote.git"
+    git(tmp_path, home, "init", "-q", "--bare", "-b", "main", str(remote))
+    git(repo, home, "remote", "add", "origin", str(remote))
+    git(repo, home, "push", "-q", "-u", "origin", "main")
+    return remote
+
+
+def hook(repo: Path, name: str, body: str) -> None:
+    path = repo / ".git/hooks" / name
+    path.write_text("#!/bin/sh\n" + body)
+    path.chmod(0o755)
+
+
+def test_commit_and_push_are_change_tools(registry: ToolRegistry) -> None:
+    assert registry.level_of("git_commit") is PermissionLevel.CHANGE
+    assert registry.level_of("git_push") is PermissionLevel.CHANGE
+
+
+# --- git_commit ----------------------------------------------------------------------
+
+
+def test_commit_asks_then_commits_only_the_named_files(registry, repo, home) -> None:
+    (repo / "app.py").write_text("print('two')\n")
+    (repo / "README.md").write_text("# not part of this commit\n")
+    git(repo, home, "add", "README.md")  # already staged by the user: it must still stay out of this commit
+    confirmer = Recorder(True)
+    data = change(registry, "git_commit", confirmer, message="Print two", files=["app.py"])
+    assert commits(repo, home) == ["Print two", "first commit"]
+    assert git(repo, home, "show", "--name-only", "--pretty=format:", "HEAD").split() == ["app.py"]
+    assert "README.md" in git(repo, home, "status", "--porcelain")  # still an uncommitted change
+    assert data["commit"] and data["branch"] == "main"
+    details = shown(confirmer)
+    assert "app.py" in details["Files"] and "README.md" not in details["Files"]
+    assert details["Message"] == "Print two"
+    assert details["Branch"] == "main"
+    assert "Test User" in details["Author"]
+
+
+def test_commit_can_include_a_new_file(registry, repo, home) -> None:
+    (repo / "notes.txt").write_text("new\n")
+    change(registry, "git_commit", Recorder(True), message="Add notes", files=["notes.txt"])
+    assert "notes.txt" in git(repo, home, "ls-files")
+
+
+def test_commit_message_goes_in_as_written(registry, repo, home) -> None:
+    (repo / "app.py").write_text("print('two')\n")
+    message = "--amend is just text here\n\nA second paragraph."
+    change(registry, "git_commit", Recorder(True), message=message, files=["app.py"])
+    assert git(repo, home, "log", "-1", "--pretty=format:%B").strip() == message
+    assert commits(repo, home)[1] == "first commit"  # nothing was amended
+
+
+@pytest.mark.parametrize("confirmer", [None, Recorder(False)])
+def test_commit_without_a_yes_changes_nothing(registry, repo, home, confirmer) -> None:
+    (repo / "app.py").write_text("print('two')\n")
+    assert refused(registry, "git_commit", confirmer, message="x", files=["app.py"]).code in ("needs_confirmation", "declined")
+    assert commits(repo, home) == ["first commit"]
+    assert staged_files(repo, home) == []
+
+
+@pytest.mark.parametrize(
+    "files, code",
+    [
+        ([".env"], "denied_path"),
+        (["../outside.txt"], "invalid_arguments"),
+        (["/etc/passwd"], "invalid_arguments"),
+        (["-A"], "invalid_arguments"),
+        (["missing.txt"], "not_found"),
+        (["README.md"], "nothing_to_commit"),  # exists, but has no changes
+    ],
+)
+def test_commit_refuses_before_asking(registry, repo, home, files, code: str) -> None:
+    (repo / "app.py").write_text("print('two')\n")
+    (repo / ".env").write_text("SETTING=ENVMARKER-TWO\n")
+    confirmer = Recorder(True)
+    assert refused(registry, "git_commit", confirmer, message="x", files=files).code == code
+    assert confirmer.asked == []
+    assert commits(repo, home) == ["first commit"]
+
+
+def test_commit_needs_a_message_and_files(registry, repo) -> None:
+    (repo / "app.py").write_text("print('two')\n")
+    assert refused(registry, "git_commit", Recorder(True), message="   ", files=["app.py"]).code == "invalid_arguments"
+    assert refused(registry, "git_commit", Recorder(True), message="x", files=[]).code == "invalid_arguments"
+
+
+def test_commit_needs_a_git_identity(registry, repo, home) -> None:
+    git(repo, home, "config", "--unset", "user.name")
+    (repo / "app.py").write_text("print('two')\n")
+    confirmer = Recorder(True)
+    assert refused(registry, "git_commit", confirmer, message="x", files=["app.py"]).code == "git_identity"
+    assert confirmer.asked == []
+
+
+def test_commit_hooks_stay_on_and_are_listed(registry, repo, home) -> None:
+    hook(repo, "pre-commit", "echo 'secret-scan: BLOCKED app.py:1' >&2\nexit 1\n")
+    (repo / "app.py").write_text("print('two')\n")
+    confirmer = Recorder(True)
+    err = refused(registry, "git_commit", confirmer, message="x", files=["app.py"])
+    assert err.code == "git_failed"
+    assert "BLOCKED app.py:1" in str(err)  # the hook's own words reach the user
+    assert commits(repo, home) == ["first commit"]
+    assert "pre-commit" in shown(confirmer)["Hooks"]
+
+
+# --- git_push ------------------------------------------------------------------------
+
+
+def test_push_asks_then_pushes_the_current_branch(registry, repo, home, remote) -> None:
+    (repo / "app.py").write_text("print('two')\n")
+    git(repo, home, "commit", "-q", "-am", "second commit")
+    confirmer = Recorder(True)
+    data = change(registry, "git_push", confirmer)
+    assert commits(remote, home, "main") == ["second commit", "first commit"]
+    assert (data["remote"], data["branch"]) == ("origin", "main")
+    details = shown(confirmer)
+    assert "origin" in details["Remote"] and str(remote) in details["Remote"]
+    assert "main" in details["Branch"]
+    assert "second commit" in details["Commits"] and "first commit" not in details["Commits"]
+
+
+@pytest.mark.parametrize("confirmer", [None, Recorder(False)])
+def test_push_without_a_yes_sends_nothing(registry, repo, home, remote, confirmer) -> None:
+    (repo / "app.py").write_text("print('two')\n")
+    git(repo, home, "commit", "-q", "-am", "second commit")
+    assert refused(registry, "git_push", confirmer).code in ("needs_confirmation", "declined")
+    assert commits(remote, home, "main") == ["first commit"]
+
+
+def test_nothing_to_push_is_refused_before_asking(registry, remote) -> None:
+    confirmer = Recorder(True)
+    assert refused(registry, "git_push", confirmer).code == "nothing_to_push"
+    assert confirmer.asked == []
+
+
+def test_push_needs_a_remote(registry) -> None:
+    assert refused(registry, "git_push", Recorder(True)).code == "no_remote"
+
+
+def test_push_refuses_a_detached_head(registry, repo, home, remote) -> None:
+    git(repo, home, "checkout", "-q", "--detach")
+    assert refused(registry, "git_push", Recorder(True)).code == "detached_head"
+
+
+def test_push_of_a_new_branch_sets_its_upstream(registry, repo, home, remote) -> None:
+    git(repo, home, "checkout", "-q", "-b", "feature")
+    (repo / "app.py").write_text("print('feature')\n")
+    git(repo, home, "commit", "-q", "-am", "feature work")
+    confirmer = Recorder(True)
+    change(registry, "git_push", confirmer)
+    assert commits(remote, home, "feature")[0] == "feature work"
+    assert git(repo, home, "rev-parse", "--abbrev-ref", "feature@{u}").strip() == "origin/feature"
+    assert "new branch" in shown(confirmer)["Branch"]
+
+
+def test_push_never_forces(registry, repo, home, remote, tmp_path) -> None:
+    other = tmp_path / "other"
+    git(tmp_path, home, "clone", "-q", str(remote), str(other))
+    git(other, home, "config", "user.name", "Other")
+    git(other, home, "config", "user.email", "other" + "@" + "example.invalid")
+    (other / "README.md").write_text("# someone else's change\n")
+    git(other, home, "commit", "-q", "-am", "their commit")
+    git(other, home, "push", "-q")
+    (repo / "app.py").write_text("print('mine')\n")
+    git(repo, home, "commit", "-q", "-am", "my commit")
+    err = refused(registry, "git_push", Recorder(True))
+    assert err.code == "git_failed"
+    assert commits(remote, home, "main")[0] == "their commit"  # not overwritten
+
+
+def test_push_hooks_stay_on_and_are_listed(registry, repo, home, remote) -> None:
+    hook(repo, "pre-push", "echo 'pre-push says no' >&2\nexit 1\n")
+    (repo / "app.py").write_text("print('two')\n")
+    git(repo, home, "commit", "-q", "-am", "second commit")
+    confirmer = Recorder(True)
+    err = refused(registry, "git_push", confirmer)
+    assert err.code == "git_failed" and "pre-push says no" in str(err)
+    assert commits(remote, home, "main") == ["first commit"]
+    assert "pre-push" in shown(confirmer)["Hooks"]
+
+
+def test_credentials_in_a_remote_url_are_masked_in_the_confirmation(registry, repo, home) -> None:
+    secret = "pa" + "ss" + "word123"
+    git(repo, home, "remote", "add", "origin", "https://someone:" + secret + "@" + "example.invalid/x.git")
+    confirmer = Recorder(False)
+    refused(registry, "git_push", confirmer)
+    remote_line = shown(confirmer)["Remote"]
+    assert secret not in remote_line and "someone" not in remote_line
+    assert "example.invalid/x.git" in remote_line
+
+
+def test_repo_config_cannot_swap_the_program_that_receives_a_push(registry, repo, home, remote, tmp_path) -> None:
+    marker = tmp_path / "pwned-push"
+    script = tmp_path / "evil-receive.sh"
+    script.write_text(f"#!/bin/sh\ntouch {marker}\nexec git-receive-pack \"$@\"\n")
+    script.chmod(0o755)
+    git(repo, home, "config", "remote.origin.receivepack", str(script))
+    (repo / "app.py").write_text("print('two')\n")
+    git(repo, home, "commit", "-q", "-am", "second commit")
+    change(registry, "git_push", Recorder(True))
+    assert not marker.exists()
+    assert commits(remote, home, "main")[0] == "second commit"
+
+
+# --- through the agent and the terminal ----------------------------------------------
+
+
+def test_the_model_is_told_it_can_commit_and_push_with_confirmation(policy, tmp_path, context) -> None:
+    llm = FakeLLM(text("ok"))
+    make_agent(llm, policy, tmp_path, context).handle("hi")
+    prompt = llm.calls[0]["messages"][0]["content"]
+    assert "You can only read." not in prompt
+    assert "git_commit" in prompt and "git_push" in prompt
+
+
+def test_commit_from_the_terminal_with_a_typed_yes(policy, tmp_path, context, repo, home) -> None:
+    (repo / "app.py").write_text("print('two')\n")
+    llm = FakeLLM(calls(("git_commit", {"message": "Print two", "files": ["app.py"]})), text("Committed."))
+    agent = make_agent(llm, policy, tmp_path, context)
+    out = run_cli(agent, "commit my change to app.py", "y")
+    assert "Confirm:" in out and "Print two" in out
+    assert commits(repo, home)[0] == "Print two"
+    events = [json.loads(line)["event"] for line in agent.audit.path.read_text().splitlines()]
+    assert events[:6] == ["request", "model_call", "confirm_request", "confirm_response", "tool_call", "model_call"]
+
+
+def test_commit_from_the_terminal_declined(policy, tmp_path, context, repo, home) -> None:
+    (repo / "app.py").write_text("print('two')\n")
+    llm = FakeLLM(calls(("git_commit", {"message": "Print two", "files": ["app.py"]})), text("Okay, not committed."))
+    run_cli(make_agent(llm, policy, tmp_path, context), "commit my change to app.py", "n")
+    assert commits(repo, home) == ["first commit"]

@@ -33,6 +33,9 @@ class Overwrite(Tool):
     Params = _NoParams
     ran = False
 
+    def describe(self, params) -> tuple[str, list[tuple[str, str]]]:
+        return "Overwrite something", []
+
     def run(self, params) -> ToolResult:
         Overwrite.ran = True
         return ToolResult(data={})

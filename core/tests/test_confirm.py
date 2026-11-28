@@ -56,6 +56,9 @@ class Overwrite(Tool):
     def __init__(self) -> None:
         self.ran = False
 
+    def describe(self, params) -> tuple[str, list[tuple[str, str]]]:
+        return "Overwrite something", [("Text", params.task)]
+
     def run(self, params) -> ToolResult:
         self.ran = True
         return ToolResult(data={})
@@ -142,14 +145,38 @@ def test_invalid_arguments_never_reach_the_confirmer(registry, tool) -> None:
     assert confirmer.asked == []
 
 
-def test_change_tools_still_never_run_even_with_a_yes() -> None:
-    reg = ToolRegistry()
-    tool = Overwrite()
+def change_registry() -> tuple[ToolRegistry, Overwrite]:
+    reg, tool = ToolRegistry(), Overwrite()
     reg.register(tool)
+    return reg, tool
+
+
+def test_change_tools_run_after_a_yes() -> None:
+    reg, tool = change_registry()
     confirmer = Recorder(True)
-    assert error(reg, "overwrite", {"task": "x"}, confirmer).code == "needs_confirmation"
-    assert confirmer.asked == []
+    reg.call("overwrite", {"task": "x"}, confirm=confirmer)
+    assert tool.ran is True
+    assert confirmer.asked[0].level is PermissionLevel.CHANGE
+    assert confirmer.asked[0].summary == "Overwrite something"
+
+
+@pytest.mark.parametrize("confirmer, code", [(None, "needs_confirmation"), (Recorder(False), "declined"),
+                                             (Recorder("yes"), "declined"), (Recorder(RuntimeError("x")), "declined")])  # fmt: skip
+def test_change_tools_do_not_run_without_a_clear_yes(confirmer, code: str) -> None:
+    reg, tool = change_registry()
+    assert error(reg, "overwrite", {"task": "x"}, confirmer).code == code
     assert tool.ran is False
+
+
+def test_change_tool_must_describe_itself() -> None:
+    class Silent(Overwrite):
+        """No describe."""
+
+        name = "silent_change"
+        describe = Tool.describe
+
+    with pytest.raises(ValueError, match="describe"):
+        ToolRegistry().register(Silent())
 
 
 def test_cloud_tool_must_describe_itself() -> None:

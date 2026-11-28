@@ -12,6 +12,19 @@ How git is run:
   denied names and folders are excluded from diffs and hidden from status lists;
 - output is capped and every call has a timeout.
 
+Changing tools:
+
+- ``git_commit`` commits only the files that were named (never "everything"), with the message
+  on stdin and the identity git already has. No ``--no-verify``, ``--amend`` or ``--author``.
+- ``git_push`` pushes only the current branch, to its upstream or to the repository's existing
+  remote, with an explicit refspec and no ``+``: it can never force. Credentials in the remote
+  URL are masked in the confirmation. The program that receives the push and the ssh command
+  are pinned, because a repository's config could otherwise point them at any program.
+- Hooks stay on for both (they are the user's own checks), and the confirmation lists which
+  ones will run. Running a repository's hooks is running its code: commit and push only in
+  repositories you trust, which is what the confirmation is for.
+- Everything that can be refused is refused in ``describe``, before the user is asked.
+
 Commit messages, file names and diffs are data from the repository: like every tool result
 they go back to the model marked as untrusted.
 """
@@ -81,6 +94,7 @@ class GitRunner:
         stdin: str | None = None,
         max_bytes: int | None = None,
         timeout_s: float | None = None,
+        env_extra: dict[str, str] | None = None,
     ) -> tuple[int, str]:
         """Run ``git <args>`` in ``repo``. Returns (exit code, output); stderr is included for changes."""
         binary = str(self._binary) if self._binary else shutil.which("git", path=SAFE_PATH)
@@ -90,6 +104,7 @@ class GitRunner:
         env.update({k: os.environ[k] for k in _PASS_THROUGH if k in os.environ})
         if read_only:
             env["GIT_OPTIONAL_LOCKS"] = "0"  # do not even refresh the index
+        env.update(env_extra or {})
         limit = max_bytes if max_bytes is not None else 1024 * 1024
         try:
             proc = subprocess.Popen(
@@ -154,6 +169,22 @@ class GitRunner:
             raise ToolError("invalid_arguments", "The path must be an ordinary path inside the repository.")
         self._allowed(repo / path)
         return path
+
+    def branch(self, repo: Path) -> str | None:
+        """The current branch, or None on a detached HEAD."""
+        code, out = self.run(repo, ["symbolic-ref", "--short", "-q", "HEAD"])
+        return out.strip() if code == 0 and out.strip() else None
+
+    def hooks(self, repo: Path, names: tuple[str, ...]) -> str:
+        """Which of these hooks will run, for the confirmation: hooks stay on, so the user should see them."""
+        code, out = self.run(repo, ["rev-parse", "--git-path", "hooks"])
+        folder = (repo / out.strip()) if code == 0 and out.strip() else repo / ".git/hooks"
+        found = [n for n in names if (folder / n).is_file() and os.access(folder / n, os.X_OK)]
+        return f"{', '.join(found)} (in {self.short(folder)})" if found else "none"
+
+    def short(self, path: Path) -> str:
+        home = self.policy.home
+        return f"~/{path.relative_to(home)}" if path.is_relative_to(home) and path != home else str(path)
 
     def _allowed(self, path: str | Path) -> Path:
         try:
@@ -310,3 +341,184 @@ class GitLog(Tool):
             if len(parts) == 4:
                 commits.append(dict(zip(("hash", "author", "date", "subject"), parts, strict=True)))
         return ToolResult(data={"repo": str(repo), "commits": commits}, audit={"repo": str(repo), "commits": len(commits)})
+
+
+# --- changing tools: commit and push ask first ----------------------------------------
+
+_STATE_WORDS = {"?": "new", "A": "new", "M": "modified", "D": "deleted", "R": "renamed", "T": "type changed"}
+_COMMIT_HOOKS = ("pre-commit", "prepare-commit-msg", "commit-msg", "post-commit")
+_PUSH_HOOKS = ("pre-push",)
+_CHANGE_TIMEOUT_S = 120.0  # hooks and the network take longer than a status
+
+
+def _tail(output: str, limit: int = 1500) -> str:
+    output = output.strip()
+    return output if len(output) <= limit else "[…] " + output[-limit:]
+
+
+class GitCommitParams(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    repo: str = Field(default="", max_length=MAX_PATH_CHARS, description=_REPO_HELP)
+    message: str = Field(min_length=1, max_length=2000, description="The commit message: a short summary line, optionally a blank line and more detail.")
+    files: list[str] = Field(
+        min_length=1, max_length=50,
+        description="The files to commit, relative to the repository, e.g. ['src/app.py']. Only files the user means: never a folder.",
+    )  # fmt: skip
+
+
+class GitCommit(Tool):
+    """Commit the named files in a git repository. The user is shown the files and the message and
+    asked for a yes first, so call this straight away when asked to commit.
+
+    Use git_status first to see what changed. Commit only the files the user means, with a message
+    that says what changed. Private files cannot be committed.
+    """
+
+    name = "git_commit"
+    level = PermissionLevel.CHANGE
+    Params = GitCommitParams
+
+    def __init__(self, git: GitRunner) -> None:
+        self.git = git
+
+    def describe(self, params: GitCommitParams) -> tuple[str, list[tuple[str, str]]]:
+        plan = self._plan(params)
+        files = "\n".join(f"{word}: {path}" for word, path in plan["changes"])
+        return "Commit these files?", [
+            ("Repository", self.git.short(plan["repo"])),
+            ("Branch", plan["branch"] or "detached HEAD"),
+            ("Files", files),
+            ("Message", plan["message"]),
+            ("Author", f"{plan['author']} (the identity git has for this repository)"),
+            ("Hooks", self.git.hooks(plan["repo"], _COMMIT_HOOKS)),
+        ]
+
+    def run(self, params: GitCommitParams) -> ToolResult:
+        plan = self._plan(params)
+        repo, files = plan["repo"], plan["files"]
+        code, out = self.git.run(repo, ["add", "--", *files], read_only=False, timeout_s=_CHANGE_TIMEOUT_S)
+        if code != 0:
+            raise ToolError("git_failed", f"git could not stage those files:\n{_tail(out)}")
+        code, out = self.git.run(repo, ["commit", "--only", "-F", "-", "--", *files], read_only=False,
+                                 stdin=plan["message"], timeout_s=_CHANGE_TIMEOUT_S)  # fmt: skip
+        if code != 0:
+            raise ToolError("git_failed", f"The commit did not go through (the files are still staged). git said:\n{_tail(out)}")
+        _, commit = self.git.run(repo, ["rev-parse", "--short", "HEAD"])
+        subject = plan["message"].splitlines()[0]
+        return ToolResult(
+            data={"repo": str(repo), "commit": commit.strip(), "branch": plan["branch"], "files": files, "subject": subject},
+            audit={"repo": str(repo), "commit": commit.strip(), "branch": plan["branch"], "files": len(files)},
+        )
+
+    def _plan(self, params: GitCommitParams) -> dict:
+        git = self.git
+        repo = git.repo(params.repo)
+        message = params.message.strip()
+        if not message or "\x00" in message:
+            raise ToolError("invalid_arguments", "The commit message is empty.")
+        files = list(dict.fromkeys(git.inside(repo, f) for f in params.files))
+        if any((repo / f).is_dir() for f in files):
+            raise ToolError("invalid_arguments", "Name the files to commit, not a folder.")
+        identity = [git.run(repo, ["config", key])[1].strip() for key in ("user.name", "user.email")]
+        if not all(identity):
+            raise ToolError("git_identity", "Git does not know who you are here: user.name and user.email are not set.")
+        code, out = git.run(repo, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", *files])
+        if code != 0:
+            raise ToolError("git_failed", "git could not check those files.")
+        changes: list[tuple[str, str]] = []
+        fields, i = out.split("\0"), 0
+        while i < len(fields):
+            entry = fields[i]
+            i += 1
+            if len(entry) < 4:
+                continue
+            if entry[0] in "RC" or entry[1] in "RC":
+                i += 1
+            mark = entry[0] if entry[0] not in " " else entry[1]
+            changes.append((_STATE_WORDS.get(mark, mark), entry[3:]))
+        if not changes:
+            missing = [f for f in files if not (repo / f).exists()]
+            if missing:
+                raise ToolError("not_found", f"{missing[0]} does not exist in that repository.")
+            raise ToolError("nothing_to_commit", "None of those files has changes to commit.")
+        return {"repo": repo, "files": files, "message": message, "branch": git.branch(repo),
+                "author": identity[0], "changes": changes}  # fmt: skip
+
+
+class GitPush(Tool):
+    """Push the current branch of a git repository to its remote. The user is shown the remote, the
+    branch and the commits and asked for a yes first, so call this straight away when asked to push.
+
+    It never force-pushes: if the remote has commits the local branch lacks, the push fails and you
+    should say so.
+    """
+
+    name = "git_push"
+    level = PermissionLevel.CHANGE
+    Params = RepoParams
+
+    def __init__(self, git: GitRunner) -> None:
+        self.git = git
+
+    def describe(self, params: RepoParams) -> tuple[str, list[tuple[str, str]]]:
+        plan = self._plan(params)
+        target = f"{plan['branch']} → {plan['remote']}/{plan['target'].removeprefix('refs/heads/')}"
+        commits = plan["commits"][:20] + (["… and more"] if len(plan["commits"]) > 20 else [])
+        return "Push these commits?", [
+            ("Repository", self.git.short(plan["repo"])),
+            ("Remote", f"{plan['remote']} ({plan['url']})"),
+            ("Branch", target + (" (new branch on the remote)" if plan["new_branch"] else "")),
+            ("Commits", "\n".join(commits) or "none that the remote lacks"),
+            ("Hooks", self.git.hooks(plan["repo"], _PUSH_HOOKS)),
+            ("Note", "never a force-push: if the remote has commits you lack, this fails"),
+        ]
+
+    def run(self, params: RepoParams) -> ToolResult:
+        plan = self._plan(params)
+        repo, remote, branch = plan["repo"], plan["remote"], plan["branch"]
+        args = [
+            # A repository's config could point these at any program: pin them. For the receiving
+            # program only the --receive-pack option works: git keeps the first configured value of
+            # remote.<name>.receivepack, and the repository's config is read before "-c" (tested).
+            "-c", "core.sshCommand=ssh -o BatchMode=yes",
+            "push",
+            "--receive-pack=git-receive-pack",
+            *(["--set-upstream"] if plan["new_branch"] else []),
+            remote,
+            f"refs/heads/{branch}:{plan['target']}",  # explicit, and no leading "+": never a force-push
+        ]  # fmt: skip
+        code, out = self.git.run(repo, args, read_only=False, timeout_s=_CHANGE_TIMEOUT_S,
+                                 env_extra={"GIT_SSH_COMMAND": "ssh -o BatchMode=yes"})  # fmt: skip
+        if code != 0:
+            raise ToolError("git_failed", f"The push did not go through. git said:\n{_tail(out)}")
+        return ToolResult(
+            data={"repo": str(repo), "remote": remote, "branch": branch, "commits": len(plan["commits"]),
+                  "new_branch": plan["new_branch"]},
+            audit={"repo": str(repo), "remote": remote, "branch": branch, "commits": len(plan["commits"])},
+        )  # fmt: skip
+
+    def _plan(self, params: RepoParams) -> dict:
+        git = self.git
+        repo = git.repo(params.repo)
+        branch = git.branch(repo)
+        if branch is None:
+            raise ToolError("detached_head", "That repository is not on a branch (detached HEAD), so there is nothing to push.")
+        has_upstream = git.run(repo, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])[0] == 0
+        if has_upstream:
+            remote = git.run(repo, ["config", f"branch.{branch}.remote"])[1].strip()
+            target = git.run(repo, ["config", f"branch.{branch}.merge"])[1].strip()
+            log_range = ["@{u}..HEAD"]
+        else:
+            remotes = git.run(repo, ["remote"])[1].split()
+            remote = "origin" if "origin" in remotes else (remotes[0] if len(remotes) == 1 else "")
+            target = f"refs/heads/{branch}"
+            log_range = ["HEAD", "--not", f"--remotes={remote}"]
+        if not remote or remote == "." or not target:
+            raise ToolError("no_remote", "That repository has no remote to push to.")
+        url = git.run(repo, ["remote", "get-url", "--push", remote])[1].strip()
+        _, log = git.run(repo, ["log", "-n21", "--no-color", "--pretty=format:%h %s", *log_range])
+        commits = [line for line in log.splitlines() if line.strip()]
+        if has_upstream and not commits:
+            raise ToolError("nothing_to_push", "Everything on this branch is already on the remote.")
+        return {"repo": repo, "branch": branch, "remote": remote, "target": target, "new_branch": not has_upstream,
+                "url": re.sub(r"(?<=://)[^/@\s]+@", "***@", url), "commits": commits}  # fmt: skip

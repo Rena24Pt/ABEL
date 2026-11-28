@@ -9,7 +9,8 @@ agent for the hard ones, and security by design.
 
 ## What it can do now
 
-Ask in plain words. A local model answers by calling **read-only** tools on your PC:
+Ask in plain words. A local model answers by calling typed tools on your PC. Reading runs freely;
+anything that changes something asks you first:
 
 | Tool | What it does |
 |---|---|
@@ -17,6 +18,8 @@ Ask in plain words. A local model answers by calling **read-only** tools on your
 | `search_text` | find lines containing a text inside files (`rg`) |
 | `read_file` | read a text file (up to 32 KB) |
 | `list_dir` | list a folder |
+| `git_status`, `git_diff`, `git_log` | look at a repository: branch, changes, latest commits |
+| `git_commit`, `git_push` | commit the files you mean and push the current branch, **after you confirm** |
 | `escalate_to_cloud` | hand a task that is too big to a cloud model, after you confirm |
 
 ```text
@@ -32,6 +35,31 @@ kiri> I can't read private keys or other secret files. ...
 
 The lines starting with `·` are the tool calls that actually ran, taken from the agent's own record, not
 from the model's text: a local model can claim to have done things it did not do.
+
+### Git, with a yes
+
+```text
+you> /cd ~/Projects/demo
+you> Commit my change to the notes with a sensible message.
+┌ Confirm: Commit these files?
+│ Repository: ~/Projects/demo
+│ Branch: main
+│ Files: modified: notes.txt
+│ Message: Add dentist reminder to notes
+│ Author: you (the identity git has for this repository)
+│ Hooks: pre-commit, commit-msg (in ~/.config/git/hooks)
+└ Go ahead? [y/N] y
+kiri> Committed notes.txt as 528feba ...
+you> Can you push this git for me?
+┌ Confirm: Push these commits?
+│ Remote: origin (git@github.com:you/demo.git)
+│ Branch: main → origin/main
+│ Commits: 528feba Add dentist reminder to notes
+...
+```
+
+`/cd` sets what "here" and "this repo" mean. A commit takes only the files that were named, uses your
+own git identity and keeps your hooks on. A push sends only the current branch and can never force.
 
 ### The cloud brain
 
@@ -75,8 +103,12 @@ try to give it instructions. So the design limits what it *can* do instead of tr
   private keys, password stores, shell history, and more. Paths are checked as written and after `realpath`,
   and file tools verify the file they actually opened (`O_NOFOLLOW`, `/proc/self/fd`) to close the
   check-then-open race. Search results are checked again one by one.
-- **Confirmation.** Anything above reading asks first; no answer, any answer but yes, or a broken
-  confirmation prompt all mean no. Tools that change things do not exist yet and fail closed.
+- **Confirmation.** Anything above reading asks first and shows exactly what will happen; no answer, any
+  answer but yes, or a broken confirmation prompt all mean no. What can be refused is refused before you
+  are asked (a private file in a commit, nothing to push).
+- **Git** ([`tools/git.py`](core/src/kiri_core/tools/git.py)). Looking at a repository must not run it:
+  programs a repository's config can name (file monitor, external diff, the program that receives a push)
+  are switched off or pinned. Private files stay out of diffs, status lists and commits.
 - **What leaves the machine** ([`outgoing.py`](core/src/kiri_core/outgoing.py)). Before you are even asked,
   a cloud task is refused if it looks like it contains a secret (key blocks, tokens, passwords) or shares a
   denied folder or your whole home folder.
@@ -108,7 +140,7 @@ uv run python -m kiri_core                                     # interactive (de
 uv run python -m kiri_core "where is my hyprland config?"     # one question
 ```
 
-In the dev terminal: `/help`, `/cloud`, `/model` (list the local models, `/model NAME` to switch,
+In the dev terminal: `/help`, `/cd` (the current folder), `/cloud`, `/model` (list the local models, `/model NAME` to switch,
 `/model unload` to free the VRAM), `/reset` (forget the conversation), `/quit` or Ctrl-D. Ctrl-C
 cancels the current question.
 

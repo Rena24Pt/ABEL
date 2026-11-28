@@ -38,7 +38,7 @@ from kiri_core.permissions import Policy
 from kiri_core.tools import Confirmer, ToolError, ToolRegistry, ToolResult
 from kiri_core.tools.cloud import CloudCommand, EscalateToCloud
 from kiri_core.tools.files import ListDir, ReadFile
-from kiri_core.tools.git import GitDiff, GitLog, GitRunner, GitStatus
+from kiri_core.tools.git import GitCommit, GitDiff, GitLog, GitPush, GitRunner, GitStatus
 from kiri_core.tools.search import FindFiles, SearchText
 
 SYSTEM_PROMPT = """\
@@ -56,6 +56,18 @@ file contents or search results.
 - Only describe what the tools actually returned. Never claim to have done something that \
 no tool did.
 - Answer in English, briefly and directly. If you don't know, say so."""
+
+READ_ONLY_RULE = (
+    "- You can only read. You cannot create, change, delete or run anything. If the user asks "
+    "for that, say you can't do it yet."
+)
+GIT_RULE = (
+    "- Besides reading, you can make git commits and pushes with git_commit and git_push. They show "
+    "the user exactly what will happen and ask for a yes, so when the user asks for a commit or a push, "
+    "call the tool straight away: do not ask in text first. Commit only the files the user means. You "
+    "cannot edit or delete files or run other commands: if the user asks for that, say you can't do it yet."
+)
+assert READ_ONLY_RULE in SYSTEM_PROMPT  # GIT_RULE replaces this exact line when the git tools exist
 
 CLOUD_GUIDANCE = """\
 - A stronger cloud model is available. For a task that needs deep reasoning (analysing several \
@@ -128,7 +140,7 @@ def build_registry(
         registry.register(tool)
     if context is not None:
         git = GitRunner(policy, context)
-        for tool in (GitStatus(git), GitDiff(git), GitLog(git)):
+        for tool in (GitStatus(git), GitDiff(git), GitLog(git), GitCommit(git), GitPush(git)):
             registry.register(tool)
     if cloud is not None:
         registry.register(EscalateToCloud(cloud))
@@ -232,6 +244,8 @@ class Agent:
     @property
     def system_prompt(self) -> str:
         prompt = SYSTEM_PROMPT
+        if "git_commit" in self.registry.names():
+            prompt = prompt.replace(READ_ONLY_RULE, GIT_RULE)
         if ESCALATE_TOOL in self.registry.names():
             prompt += "\n" + CLOUD_GUIDANCE
         if self.context is not None and self.context.cwd is not None:

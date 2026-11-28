@@ -11,10 +11,9 @@ A tool is a class with:
 The registry is the single entry point (``call``). Invalid JSON, unknown tools, extra
 or wrongly typed fields all stop there, so a bad call never partially executes.
 
-Levels above ``read`` need the user's yes. ``cloud`` tools describe themselves
-(``describe``), the registry asks a ``Confirmer``, and only a literal ``True`` lets the
-tool run: no confirmer, any other answer or a crash in the confirmer all mean No.
-``change`` tools still fail closed, whatever the confirmer says, until phase 9.
+Levels above ``read`` need the user's yes. ``change`` and ``cloud`` tools describe
+themselves (``describe``), the registry asks a ``Confirmer``, and only a literal ``True``
+lets the tool run: no confirmer, any other answer or a crash in the confirmer all mean No.
 """
 
 from __future__ import annotations
@@ -35,7 +34,7 @@ _NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 
 class PermissionLevel(StrEnum):
     READ = "read"  # runs without asking
-    CHANGE = "change"  # changes something on the PC: needs confirmation (not available before phase 9)
+    CHANGE = "change"  # changes something (a commit, a push, a file): needs confirmation every time
     CLOUD = "cloud"  # sends data off the machine and costs money: needs confirmation every time
     # "forbidden" is deliberately not a level: forbidden actions do not exist as tools.
 
@@ -112,7 +111,7 @@ class ToolRegistry:
             raise ValueError(f"Tool {name!r}: Params must set extra='forbid'")
         if not tool.description():
             raise ValueError(f"Tool {name!r} has no description (docstring)")
-        if tool.level is PermissionLevel.CLOUD and type(tool).describe is Tool.describe:
+        if tool.level is not PermissionLevel.READ and type(tool).describe is Tool.describe:
             raise ValueError(f"Tool {name!r} needs confirmation, so it must implement describe()")
         self._tools[name] = tool
 
@@ -146,10 +145,6 @@ class ToolRegistry:
         params = _validate(tool, arguments)
         if tool.level is PermissionLevel.READ:
             return tool.run(params)
-        if tool.level is not PermissionLevel.CLOUD:
-            # change tools: no approval flow yet, so nobody is even asked.
-            raise ToolError("needs_confirmation", "That action needs your confirmation, which is not available yet.")
-
         summary, details = tool.describe(params)  # the tool's own pre-checks run here
         if confirm is None:
             raise ToolError("needs_confirmation", "That action needs your confirmation, and nobody can be asked.")
