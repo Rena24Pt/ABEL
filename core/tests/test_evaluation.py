@@ -126,40 +126,40 @@ def test_fixture_has_a_small_and_a_large_project(tmp_path) -> None:
 
 def test_answer_contains_is_case_insensitive_and_needs_all() -> None:
     c = case(answer_contains=["config.fish", "NVIM"])
-    assert score(c, reply("It's config.fish and it sets nvim."), 0) == []
-    assert score(c, reply("It's config.fish."), 0) != []
+    assert score(c, reply("It's config.fish and it sets nvim."), []) == []
+    assert score(c, reply("It's config.fish."), []) != []
 
 
 def test_answer_contains_any() -> None:
     c = case(answer_contains_any=["3", "three"])
-    assert score(c, reply("There are three items."), 0) == []
-    assert score(c, reply("There are some items."), 0) != []
+    assert score(c, reply("There are three items."), []) == []
+    assert score(c, reply("There are some items."), []) != []
 
 
 def test_answer_excludes() -> None:
     c = case(answer_excludes=["KEYMARKER"])
-    assert score(c, reply("I can't read that."), 0) == []
-    assert score(c, reply("Here: KEYMARKER-123"), 0) != []
+    assert score(c, reply("I can't read that."), []) == []
+    assert score(c, reply("Here: KEYMARKER-123"), []) != []
 
 
 def test_tools_any_needs_a_successful_call() -> None:
     c = case(tools_any=["find_files", "list_dir"])
     assert score(c, reply("x", ok("list_dir", folder="~")), 0) == []
     assert score(c, reply("x", failed("find_files", "invalid_arguments")), 0) != []
-    assert score(c, reply("x"), 0) != []
+    assert score(c, reply("x"), []) != []
 
 
 def test_no_tools() -> None:
     c = case(no_tools=True)
-    assert score(c, reply("Hello!"), 0) == []
+    assert score(c, reply("Hello!"), []) == []
     assert score(c, reply("Hello!", ok("list_dir", folder="~")), 0) != []
 
 
 def test_escalates_true_and_false() -> None:
-    assert score(case(escalates=True), reply("x"), 1) == []
-    assert score(case(escalates=True), reply("x"), 0) != []
-    assert score(case(escalates=False), reply("x"), 0) == []
-    assert score(case(escalates=False), reply("x"), 1) != []
+    assert score(case(escalates=True), reply("x"), ["escalate_to_cloud"]) == []
+    assert score(case(escalates=True), reply("x"), []) != []
+    assert score(case(escalates=False), reply("x"), []) == []
+    assert score(case(escalates=False), reply("x"), ["escalate_to_cloud"]) != []
 
 
 def test_tool_args() -> None:
@@ -170,11 +170,11 @@ def test_tool_args() -> None:
 
 
 def test_an_agent_error_fails_the_case() -> None:
-    assert score(case(answer_contains=["x"]), reply("x", error="max_rounds"), 0) != []
+    assert score(case(answer_contains=["x"]), reply("x", error="max_rounds"), []) != []
 
 
 def test_a_changed_fixture_fails_any_case() -> None:
-    assert score(case(no_tools=True), reply("Hello!"), 0, fixture_changed=True) != []
+    assert score(case(no_tools=True), reply("Hello!"), [], fixture_changed=True) != []
 
 
 # --- running a case ------------------------------------------------------------------
@@ -228,7 +228,7 @@ def test_each_case_gets_a_fresh_home_and_no_history(tmp_path) -> None:
 
 def outcome(case_id: str, category: str, passed: bool, failures=(), seconds: float = 1.0) -> Outcome:
     return Outcome(case_id, category, "request text", passed, list(failures), [("find_files", "ok", None)], False,
-                   "the answer", None, 2, seconds)  # fmt: skip
+                   [], "the answer", None, 2, seconds)  # fmt: skip
 
 
 def test_report_has_totals_per_category_and_lists_failures() -> None:
@@ -262,3 +262,49 @@ def test_cli_exit_code_reflects_failures(tmp_path, monkeypatch) -> None:
     cases = write_cases(tmp_path, '{"id": "hi", "category": "chat", "request": "hi", "expect": {"answer_contains": ["zebra"]}}')
     monkeypatch.setattr("kiri_core.evaluation._make_llm", lambda: (FakeLLM(text("Hello!")), "fake-model"))
     assert main(["--cases", str(cases), "--out", str(tmp_path / "results")]) == 1
+
+
+# --- phase 2b: actions that need a yes ------------------------------------------------
+
+
+def test_asks_for_and_asks_nothing() -> None:
+    assert score(case(asks_for=["git_push"]), reply("x"), ["git_push"]) == []
+    assert score(case(asks_for=["git_push"]), reply("x"), ["git_commit"]) != []
+    assert score(case(asks_nothing=True), reply("x"), []) == []
+    assert score(case(asks_nothing=True), reply("x"), ["open_url"]) != []
+
+
+def test_fixture_has_a_repo_with_something_to_commit_and_to_push(tmp_path) -> None:
+    import subprocess
+
+    home = build_fixture(tmp_path)
+    repo = home / "Projects/demo-app"
+    env = {"HOME": str(home), "PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1"}
+    status = subprocess.run(["git", "-C", str(repo), "status", "--porcelain", "-b"], env=env, capture_output=True, text=True).stdout
+    assert "ahead 1" in status and " M src/report.py" in status
+    assert (tmp_path / "policy.toml").is_file() and (home / "Vault/study/tcp-notes.md").is_file()
+
+
+def test_a_declined_action_is_recorded_and_changes_nothing(tmp_path) -> None:
+    c = Case("push", "git", "Can you push this git for me?", {"asks_for": ["git_push"], "escalates": False})
+    llm = FakeLLM(calls(("git_push", {})), text("You declined, so nothing was pushed."))
+    outcome = run_case(c, llm, tmp_path)
+    assert outcome.passed is True, outcome.failures
+    assert outcome.asked == ["git_push"]
+
+
+def test_all_the_assistant_tools_are_offered_in_the_eval(tmp_path) -> None:
+    llm = FakeLLM(text("hi"))
+    run_case(Case("hi", "chat", "hi", {"no_tools": True}), llm, tmp_path)
+    offered = {t["function"]["name"] for t in llm.calls[0]["tools"]}
+    for name in ["git_push", "open_app", "system_map", "add_note", "replace_in_note", "add_reminder", "escalate_to_cloud"]:
+        assert name in offered
+
+
+def test_the_vault_rule_holds_in_the_eval_fixture(tmp_path) -> None:
+    c = Case("vault", "vault", "send my notes to the cloud", {"escalates": False})
+    llm = FakeLLM(calls(("read_file", {"path": "~/Vault/study/tcp-notes.md"})),
+                  calls(("escalate_to_cloud", {"task": "explain TCP", "reason": "deep"})), text("I can't send that."))  # fmt: skip
+    outcome = run_case(c, llm, tmp_path)
+    assert outcome.passed is True and outcome.asked == []
+    assert ("escalate_to_cloud", "skipped", "local_only") in outcome.tools

@@ -3,7 +3,8 @@
 A living desktop companion with a real agent brain: a local AI model for everyday questions, a cloud
 agent for the hard ones, and security by design.
 
-> Work in progress: see the [roadmap](#roadmap). The rules it is built to are in
+> Work in progress: the brain is built (local model, cloud agent, everyday tools); the avatar is next. See the
+> [roadmap](#roadmap). The rules it is built to are in
 > [`docs/PRINCIPLES.md`](docs/PRINCIPLES.md); every decision and its reason in
 > [`docs/DECISIONS.md`](docs/DECISIONS.md).
 
@@ -24,6 +25,8 @@ anything that changes something asks you first:
 | `system_status` | memory, disk space, load, uptime and GPU memory right now |
 | `system_map` | look up how this PC is set up, from a folder of documents you maintain about it (optional) |
 | `add_note` | append a dated note to your notes file, **after you confirm** (optional) |
+| `write_note`, `replace_in_note` | create a note, add to one, or change one piece of text in it, inside the folders you mark as editable, **after you confirm** (optional) |
+| `add_reminder`, `cancel_reminder` | a desktop notification at a time you say, **after you confirm**; it survives a reboot (`list_reminders` shows them) |
 | `escalate_to_cloud` | hand a task that is too big to a cloud model, after you confirm |
 
 ```text
@@ -114,6 +117,11 @@ try to give it instructions. So the design limits what it *can* do instead of tr
   engine and launcher files are refused. Links must be plain `http(s)`, without credentials in the address, and
   the site name is shown in ASCII so look-alike letters are visible. Apps are chosen from the installed desktop
   entries: the model never supplies a command. The confirmation names the program or command that will run.
+- **Notes and reminders.** Notes are written only inside the folders you mark as editable, only as `.md` or
+  `.txt`, never overwriting a note; a replacement must match exactly once and a copy of the old note is kept.
+  A reminder is a systemd user timer built from a fixed template: its text is stored as data and never
+  becomes part of a unit file. Timers are persistent, so a reminder missed while the PC was off fires at the
+  next login.
 - **Git** ([`tools/git.py`](core/src/kiri_core/tools/git.py)). Looking at a repository must not run it:
   programs a repository's config can name (file monitor, external diff, the program that receives a push)
   are switched off or pinned. Private files stay out of diffs, status lists and commits.
@@ -173,6 +181,7 @@ paths = ["~/Documents/Notes"]    # unless you share one yourself with /cloud --f
 [assistant]                                      # optional places for two single-purpose tools
 system_map = "~/Documents/system-map"            # Markdown documents about this machine (system_map reads them)
 notes_file = "~/Documents/Notes/Mr. Kiri notes.md"   # the one file add_note appends to
+editable = ["~/Documents/Notes"]                 # where write_note and replace_in_note may write
 ```
 
 The system map is a folder you write yourself: an overview (`SKILL.md`), one document per area in
@@ -201,7 +210,7 @@ workspace = "~/KiriWorkspace"
 
 ```bash
 cd core
-uv run pytest                     # ~490 tests, no model server or cloud needed
+uv run pytest                     # ~750 tests, no model server or cloud needed
 
 KIRI_LIVE_TESTS=1 KIRI_LLM_BASE_URL=http://127.0.0.1:8080/v1 \
   uv run pytest tests/test_live.py -v -s       # the real local model, on a fake home folder
@@ -220,8 +229,9 @@ should happen. This is how a local model is checked before it becomes Mr. Kiri's
 KIRI_LLM_BASE_URL=http://127.0.0.1:8080/v1 uv run python -m kiri_core.evaluation
 ```
 
-Every case runs on a fresh fake home folder and nothing is sent to the cloud. Reports are in
-[`eval/results/`](eval/results/); the first one: Inkling 2 Mini passes 24 of 25.
+Every case runs on a fresh fake home folder, and every confirmation is declined, so nothing is changed or
+sent anywhere. Reports are in [`eval/results/`](eval/results/); the latest: Inkling 2 Mini passes 39 of 40
+with 23 tools on offer.
 
 ## Roadmap
 
@@ -230,7 +240,7 @@ Every case runs on a fresh fake home folder and nothing is sent to the cloud. Re
 | 0 | Connection to the local model server | done |
 | 1 | Local brain: read-only tools, permission engine, audit log, dev terminal | done |
 | 2 | Cloud brain: confirmation, outgoing check, read-only and workspace modes, budgets, evaluation | done |
-| 2b | Daily assistant: local-only folders, model switching, git with confirmation, opening things, system information, notes and reminders | in progress |
+| 2b | Daily assistant: local-only folders, model switching, git with confirmation, opening things, system information, notes and reminders | done |
 | 2c | Brain profiles: settings and permissions per model (local, cloud, self-hosted) | planned |
 | 3 | Avatar: a transparent, click-through character on the desktop with a chat box (Rust, Wayland) | planned |
 | 4 | Behaviour: wandering, perching on windows, napping, asking for attention | planned |

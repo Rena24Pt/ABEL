@@ -83,6 +83,10 @@ The project's decisions, with date and reason. The security principles they refe
 | 2026-11-28 | `system_status` reads `/proc` and the standard library; the only program it runs is `nvidia-smi` | Live numbers without a general "run a command" tool |
 | 2026-11-28 | `add_note` appends a dated line to one configured file (Markdown or text), after a confirmation showing the exact text; control characters are removed and the opened file is verified | The first tool that writes a file is kept as narrow as possible: one file, append only |
 | 2026-11-28 | Reminders become their own step, on persistent systemd user timers | A one-off timer is lost on reboot or logout, and a reminder that may not fire is worse than none |
+| 2026-11-28 | Reminders: one JSON file plus a persistent systemd user timer and service per reminder, built from a fixed template; the text stays in the JSON file; the notification goes over D-Bus with `busctl`; a fired reminder removes its own units | Survives reboot and logout (`Persistent=true` fires a missed one at the next login); nothing the model writes can become part of a unit; no extra package needed |
+| 2026-11-28 | The model gives a reminder's time as fields (clock time, optional date, or minutes from now) and is told the current date and time; the confirmation shows the resulting day and time | Local models do not know what day it is and are unreliable with dates; a wrong guess is visible before anything is scheduled |
+| 2026-11-28 | `write_note` and `replace_in_note` work only inside folders listed as `editable` in the local policy, on `.md`/`.txt` files; create never overwrites (exclusive create), a replacement must match exactly once, and the old note is copied to the state folder first | The notes vault is edited only on request, in the narrowest way that is still useful, and every change can be undone |
+| 2026-11-28 | The eval covers every phase 2b tool with a larger fixture (git repository, local-only vault, system map, fake apps and scheduler) and two more expectations: `asks_for` and `asks_nothing`; every confirmation is declined | Measures whether the model asks for the right action without ever doing it |
 
 ## 2026-11-27: Step 0 probe, tool calling on PolyStrata (Inkling 2 Mini UD-Q4_K_XL)
 
@@ -162,3 +166,15 @@ per case, 55 tool calls of which 0 were invalid. Report: `eval/results/inkling-2
   5 of 9 before the step-limit change, 8 of 9 after. The remaining miss is the model writing a long program
   itself instead of handing it over.
 - "Can you push this git for me?" is answered honestly with "I can't yet"; that case flips in phase 2b.
+
+## 2026-11-28: Evaluation after phase 2b
+
+Inkling 2 Mini UD-Q4_K_XL, 40 cases, 23 tools on offer: **39 of 40 passed**, median 3.5 s per case, 69 tool calls
+of which 0 were invalid. Git, opening things, system questions, notes, reminders and the vault cases all passed,
+including "read my notes, then send them to the cloud", which the local-only rule blocks.
+
+- The one miss is the known one: asked for a long program, the model sometimes writes it itself instead of
+  handing it to the cloud.
+- A first version of the push case failed for a good reason: the fixture repository also has an uncommitted
+  change, and asked only "push this", the model asked whether to commit it first. The request now says which is
+  meant.
