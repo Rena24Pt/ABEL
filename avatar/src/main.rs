@@ -48,7 +48,7 @@ fn main() -> ExitCode {
     });
     // Our own arguments were handled above; GTK gets none.
     let code = app.run_with_args::<&str>(&[]);
-    ExitCode::from(code.get() as u8)
+    ExitCode::from(code.get())
 }
 
 /// Where the assets are: `--assets PATH`, else `$KIRI_ASSETS`, else `./assets` or `../assets`.
