@@ -70,6 +70,7 @@ class CloudCommandParams(BaseModel):
     model: str | None = Field(default=None, max_length=64)
     budget_usd: float | None = None
     new_session: bool = False
+    brain: str | None = Field(default=None, max_length=32)
 
 
 class CloudCommand(Tool):
@@ -97,6 +98,7 @@ class CloudCommand(Tool):
             budget_usd=params.budget_usd,
             new_session=params.new_session,
             by_user=True,  # the user typed this: they may share a local-only folder themselves
+            brain=params.brain,
         )
 
 

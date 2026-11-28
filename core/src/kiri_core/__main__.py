@@ -27,6 +27,7 @@ import time
 from collections.abc import Callable
 from typing import TextIO
 
+from kiri_core import guide
 from kiri_core.agent import Agent, AgentReply, ToolAction, build_registry
 from kiri_core.audit import AuditLog
 from kiri_core.brains import BrainError, Brains
@@ -45,13 +46,15 @@ MAX_INPUT_CHARS = 4000
 _ARG_PREVIEW_CHARS = 120
 
 CLOUD_USAGE = (
-    "Usage: /cloud [--mode read-only|workspace] [--model NAME] [--budget AMOUNT] [--folder PATH]... [--new] <task>"
+    "Usage: /cloud [--brain NAME] [--mode read-only|workspace] [--model NAME] [--budget AMOUNT] "
+    "[--folder PATH]... [--new] <task>"
 )
 _CLOUD_MODES = {"read-only": "read_only", "read_only": "read_only", "workspace": "workspace"}
 
 HELP = f"""\
 Commands:
   /help    show this help
+  /guide   the user guide: how to use and set up Mr. Kiri; /guide TOPIC shows one topic
   /reset   forget the conversation so far (the cloud one too)
   /cloud   send a task straight to the cloud brain; you confirm before anything is sent
            {CLOUD_USAGE}
@@ -70,11 +73,25 @@ def build_agent() -> Agent:
     policy = Policy.load()  # raises PolicyError on a broken policy file
     config = CloudConfig.load(policy.home)  # raises CloudConfigError (a PolicyError) on a broken cloud.toml
     audit = AuditLog()
-    cloud = CloudService(policy, config, ClaudeCodeBackend(policy, config), audit)
     brains = Brains.load(home=policy.home)  # raises BrainError (a PolicyError) on a broken brains.toml
+    cloud = CloudService(policy, config, ClaudeCodeBackend(policy, config), audit, brains=brains)
     session = Session(policy=policy, audit=audit, brains=brains, context=Context(), cloud=cloud,
                       desktop=Opener(policy), reminders=Reminders())  # fmt: skip
     return session.agent()
+
+
+def _guide_command(line: str, out: TextIO) -> None:
+    """/guide: list the guide's topics, or show one."""
+    topics = guide.topics()
+    wanted = line.split(maxsplit=1)[1].strip().lower() if " " in line.strip() else ""
+    if wanted in topics:
+        print(topics[wanted], file=out)
+        return
+    if wanted:
+        print(sanitize(f"There is no topic called {wanted!r}."), file=out)
+    print("The guide has these topics:", file=out)
+    for name, section in topics.items():
+        print(f"  /guide {name:14} {guide.summary(section)}", file=out)
 
 
 def _brain_command(agent: Agent, line: str, out: TextIO) -> None:
@@ -100,7 +117,9 @@ def _brain_command(agent: Agent, line: str, out: TextIO) -> None:
             where = "this machine" if brain.location == "local" else "another machine"
             details = f"{brain.url} ({where})  tools: {', '.join(brain.tools)}"
         else:
-            details = f"cloud agent  model: {brain.model or 'default'}  modes: {', '.join(brain.modes)}"
+            budget = f"  budget: {brain.budget_per_request:g} per request" if brain.budget_per_request else ""
+            default = "  (default for /cloud)" if brain.name == session.brains.cloud else ""
+            details = f"cloud agent  model: {brain.model or 'default'}  modes: {', '.join(brain.modes)}{budget}{default}"
         print(sanitize(f"{mark} {brain.name}  [{brain.kind}]  {details}"), file=out)
     print("Switch with /brain NAME. Cloud agents are used with /cloud.", file=out)
 
@@ -175,11 +194,13 @@ def parse_cloud_command(line: str) -> dict | None:
             options["new_session"] = True
             i += 1
             continue
-        if flag not in ("--model", "--budget", "--folder", "--mode") or i + 1 >= len(tokens):
+        if flag not in ("--model", "--budget", "--folder", "--mode", "--brain") or i + 1 >= len(tokens):
             return None
         value = tokens[i + 1]
         if flag == "--model":
             options["model"] = value
+        elif flag == "--brain":
+            options["brain"] = value
         elif flag == "--mode":
             if value not in _CLOUD_MODES:
                 return None
@@ -250,6 +271,8 @@ def _repl(agent: Agent, input_fn: Callable[[str], str], out: TextIO, err: TextIO
                 print("Conversation forgotten.", file=out)
             elif line == "/cd" or line.startswith("/cd "):
                 _cd_command(agent, line, out)
+            elif line == "/guide" or line.startswith("/guide "):
+                _guide_command(line, out)
             elif line == "/brain" or line.startswith("/brain "):
                 _brain_command(agent, line, out)
             elif line == "/model" or line.startswith("/model "):

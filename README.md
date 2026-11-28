@@ -156,7 +156,10 @@ uv run python -m kiri_core                                     # interactive (de
 uv run python -m kiri_core "where is my hyprland config?"     # one question
 ```
 
-In the dev terminal: `/help`, `/cd` (the current folder), `/cloud`, `/brain` (list and switch brains), `/model` (list the local models, `/model NAME` to switch,
+The full user guide is [`core/src/kiri_core/guide.md`](core/src/kiri_core/guide.md); the same text is shown
+inside the terminal by `/guide` and `/guide TOPIC`.
+
+In the dev terminal: `/help`, `/guide`, `/cd` (the current folder), `/cloud`, `/brain` (list and switch brains), `/model` (list the local models, `/model NAME` to switch,
 `/model unload` to free the VRAM), `/reset` (forget the conversation), `/quit` or Ctrl-D. Ctrl-C
 cancels the current question.
 
@@ -165,7 +168,7 @@ Environment variables: `KIRI_LLM_BASE_URL` (default `http://localhost:1234/v1`, 
 
 ### Settings
 
-Three optional files in `~/.config/kiri/`. Both are parsed strictly: a mistake or an unknown key stops the
+Three optional files in `~/.config/kiri/`. All are parsed strictly: a mistake or an unknown key stops the
 core instead of being ignored.
 
 `policy.toml`: extra private folders and file names. It can only **add** restrictions.
@@ -211,7 +214,17 @@ tools = ["files", "system"]          # groups: files, git, open, system, notes, 
 [brains.claude]
 kind = "claude-code"                 # the cloud agent
 model = "sonnet"
+budget_per_request = 0.50            # in your currency
+
+[brains.strong]
+kind = "claude-code"
+model = "opus"
+modes = ["read_only"]                # this one may never work in the workspace
+budget_per_request = 1.50
 ```
+
+A cloud brain has its own model, budget, time limit and allowed modes; `/cloud --brain NAME` picks one, and
+each keeps its own cloud conversation.
 
 `/brain` lists them and `/brain NAME` switches (a switch starts a new conversation). A brain may be called
 local only if its address is this machine; one on another host must be declared `location = "remote"`.

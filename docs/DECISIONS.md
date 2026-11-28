@@ -91,6 +91,9 @@ The project's decisions, with date and reason. The security principles they refe
 | 2026-11-28 | Tool groups (`files`, `git`, `open`, `system`, `notes`, `reminders`, `cloud`) limit what a brain is offered | A weaker or less trusted model can be given less; a tool that is not offered cannot be called |
 | 2026-11-28 | A brain is local only if its address is this machine; an address on another host must be declared `location = "remote"`, and remote brains cannot be chosen until their data rules exist | Calling a remote model "local" would send file contents off the machine under the local rules |
 | 2026-11-28 | Switching the chat brain starts a new conversation | What one brain was told is not handed to the next, which may be allowed less |
+| 2026-11-28 | Cloud brains carry their own model, allowed modes, budget (in the user's currency) and time limit; `/cloud --brain NAME` picks one, the local model's escalations use the default one, and an explicit `--model` or `--budget` still wins for one request | Different cloud models are trusted and priced differently; a strong, expensive one can be kept read-only |
+| 2026-11-28 | One cloud conversation per brain and mode | Two brains should not continue each other's conversation |
+| 2026-11-28 | One user guide, `guide.md` inside the package, shown by `/guide` and linked from the README; tests check that every command, tool group and settings file is covered | The owner asked for a tutorial both as Markdown and inside Mr. Kiri; one text cannot drift from itself |
 
 ## 2026-11-27: Step 0 probe, tool calling on PolyStrata (Inkling 2 Mini UD-Q4_K_XL)
 

@@ -32,6 +32,7 @@ The result text is the cloud model's own words: like any model output, it is unt
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import re
@@ -45,6 +46,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from kiri_core.audit import AuditLog, default_audit_path
+from kiri_core.brains import Brain, Brains
 from kiri_core.outgoing import check_folders, check_task
 from kiri_core.permissions import PathDenied, Policy, PolicyError
 from kiri_core.tools.base import ToolError
@@ -133,6 +135,8 @@ class CloudRequest:
     budget_usd: float = 0.50
     resume: str | None = None  # session id of an earlier run to continue
     shielded: tuple[Path, ...] = ()  # local-only folders the user did not share: denied for this run
+    brain: str | None = None  # the cloud brain profile this request uses, if profiles exist
+    timeout_s: float | None = None  # that profile's own time limit, if it has one
 
 
 @dataclass(frozen=True)
@@ -223,12 +227,13 @@ class ClaudeCodeBackend:
             )
         except OSError:
             return CloudResult("Claude Code could not be started.", False, "unavailable")
+        timeout = request.timeout_s or self.config.timeout_s
         try:
-            stdout, _ = proc.communicate(input=request.task.encode("utf-8"), timeout=self.config.timeout_s)
+            stdout, _ = proc.communicate(input=request.task.encode("utf-8"), timeout=timeout)
         except subprocess.TimeoutExpired:
             _kill(proc)
             return CloudResult(
-                f"The cloud agent did not finish within {self.config.timeout_s:.0f} s.", False, "timeout"
+                f"The cloud agent did not finish within {timeout:.0f} s.", False, "timeout"
             )
         return _parse_result(stdout, request, self.config)
 
@@ -353,7 +358,10 @@ class CloudService:
     never the answer text) and remembers the session so a follow-up continues it.
     """
 
-    def __init__(self, policy: Policy, config: CloudConfig, backend: CloudBackend, audit: AuditLog) -> None:
+    def __init__(
+        self, policy: Policy, config: CloudConfig, backend: CloudBackend, audit: AuditLog, brains: Brains | None = None
+    ) -> None:
+        self.brains = brains  # cloud brain profiles (model, modes, budget per brain); None: one unnamed cloud brain
         self.policy = policy
         self.config = config
         self.backend = backend
@@ -372,14 +380,23 @@ class CloudService:
         budget_usd: float | None = None,
         new_session: bool = False,
         by_user: bool = False,
+        brain: str | None = None,
     ) -> CloudRequest:
-        """``by_user``: the user typed this request (``/cloud``), so they may share local-only folders."""
+        """``by_user``: the user typed this request (``/cloud``), so they may share local-only folders.
+
+        ``brain``: a cloud brain profile by name; None uses the default one. The profile supplies
+        the model, the budget and the modes it may be used for; an explicit ``model`` or
+        ``budget_usd`` still wins, because those are the user's choices for this one request.
+        """
         text = check_task(task)
+        profile = self._profile(brain)
         mode = mode or READ_ONLY
         if mode not in MODES:
             raise ToolError("invalid_arguments", f"Unknown cloud mode {mode!r}.")
         if mode not in self.backend.modes:
             raise ToolError("mode_unavailable", f"The cloud mode {mode!r} is not available yet.")
+        if profile is not None and mode not in profile.modes:
+            raise ToolError("mode_not_allowed", f"The brain {profile.name} is not allowed to work in {mode} mode.")
         if mode == WORKSPACE and folders:
             raise ToolError(
                 "invalid_arguments",
@@ -397,10 +414,15 @@ class CloudService:
                 and any(local.is_relative_to(f) for f in real_folders)
             )
         )
-        model = model if model is not None else self.config.default_model
+        if model is None:
+            model = (profile.model if profile is not None else None) or self.config.default_model
         if model is not None and not _MODEL_RE.fullmatch(model):
             raise ToolError("invalid_arguments", "That is not a valid model name.")
-        budget = self.config.budget_per_request_usd if budget_usd is None else budget_usd
+        budget = budget_usd
+        if budget is None and profile is not None and profile.budget_per_request is not None:
+            budget = self.config.to_usd(profile.budget_per_request)  # profiles are written in the user's currency
+        if budget is None:
+            budget = self.config.budget_per_request_usd
         if isinstance(budget, bool) or not isinstance(budget, (int, float)) or budget <= 0:
             raise ToolError("invalid_arguments", "The budget must be a positive amount.")
         spent, cap, money = self.spent_today(), self.config.budget_per_day_usd, self.config.money
@@ -416,9 +438,12 @@ class CloudService:
             folders=tuple(real_folders),
             model=model,
             budget_usd=float(budget),
-            resume=None if new_session else self._sessions.get(mode),
             shielded=shielded,
+            brain=profile.name if profile is not None else None,
+            timeout_s=profile.timeout_s if profile is not None else None,
         )
+        if not new_session:
+            request = dataclasses.replace(request, resume=self._sessions.get(self._session_key(request)))
         check = getattr(self.backend, "check", None)  # backend-specific checks, before the user is asked
         if check is not None:
             check(request)
@@ -428,6 +453,8 @@ class CloudService:
         folders = ", ".join(self._short(f) for f in request.folders) or "no folders (only the task text)"
         spent, cap, money = self.spent_today(), self.config.budget_per_day_usd, self.config.money
         details = [("Task", request.task)]
+        if request.brain:
+            details.append(("Brain", request.brain))
         if reason:
             details.append(("Why", reason))
         if request.mode == WORKSPACE:
@@ -460,6 +487,7 @@ class CloudService:
         self.audit.log(
             "cloud_run",
             request_id=request_id,
+            brain=request.brain,
             backend=self.backend.name,
             mode=request.mode,
             model=result.model or request.model,
@@ -476,7 +504,7 @@ class CloudService:
             answer_chars=len(result.text),
         )
         if result.ok and result.session_id:
-            self._sessions[request.mode] = result.session_id
+            self._sessions[self._session_key(request)] = result.session_id
         return result
 
     def spent_today(self) -> float:
@@ -494,6 +522,29 @@ class CloudService:
             if when == today:
                 total += cost
         return total
+
+    def _profile(self, name: str | None) -> Brain | None:
+        """The cloud brain profile to use: the named one, else the default, else None (no profiles)."""
+        if self.brains is None:
+            if name is not None:
+                raise ToolError("not_found", "There are no brain profiles (no brains.toml).")
+            return None
+        name = name if name is not None else self.brains.cloud
+        if name is None:
+            return None
+        profile = self.brains.all.get(name)
+        if profile is None:
+            cloud = ", ".join(b.name for b in self.brains.all.values() if b.kind == "claude-code") or "none"
+            raise ToolError("not_found", f"There is no brain called {name!r}. Cloud brains: {cloud}.")
+        if profile.kind != "claude-code":
+            raise ToolError("not_a_cloud_brain", f"{name} is not a cloud agent: talk to it with /brain {name}.")
+        return profile
+
+    @staticmethod
+    def _session_key(request: CloudRequest) -> str:
+        # One cloud conversation per brain and mode: sessions live per working folder, and two brains
+        # should not share one conversation.
+        return f"{request.brain or ''}:{request.mode}"
 
     def forget(self) -> None:
         """Start the next cloud request, in either mode, as a new conversation."""

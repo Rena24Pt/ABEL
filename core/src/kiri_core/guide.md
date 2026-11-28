@@ -1,0 +1,272 @@
+# Mr. Kiri: user guide
+
+How to use Mr. Kiri and how to set him up. Inside the dev terminal, `/guide` lists these topics and
+`/guide TOPIC` shows one of them.
+
+## Start
+
+What you need running, and how to start a conversation.
+
+1. Start your local model server (for example PolyStrata) with a model loaded.
+2. Start Mr. Kiri:
+
+   ```bash
+   cd core
+   uv run python -m kiri_core
+   ```
+
+   If you have no `brains.toml` yet (see `/guide brains`), tell him where the server is first:
+   `export KIRI_LLM_BASE_URL=http://127.0.0.1:8080/v1`.
+3. Type a question in plain words. Examples:
+   - "Can you find my fish config file?"
+   - "Do you know where the phrase movewindow is? In which file?"
+   - "What's the state of this repo?" (after `/cd` into it)
+   - "Remind me at 18:00 to call the dentist."
+
+Under each answer, the lines starting with `·` are the tools that actually ran. Those lines come from
+Mr. Kiri's own record, not from what the model says: trust them over the text.
+
+To ask one question without opening the terminal: `uv run python -m kiri_core "where is my hyprland config?"`.
+
+## Commands
+
+Everything that starts with `/` is a command for Mr. Kiri himself; it is never sent to the model.
+
+| Command | What it does |
+|---|---|
+| `/help` | the short list of commands |
+| `/guide`, `/guide TOPIC` | this guide, or one topic of it |
+| `/cd`, `/cd PATH` | show or set the current folder: what "here" and "this repo" mean |
+| `/brain`, `/brain NAME` | list the brains, or switch the one you talk to (starts a new conversation) |
+| `/model`, `/model NAME`, `/model unload` | list the models on the current brain's server, switch, or free the GPU memory |
+| `/cloud [options] TASK` | send a task straight to a cloud agent (see `/guide cloud`) |
+| `/reset` | forget the conversation, including the cloud one |
+| `/quit` | leave (Ctrl-D works too) |
+
+Ctrl-C cancels the question that is running. It does not close the terminal.
+
+## Confirmations
+
+Reading never asks. Anything that changes something, or sends something out, asks first:
+
+```text
+┌ Confirm: Commit these files?
+│ Repository: ~/Projects/demo
+│ Files: modified: notes.txt
+│ Message: Add dentist reminder to notes
+│ Hooks: pre-commit, commit-msg (in ~/.config/git/hooks)
+└ Go ahead? [y/N]
+```
+
+- Only `y` or `yes` means yes. Enter, anything else, Ctrl-D and Ctrl-C all mean no.
+- The box shows exactly what will happen: the files, the text, the link, the command an app runs.
+- Some requests are refused before you are asked, because they could never be allowed: a private file in
+  a commit, a secret in a cloud task, a path outside the folders he may use.
+- After a no, he tells the model you declined; nothing was done.
+
+What asks: git commit and push, opening files, links and apps, notes, reminders, and every cloud task.
+
+## Brains
+
+A **brain** is a model Mr. Kiri can think with. Each brain has a name, its own settings and its own tools,
+so you can give a small or less trusted model fewer abilities than your main one.
+
+There are two kinds:
+
+- `kind = "tools"`: any server that speaks the OpenAI chat API (PolyStrata, LM Studio, llama.cpp, Ollama).
+  You talk to it directly, and it works through Mr. Kiri's typed tools.
+- `kind = "claude-code"`: a cloud agent (Claude Code). You do not chat with it; you send it a task with
+  `/cloud`, or the local model proposes one. See `/guide cloud`.
+
+### Creating a brain
+
+Brains live in `~/.config/kiri/brains.toml`. Each `[brains.NAME]` block is one brain. A complete example:
+
+```toml
+[defaults]
+chat = "main"                  # the brain you talk to when Mr. Kiri starts
+cloud = "claude"               # the cloud agent used when none is named
+
+[brains.main]
+kind = "tools"
+url = "http://127.0.0.1:8080/v1"
+
+[brains.reader]                # a second brain that can only look, never change
+kind = "tools"
+url = "http://localhost:1234/v1"
+model = "qwen-small"           # optional: a model name; empty means "whatever the server has loaded"
+timeout_s = 30                 # optional: seconds to wait for an answer
+tools = ["files", "system"]    # optional: the tool groups it gets; leave out for all of them
+
+[brains.claude]
+kind = "claude-code"
+model = "sonnet"
+budget_per_request = 0.50      # in your currency (see /guide settings)
+
+[brains.strong]
+kind = "claude-code"
+model = "opus"
+modes = ["read_only"]          # this one may only read, never work in the workspace
+budget_per_request = 1.50
+timeout_s = 600
+```
+
+To add a brain: copy a block, give it a new name (lowercase letters, digits, `-` and `_`), change the
+values, and start Mr. Kiri again. `/brain` then lists it and `/brain NAME` switches to it.
+
+### Tool groups
+
+`tools = [...]` chooses what a `tools` brain is offered. A tool that is not offered cannot be called.
+
+| Group | What it contains |
+|---|---|
+| `files` | find files, search inside files, read a file, list a folder |
+| `git` | status, diff and log; commit and push (those two ask first) |
+| `open` | open a file, folder, link or installed app (asks first); list the installed apps |
+| `system` | memory, disk and GPU right now; the system map, if you have one |
+| `notes` | add a note; create or change notes in your notes folder (asks first) |
+| `reminders` | set, list and cancel reminders (setting and cancelling ask first) |
+| `cloud` | propose sending a hard task to the cloud agent (asks first) |
+
+### Local and remote
+
+A brain counts as **local** only if its address is this machine (`127.0.0.1`, `localhost`). If the server
+is on another machine, even one you own, you must say so:
+
+```toml
+[brains.homelab]
+kind = "tools"
+url = "http://192.0.2.10:8080/v1"
+location = "remote"
+```
+
+Whatever a remote brain reads is sent over the network, so it follows the stricter cloud rules. Remote
+`tools` brains can be listed but not used yet.
+
+### Rules worth knowing
+
+- The file is read strictly. A typo in a key, an unknown kind or tool group, or a wrong address stops
+  Mr. Kiri at start with a message saying what is wrong. Nothing is silently ignored.
+- Switching brains starts a new conversation: what one brain was told is not handed to the next.
+- With no `brains.toml` at all there is one brain called `local`, built from the `KIRI_LLM_BASE_URL`,
+  `KIRI_LLM_MODEL` and `KIRI_LLM_TIMEOUT_S` environment variables, with every tool group.
+- A new local model is not automatically good at using tools. Check it first with the evaluation:
+  `uv run python -m kiri_core.evaluation` (it runs everyday requests on a fake home folder and reports).
+
+## Cloud
+
+For tasks that are too big for the local model, Mr. Kiri can use a cloud agent (Claude Code, with your
+own login). Nothing is sent without a confirmation that shows exactly what leaves your machine.
+
+Two ways to use it:
+
+- The local model proposes it when a task is too big ("review all the code in this project"). You see a
+  confirmation and decide.
+- You send a task yourself:
+
+  ```text
+  /cloud --folder ~/Projects/demo review this code and list its design problems
+  ```
+
+Options for `/cloud`, all before the task text:
+
+| Option | Meaning |
+|---|---|
+| `--brain NAME` | which cloud brain to use (default: `defaults.cloud` in `brains.toml`) |
+| `--mode read-only` or `--mode workspace` | see below (default: read-only) |
+| `--model NAME` | another model for this one request |
+| `--budget AMOUNT` | a spending cap for this one request, in your currency |
+| `--folder PATH` | a folder it may read; repeat it for more folders (read-only mode) |
+| `--new` | start a new cloud conversation instead of continuing the last one |
+
+The two modes:
+
+- **read-only**: it can read the folders you share and nothing else. It changes nothing.
+- **workspace**: it can write files, run code and use the web, inside a sandbox. Its commands see and write
+  only your workspace folder (`~/KiriWorkspace` by default); the rest of your home folder does not exist
+  for them. Copy what it needs into the workspace first. Only you can choose this mode.
+
+Money: every request has a cap, and there is a cap per day. The amounts shown are estimates. Once the
+day's cap is reached, new cloud requests are refused until tomorrow.
+
+## Privacy
+
+What Mr. Kiri may and may not touch.
+
+- **Readable:** your home folder and `/etc`.
+- **Never readable:** SSH and GPG keys, keyrings, browser profiles, caches, `.env` files, private key files,
+  password stores, shell history, and whatever you add under `[deny]` in `policy.toml`.
+- **Local-only folders** (`[local_only]`), typically your notes: the local model may read them, but they
+  are never proposed to the cloud. After a conversation has read from one, the model can no longer send
+  anything out from that conversation (no cloud task, no link) until you type `/reset`. You can still share
+  such a folder yourself with `/cloud --folder`.
+- **No shell.** The local model cannot run commands. It can only pick from the typed tools.
+- **The audit log** (`~/.local/state/kiri/audit.jsonl`) records every request, tool call, confirmation and
+  cloud run with its cost. It never contains file contents or answers.
+
+## Notes
+
+Notes and reminders.
+
+- "Note that the dentist is on Monday at 10" appends a dated line to your notes file.
+- "Create a note about UDP in my vault" and "in my TCP note, change two-way to three-way" create or change
+  notes inside the folders you marked as editable. A note is never overwritten; a change must match the
+  old text exactly once; a copy of the old note is kept in `~/.local/state/kiri/undo/`.
+- "Remind me at 18:00 to call the dentist" or "remind me in 20 minutes" sets a reminder. You get a desktop
+  notification at that time. Reminders survive a restart: one you missed while the PC was off appears
+  when you log in again. "Which reminders do I have?" lists them; "cancel the dentist reminder" removes one.
+
+Where the notes file and the editable folders are is set in `policy.toml` (see `/guide settings`).
+
+## Settings
+
+Three optional files in `~/.config/kiri/`. All are read strictly: a mistake stops Mr. Kiri at start and
+tells you what is wrong.
+
+**`policy.toml`**: what he may touch.
+
+```toml
+[deny]                                    # nobody reads these
+paths = ["~/Documents/private"]
+names = ["*.secret"]
+
+[local_only]                              # the local model may read these; the cloud never gets them
+paths = ["~/Documents/Notes"]
+
+[assistant]
+notes_file = "~/Documents/Notes/Mr. Kiri notes.md"   # where "note that ..." goes
+editable = ["~/Documents/Notes"]                     # where notes may be created and changed
+system_map = "~/Documents/system-map"                # documents about this PC, for "how is my PC set up?"
+```
+
+**`cloud.toml`**: money and the workspace.
+
+```toml
+[cloud]
+currency = "EUR"                # what you see and type
+usd_per_unit = 1.13             # US dollars for one unit of your currency (your own estimate)
+budget_per_request = 0.50       # used when a brain has no budget of its own
+budget_per_day = 2.00
+workspace = "~/KiriWorkspace"
+# allowed_domains = ["pypi.org", "github.com"]   # what workspace-mode commands may reach
+# sandbox_allow_read = ["~/.cargo"]              # extra folders the sandbox may read (toolchains)
+```
+
+**`brains.toml`**: the models. See `/guide brains`.
+
+After changing a file, start Mr. Kiri again.
+
+## Problems
+
+What to check when something does not work.
+
+| What you see | What to do |
+|---|---|
+| "Could not reach the local model server" | Start the model server and load a model. Check the brain's `url` with `/brain`. |
+| "Invalid policy file", "Invalid brains file", "Invalid cloud config" | The message names the key or value that is wrong. Fix the file and start again. |
+| "That path is blocked by the privacy rules" | The file is on the denylist. That is on purpose; see `/guide privacy`. |
+| "This conversation has read local-only notes" | Type `/reset` to start a fresh conversation, or send the task yourself with `/cloud`. |
+| "That would go over today's cloud budget" | Wait until tomorrow, lower `--budget`, or raise `budget_per_day` in `cloud.toml`. |
+| "I could not finish that within my step limit" | Ask something more specific, or send it to the cloud with `/cloud`. |
+| A program opens nothing | The confirmation showed which program was used. A terminal program set as the default for a file type shows nothing; set another default application for that type. |
+| He says he did something but no `·` line shows it | He did not do it. Only the `·` lines are what really happened. |

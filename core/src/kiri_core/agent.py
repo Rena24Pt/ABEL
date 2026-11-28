@@ -264,6 +264,7 @@ class Agent:
         model: str | None = None,
         budget_usd: float | None = None,
         new_session: bool = False,
+        brain: str | None = None,
     ) -> AgentReply:
         """The user's direct route to the cloud brain (/cloud): no local model involved."""
         request_id = new_request_id()
@@ -273,7 +274,7 @@ class Agent:
             if self.cloud is None:
                 return self._fail(request_id, "cloud_unavailable", "The cloud brain is not set up.", 0, 0)
             arguments: dict[str, Any] = {"task": task, "folders": list(folders), "new_session": new_session}
-            for key, value in (("mode", mode), ("model", model), ("budget_usd", budget_usd)):
+            for key, value in (("mode", mode), ("model", model), ("budget_usd", budget_usd), ("brain", brain)):
                 if value is not None:
                     arguments[key] = float(value) if key == "budget_usd" else value
             shown = json.dumps(arguments, ensure_ascii=False)

@@ -539,3 +539,12 @@ def test_bad_sandbox_settings_fail_closed(home, tmp_path, text: str) -> None:
     path.write_text(text)
     with pytest.raises(CloudConfigError):
         CloudConfig.load(home=home, config_path=path)
+
+
+def test_a_requests_own_time_limit_beats_the_general_one(policy, tmp_path) -> None:
+    # A brain profile can have its own time limit: the backend must honour it.
+    fake = Fake(tmp_path, sleep=30)
+    start = time.monotonic()
+    with fails_after(8):
+        result = backend(policy, tmp_path, fake, timeout_s=300).run(CloudRequest(task="x", timeout_s=0.5))
+    assert result.error_code == "timeout" and time.monotonic() - start < 5

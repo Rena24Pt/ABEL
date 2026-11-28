@@ -708,3 +708,104 @@ def test_the_cloud_command_lets_the_user_share_a_local_only_folder(vault_policy,
     assert reply.source == "cloud" and reply.error_code is None
     assert backend.requests[0].folders == ((home / "Documents/Notes Vault").resolve(),)
     assert "Notes Vault" in details(confirmer.asked[0])["May read"]  # and the confirmation says so
+
+
+# --- cloud profiles (phase 2c, step 2): each cloud brain has its own model, modes and budget ----
+
+from kiri_core.brains import Brain, Brains  # noqa: E402
+
+
+def cloud_brains(default: str = "claude") -> Brains:
+    return Brains(
+        {
+            "local": Brain("local", "tools", "local", "http://127.0.0.1:1/v1"),
+            "claude": Brain("claude", "claude-code", "remote", model="sonnet", budget_per_request=0.5),
+            "strong": Brain("strong", "claude-code", "remote", model="opus", modes=("read_only",),
+                            budget_per_request=1.5, timeout_s=600.0),
+        },
+        chat="local",
+        cloud=default,
+    )  # fmt: skip
+
+
+def profiled(policy, audit, backend=None, **config) -> CloudService:
+    backend = backend or both_modes()
+    config.setdefault("workspace", policy.home / "KiriWorkspace")
+    return CloudService(policy, CloudConfig(**config), backend, audit, brains=cloud_brains())
+
+
+def test_the_default_cloud_brain_supplies_model_and_budget(policy, audit) -> None:
+    request = profiled(policy, audit).prepare("explain")
+    assert (request.brain, request.model, request.budget_usd) == ("claude", "sonnet", 0.5)
+
+
+def test_a_named_cloud_brain(policy, audit) -> None:
+    svc = profiled(policy, audit, budget_per_day_usd=5.0)
+    request = svc.prepare("explain", brain="strong")
+    assert (request.brain, request.model, request.budget_usd, request.timeout_s) == ("strong", "opus", 1.5, 600.0)
+    assert dict(svc.describe(request)[1])["Brain"] == "strong"
+
+
+def test_a_brains_budget_is_in_the_users_currency(policy, audit) -> None:
+    svc = profiled(policy, audit, currency="EUR", usd_per_unit=1.2, budget_per_day_usd=6.0)
+    assert svc.prepare("explain", brain="strong").budget_usd == pytest.approx(1.8)
+
+
+def test_a_brain_only_does_the_modes_it_is_allowed(policy, audit) -> None:
+    svc = profiled(policy, audit, budget_per_day_usd=5.0)
+    with pytest.raises(ToolError) as info:
+        svc.prepare("build it", brain="strong", mode="workspace")
+    assert info.value.code == "mode_not_allowed"
+    assert svc.prepare("build it", brain="claude", mode="workspace").mode == "workspace"
+
+
+@pytest.mark.parametrize("name, code", [("ghost", "not_found"), ("local", "not_a_cloud_brain")])
+def test_only_cloud_brains_can_be_sent_tasks(policy, audit, name: str, code: str) -> None:
+    with pytest.raises(ToolError) as info:
+        profiled(policy, audit).prepare("x", brain=name)
+    assert info.value.code == code
+
+
+def test_explicit_choices_still_win_over_the_profile(policy, audit) -> None:
+    request = profiled(policy, audit).prepare("x", brain="claude", model="haiku", budget_usd=0.1)
+    assert (request.model, request.budget_usd) == ("haiku", 0.1)
+
+
+def test_each_brain_keeps_its_own_cloud_conversation(policy, audit) -> None:
+    svc = profiled(policy, audit, both_modes(answer(session=S1), answer(session=S2)), budget_per_day_usd=5.0)
+    svc.execute(svc.prepare("one"))
+    svc.execute(svc.prepare("two", brain="strong"))
+    assert svc.prepare("again").resume == S1
+    assert svc.prepare("again", brain="strong").resume == S2
+
+
+def test_the_brain_is_in_the_audit_log_and_the_timeout_reaches_the_backend(policy, audit) -> None:
+    backend = both_modes()
+    svc = profiled(policy, audit, backend, budget_per_day_usd=5.0)
+    svc.execute(svc.prepare("x", brain="strong"))
+    assert events(audit)[-1]["brain"] == "strong"
+    assert backend.requests[0].timeout_s == 600.0
+
+
+def test_without_profiles_everything_works_as_before(policy, audit) -> None:
+    request = service(policy, audit, default_model="sonnet").prepare("x")
+    assert (request.brain, request.model) == (None, "sonnet")
+    with pytest.raises(ToolError):
+        service(policy, audit).prepare("x", brain="claude")
+
+
+def test_the_models_escalation_uses_the_default_cloud_brain(policy, audit) -> None:
+    backend = both_modes(answer("from the default brain"))
+    svc = profiled(policy, audit, backend)
+    llm = FakeLLM(calls(("escalate_to_cloud", {"task": "analyse", "reason": "deep"})))
+    make_agent(llm, policy, audit, svc, Recorder(True)).handle("analyse")
+    assert (backend.requests[0].brain, backend.requests[0].model) == ("claude", "sonnet")
+
+
+def test_cloud_command_brain_flag(policy, audit) -> None:
+    backend = both_modes()
+    agent = make_agent(FakeLLM(), policy, audit, profiled(policy, audit, backend, budget_per_day_usd=5.0))
+    out, _ = run_cli(agent, "/cloud --brain strong explain this", "y", "/cloud --brain strong --mode workspace build", "/cloud --brain ghost x")
+    assert [r.brain for r in backend.requests] == ["strong"]
+    assert "Brain: strong" in out
+    assert "not allowed" in out.lower() or "mode" in out.lower()
