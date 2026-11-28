@@ -37,6 +37,7 @@ class LLMConfig:
     base_url: str = DEFAULT_BASE_URL
     model: str | None = None  # None = use the first model the server reports as loaded
     timeout_s: float = DEFAULT_TIMEOUT_S
+    api_key: str | None = field(default=None, repr=False)  # for servers that need one; never printed
 
     @classmethod
     def from_env(cls) -> "LLMConfig":
@@ -68,11 +69,13 @@ class LocalLLM:
     def __init__(self, config: LLMConfig | None = None) -> None:
         self.config = config or LLMConfig.from_env()
         # Local servers ignore the API key, but the client requires a value.
+        # Redirects are not followed: the conversation (and the key) go to the configured address only.
         self._client = OpenAI(
             base_url=self.config.base_url,
-            api_key="local",
+            api_key=self.config.api_key or "local",
             timeout=self.config.timeout_s,
             max_retries=0,
+            http_client=openai.DefaultHttpxClient(follow_redirects=False),
         )
 
     def loaded_models(self) -> list[str]:

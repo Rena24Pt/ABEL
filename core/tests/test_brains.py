@@ -297,7 +297,7 @@ def test_brains_built_in_code_cannot_be_added_to(tmp_path) -> None:
 
 def test_brain_add_asks_the_questions_and_writes_after_a_yes(tmp_path, policy) -> None:
     s, _ = session(tmp_path, policy)
-    out = run_cli(s, "/brain add", "qwen", "1", "http://localhost:1234/v1", "small", "files, system", "25", "y",
+    out = run_cli(s, "/brain add", "qwen", "1", "http://localhost:1234/v1", "small", "", "files, system", "25", "y",
                   "/brain", "/brain qwen", "hi")  # fmt: skip
     assert "[brains.qwen]" in out  # shown before asking
     assert "kiri> hello from qwen" in out
@@ -310,7 +310,7 @@ def test_brain_add_asks_the_questions_and_writes_after_a_yes(tmp_path, policy) -
 
 def test_brain_add_with_enter_for_the_optional_answers(tmp_path, policy) -> None:
     s, _ = session(tmp_path, policy)
-    run_cli(s, "/brain add fast", "", "http://127.0.0.1:9000/v1", "", "", "", "yes")
+    run_cli(s, "/brain add fast", "", "http://127.0.0.1:9000/v1", "", "", "", "", "yes")
     fast = load(tmp_path, None).all["fast"]
     assert (fast.kind, fast.model, fast.tools, fast.timeout_s) == ("tools", None, TOOL_GROUPS, None)
 
@@ -326,7 +326,7 @@ def test_brain_add_a_cloud_agent(tmp_path, policy) -> None:
 
 def test_brain_add_marks_another_machine_as_remote_and_says_so(tmp_path, policy) -> None:
     s, _ = session(tmp_path, policy)
-    out = run_cli(s, "/brain add", "homelab", "1", "http://192.0.2.5:8080/v1", "", "", "", "y")
+    out = run_cli(s, "/brain add", "homelab", "1", "http://192.0.2.5:8080/v1", "", "", "", "", "y")
     assert load(tmp_path, None).all["homelab"].location == "remote"
     assert "another machine" in out
 
@@ -334,15 +334,15 @@ def test_brain_add_marks_another_machine_as_remote_and_says_so(tmp_path, policy)
 @pytest.mark.parametrize(
     "answers",
     [
-        ("qwen", "1", "http://localhost:1234/v1", "", "", "", "n"),  # said no
-        ("qwen", "1", "http://localhost:1234/v1", "", "", "", ""),  # Enter is no
+        ("qwen", "1", "http://localhost:1234/v1", "", "", "", "", "n"),  # said no
+        ("qwen", "1", "http://localhost:1234/v1", "", "", "", "", ""),  # Enter is no
         ("qwen", "1", "http://localhost:1234/v1"),  # the input ended half-way
         ("",),  # no name
         ("main",),  # exists already
         ("qwen", "3"),  # not a kind
-        ("qwen", "1", "ftp://x/v1", "", "", "", "y"),
-        ("qwen", "1", "http://localhost:1234/v1", "", "files, sudo", "", "y"),
-        ("qwen", "1", "http://localhost:1234/v1", "", "", "soon", "y"),
+        ("qwen", "1", "ftp://x/v1", "", "", "", "", "y"),
+        ("qwen", "1", "http://localhost:1234/v1", "", "", "files, sudo", "", "y"),
+        ("qwen", "1", "http://localhost:1234/v1", "", "", "", "soon", "y"),
         ("qwen", "2", "opus", "", "lots", "", "y"),
     ],
 )

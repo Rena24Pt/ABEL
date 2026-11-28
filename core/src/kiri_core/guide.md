@@ -39,6 +39,7 @@ Everything that starts with `/` is a command for Mr. Kiri himself; it is never s
 | `/cd`, `/cd PATH` | show or set the current folder: what "here" and "this repo" mean |
 | `/brain`, `/brain NAME` | list the brains, or switch the one you talk to (starts a new conversation) |
 | `/brain add` | create a new brain: he asks a few questions and writes it after your yes |
+| `/brain key NAME` | store an API key for brains that need one; typed hidden, never shown or logged |
 | `/model`, `/model NAME`, `/model unload` | list the models on the current brain's server, switch, or free the GPU memory |
 | `/cloud [options] TASK` | send a task straight to a cloud agent (see `/guide cloud`) |
 | `/reset` | forget the conversation, including the cloud one |
@@ -159,6 +160,28 @@ its tools read is sent over the network. So the cloud rules apply to it:
 - `/model` is not available while you talk to it.
 
 Use `https`, or a private network such as a VPN, when the server is not on your own network.
+
+### API keys
+
+Some servers, such as a model provider on the internet, need an API key. The key never goes into
+`brains.toml`. A brain only names it:
+
+```toml
+[brains.venice]
+kind = "tools"
+url = "https://api.example.org/v1"
+location = "remote"
+model = "big-model"            # a brain with a key must name its model
+key = "venice"                 # the name of the key, not the key itself
+```
+
+Store the key with `/brain key venice`. Mr. Kiri asks for it and what you type or paste is not shown. It
+is saved in `~/.config/kiri/keys.toml`, a file only you can read (mode 600) in a folder none of his tools
+can open. The key is never printed or written to the audit log, and it is sent to that brain's address
+only: a remote brain with a key must use `https`, and redirects to another address are not followed.
+
+`/brain` shows for each brain whether its key is stored or missing. Several brains can share one key
+name, for example two models at the same provider. To replace a key, run `/brain key NAME` again.
 
 ### Rules worth knowing
 

@@ -235,6 +235,10 @@ choosing it needs a confirmation that shows the address and whether the connecti
 folders cannot be read, listed or searched by it; it is not offered the system map; and secret-shaped text,
 in a message or in a tool result, is not sent to it.
 
+A server that needs an API key gets `key = "NAME"` in its brain; the key itself is stored with
+`/brain key NAME` (typed hidden) in `~/.config/kiri/keys.toml`, a private file no tool can read. It is never
+shown or logged, a remote brain with a key must use `https`, and redirects are not followed.
+
 `cloud.toml`: the cloud brain.
 
 ```toml

@@ -47,9 +47,9 @@ DEFAULT_URL = "http://localhost:1234/v1"
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 _MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:\[\]/-]{0,95}$")
 _URL_RE = re.compile(r"^[!-~]{1,2000}$")  # printable ASCII, no spaces
-_RESERVED_NAMES = {"add"}  # words the /brain command uses itself
+_RESERVED_NAMES = {"add", "key"}  # words the /brain command uses itself
 _KEYS = {
-    "tools": {"kind", "url", "model", "timeout_s", "tools", "location"},
+    "tools": {"kind", "url", "model", "timeout_s", "tools", "location", "key"},
     "claude-code": {"kind", "model", "modes", "budget_per_request", "timeout_s"},
 }
 
@@ -73,6 +73,7 @@ class Brain:
     tools: tuple[str, ...] = TOOL_GROUPS  # tool groups a "tools" brain is offered
     modes: tuple[str, ...] = CLOUD_MODES  # what a "claude-code" brain may be used for
     budget_per_request: float | None = None  # in the user's currency; None: the cloud default
+    key: str | None = None  # the name of this brain's API key in keys.toml (never the key itself)
 
 
 def is_this_machine(url: str) -> bool:
@@ -168,6 +169,14 @@ def _parse(data: dict, path: Path) -> Brains:
             if location == "local" and not is_this_machine(url):
                 raise fail(f"brains.{name} is on another machine ({parts.hostname}): declare it with location = \"remote\"")
             values.update(url=url, location=location)
+            if "key" in table:
+                if not isinstance(table["key"], str) or not _NAME_RE.fullmatch(table["key"]):
+                    raise fail(f"brains.{name}.key must be the name of a key (the key itself goes in keys.toml)")
+                if "model" not in table:
+                    raise fail(f"brains.{name} uses a key, so it must name its model")
+                if location == "remote" and parts.scheme != "https":
+                    raise fail(f"brains.{name} uses a key, so its address must be https")
+                values["key"] = table["key"]
             values["tools"] = _choices(table, "tools", TOOL_GROUPS, name, fail)
         else:
             values["location"] = "remote"  # a cloud agent is never on this machine
@@ -196,7 +205,7 @@ def _choices(table: dict, key: str, allowed: tuple[str, ...], name: str, fail) -
 
 # --- adding a brain -----------------------------------------------------------------------
 
-_KEY_ORDER = ("kind", "url", "location", "model", "tools", "modes", "budget_per_request", "timeout_s")
+_KEY_ORDER = ("kind", "url", "location", "model", "key", "tools", "modes", "budget_per_request", "timeout_s")
 
 
 def _toml(value: Any) -> str:
@@ -227,7 +236,7 @@ def _settings_of(brain: Brain) -> dict[str, Any]:
             settings["tools"] = list(brain.tools)
     elif brain.modes != CLOUD_MODES:
         settings["modes"] = list(brain.modes)
-    for key in ("model", "budget_per_request", "timeout_s"):
+    for key in ("model", "key", "budget_per_request", "timeout_s"):
         if getattr(brain, key) is not None:
             settings[key] = getattr(brain, key)
     return settings

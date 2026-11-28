@@ -10,12 +10,14 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 from kiri_core.agent import Agent, ChatModel, build_registry
 from kiri_core.audit import AuditLog
 from kiri_core.brains import Brain, BrainError, Brains
 from kiri_core.cloud import CloudService
 from kiri_core.context import Context
+from kiri_core.keys import read_key
 from kiri_core.llm import DEFAULT_TIMEOUT_S, LLMConfig, LocalLLM
 from kiri_core.models import ModelError, ModelManager
 from kiri_core.permissions import Policy
@@ -23,10 +25,6 @@ from kiri_core.reminders import Reminders
 from kiri_core.tools import ToolRegistry
 from kiri_core.tools.base import ConfirmRequest, PermissionLevel
 from kiri_core.tools.opening import Opener
-
-
-def _local_llm(brain: Brain) -> ChatModel:
-    return LocalLLM(LLMConfig(base_url=brain.url, model=brain.model, timeout_s=brain.timeout_s or DEFAULT_TIMEOUT_S))
 
 
 @dataclass
@@ -38,7 +36,8 @@ class Session:
     cloud: CloudService | None = None
     desktop: Opener | None = None
     reminders: Reminders | None = None
-    llm_factory: Callable[[Brain], ChatModel] = _local_llm
+    llm_factory: Callable[[Brain], ChatModel] | None = None  # tests put a scripted model here
+    keys_path: Path | None = None  # the API keys file; None: the default one
 
     def agent(self) -> Agent:
         """A new agent that thinks with the default chat brain."""
@@ -49,7 +48,7 @@ class Session:
                 f"Mr. Kiri starts on a brain on this machine, and {brain.name} is on another one. "
                 "Make a local brain the default, then choose that one with /brain NAME.",
             )
-        agent = Agent(self.llm_factory(brain), self._registry(brain), self.audit, cloud=self.cloud,
+        agent = Agent(self._llm(brain, self._key(brain)), self._registry(brain), self.audit, cloud=self.cloud,
                       models=self._models(brain), context=self.context, policy=self.policy)  # fmt: skip
         agent.brain, agent.session = brain, self
         return agent
@@ -61,14 +60,24 @@ class Session:
         and what its tools read is sent there.
         """
         brain = self._chat_brain(name)
+        api_key = self._key(brain)  # first: a brain whose key is missing is refused before anything is asked
         if brain.location != "local":
             self._confirm_remote(agent, brain)
+        llm = self._llm(brain, api_key)
         agent.off_machine = brain.location != "local"
-        agent.llm, agent.registry, agent.models, agent.brain = (
-            self.llm_factory(brain), self._registry(brain), self._models(brain), brain,
-        )  # fmt: skip
+        agent.llm, agent.registry, agent.models, agent.brain = llm, self._registry(brain), self._models(brain), brain
         agent.reset()
         return brain
+
+    def _key(self, brain: Brain) -> str | None:
+        """The brain's API key, if it uses one. Raises ``BrainError`` when it is not stored."""
+        return read_key(brain.key, self.keys_path) if brain.key else None
+
+    def _llm(self, brain: Brain, api_key: str | None) -> ChatModel:
+        if self.llm_factory is not None:
+            return self.llm_factory(brain)
+        return LocalLLM(LLMConfig(base_url=brain.url or "", model=brain.model,
+                                  timeout_s=brain.timeout_s or DEFAULT_TIMEOUT_S, api_key=api_key))  # fmt: skip
 
     def use(self, brains: Brains) -> None:
         """Take a changed set of brains (after one was added) into use everywhere."""

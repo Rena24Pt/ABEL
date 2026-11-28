@@ -99,6 +99,8 @@ The project's decisions, with date and reason. The security principles they refe
 | 2026-11-28 | Secret-shaped text is not sent to a remote brain: a user message containing one is refused, and a tool result containing one is withheld (logged as `result_withheld` with the rule names only) | The same outgoing check the cloud route has; the denylist covers known secret files, this covers secrets in ordinary files |
 | 2026-11-28 | "This machine" means the name `localhost` or a loopback address, parsed as an address; a hostname that merely starts with `127.` is remote | Found while reviewing step 1: a prefix test would have treated such a name as local |
 | 2026-11-28 | Not done on purpose: API keys for remote servers, and a per-brain switch to share local-only folders with a remote brain | Both are the owner's decisions (where keys are stored; whether notes may leave the machine) |
+| 2026-11-28 | API keys live in `keys.toml` (mode 600, owner-only, not a link, or it is refused), separate from `brains.toml`, which only names a key. `/brain key NAME` reads the key hidden; a key on the command line is refused. The key is never printed, logged or put in an error | The brains file can be shown or shared without a secret in it; the owner chose model providers that need keys |
+| 2026-11-28 | A remote brain with a key must use `https` and name its model; the model client no longer follows redirects | A key over plain http can be read on the way; a provider without a named model would pick an arbitrary (possibly expensive) one; a redirect would carry the conversation to an address the user never confirmed |
 
 ## 2026-11-27: Step 0 probe, tool calling on PolyStrata (Inkling 2 Mini UD-Q4_K_XL)
 

@@ -20,6 +20,7 @@ Exit codes: 0 ok, 1 the request failed (e.g. model server down), 2 bad configura
 
 from __future__ import annotations
 
+import getpass
 import json
 import shlex
 import sys
@@ -34,6 +35,7 @@ from kiri_core.brains import CLOUD_MODES, TOOL_GROUPS, BrainError, Brains, is_th
 from kiri_core.cloud import ClaudeCodeBackend, CloudConfig, CloudService
 from kiri_core.confirm import TerminalConfirmer
 from kiri_core.context import Context
+from kiri_core.keys import check_name, has_key, keys_path, save_key
 from kiri_core.llm import LLMConfig, LocalLLM
 from kiri_core.models import ModelError, ModelManager
 from kiri_core.permissions import Policy, PolicyError
@@ -65,6 +67,7 @@ Commands:
   /cd      show the current folder; /cd PATH sets it ("this repo", "here")
   /brain   list the brains (models with their own settings and tools); /brain NAME switches;
            /brain add creates a new one: it asks a few questions and writes it after your yes
+           /brain key NAME stores an API key (you type it hidden; it is never shown or logged)
   /model   list the local models; /model NAME switches; /model unload frees the memory
   /quit    leave (Ctrl-D works too)
 Anything else is sent to Mr. Kiri. Ctrl-C cancels the current question."""
@@ -138,6 +141,9 @@ def _brain_add(agent: Agent, name: str, input_fn: Callable[[str], str], out: Tex
             if not is_this_machine(settings["url"]):
                 settings["location"] = "remote"
             model = ask("Model name (Enter: whatever the server has loaded): ")
+            key = ask("Name for its API key, if the server needs one (for example venice; Enter: none): ")
+            if key:
+                settings["key"] = key
             groups = _words(ask(f"Tool groups, from: {', '.join(TOOL_GROUPS)} (Enter: all of them): "))
             if groups:
                 settings["tools"] = groups
@@ -169,9 +175,39 @@ def _brain_add(agent: Agent, name: str, input_fn: Callable[[str], str], out: Tex
     agent.audit.log("brain_add", brain=name, kind=kind, location=brains.all[name].location, ok=True)
     how = f"/brain {name}" if kind == "tools" else f"/cloud --brain {name} TASK"
     print(sanitize(f"Added {name}. Use it with {how}."), file=out)
+    needs = brains.all[name].key
+    if needs and not has_key(needs, session.keys_path):
+        print(sanitize(f"First store its key with /brain key {needs}."), file=out)
 
 
-def _brain_command(agent: Agent, line: str, out: TextIO, input_fn: Callable[[str], str] = input) -> None:
+def _brain_key(agent: Agent, argument: str, secret_fn: Callable[[str], str], out: TextIO) -> None:
+    """/brain key NAME: store an API key. It is typed hidden and goes to the keys file only."""
+    parts = argument.split()
+    if len(parts) != 2:  # also when a key was typed on the command line: that would end up on the screen
+        print("Usage: /brain key NAME   (you are then asked for the key; what you type is not shown)", file=out)
+        return
+    name = parts[1]
+    try:
+        check_name(name)
+        try:
+            value = secret_fn(f"Key for {name} (not shown while you type or paste): ").strip()
+        except (EOFError, KeyboardInterrupt):
+            value = ""
+        if not value:
+            raise BrainError("cancelled", "No key given.")
+        path = save_key(name, value, agent.session.keys_path)
+    except (BrainError, OSError) as exc:
+        agent.audit.log("brain_key", key=name, ok=False, error=getattr(exc, "code", "os_error"))
+        print(sanitize(f"{exc} Nothing was saved."), file=out)
+        return
+    agent.audit.log("brain_key", key=name, ok=True)
+    print(sanitize(f"Stored the key {name} in {path} (only you can read it)."), file=out)
+
+
+def _brain_command(
+    agent: Agent, line: str, out: TextIO, input_fn: Callable[[str], str] = input,
+    secret_fn: Callable[[str], str] = getpass.getpass,
+) -> None:  # fmt: skip
     """/brain: list the brain profiles, switch the one you are talking to, or add one."""
     session = agent.session
     if session is None:
@@ -180,6 +216,9 @@ def _brain_command(agent: Agent, line: str, out: TextIO, input_fn: Callable[[str
     argument = line.split(maxsplit=1)[1].strip() if " " in line.strip() else ""
     if argument == "add" or argument.startswith("add "):
         _brain_add(agent, argument[3:].strip(), input_fn, out)
+        return
+    if argument == "key" or argument.startswith("key "):
+        _brain_key(agent, argument, secret_fn, out)
         return
     if argument:
         try:
@@ -197,6 +236,9 @@ def _brain_command(agent: Agent, line: str, out: TextIO, input_fn: Callable[[str
         if brain.kind == "tools":
             where = "this machine" if brain.location == "local" else "another machine"
             details = f"{brain.url} ({where})  tools: {', '.join(brain.tools)}"
+            if brain.key:
+                stored = has_key(brain.key, session.keys_path)
+                details += f"  key: {brain.key} ({'stored' if stored else f'missing: /brain key {brain.key}'})"
         else:
             budget = f"  budget: {brain.budget_per_request:g} per request" if brain.budget_per_request else ""
             default = "  (default for /cloud)" if brain.name == session.brains.cloud else ""
@@ -307,6 +349,7 @@ def main(
     *,
     agent_factory: Callable[[], Agent] = build_agent,
     input_fn: Callable[[str], str] = input,
+    secret_fn: Callable[[str], str] = getpass.getpass,
     stdout: TextIO | None = None,
     stderr: TextIO | None = None,
 ) -> int:
@@ -325,10 +368,13 @@ def main(
         reply = agent.handle(" ".join(args))
         _show(reply, out, err, prefix="", money=_money(agent))
         return 1 if reply.error_code else 0
-    return _repl(agent, input_fn, out, err)
+    return _repl(agent, input_fn, out, err, secret_fn)
 
 
-def _repl(agent: Agent, input_fn: Callable[[str], str], out: TextIO, err: TextIO) -> int:
+def _repl(
+    agent: Agent, input_fn: Callable[[str], str], out: TextIO, err: TextIO,
+    secret_fn: Callable[[str], str] = getpass.getpass,
+) -> int:  # fmt: skip
     print("Mr. Kiri dev terminal. Type /help for commands.", file=out)
     if input_fn is input:
         try:
@@ -356,7 +402,7 @@ def _repl(agent: Agent, input_fn: Callable[[str], str], out: TextIO, err: TextIO
             elif line == "/guide" or line.startswith("/guide "):
                 _guide_command(line, out)
             elif line == "/brain" or line.startswith("/brain "):
-                _brain_command(agent, line, out, input_fn)
+                _brain_command(agent, line, out, input_fn, secret_fn)
             elif line == "/model" or line.startswith("/model "):
                 try:
                     _model_command(agent, line, out)
