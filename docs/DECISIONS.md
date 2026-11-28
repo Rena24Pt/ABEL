@@ -54,6 +54,8 @@ The main decisions are in `AGENTS.md` (section 13). This file records new ones, 
 | 2026-11-28 | At the step limit the only tool left is `escalate_to_cloud` (when a cloud brain exists); if that is declined, one last turn without tools | Eval: asked up front, the model proposed escalation in 5 of 9 runs and otherwise stopped with an honest partial answer; with this change, 8 of 9 |
 | 2026-11-28 | Local-only folders (`[local_only] paths` in `policy.toml`): readable by the local model; the model cannot propose one to the cloud, the user can share one with `/cloud --folder`; inside a shared parent folder they are shielded with deny rules | The notes vault should be searchable every day without ever leaving the machine by accident |
 | 2026-11-28 | Once any tool result came from a local-only folder, the model cannot escalate for the rest of the conversation (until `/reset`); the user's own `/cloud` still works | The notes are then in the conversation (tool results, earlier answers kept as history) and could leave inside a task text the model writes |
+| 2026-11-28 | `/model` lists, switches and unloads local models through PolyStrata's `/api/models` routes, and falls back to the plain `/v1/models` list (select by name) on other servers; only the user can switch, and a name is sent only if the server listed it | The owner wants to choose the local model from Mr. Kiri; tested against the real server (unload 1 s, load 8 s, foreign `Origin` refused) |
+| 2026-11-28 | The LLM client names the model the server reports as loaded, not the first one listed | With several models installed the first listed is not necessarily the one in memory |
 
 ## 2026-11-27: Step 0 probe, tool calling on PolyStrata (Inkling 2 Mini UD-Q4_K_XL)
 

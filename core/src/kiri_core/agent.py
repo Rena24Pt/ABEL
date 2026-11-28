@@ -32,6 +32,7 @@ from typing import Any, Protocol
 from kiri_core.audit import AuditError, AuditLog, new_request_id
 from kiri_core.cloud import CloudService
 from kiri_core.llm import ChatReply, LLMError, LLMUnavailableError, ToolCall
+from kiri_core.models import ModelManager
 from kiri_core.permissions import Policy
 from kiri_core.tools import Confirmer, ToolError, ToolRegistry, ToolResult
 from kiri_core.tools.cloud import CloudCommand, EscalateToCloud
@@ -135,8 +136,10 @@ class Agent:
         max_history_turns: int = DEFAULT_MAX_HISTORY_TURNS,
         confirmer: Confirmer | None = None,
         cloud: CloudService | None = None,
+        models: ModelManager | None = None,
     ) -> None:
         self.llm = llm
+        self.models = models  # for the user's /model command; never offered to the model as a tool
         self.registry = registry
         self.audit = audit
         self.cloud = cloud

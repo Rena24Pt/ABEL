@@ -11,6 +11,7 @@ carry a message that is safe to show the user.
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import uuid
 from dataclasses import dataclass, field
@@ -83,13 +84,30 @@ class LocalLLM:
                 "Check that the server is running and a model is loaded."
             ) from exc
 
+    def use_model(self, name: str) -> None:
+        """Name this model in every request from now on (after the user switched models)."""
+        self.config = dataclasses.replace(self.config, model=name)
+
     def _model(self) -> str:
         if self.config.model:
             return self.config.model
-        models = self.loaded_models()
+        try:
+            models = self._client.models.list().data
+        except openai.APIConnectionError as exc:
+            raise LLMUnavailableError(
+                f"Could not reach the local model server at {self.config.base_url}. "
+                "Check that the server is running and a model is loaded."
+            ) from exc
         if not models:
             raise LLMUnavailableError("The model server is running but no model is loaded.")
-        return models[0]
+        # With several models installed the first one listed is not necessarily the one in memory:
+        # prefer the model the server reports as loaded.
+        for model in models:
+            status = getattr(model, "status", None)
+            value = status.get("value") if isinstance(status, dict) else status
+            if value == "loaded":
+                return model.id
+        return models[0].id
 
     def ask(self, prompt: str, system: str | None = None) -> str:
         messages = []

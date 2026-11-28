@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 import shlex
 import sys
+import time
 from collections.abc import Callable
 from typing import TextIO
 
@@ -31,6 +32,7 @@ from kiri_core.audit import AuditLog
 from kiri_core.cloud import ClaudeCodeBackend, CloudConfig, CloudService
 from kiri_core.confirm import TerminalConfirmer
 from kiri_core.llm import LLMConfig, LocalLLM
+from kiri_core.models import ModelError, ModelManager
 from kiri_core.permissions import Policy, PolicyError
 from kiri_core.text import sanitize
 
@@ -52,6 +54,7 @@ Commands:
                    code and use the web inside a sandbox, in your workspace folder only
            --folder: a folder it may read (repeatable, read-only mode)
            --new: start a new cloud conversation
+  /model   list the local models; /model NAME switches; /model unload frees the memory
   /quit    leave (Ctrl-D works too)
 Anything else is sent to Mr. Kiri. Ctrl-C cancels the current question."""
 
@@ -61,7 +64,47 @@ def build_agent() -> Agent:
     config = CloudConfig.load(policy.home)  # raises CloudConfigError (a PolicyError) on a broken cloud.toml
     audit = AuditLog()
     cloud = CloudService(policy, config, ClaudeCodeBackend(policy, config), audit)
-    return Agent(LocalLLM(LLMConfig.from_env()), build_registry(policy, cloud=cloud), audit, cloud=cloud)
+    llm_config = LLMConfig.from_env()
+    try:
+        models: ModelManager | None = ModelManager(llm_config.base_url)
+    except ModelError:
+        models = None
+    return Agent(LocalLLM(llm_config), build_registry(policy, cloud=cloud), audit, cloud=cloud, models=models)
+
+
+def _model_command(agent: Agent, line: str, out: TextIO) -> None:
+    """/model: list the local models, switch to one, or unload the current one."""
+    if agent.models is None:
+        print("Choosing a model is not available: no model server is configured.", file=out)
+        return
+    argument = line.split(maxsplit=1)[1].strip() if " " in line.strip() else ""
+    try:
+        if not argument:
+            for m in agent.models.list():
+                context = f"{m.context // 1024}K context" if m.context else ""
+                vram = f"VRAM {m.vram_gb[0]:g}-{m.vram_gb[1]:g} GB" if m.vram_gb else ""
+                details = "  ".join(x for x in (m.status, context, vram, m.problem or "") if x)
+                print(sanitize(f"{'*' if m.current else ' '} {m.id}  ({m.name})  {details}"), file=out)
+            print("Switch with /model NAME. Free the memory with /model unload.", file=out)
+        elif argument == "unload":
+            agent.models.unload()
+            agent.audit.log("model_unload", ok=True)
+            print("Model unloaded: its memory is free. The next question loads it again.", file=out)
+        else:
+            print(sanitize(f"Loading {argument}... (this can take a while)"), file=out)
+            start = time.monotonic()
+            try:
+                info = agent.models.switch(argument)
+            except ModelError as exc:
+                agent.audit.log("model_switch", model=argument, ok=False, error=exc.code)
+                raise
+            use_model = getattr(agent.llm, "use_model", None)
+            if use_model is not None:
+                use_model(info.id)
+            agent.audit.log("model_switch", model=info.id, ok=True, duration_ms=int((time.monotonic() - start) * 1000))
+            print(sanitize(f"Now using {info.id} ({info.name})."), file=out)
+    except ModelError as exc:
+        print(sanitize(str(exc)), file=out)
 
 
 def parse_cloud_command(line: str) -> dict | None:
@@ -154,6 +197,11 @@ def _repl(agent: Agent, input_fn: Callable[[str], str], out: TextIO, err: TextIO
             elif line == "/reset":
                 agent.reset()
                 print("Conversation forgotten.", file=out)
+            elif line == "/model" or line.startswith("/model "):
+                try:
+                    _model_command(agent, line, out)
+                except KeyboardInterrupt:
+                    print("[interrupted]", file=out)
             elif line == "/cloud" or line.startswith("/cloud "):
                 options = parse_cloud_command(line)
                 if options is None:

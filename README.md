@@ -108,7 +108,8 @@ uv run python -m kiri_core                                     # interactive (de
 uv run python -m kiri_core "where is my hyprland config?"     # one question
 ```
 
-In the dev terminal: `/help`, `/cloud`, `/reset` (forget the conversation), `/quit` or Ctrl-D. Ctrl-C
+In the dev terminal: `/help`, `/cloud`, `/model` (list the local models, `/model NAME` to switch,
+`/model unload` to free the VRAM), `/reset` (forget the conversation), `/quit` or Ctrl-D. Ctrl-C
 cancels the current question.
 
 Environment variables: `KIRI_LLM_BASE_URL` (default `http://localhost:1234/v1`, LM Studio),
