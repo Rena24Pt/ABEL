@@ -29,6 +29,7 @@ from typing import TextIO
 
 from kiri_core.agent import Agent, AgentReply, ToolAction, build_registry
 from kiri_core.audit import AuditLog
+from kiri_core.brains import BrainError, Brains
 from kiri_core.cloud import ClaudeCodeBackend, CloudConfig, CloudService
 from kiri_core.confirm import TerminalConfirmer
 from kiri_core.context import Context
@@ -36,6 +37,7 @@ from kiri_core.llm import LLMConfig, LocalLLM
 from kiri_core.models import ModelError, ModelManager
 from kiri_core.permissions import Policy, PolicyError
 from kiri_core.reminders import Reminders
+from kiri_core.session import Session
 from kiri_core.text import sanitize
 from kiri_core.tools.opening import Opener
 
@@ -58,6 +60,7 @@ Commands:
            --folder: a folder it may read (repeatable, read-only mode)
            --new: start a new cloud conversation
   /cd      show the current folder; /cd PATH sets it ("this repo", "here")
+  /brain   list the brains (models with their own settings and tools); /brain NAME switches
   /model   list the local models; /model NAME switches; /model unload frees the memory
   /quit    leave (Ctrl-D works too)
 Anything else is sent to Mr. Kiri. Ctrl-C cancels the current question."""
@@ -68,18 +71,38 @@ def build_agent() -> Agent:
     config = CloudConfig.load(policy.home)  # raises CloudConfigError (a PolicyError) on a broken cloud.toml
     audit = AuditLog()
     cloud = CloudService(policy, config, ClaudeCodeBackend(policy, config), audit)
-    llm_config = LLMConfig.from_env()
-    try:
-        models: ModelManager | None = ModelManager(llm_config.base_url)
-    except ModelError:
-        models = None
-    context = Context()
-    return Agent(
-        LocalLLM(llm_config), build_registry(policy, cloud=cloud, context=context, desktop=Opener(policy), assistant=True,
-                       reminders=Reminders()),
-        audit,
-        cloud=cloud, models=models, context=context, policy=policy,
-    )  # fmt: skip
+    brains = Brains.load(home=policy.home)  # raises BrainError (a PolicyError) on a broken brains.toml
+    session = Session(policy=policy, audit=audit, brains=brains, context=Context(), cloud=cloud,
+                      desktop=Opener(policy), reminders=Reminders())  # fmt: skip
+    return session.agent()
+
+
+def _brain_command(agent: Agent, line: str, out: TextIO) -> None:
+    """/brain: list the brain profiles, or switch the one you are talking to."""
+    session = agent.session
+    if session is None:
+        print("Brain profiles are not available here.", file=out)
+        return
+    argument = line.split(maxsplit=1)[1].strip() if " " in line.strip() else ""
+    if argument:
+        try:
+            brain = session.switch(agent, argument)
+        except BrainError as exc:
+            agent.audit.log("brain_switch", brain=argument, ok=False, error=exc.code)
+            print(sanitize(str(exc)), file=out)
+            return
+        agent.audit.log("brain_switch", brain=brain.name, ok=True)
+        print(sanitize(f"Now talking to {brain.name}. This is a new conversation."), file=out)
+        return
+    for brain in session.brains.all.values():
+        mark = "*" if agent.brain is not None and brain.name == agent.brain.name else " "
+        if brain.kind == "tools":
+            where = "this machine" if brain.location == "local" else "another machine"
+            details = f"{brain.url} ({where})  tools: {', '.join(brain.tools)}"
+        else:
+            details = f"cloud agent  model: {brain.model or 'default'}  modes: {', '.join(brain.modes)}"
+        print(sanitize(f"{mark} {brain.name}  [{brain.kind}]  {details}"), file=out)
+    print("Switch with /brain NAME. Cloud agents are used with /cloud.", file=out)
 
 
 def _cd_command(agent: Agent, line: str, out: TextIO) -> None:
@@ -227,6 +250,8 @@ def _repl(agent: Agent, input_fn: Callable[[str], str], out: TextIO, err: TextIO
                 print("Conversation forgotten.", file=out)
             elif line == "/cd" or line.startswith("/cd "):
                 _cd_command(agent, line, out)
+            elif line == "/brain" or line.startswith("/brain "):
+                _brain_command(agent, line, out)
             elif line == "/model" or line.startswith("/model "):
                 try:
                     _model_command(agent, line, out)

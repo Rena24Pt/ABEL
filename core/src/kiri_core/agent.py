@@ -25,7 +25,7 @@ from __future__ import annotations
 import json
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -158,37 +158,46 @@ def build_registry(
     clock: Callable[[], datetime] | None = None,
     reminders: Reminders | None = None,
     undo_dir: Path | None = None,
+    groups: Collection[str] | None = None,
 ) -> ToolRegistry:
-    """The tools offered to the local model.
+    """The tools offered to a brain.
 
-    Always the four read-only file tools. With a ``context`` (a notion of "the current folder"),
-    the git tools too. With a ``desktop``, opening files, links and apps. With ``assistant``, the
-    live system status, and the system map and notes when the local policy names them. With a
-    cloud brain, escalation.
+    What can exist depends on what is passed in: the file tools always; the git tools with a
+    ``context`` (a notion of "the current folder"); opening things with a ``desktop``; the system
+    status, system map and notes with ``assistant`` (the map and notes only when the local policy
+    names them); reminders and cloud escalation with their services.
+
+    ``groups`` then limits that to the tool groups a brain profile allows (``files``, ``git``,
+    ``open``, ``system``, ``notes``, ``reminders``, ``cloud``). None means all of them.
     """
+    def allowed(group: str) -> bool:
+        return groups is None or group in groups
+
     registry = ToolRegistry()
-    for tool in (FindFiles(policy), SearchText(policy), ReadFile(policy), ListDir(policy)):
-        registry.register(tool)
-    if context is not None:
+    if allowed("files"):
+        for tool in (FindFiles(policy), SearchText(policy), ReadFile(policy), ListDir(policy)):
+            registry.register(tool)
+    if context is not None and allowed("git"):
         git = GitRunner(policy, context)
         for tool in (GitStatus(git), GitDiff(git), GitLog(git), GitCommit(git), GitPush(git)):
             registry.register(tool)
-    if desktop is not None:
+    if desktop is not None and allowed("open"):
         for tool in (OpenPath(desktop), OpenUrl(desktop), OpenApp(desktop), ListApps(desktop)):
             registry.register(tool)
-    if assistant:
+    if assistant and allowed("system"):
         registry.register(SystemStatus(policy))
         if policy.system_map is not None:
             registry.register(SystemMap(policy))
+    if assistant and allowed("notes"):
         if policy.notes_file is not None:
             registry.register(AddNote(policy, clock))
         if policy.editable_paths:
             registry.register(WriteNote(policy))
             registry.register(ReplaceInNote(policy, clock, undo_dir))
-    if reminders is not None:
+    if reminders is not None and allowed("reminders"):
         for tool in (AddReminder(reminders), ListReminders(reminders), CancelReminder(reminders)):
             registry.register(tool)
-    if cloud is not None:
+    if cloud is not None and allowed("cloud"):
         registry.register(EscalateToCloud(cloud))
     return registry
 
@@ -212,6 +221,8 @@ class Agent:
         clock: Callable[[], datetime] | None = None,
     ) -> None:
         self.llm = llm
+        self.brain = None  # the brain profile this agent thinks with, when it was built by a Session
+        self.session = None
         self.clock = clock or datetime.now
         self.context = context  # the current folder, set by the user (/cd)
         self.policy = policy  # for the user's own commands that take a path

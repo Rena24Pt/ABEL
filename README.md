@@ -156,7 +156,7 @@ uv run python -m kiri_core                                     # interactive (de
 uv run python -m kiri_core "where is my hyprland config?"     # one question
 ```
 
-In the dev terminal: `/help`, `/cd` (the current folder), `/cloud`, `/model` (list the local models, `/model NAME` to switch,
+In the dev terminal: `/help`, `/cd` (the current folder), `/cloud`, `/brain` (list and switch brains), `/model` (list the local models, `/model NAME` to switch,
 `/model unload` to free the VRAM), `/reset` (forget the conversation), `/quit` or Ctrl-D. Ctrl-C
 cancels the current question.
 
@@ -165,7 +165,7 @@ Environment variables: `KIRI_LLM_BASE_URL` (default `http://localhost:1234/v1`, 
 
 ### Settings
 
-Two optional files in `~/.config/kiri/`. Both are parsed strictly: a mistake or an unknown key stops the
+Three optional files in `~/.config/kiri/`. Both are parsed strictly: a mistake or an unknown key stops the
 core instead of being ignored.
 
 `policy.toml`: extra private folders and file names. It can only **add** restrictions.
@@ -191,6 +191,30 @@ conversation to the cloud.
 
 Once a conversation has read from a local-only folder, the local model can no longer propose sending
 anything from that conversation to the cloud (until `/reset`): notes cannot leave inside a task text.
+
+`brains.toml`: the models Mr. Kiri can think with, each with its own settings and tools. Without this file
+there is one brain, taken from the `KIRI_LLM_*` environment variables, with every tool.
+
+```toml
+[defaults]
+chat = "main"                        # the brain you talk to
+
+[brains.main]
+kind = "tools"                       # an OpenAI-compatible server that uses Mr. Kiri's typed tools
+url = "http://127.0.0.1:8080/v1"
+
+[brains.reader]
+kind = "tools"
+url = "http://localhost:1234/v1"
+tools = ["files", "system"]          # groups: files, git, open, system, notes, reminders, cloud
+
+[brains.claude]
+kind = "claude-code"                 # the cloud agent
+model = "sonnet"
+```
+
+`/brain` lists them and `/brain NAME` switches (a switch starts a new conversation). A brain may be called
+local only if its address is this machine; one on another host must be declared `location = "remote"`.
 
 `cloud.toml`: the cloud brain.
 
@@ -241,7 +265,7 @@ with 23 tools on offer.
 | 1 | Local brain: read-only tools, permission engine, audit log, dev terminal | done |
 | 2 | Cloud brain: confirmation, outgoing check, read-only and workspace modes, budgets, evaluation | done |
 | 2b | Daily assistant: local-only folders, model switching, git with confirmation, opening things, system information, notes and reminders | done |
-| 2c | Brain profiles: settings and permissions per model (local, cloud, self-hosted) | planned |
+| 2c | Brain profiles: settings and permissions per model (local, cloud, self-hosted) | in progress |
 | 3 | Avatar: a transparent, click-through character on the desktop with a chat box (Rust, Wayland) | planned |
 | 4 | Behaviour: wandering, perching on windows, napping, asking for attention | planned |
 | 5 | Memory and personality | planned |
