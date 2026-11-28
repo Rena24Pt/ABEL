@@ -39,6 +39,7 @@ from kiri_core.tools import Confirmer, ToolError, ToolRegistry, ToolResult
 from kiri_core.tools.cloud import CloudCommand, EscalateToCloud
 from kiri_core.tools.files import ListDir, ReadFile
 from kiri_core.tools.git import GitCommit, GitDiff, GitLog, GitPush, GitRunner, GitStatus
+from kiri_core.tools.opening import ListApps, OpenApp, Opener, OpenPath, OpenUrl
 from kiri_core.tools.search import FindFiles, SearchText
 
 SYSTEM_PROMPT = """\
@@ -61,13 +62,25 @@ READ_ONLY_RULE = (
     "- You can only read. You cannot create, change, delete or run anything. If the user asks "
     "for that, say you can't do it yet."
 )
-GIT_RULE = (
-    "- Besides reading, you can make git commits and pushes with git_commit and git_push. They show "
-    "the user exactly what will happen and ask for a yes, so when the user asks for a commit or a push, "
-    "call the tool straight away: do not ask in text first. Commit only the files the user means. You "
-    "cannot edit or delete files or run other commands: if the user asks for that, say you can't do it yet."
-)
-assert READ_ONLY_RULE in SYSTEM_PROMPT  # GIT_RULE replaces this exact line when the git tools exist
+_ABILITIES = (  # (a tool that proves the ability exists, how to say it)
+    ("git_commit", "make git commits and pushes (git_commit, git_push; commit only the files the user means)"),
+    ("open_path", "open files, folders, links and installed apps on the user's screen "
+                  "(open_path, open_url, open_app; list_apps shows what is installed)"),
+)  # fmt: skip
+assert READ_ONLY_RULE in SYSTEM_PROMPT  # replaced by change_rule() when tools that change things exist
+
+
+def change_rule(tool_names: list[str]) -> str | None:
+    """The system-prompt line about what the model can do besides reading, or None if nothing."""
+    can = [text for tool, text in _ABILITIES if tool in tool_names]
+    if not can:
+        return None
+    return (
+        f"- Besides reading, you can {'; and '.join(can)}. These tools show the user exactly what will "
+        "happen and ask for a yes, so when the user asks for one of these things, call the tool straight "
+        "away: do not ask in text first. You cannot edit or delete files or run other commands: if the "
+        "user asks for that, say you can't do it yet."
+    )
 
 CLOUD_GUIDANCE = """\
 - A stronger cloud model is available. For a task that needs deep reasoning (analysing several \
@@ -128,12 +141,16 @@ class AgentReply:
 
 
 def build_registry(
-    policy: Policy, cloud: CloudService | None = None, context: Context | None = None
+    policy: Policy,
+    cloud: CloudService | None = None,
+    context: Context | None = None,
+    desktop: Opener | None = None,
 ) -> ToolRegistry:
     """The tools offered to the local model.
 
     Always the four read-only file tools. With a ``context`` (a notion of "the current folder"),
-    the git tools too. With a cloud brain, escalation.
+    the git tools too. With a ``desktop``, opening files, links and apps. With a cloud brain,
+    escalation.
     """
     registry = ToolRegistry()
     for tool in (FindFiles(policy), SearchText(policy), ReadFile(policy), ListDir(policy)):
@@ -141,6 +158,9 @@ def build_registry(
     if context is not None:
         git = GitRunner(policy, context)
         for tool in (GitStatus(git), GitDiff(git), GitLog(git), GitCommit(git), GitPush(git)):
+            registry.register(tool)
+    if desktop is not None:
+        for tool in (OpenPath(desktop), OpenUrl(desktop), OpenApp(desktop), ListApps(desktop)):
             registry.register(tool)
     if cloud is not None:
         registry.register(EscalateToCloud(cloud))
@@ -244,8 +264,9 @@ class Agent:
     @property
     def system_prompt(self) -> str:
         prompt = SYSTEM_PROMPT
-        if "git_commit" in self.registry.names():
-            prompt = prompt.replace(READ_ONLY_RULE, GIT_RULE)
+        rule = change_rule(self.registry.names())
+        if rule is not None:
+            prompt = prompt.replace(READ_ONLY_RULE, rule)
         if ESCALATE_TOOL in self.registry.names():
             prompt += "\n" + CLOUD_GUIDANCE
         if self.context is not None and self.context.cwd is not None:
@@ -368,11 +389,11 @@ class Agent:
         )  # fmt: skip
 
     def _run_tool(self, request_id: str, call: ToolCall) -> tuple[dict[str, Any], ToolResult | None]:
-        if call.name == ESCALATE_TOOL and self._local_only_seen:
+        if self._local_only_seen and self.registry.sends_out(call.name):
             return self._skip(
                 request_id, call, "local_only",
-                "This conversation has read local-only notes, so nothing from it can be sent to the cloud. "
-                "The user can send a task themselves with /cloud, or start over with /reset.",
+                "This conversation has read local-only notes, so nothing from it can be sent out (to the "
+                "cloud, or in a link). The user can do it themselves, or start over with /reset.",
             ), None  # fmt: skip
         try:
             result = self.audit.call_tool(

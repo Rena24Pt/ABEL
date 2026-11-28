@@ -47,6 +47,7 @@ class EscalateToCloud(Tool):
     name = "escalate_to_cloud"
     level = PermissionLevel.CLOUD
     Params = EscalateParams
+    sends_out = True
 
     def __init__(self, service: CloudService) -> None:
         self.service = service

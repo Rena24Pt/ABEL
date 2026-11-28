@@ -1,0 +1,358 @@
+"""Opening things for the user: files, folders, links and installed apps. All of them ask first.
+
+- ``open_path`` opens a file or folder with its default application (``xdg-open``). The path
+  passes the permission engine; launcher files (``.desktop``) and anything that is not a
+  regular file or folder are refused, because "opening" those means running a command. The
+  confirmation names the program that will open it.
+- ``open_url`` opens an ``http``/``https`` link in the default browser. No other schemes
+  (``file:``, ``javascript:``, app-specific ones), no credentials in the address (they are
+  used to disguise the real site), and the site name is shown in plain ASCII so look-alike
+  letters are visible. A link's address can carry text out of the machine, so this tool
+  counts as sending data out.
+- ``open_app`` starts an installed application, chosen by name from the system's desktop
+  entries. The model never supplies a command: the command is the entry's own ``Exec`` line,
+  shown in the confirmation. Terminal programs are not supported.
+- ``list_apps`` (read-only) lists what can be started.
+
+Programs are started detached, with the desktop session's environment (they need it to show
+a window) and nothing else from Mr. Kiri's own environment.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import stat
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+from typing import ClassVar
+from urllib.parse import urlsplit
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from kiri_core.permissions import MAX_PATH_CHARS, PathDenied, Policy
+from kiri_core.tools.base import PermissionLevel, Tool, ToolError, ToolResult
+
+SAFE_PATH = "/usr/local/bin:/usr/bin:/bin"
+MAX_URL_CHARS = 2000
+_START_WAIT_S = 3.0  # long enough to see an immediate failure; the opened program keeps running
+_SESSION_ENV = (
+    "WAYLAND_DISPLAY", "DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "XDG_CURRENT_DESKTOP",
+    "XDG_SESSION_TYPE", "XDG_SESSION_DESKTOP", "XDG_DATA_DIRS", "XDG_CONFIG_DIRS", "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME", "HYPRLAND_INSTANCE_SIGNATURE", "LANG", "LC_ALL",
+)  # fmt: skip
+
+
+@dataclass(frozen=True)
+class App:
+    id: str  # desktop file name without ".desktop"
+    name: str
+    exec_line: str
+    path: Path
+    terminal: bool
+
+
+class Opener:
+    """Finds default handlers and installed apps, and starts programs for the user."""
+
+    def __init__(
+        self,
+        policy: Policy,
+        *,
+        xdg_open: Path | str | None = None,
+        xdg_mime: Path | str | None = None,
+        launcher: list[str] | None = None,
+        app_dirs: list[Path] | None = None,
+    ) -> None:
+        self.policy = policy
+        self.xdg_open = xdg_open
+        self.xdg_mime = xdg_mime
+        self._launcher = launcher
+        self._app_dirs = app_dirs
+
+    # --- starting programs ---------------------------------------------------------
+
+    def start(self, argv: list[str]) -> None:
+        """Start a program detached from Mr. Kiri. Raises ``ToolError`` if it fails right away."""
+        env = {"HOME": str(self.policy.home), "PATH": f"{self.policy.home}/.local/bin:{SAFE_PATH}"}
+        env.update({k: os.environ[k] for k in _SESSION_ENV if k in os.environ})
+        try:
+            proc = subprocess.Popen(
+                argv, env=env, cwd=self.policy.home, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True,
+            )  # fmt: skip
+        except OSError:
+            raise ToolError("open_failed", "The program that opens things could not be started.") from None
+        try:
+            code = proc.wait(timeout=_START_WAIT_S)
+        except subprocess.TimeoutExpired:
+            return  # still running: that is the opened program, or its launcher, doing its job
+        if code != 0:
+            raise ToolError("open_failed", "That could not be opened (the opener reported an error).")
+
+    def open(self, target: str) -> None:
+        binary = str(self.xdg_open) if self.xdg_open else shutil.which("xdg-open", path=SAFE_PATH)
+        if not binary:
+            raise ToolError("tool_unavailable", "xdg-open is not installed.")
+        self.start([binary, target])
+
+    def launch(self, app: App) -> None:
+        if self._launcher is not None:
+            prefix = self._launcher
+        elif shutil.which("uwsm", path=SAFE_PATH):
+            prefix = [shutil.which("uwsm", path=SAFE_PATH), "app", "--"]  # a proper session unit under uwsm
+        elif shutil.which("gio", path=SAFE_PATH):
+            prefix = [shutil.which("gio", path=SAFE_PATH), "launch"]
+        else:
+            raise ToolError("tool_unavailable", "No application launcher (uwsm or gio) is installed.")
+        self.start([*prefix, str(app.path)])
+
+    # --- what would open it --------------------------------------------------------
+
+    def handler(self, target: str, *, scheme: str | None = None) -> tuple[str, bool]:
+        """The default application for a file (or a URL scheme), and whether it needs a terminal."""
+        binary = str(self.xdg_mime) if self.xdg_mime else shutil.which("xdg-mime", path=SAFE_PATH)
+        if not binary:
+            return "the default application", False
+        kind = f"x-scheme-handler/{scheme}" if scheme else self._query([binary, "query", "filetype", target])
+        default = self._query([binary, "query", "default", kind]) if kind else ""
+        if not default:
+            return (f"the default application for {kind}" if kind else "the default application"), False
+        entry = next((a for a in self.apps() if a.id == default.removesuffix(".desktop")), None)
+        return f"{default} (for {kind})", bool(entry and entry.terminal)
+
+    def _query(self, argv: list[str]) -> str:
+        try:
+            done = subprocess.run(argv, env={"HOME": str(self.policy.home), "PATH": SAFE_PATH, "LANG": "C.UTF-8"},
+                                  capture_output=True, text=True, timeout=5, stdin=subprocess.DEVNULL)  # fmt: skip
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+        return done.stdout.strip().splitlines()[0] if done.returncode == 0 and done.stdout.strip() else ""
+
+    # --- installed apps ------------------------------------------------------------
+
+    def apps(self) -> list[App]:
+        """Launchable applications from the desktop entries; a user's entry wins over a system one."""
+        dirs = self._app_dirs if self._app_dirs is not None else [
+            self.policy.home / ".local/share/applications",
+            self.policy.home / ".local/share/flatpak/exports/share/applications",
+            Path("/var/lib/flatpak/exports/share/applications"),
+            Path("/usr/local/share/applications"),
+            Path("/usr/share/applications"),
+        ]  # fmt: skip
+        found: dict[str, App | None] = {}
+        for folder in dirs:
+            try:
+                entries = sorted(folder.glob("*.desktop"))
+            except OSError:
+                continue
+            for path in entries:
+                if path.stem not in found:  # earlier folders win, even when their entry is hidden
+                    found[path.stem] = _read_entry(path)
+        return sorted((a for a in found.values() if a is not None), key=lambda a: a.name.casefold())
+
+    def find_app(self, wanted: str) -> App:
+        apps = self.apps()
+        key = wanted.strip().casefold().removesuffix(".desktop")
+        exact = [a for a in apps if a.id.casefold() == key] or [a for a in apps if a.name.casefold() == key]
+        matches = exact or [a for a in apps if key and (key in a.name.casefold() or key in a.id.casefold())]
+        if not matches:
+            raise ToolError("not_found", f"No installed application matches {wanted!r}. Use list_apps to see what exists.")
+        if len(matches) > 1:
+            names = ", ".join(a.name for a in matches[:8])
+            raise ToolError("ambiguous", f"Several applications match {wanted!r}: {names}. Which one?")
+        return matches[0]
+
+    def short(self, path: Path) -> str:
+        home = self.policy.home
+        return f"~/{path.relative_to(home)}" if path.is_relative_to(home) and path != home else str(path)
+
+
+def _read_entry(path: Path) -> App | None:
+    """Parse the [Desktop Entry] group of a .desktop file. None: not a launchable, visible application."""
+    try:
+        if path.stat().st_size > 64 * 1024:
+            return None
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    keys: dict[str, str] = {}
+    in_main = False
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("["):
+            in_main = line == "[Desktop Entry]"
+        elif in_main and "=" in line and not line.startswith("#"):
+            key, value = line.split("=", 1)
+            keys.setdefault(key.strip(), value.strip())
+    if keys.get("Type", "Application") != "Application" or not keys.get("Name") or not keys.get("Exec"):
+        return None
+    if keys.get("NoDisplay", "").lower() == "true" or keys.get("Hidden", "").lower() == "true":
+        return None
+    return App(path.stem, keys["Name"], keys["Exec"], path, keys.get("Terminal", "").lower() == "true")
+
+
+# --- tools ---------------------------------------------------------------------------
+
+
+class OpenPathParams(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    path: str = Field(min_length=1, max_length=MAX_PATH_CHARS,
+                      description="The file or folder to open, e.g. '~/Documents/notes.md' or '~/Projects/demo'.")  # fmt: skip
+
+
+class OpenPath(Tool):
+    """Open a file or a folder on the user's screen with its default application. The user is shown
+    what will open and with which program, and asked for a yes first, so call this straight away
+    when asked to open something. Find the exact path first if you are not sure of it.
+    """
+
+    name = "open_path"
+    level = PermissionLevel.CHANGE
+    Params = OpenPathParams
+
+    def __init__(self, opener: Opener) -> None:
+        self.opener = opener
+
+    def describe(self, params: OpenPathParams) -> tuple[str, list[tuple[str, str]]]:
+        real, kind = self._check(params.path)
+        program, needs_terminal = self.opener.handler(str(real))
+        details = [("Path", self.opener.short(real)), ("Kind", kind), ("Opens with", program)]
+        if needs_terminal:
+            details.append(("Warning", "that program runs in a terminal, so it may not appear on screen"))
+        return f"Open this {kind}?", details
+
+    def run(self, params: OpenPathParams) -> ToolResult:
+        real, kind = self._check(params.path)
+        self.opener.open(str(real))  # an absolute path: it cannot be read as an option
+        return ToolResult(data={"opened": str(real), "kind": kind}, audit={"opened": str(real), "kind": kind})
+
+    def _check(self, path: str) -> tuple[Path, str]:
+        try:
+            real = self.opener.policy.check_read(path)
+        except PathDenied as exc:
+            raise ToolError(exc.code, str(exc)) from None
+        try:
+            mode = real.stat().st_mode
+        except FileNotFoundError:
+            raise ToolError("not_found", "That path does not exist.") from None
+        except OSError:
+            raise ToolError("no_access", "I do not have permission to look at that.") from None
+        if stat.S_ISDIR(mode):
+            return real, "folder"
+        if not stat.S_ISREG(mode) or real.suffix.lower() == ".desktop":
+            raise ToolError("not_openable", "That is not something I open: only ordinary files and folders.")
+        return real, "file"
+
+
+class OpenUrlParams(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    url: str = Field(min_length=1, max_length=MAX_URL_CHARS, description="The complete link, starting with https:// or http://.")
+
+
+class OpenUrl(Tool):
+    """Open a web link in the user's browser. The user is shown the link and the site and asked for a
+    yes first, so call this straight away when asked to open a link or a website.
+    """
+
+    name = "open_url"
+    level = PermissionLevel.CHANGE
+    Params = OpenUrlParams
+    sends_out: ClassVar[bool] = True  # the address itself can carry text to the site
+
+    def __init__(self, opener: Opener) -> None:
+        self.opener = opener
+
+    def describe(self, params: OpenUrlParams) -> tuple[str, list[tuple[str, str]]]:
+        url, site = _check_url(params.url)
+        return "Open this link in the browser?", [
+            ("Link", url),
+            ("Site", site),
+            ("Opens with", self.opener.handler(url, scheme=urlsplit(url).scheme)[0]),
+            ("Note", "the site receives everything that is in the link"),
+        ]
+
+    def run(self, params: OpenUrlParams) -> ToolResult:
+        url, site = _check_url(params.url)
+        self.opener.open(url)  # starts with http(s)://: it cannot be read as an option
+        return ToolResult(data={"opened": url, "site": site}, audit={"site": site, "chars": len(url)})
+
+
+def _check_url(raw: str) -> tuple[str, str]:
+    """Return (the link, its site name in ASCII), or raise ``ToolError``."""
+    bad = ToolError("invalid_arguments", "That is not a link I can open: it must be a plain http(s) address.")
+    url = raw.strip()
+    if not url or len(url) > MAX_URL_CHARS or any(c.isspace() or ord(c) < 0x20 or ord(c) == 0x7F for c in url) or "\\" in url:
+        raise bad
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+    except ValueError:
+        raise bad from None
+    if parts.scheme not in ("http", "https") or not host or "@" in parts.netloc:
+        raise bad
+    try:
+        site = host.encode("idna").decode("ascii")  # look-alike letters become visible as xn--...
+    except UnicodeError:
+        raise bad from None
+    return url, site
+
+
+class OpenAppParams(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    name: str = Field(min_length=1, max_length=100, description="The application's name, e.g. 'LibreWolf' or 'Obsidian'.")
+
+
+class OpenApp(Tool):
+    """Start an installed application for the user, by name. The user is shown which application and
+    its command, and asked for a yes first, so call this straight away when asked to open or start an
+    app. Use list_apps if you are not sure of the name. Terminal programs cannot be started.
+    """
+
+    name = "open_app"
+    level = PermissionLevel.CHANGE
+    Params = OpenAppParams
+
+    def __init__(self, opener: Opener) -> None:
+        self.opener = opener
+
+    def describe(self, params: OpenAppParams) -> tuple[str, list[tuple[str, str]]]:
+        app = self._find(params.name)
+        return "Start this application?", [
+            ("App", app.name),
+            ("Entry", self.opener.short(app.path)),
+            ("Runs", app.exec_line),
+        ]
+
+    def run(self, params: OpenAppParams) -> ToolResult:
+        app = self._find(params.name)
+        self.opener.launch(app)
+        return ToolResult(data={"started": app.name}, audit={"app": app.id, "entry": str(app.path)})
+
+    def _find(self, name: str) -> App:
+        app = self.opener.find_app(name)
+        if app.terminal:
+            raise ToolError("not_openable", f"{app.name} runs in a terminal, which I cannot start for you yet.")
+        return app
+
+
+class NoParams(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class ListApps(Tool):
+    """List the applications installed on this PC that can be started with open_app."""
+
+    name = "list_apps"
+    level = PermissionLevel.READ
+    Params = NoParams
+
+    def __init__(self, opener: Opener) -> None:
+        self.opener = opener
+
+    def run(self, params: NoParams) -> ToolResult:
+        apps = self.opener.apps()[:200]
+        return ToolResult(
+            data={"apps": [{"name": a.name, "terminal": a.terminal} for a in apps]}, audit={"apps": len(apps)}
+        )

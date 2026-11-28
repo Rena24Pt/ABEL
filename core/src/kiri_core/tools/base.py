@@ -75,6 +75,9 @@ class Tool(ABC):
     name: ClassVar[str]
     level: ClassVar[PermissionLevel]
     Params: ClassVar[type[BaseModel]]
+    # True for tools whose arguments leave the machine (a cloud task, a link's address). They are
+    # refused once the conversation has read from a local-only folder.
+    sends_out: ClassVar[bool] = False
 
     @abstractmethod
     def run(self, params: BaseModel) -> ToolResult: ...
@@ -117,6 +120,10 @@ class ToolRegistry:
 
     def names(self) -> list[str]:
         return list(self._tools)
+
+    def sends_out(self, name: str) -> bool:
+        tool = self._tools.get(name)
+        return bool(tool and tool.sends_out)
 
     def level_of(self, name: str) -> PermissionLevel | None:
         tool = self._tools.get(name)

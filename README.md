@@ -20,6 +20,7 @@ anything that changes something asks you first:
 | `list_dir` | list a folder |
 | `git_status`, `git_diff`, `git_log` | look at a repository: branch, changes, latest commits |
 | `git_commit`, `git_push` | commit the files you mean and push the current branch, **after you confirm** |
+| `open_path`, `open_url`, `open_app` | open a file, folder, link or installed app on your screen, **after you confirm** (`list_apps` shows what is installed) |
 | `escalate_to_cloud` | hand a task that is too big to a cloud model, after you confirm |
 
 ```text
@@ -106,6 +107,10 @@ try to give it instructions. So the design limits what it *can* do instead of tr
 - **Confirmation.** Anything above reading asks first and shows exactly what will happen; no answer, any
   answer but yes, or a broken confirmation prompt all mean no. What can be refused is refused before you
   are asked (a private file in a commit, nothing to push).
+- **Opening things** ([`tools/opening.py`](core/src/kiri_core/tools/opening.py)). Paths pass the permission
+  engine and launcher files are refused. Links must be plain `http(s)`, without credentials in the address, and
+  the site name is shown in ASCII so look-alike letters are visible. Apps are chosen from the installed desktop
+  entries: the model never supplies a command. The confirmation names the program or command that will run.
 - **Git** ([`tools/git.py`](core/src/kiri_core/tools/git.py)). Looking at a repository must not run it:
   programs a repository's config can name (file monitor, external diff, the program that receives a push)
   are switched off or pinned. Private files stay out of diffs, status lists and commits.

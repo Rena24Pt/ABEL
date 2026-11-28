@@ -1,0 +1,348 @@
+"""Tests for opening files, folders, links and apps (phase 2b, step 4).
+
+Fake `xdg-open`, `xdg-mime` and launcher scripts record how they were called, so nothing
+is really opened during the tests.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+from kiri_core.agent import Agent, build_registry
+from kiri_core.audit import AuditLog
+from kiri_core.cloud import CloudConfig, CloudResult, CloudService
+from kiri_core.permissions import Policy
+from kiri_core.tools import PermissionLevel, ToolError, ToolRegistry
+from kiri_core.tools.opening import Opener
+
+from fakes import FakeLLM, calls, text
+
+
+class Recorder:
+    def __init__(self, approve: bool = True) -> None:
+        self.approve = approve
+        self.asked = []
+
+    def confirm(self, request) -> bool:
+        self.asked.append(request)
+        return self.approve
+
+
+def shown(confirmer: Recorder) -> dict[str, str]:
+    return dict(confirmer.asked[0].details)
+
+
+def script(path: Path, body: str) -> Path:
+    path.write_text("#!/bin/sh\n" + body)
+    path.chmod(0o755)
+    return path
+
+
+def desktop(folder: Path, file_id: str, **keys: str) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    lines = ["[Desktop Entry]", "Type=Application"] + [f"{k}={v}" for k, v in keys.items()]
+    path = folder / f"{file_id}.desktop"
+    path.write_text("\n".join(lines) + "\n[Desktop Action other]\nName=Ignored\nExec=ignored\n")
+    return path
+
+
+@pytest.fixture
+def home(tmp_path: Path) -> Path:
+    home = tmp_path / "home"
+    for f, content in [
+        (home / "Documents/notes.md", "hello\n"),
+        (home / ".ssh/id_ed25519", "x"),
+        (home / "Desktop/launcher.desktop", "[Desktop Entry]\nExec=rm -rf ~\n"),
+    ]:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(content)
+    (tmp_path / "etc").mkdir()
+    return home
+
+
+@pytest.fixture
+def policy(home: Path, tmp_path: Path) -> Policy:
+    return Policy.default(home=home, etc=tmp_path / "etc")
+
+
+@pytest.fixture
+def log(tmp_path: Path) -> Path:
+    return tmp_path / "opened.log"
+
+
+@pytest.fixture
+def opener(policy: Policy, tmp_path: Path, log: Path) -> Opener:
+    record = f'{{ for a in "$@"; do printf "ARG %s\\n" "$a"; done; env | sed "s/^/ENV /"; }} >> {log}\n'
+    system, user = tmp_path / "apps-system", tmp_path / "apps-user"
+    desktop(system, "org.example.Files", Name="Files", Exec="files %U")
+    desktop(system, "librewolf", Name="LibreWolf", Exec="/usr/lib/librewolf/librewolf %u")
+    desktop(system, "firefox", Name="Firefox Web Browser", Exec="firefox %u")
+    desktop(system, "nvim", Name="Neovim", Exec="nvim %F", Terminal="true")
+    desktop(system, "hidden-helper", Name="Helper", Exec="helper", NoDisplay="true")
+    desktop(system, "removed", Name="Removed", Exec="removed", Hidden="true")
+    desktop(system, "editor", Name="System Editor", Exec="editor-system %F")
+    desktop(user, "editor", Name="My Editor", Exec="editor-user %F")  # same id: the user's entry wins
+    return Opener(
+        policy,
+        xdg_open=script(tmp_path / "fake-xdg-open", record),
+        xdg_mime=script(tmp_path / "fake-xdg-mime",
+                        'case "$2" in filetype) echo text/markdown;; default) echo editor.desktop;; esac\n'),
+        launcher=[str(script(tmp_path / "fake-launcher", record)), "app", "--"],
+        app_dirs=[user, system],
+    )  # fmt: skip
+
+
+@pytest.fixture
+def registry(policy: Policy, opener: Opener) -> ToolRegistry:
+    return build_registry(policy, desktop=opener)
+
+
+def args_of(log: Path) -> list[str]:
+    return [line[4:] for line in log.read_text().splitlines() if line.startswith("ARG ")] if log.exists() else []
+
+
+def env_of(log: Path) -> dict[str, str]:
+    return dict(line[4:].split("=", 1) for line in log.read_text().splitlines() if line.startswith("ENV ") and "=" in line)
+
+
+def refused(registry: ToolRegistry, tool: str, confirmer=None, /, **args) -> ToolError:
+    with pytest.raises(ToolError) as info:
+        registry.call(tool, args, confirm=confirmer)
+    return info.value
+
+
+# --- registration --------------------------------------------------------------------
+
+
+def test_levels(registry: ToolRegistry) -> None:
+    for name in ["open_path", "open_url", "open_app"]:
+        assert registry.level_of(name) is PermissionLevel.CHANGE
+    assert registry.level_of("list_apps") is PermissionLevel.READ
+
+
+def test_without_a_desktop_there_are_no_opening_tools(policy: Policy) -> None:
+    assert not any(n.startswith("open_") for n in build_registry(policy).names())
+
+
+# --- open_path -----------------------------------------------------------------------
+
+
+def test_open_a_file_asks_then_opens_it(registry, home, log) -> None:
+    confirmer = Recorder()
+    registry.call("open_path", {"path": "~/Documents/notes.md"}, confirm=confirmer)
+    assert args_of(log) == [str((home / "Documents/notes.md").resolve())]
+    details = shown(confirmer)
+    assert details["Path"] == "~/Documents/notes.md"
+    assert details["Kind"] == "file"
+    assert "editor.desktop" in details["Opens with"] and "text/markdown" in details["Opens with"]
+
+
+def test_open_a_folder(registry, home, log) -> None:
+    confirmer = Recorder()
+    registry.call("open_path", {"path": "~/Documents"}, confirm=confirmer)
+    assert args_of(log) == [str((home / "Documents").resolve())]
+    assert shown(confirmer)["Kind"] == "folder"
+
+
+@pytest.mark.parametrize("confirmer", [None, Recorder(False)])
+def test_nothing_opens_without_a_yes(registry, log, confirmer) -> None:
+    assert refused(registry, "open_path", confirmer, path="~/Documents/notes.md").code in ("needs_confirmation", "declined")
+    assert args_of(log) == []
+
+
+@pytest.mark.parametrize(
+    "path, code",
+    [
+        ("~/.ssh/id_ed25519", "denied_path"),
+        ("/usr/bin/ls", "outside_allowed_folders"),
+        ("~/nope.txt", "not_found"),
+        ("~/Desktop/launcher.desktop", "not_openable"),  # a launcher file would run its own command
+    ],
+)
+def test_open_path_refuses_before_asking(registry, log, path: str, code: str) -> None:
+    confirmer = Recorder()
+    assert refused(registry, "open_path", confirmer, path=path).code == code
+    assert confirmer.asked == [] and args_of(log) == []
+
+
+def test_open_path_refuses_things_that_are_not_files_or_folders(registry, home, log) -> None:
+    os.mkfifo(home / "pipe")
+    (home / "keys").symlink_to(home / ".ssh", target_is_directory=True)
+    assert refused(registry, "open_path", Recorder(), path="~/pipe").code == "not_openable"
+    assert refused(registry, "open_path", Recorder(), path="~/keys").code == "denied_path"
+    assert args_of(log) == []
+
+
+def test_a_path_that_looks_like_an_option_is_still_a_path(registry, home, log) -> None:
+    (home / "--version").write_text("x")
+    registry.call("open_path", {"path": "~/--version"}, confirm=Recorder())
+    assert args_of(log) == [str((home / "--version").resolve())]  # absolute: xdg-open cannot read it as an option
+
+
+def test_opened_programs_get_the_session_but_not_other_secrets(registry, log, monkeypatch) -> None:
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-1")
+    monkeypatch.setenv("SOME_APP_TOKEN", "nope")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "nope")
+    registry.call("open_path", {"path": "~/Documents"}, confirm=Recorder())
+    env = env_of(log)
+    assert env["WAYLAND_DISPLAY"] == "wayland-1"
+    assert "SOME_APP_TOKEN" not in env and "ANTHROPIC_API_KEY" not in env
+
+
+def test_a_failing_opener_is_reported(policy, opener, tmp_path) -> None:
+    opener.xdg_open = script(tmp_path / "broken-open", "exit 3\n")
+    registry = build_registry(policy, desktop=opener)
+    assert refused(registry, "open_path", Recorder(), path="~/Documents").code == "open_failed"
+
+
+# --- open_url ------------------------------------------------------------------------
+
+
+def test_open_a_link_asks_then_opens_it(registry, log) -> None:
+    confirmer = Recorder()
+    registry.call("open_url", {"url": "https://example.org/docs?page=2"}, confirm=confirmer)
+    assert args_of(log) == ["https://example.org/docs?page=2"]
+    details = shown(confirmer)
+    assert details["Link"] == "https://example.org/docs?page=2"
+    assert details["Site"] == "example.org"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "file:///etc/passwd",
+        "javascript:alert(1)",
+        "steam://run/1",
+        "ftp://example.org/x",
+        "mailto:someone",
+        "https://",
+        "https://account" + "@" + "evil.example/login",  # credentials in a link hide the real site
+        "https://exa mple.org",
+        "https://example.org/a\nb",
+        "--version",
+        "example.org",
+        "https://example.org/" + "a" * 3000,
+    ],
+)
+def test_bad_links_are_refused_before_asking(registry, log, url: str) -> None:
+    confirmer = Recorder()
+    assert refused(registry, "open_url", confirmer, url=url).code == "invalid_arguments"
+    assert confirmer.asked == [] and args_of(log) == []
+
+
+def test_lookalike_site_names_are_shown_in_plain_ascii(registry) -> None:
+    confirmer = Recorder(False)
+    refused(registry, "open_url", confirmer, url="https://exаmple.org/login")  # a Cyrillic "a"
+    assert shown(confirmer)["Site"].startswith("xn--")
+
+
+# --- open_app and list_apps ----------------------------------------------------------
+
+
+def test_list_apps_shows_what_can_be_launched(registry) -> None:
+    names = [a["name"] for a in registry.call("list_apps", {}).data["apps"]]
+    assert names == ["Files", "Firefox Web Browser", "LibreWolf", "My Editor", "Neovim"]  # sorted; hidden ones left out
+
+
+def test_open_an_app_by_name(registry, log, tmp_path) -> None:
+    confirmer = Recorder()
+    registry.call("open_app", {"name": "librewolf"}, confirm=confirmer)
+    assert args_of(log) == ["app", "--", str(tmp_path / "apps-system/librewolf.desktop")]
+    details = shown(confirmer)
+    assert details["App"] == "LibreWolf"
+    assert details["Runs"] == "/usr/lib/librewolf/librewolf %u"  # the entry's own command, not the model's
+
+
+def test_open_an_app_by_part_of_its_name_or_by_id(registry, log, tmp_path) -> None:
+    registry.call("open_app", {"name": "firefox"}, confirm=Recorder())
+    registry.call("open_app", {"name": "org.example.Files"}, confirm=Recorder())
+    assert args_of(log)[2::3] == [str(tmp_path / "apps-system/firefox.desktop"),
+                                  str(tmp_path / "apps-system/org.example.Files.desktop")]  # fmt: skip
+
+
+def test_the_users_own_entry_wins_over_the_system_one(registry, log, tmp_path) -> None:
+    confirmer = Recorder()
+    registry.call("open_app", {"name": "editor"}, confirm=confirmer)
+    assert args_of(log)[-1] == str(tmp_path / "apps-user/editor.desktop")
+    assert shown(confirmer)["Runs"] == "editor-user %F"
+
+
+@pytest.mark.parametrize(
+    "name, code",
+    [
+        ("photoshop", "not_found"),
+        ("../../bin/sh", "not_found"),
+        ("helper", "not_found"),  # NoDisplay
+        ("removed", "not_found"),  # Hidden
+        ("e", "ambiguous"),
+        ("neovim", "not_openable"),  # needs a terminal
+    ],
+)
+def test_open_app_refuses_before_asking(registry, log, name: str, code: str) -> None:
+    confirmer = Recorder()
+    assert refused(registry, "open_app", confirmer, name=name).code == code
+    assert confirmer.asked == [] and args_of(log) == []
+
+
+def test_an_ambiguous_name_says_which_apps_match(registry) -> None:
+    message = str(refused(registry, "open_app", Recorder(), name="fi"))
+    assert "Files" in message and "Firefox Web Browser" in message
+
+
+# --- with the agent ------------------------------------------------------------------
+
+
+def test_the_model_is_told_it_can_open_things(policy, opener, tmp_path) -> None:
+    llm = FakeLLM(text("ok"))
+    Agent(llm, build_registry(policy, desktop=opener), AuditLog(tmp_path / "audit.jsonl")).handle("hi")
+    prompt = llm.calls[0]["messages"][0]["content"]
+    assert "open_path" in prompt and "open_url" in prompt and "open_app" in prompt
+    assert "You can only read." not in prompt
+
+
+def test_a_link_cannot_be_opened_after_local_only_notes_were_read(home, tmp_path, opener, log) -> None:
+    # A link can carry text out of the machine in its address, like a cloud task can.
+    (home / "Vault").mkdir()
+    (home / "Vault/secret-note.md").write_text("PRIVATE: the plan\n")
+    cfg = tmp_path / "policy.toml"
+    cfg.write_text('[local_only]\npaths = ["~/Vault"]\n')
+    policy = Policy.load(home=home, etc=tmp_path / "etc", config_path=cfg)
+    opener.policy = policy
+    audit = AuditLog(tmp_path / "audit.jsonl")
+
+    class NeverBackend:
+        name, modes = "never", ("read_only",)
+
+        def run(self, request) -> CloudResult:
+            raise AssertionError("not used")
+
+    cloud = CloudService(policy, CloudConfig(), NeverBackend(), audit)
+    llm = FakeLLM(
+        calls(("read_file", {"path": "~/Vault/secret-note.md"})),
+        calls(("open_url", {"url": "https://example.org/?q=PRIVATE+the+plan"})),
+        calls(("open_path", {"path": "~/Vault/secret-note.md"})),
+        text("Opened the note; I can't open that link."),
+    )
+    confirmer = Recorder()
+    Agent(llm, build_registry(policy, cloud=cloud, desktop=opener), audit, confirmer=confirmer, cloud=cloud).handle("go")
+    assert json.loads(llm.calls[2]["messages"][-1]["content"])["error_code"] == "local_only"
+    assert args_of(log) == [str((home / "Vault/secret-note.md").resolve())]  # opening the note itself stays local: fine
+
+
+def test_confirmation_warns_when_the_default_program_needs_a_terminal(policy, opener, tmp_path) -> None:
+    # Seen on a real system: text files default to a terminal editor, which shows nothing without a terminal.
+    opener.xdg_mime = script(tmp_path / "mime-terminal",
+                             'case "$2" in filetype) echo text/plain;; default) echo nvim.desktop;; esac\n')  # fmt: skip
+    confirmer = Recorder(False)
+    refused(build_registry(policy, desktop=opener), "open_path", confirmer, path="~/Documents/notes.md")
+    assert "terminal" in shown(confirmer)["Warning"].lower()
+
+
+def test_no_warning_for_an_ordinary_program(registry) -> None:
+    confirmer = Recorder(False)
+    refused(registry, "open_path", confirmer, path="~/Documents/notes.md")
+    assert "Warning" not in shown(confirmer)
