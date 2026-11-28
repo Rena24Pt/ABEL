@@ -23,6 +23,7 @@ anything that changes something asks you first:
 | `git_commit`, `git_push` | commit the files you mean and push the current branch, **after you confirm** |
 | `open_path`, `open_url`, `open_app` | open a file, folder, link or installed app on your screen, **after you confirm** (`list_apps` shows what is installed) |
 | `system_status` | memory, disk space, load, uptime and GPU memory right now |
+| `disk_usage` | what takes up the space in a folder, biggest first; can leave names out ("not counting Steam"). Sizes only, private entries skipped |
 | `system_map` | look up how this PC is set up, from a folder of documents you maintain about it (optional) |
 | `add_note` | append a dated note to your notes file, **after you confirm** (optional) |
 | `write_note`, `replace_in_note` | create a note, add to one, or change one piece of text in it, inside the folders you mark as editable, **after you confirm** (optional) |
