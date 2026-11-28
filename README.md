@@ -289,7 +289,7 @@ with 23 tools on offer.
 
 `avatar/` is a small Rust program (GTK4 with layer-shell) that shows Mr. Kiri on the desktop: a transparent
 window on the compositor's overlay layer, pinned to a screen corner. While idle he stands still, sways once
-every few seconds, and the glitch marks on his head twitch on their own. Clicks go through everywhere except
+every few seconds, blinks, and the glitch marks on his head twitch on their own. Clicks go through everywhere except
 on the character. It needs a Wayland compositor with layer-shell (Hyprland, Sway and
 others) and the `gtk4` and `gtk4-layer-shell` libraries.
 
@@ -307,6 +307,12 @@ frames on a transparent background) and an entry in `clips.json` with `name`, `c
 `cellHeight`, `columns`, `rows` and `loop`. An optional `glitchRegion` (`[x, y, width, height]` inside a
 frame) marks where the red and cyan glitch marks on the head are; the avatar lifts them out of the drawing
 and animates them. The region must cover the head in every frame and stay clear of other colour (the tie).
+An optional `eyeRegion` holds his eyes and brows (not the whole mouth) and lets him blink.
+`cargo run --release -- --clip NAME` previews one clip in a loop.
+
+`tools/sprite_from_video.py` turns a video of the character on a plain light background into a strip: it cuts
+him out of every frame (including background enclosed between an arm and the body), finds the frames that
+form one seamless loop, and scales them to the sprite size. Its docstring says how to run it.
 
 ## Roadmap
 

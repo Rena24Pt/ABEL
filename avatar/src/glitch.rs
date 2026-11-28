@@ -140,12 +140,12 @@ impl Default for Twitch {
 
 pub const MAX_SHIFT_X: i32 = 4;
 pub const MAX_SHIFT_Y: i32 = 1;
-const CALM_MIN_MS: u64 = 700;
-const CALM_SPAN_MS: u32 = 2600;
+const CALM_MIN_MS: u64 = 300;
+const CALM_SPAN_MS: u32 = 1100;
 const STEP_MIN_MS: u64 = 50;
 const STEP_SPAN_MS: u32 = 70;
 
-/// Decides when the marks twitch: calm for a second or three, then a burst of one to four quick
+/// Decides when the marks twitch: calm for about a second (0.3 to 1.4 s), then a burst of one to four quick
 /// displaced steps, then calm again. Between bursts nothing runs.
 #[derive(Debug, Default)]
 pub struct GlitchClock {
@@ -285,7 +285,7 @@ mod tests {
         assert_ne!(first, Twitch::REST);
         assert_ne!(second, Twitch::REST);
         assert_eq!(third, Twitch::REST);
-        assert!(first_ms < 150 && calm_ms >= 700, "{first_ms} {calm_ms}");
+        assert!(first_ms < 150 && calm_ms >= 300, "{first_ms} {calm_ms}");
     }
 
     #[test]
@@ -300,9 +300,9 @@ mod tests {
         for _ in 0..5000 {
             let (twitch, ms) = clock.next(&mut random);
             assert!(twitch.dx.iter().all(|d| d.abs() <= MAX_SHIFT_X) && twitch.dy.iter().all(|d| d.abs() <= MAX_SHIFT_Y));
-            assert!((50..=3300).contains(&ms));
+            assert!((50..=1400).contains(&ms));
             hidden += twitch.visible.iter().filter(|v| !**v).count();
-            if twitch == Twitch::REST && ms >= 700 {
+            if twitch == Twitch::REST && ms >= 300 {
                 rests += 1;
                 since_rest = 0;
             } else {

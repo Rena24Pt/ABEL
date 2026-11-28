@@ -22,6 +22,7 @@ use gtk::{gdk, graphene};
 use gtk4 as gtk;
 
 use crate::clips::Clip;
+use crate::face::BlinkClock;
 use crate::glitch::{GlitchClock, Twitch};
 
 /// A glitch layer of one frame, ready to draw: its place in the frame and its texture.
@@ -31,10 +32,12 @@ pub struct Mark {
     pub texture: gdk::Texture,
 }
 
-/// One frame: the body, and the glitch marks lifted out of it (red, cyan), if it has any.
+/// One frame: the body, the glitch marks lifted out of it (red, cyan) and the patch that closes
+/// his eyes, where the frame has them.
 pub struct Frame {
     pub body: gdk::Texture,
     pub marks: [Option<Mark>; 2],
+    pub blink: Option<Mark>,
 }
 
 fn random_below(n: u32) -> u32 {
@@ -56,6 +59,9 @@ mod imp {
         // A timer id is taken out of its cell before the timer ends, so a finished timer is never removed twice.
         pub frame_timer: RefCell<Option<glib::SourceId>>,
         pub glitch_timer: RefCell<Option<glib::SourceId>>,
+        pub eyes_closed: Cell<bool>,
+        pub blink_clock: RefCell<BlinkClock>,
+        pub blink_timer: RefCell<Option<glib::SourceId>>,
     }
 
     #[glib::object_subclass]
@@ -67,7 +73,7 @@ mod imp {
 
     impl ObjectImpl for SpriteView {
         fn dispose(&self) {
-            for timer in [self.frame_timer.take(), self.glitch_timer.take()].into_iter().flatten() {
+            for timer in [self.frame_timer.take(), self.glitch_timer.take(), self.blink_timer.take()].into_iter().flatten() {
                 timer.remove();
             }
         }
@@ -93,6 +99,9 @@ mod imp {
                 snapshot.append_texture(texture, &bounds);
             };
             draw(&frame.body, 0, 0);
+            if let Some(patch) = frame.blink.as_ref().filter(|_| self.eyes_closed.get()) {
+                draw(&patch.texture, patch.x, patch.y);
+            }
             let twitch = self.twitch.get();
             for (layer, mark) in frame.marks.iter().enumerate() {
                 if let Some(mark) = mark.as_ref().filter(|_| twitch.visible[layer]) {
@@ -120,10 +129,13 @@ impl SpriteView {
     /// repeats. Without it, a looping clip loops and a one-shot clip stops on its last frame.
     pub fn play(&self, clip: Clip, frames: Vec<Frame>, rest_ms: Option<(u32, u32)>) {
         let imp = self.imp();
-        for timer in [imp.frame_timer.take(), imp.glitch_timer.take()].into_iter().flatten() {
+        for timer in [imp.frame_timer.take(), imp.glitch_timer.take(), imp.blink_timer.take()].into_iter().flatten() {
             timer.remove();
         }
         let has_marks = frames.iter().any(|f| f.marks.iter().any(Option::is_some));
+        let has_eyes = frames.iter().any(|f| f.blink.is_some());
+        imp.eyes_closed.set(false);
+        imp.blink_clock.replace(BlinkClock::default());
         imp.frame.set(0);
         imp.twitch.set(Twitch::REST);
         imp.rest_ms.set(rest_ms);
@@ -134,6 +146,24 @@ impl SpriteView {
         if has_marks {
             self.schedule_glitch(1000);
         }
+        if has_eyes {
+            self.schedule_blink(2500);
+        }
+    }
+
+    /// In `delay_ms`, open or close his eyes, then schedule the next change.
+    fn schedule_blink(&self, delay_ms: u64) {
+        let weak = self.downgrade();
+        let timer = glib::timeout_add_local_once(Duration::from_millis(delay_ms), move || {
+            let Some(view) = weak.upgrade() else { return };
+            let imp = view.imp();
+            imp.blink_timer.take();
+            let (closed, lasts_ms) = imp.blink_clock.borrow_mut().next(&mut random_below);
+            imp.eyes_closed.set(closed);
+            view.redraw();
+            view.schedule_blink(lasts_ms);
+        });
+        self.imp().blink_timer.replace(Some(timer));
     }
 
     fn redraw(&self) {

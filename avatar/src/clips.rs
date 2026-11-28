@@ -23,6 +23,10 @@ pub struct Clip {
     /// Without it the frames are shown as drawn.
     #[serde(default)]
     pub glitch_region: Option<[i32; 4]>,
+    /// Where his eyes (and brows) are, `[x, y, width, height]`: it must hold them in every frame
+    /// with a little room around, and must not hold the whole mouth. Lets him blink.
+    #[serde(default)]
+    pub eye_region: Option<[i32; 4]>,
 }
 
 #[derive(Deserialize)]
@@ -68,10 +72,11 @@ impl Clip {
         if self.columns > MAX_FRAMES || self.rows > MAX_FRAMES {
             return bad("the grid is too large");
         }
-        if let Some([x, y, w, h]) = self.glitch_region {
+        for region in [self.glitch_region, self.eye_region].into_iter().flatten() {
+            let [x, y, w, h] = region;
             let inside = x >= 0 && y >= 0 && w > 0 && h > 0 && x.saturating_add(w) <= self.cell_width as i32 && y.saturating_add(h) <= self.cell_height as i32;
             if !inside {
-                return bad("glitchRegion must lie inside a frame");
+                return bad("glitchRegion and eyeRegion must lie inside a frame");
             }
         }
         Ok(())
@@ -194,6 +199,9 @@ mod tests {
         let with = |region: &str| clip(&format!(r#"{{"name": "a", "count": 1, "fps": 8, "cellWidth": 10, "cellHeight": 10, "columns": 1, "rows": 1, "glitchRegion": {region}}}"#));
         assert_eq!(with("[2, 3, 4, 5]").unwrap()[0].glitch_region, Some([2, 3, 4, 5]));
         assert_eq!(clip(IDLE).unwrap()[0].glitch_region, None);
+        let eyes = |region: &str| clip(&format!(r#"{{"name": "a", "count": 1, "fps": 8, "cellWidth": 10, "cellHeight": 10, "columns": 1, "rows": 1, "eyeRegion": {region}}}"#));
+        assert_eq!(eyes("[1, 1, 8, 4]").unwrap()[0].eye_region, Some([1, 1, 8, 4]));
+        assert!(eyes("[1, 1, 80, 4]").is_err());
         for bad in ["[8, 0, 4, 4]", "[0, 8, 4, 4]", "[-1, 0, 4, 4]", "[0, 0, 0, 4]", "[0, 0, 2147483647, 2147483647]", "[1, 2, 3]", "\"head\""] {
             assert!(with(bad).is_err(), "accepted: {bad}");
         }
