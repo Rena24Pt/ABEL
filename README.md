@@ -159,6 +159,9 @@ uv run python -m kiri_core "where is my hyprland config?"     # one question
 The full user guide is [`core/src/kiri_core/guide.md`](core/src/kiri_core/guide.md); the same text is shown
 inside the terminal by `/guide` and `/guide TOPIC`.
 
+A local model is only used once it is loaded: `/load NAME` loads one, `/unload` frees its memory, and a question
+never loads a model by itself.
+
 In the dev terminal: `/help`, `/guide`, `/cd` (the current folder), `/cloud`, `/brain` (list and switch brains), `/model` (list the local models, `/model NAME` to switch,
 `/model unload` to free the VRAM), `/reset` (forget the conversation), `/quit` or Ctrl-D. Ctrl-C
 cancels the current question.
@@ -315,8 +318,9 @@ possible.
 **Chat:** start the core with `uv run python -m kiri_core --serve` (in `core/`), then left-click Mr. Kiri: a
 chat box opens next to him. Type a question and press Enter; the answer appears with the tools that really
 ran. When the core needs a yes (a note, a commit, a cloud task), a card shows exactly what would happen, with
-Yes and No; Esc or closing the box means no. `/reset` forgets the conversation; the terminal's other commands
-are not available in the box yet. If the core is not running the box says so and finds it by itself once it
+Yes and No; Esc or closing the box means no. Type `/` to see the commands (`/load`, `/unload`, `/brain`, `/cloud`,
+`/guide`, ...): suggestions appear as you type, Tab or a click takes one, the arrow keys move between them.
+After each answer the box shows how full the model's context is. If the core is not running the box says so and finds it by itself once it
 starts. `--chat` opens the box at start, `--say TEXT` sends one message.
 
 **Head mode:** a right click on him switches between the full body and only his head (the TV), a little

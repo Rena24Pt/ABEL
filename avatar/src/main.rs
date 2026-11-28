@@ -15,6 +15,7 @@
 //! cargo run --release -- --clip walk       # preview one clip, playing in a loop
 //! cargo run --release -- --chat            # start with the chat box open
 //! cargo run --release -- --say "hello"     # send this once the core is connected
+//! cargo run --release -- --type "/lo"      # put this in the chat entry without sending it
 //! ```
 
 mod chat;
@@ -62,6 +63,7 @@ struct Options {
     head: bool,
     chat: bool,
     say: Option<String>,
+    type_first: Option<String>,
 }
 
 fn main() -> ExitCode {
@@ -100,21 +102,22 @@ fn main() -> ExitCode {
 /// The command line: `--assets PATH` (else `$KIRI_ASSETS`, else `./assets` or `../assets`),
 /// `--clip NAME` to preview one clip, `--head` to start in head mode.
 fn arguments(args: Vec<String>) -> Result<Options, String> {
-    let usage = "usage: kiri-avatar [--assets PATH] [--clip NAME] [--head] [--chat] [--say TEXT]";
+    let usage = "usage: kiri-avatar [--assets PATH] [--clip NAME] [--head] [--chat] [--say TEXT] [--type TEXT]";
     let (mut chosen, mut preview, mut head) = (std::env::var_os("KIRI_ASSETS").map(PathBuf::from), None, false);
-    let (mut chat, mut say) = (false, None);
+    let (mut chat, mut say, mut type_first) = (false, None, None);
     let mut rest = args.into_iter();
     while let Some(flag) = rest.next() {
         match flag.as_str() {
             "--head" => head = true,
             "--chat" => chat = true,
             "--say" => say = Some(rest.next().ok_or(usage)?),
+            "--type" => type_first = Some(rest.next().ok_or(usage)?),
             "--assets" => chosen = Some(PathBuf::from(rest.next().ok_or(usage)?)),
             "--clip" => preview = Some(rest.next().ok_or(usage)?),
             _ => return Err(usage.into()),
         }
     }
-    Ok(Options { assets: assets_dir(chosen)?, preview, head, chat, say })
+    Ok(Options { assets: assets_dir(chosen)?, preview, head, chat, say, type_first })
 }
 
 fn assets_dir(chosen: Option<PathBuf>) -> Result<PathBuf, String> {
@@ -256,7 +259,7 @@ impl Avatar {
         let remembered = memory_file().and_then(|path| std::fs::read_to_string(path).ok()).map(|json| Remembered::parse(&json)).unwrap_or_default();
         let view = SpriteView::new();
         window.set_child(Some(&view));
-        let chat = options.preview.is_none().then(|| chat::Chat::new(app, options.say.clone()));
+        let chat = options.preview.is_none().then(|| chat::Chat::new(app, options.say.clone(), options.type_first.clone()));
         let avatar = Rc::new(Avatar {
             options: options.clone(),
             window,

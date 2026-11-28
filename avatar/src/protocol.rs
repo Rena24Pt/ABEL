@@ -1,4 +1,4 @@
-//! The messages between the avatar and the core (see `docs/ipc-protocol.md`, version 1).
+//! The messages between the avatar and the core (see `docs/ipc-protocol.md`, version 2).
 //!
 //! One JSON object per line. The avatar shows what the core sends and passes on what the user
 //! typed or clicked; it decides nothing. Everything here is plain data and is unit tested.
@@ -6,7 +6,9 @@
 use serde::{Deserialize, Serialize};
 
 /// The protocol version this avatar speaks.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
+/// The longest typed text a request for suggestions may carry.
+pub const MAX_TYPED_CHARS: usize = 200;
 /// The longest text the core accepts in one message.
 pub const MAX_TEXT_CHARS: usize = 4000;
 
@@ -17,6 +19,14 @@ pub struct Action {
     pub outcome: String,
     #[serde(default)]
     pub error_code: Option<String>,
+}
+
+/// Something the user could type next: the full text, and a short note about it.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Suggestion {
+    pub text: String,
+    #[serde(default)]
+    pub note: String,
 }
 
 /// What the core sends.
@@ -37,6 +47,22 @@ pub enum FromCore {
         actions: Vec<Action>,
         #[serde(default)]
         cost_usd: Option<f64>,
+        /// How many tokens the model's context held after this answer, and how many it can hold.
+        #[serde(default)]
+        context_used: Option<u64>,
+        #[serde(default)]
+        context_size: Option<u64>,
+    },
+    /// What one of Mr. Kiri's own commands had to say.
+    CommandResult {
+        text: String,
+    },
+    /// Suggestions for the text `typed` (the field is called `for` on the wire).
+    Completions {
+        #[serde(rename = "for")]
+        typed: String,
+        #[serde(default)]
+        items: Vec<Suggestion>,
     },
     ConfirmRequest {
         id: String,
@@ -68,6 +94,10 @@ pub enum ToCore {
     UserMessage { text: String },
     ConfirmResponse { id: String, approved: bool },
     Reset,
+    /// One of Mr. Kiri's own commands ("/load ..."). The core runs it; it never goes to a model.
+    Command { text: String },
+    /// "This is what is typed so far: what could it become?"
+    Complete { text: String },
 }
 
 impl ToCore {
@@ -77,6 +107,21 @@ impl ToCore {
         let mut line = serde_json::to_string(self).unwrap_or_default();
         line.push('\n');
         line
+    }
+}
+
+/// The request for suggestions for this entry text, if it is worth asking: only while a command is
+/// being typed, and never with a long text.
+pub fn suggestions_for(entry: &str) -> Option<ToCore> {
+    (entry.starts_with('/') && entry.chars().count() <= MAX_TYPED_CHARS).then(|| ToCore::Complete { text: entry.to_string() })
+}
+
+/// "6.7k of 32k" for the context meter; None when the core did not say.
+pub fn context_meter(used: Option<u64>, size: Option<u64>) -> Option<String> {
+    let short = |n: u64| if n >= 1000 { format!("{:.1}k", n as f64 / 1000.0) } else { n.to_string() };
+    match (used?, size) {
+        (used, Some(size)) if size > 0 => Some(format!("context {} of {} ({}%)", short(used), short(size), used * 100 / size)),
+        (used, _) => Some(format!("context {}", short(used))),
     }
 }
 
@@ -99,13 +144,12 @@ pub fn typed(input: &str) -> Typed {
     if text == "/reset" {
         return Typed::Send(ToCore::Reset);
     }
-    if text.starts_with('/') {
-        // The dev terminal's commands are not part of the protocol yet. Sending them on would hand
-        // "/cloud ..." to the model as if it were a question.
-        return Typed::Notice("Commands other than /reset only work in the terminal for now.");
-    }
     if text.chars().count() > MAX_TEXT_CHARS {
         return Typed::Notice("That message is too long.");
+    }
+    if text.starts_with('/') {
+        // A command is sent as a command: the core runs it itself and never shows it to a model.
+        return Typed::Send(ToCore::Command { text: text.to_string() });
     }
     Typed::Send(ToCore::UserMessage { text: text.to_string() })
 }
@@ -116,7 +160,14 @@ mod tests {
 
     #[test]
     fn every_message_of_the_core_is_understood() {
-        assert_eq!(parse(r#"{"type": "hello", "protocol": 1, "state": "idle"}"#), Some(FromCore::Hello { protocol: 1 }));
+        assert_eq!(parse(r#"{"type": "hello", "protocol": 2, "state": "idle", "commands": [{"name": "/help"}]}"#), Some(FromCore::Hello { protocol: 2 }));
+        assert_eq!(parse(r#"{"type": "command_result", "text": "Model unloaded."}"#), Some(FromCore::CommandResult { text: "Model unloaded.".into() }));
+        assert_eq!(
+            parse(r#"{"type": "completions", "for": "/lo", "items": [{"text": "/load", "note": "load a model"}]}"#),
+            Some(FromCore::Completions { typed: "/lo".into(), items: vec![Suggestion { text: "/load".into(), note: "load a model".into() }] })
+        );
+        let with_context = parse(r#"{"type": "assistant_message", "text": "x", "context_used": 6700, "context_size": 32768}"#);
+        assert!(matches!(with_context, Some(FromCore::AssistantMessage { context_used: Some(6700), context_size: Some(32768), .. })));
         assert_eq!(parse(r#"{"type": "state", "value": "thinking"}"#), Some(FromCore::State { value: "thinking".into() }));
         assert_eq!(parse(r#"{"type": "reset_done"}"#), Some(FromCore::ResetDone));
         assert_eq!(
@@ -128,7 +179,7 @@ mod tests {
                 "actions": [{"tool": "system_status", "outcome": "ok", "error_code": null},
                             {"tool": "read_file", "outcome": "error", "error_code": "denied_path"}], "cost_usd": null}"#,
         );
-        let Some(FromCore::AssistantMessage { text, source, actions, cost_usd }) = answer else { panic!("{answer:?}") };
+        let Some(FromCore::AssistantMessage { text, source, actions, cost_usd, .. }) = answer else { panic!("{answer:?}") };
         assert_eq!((text.as_str(), source.as_str(), cost_usd), ("16 GB\nfree", "local", None));
         assert_eq!(actions[1], Action { tool: "read_file".into(), outcome: "error".into(), error_code: Some("denied_path".into()) });
     }
@@ -162,12 +213,33 @@ mod tests {
     }
 
     #[test]
-    fn typed_text_becomes_a_message_and_commands_stay_here() {
+    fn suggestions_are_asked_for_only_while_a_command_is_typed() {
+        assert_eq!(suggestions_for("/"), Some(ToCore::Complete { text: "/".into() }));
+        assert_eq!(suggestions_for("/load "), Some(ToCore::Complete { text: "/load ".into() }));
+        assert_eq!(suggestions_for("what is /etc/fstab"), None); // what the user writes to him is not sent anywhere while typing
+        assert_eq!(suggestions_for(""), None);
+        assert_eq!(suggestions_for(&format!("/{}", "x".repeat(300))), None);
+    }
+
+    #[test]
+    fn the_context_meter_reads_like_the_model_server_shows_it() {
+        assert_eq!(context_meter(Some(6700), Some(32768)).as_deref(), Some("context 6.7k of 32.8k (20%)"));
+        assert_eq!(context_meter(Some(950), Some(32768)).as_deref(), Some("context 950 of 32.8k (2%)"));
+        assert_eq!(context_meter(Some(6700), None).as_deref(), Some("context 6.7k"));
+        assert_eq!(context_meter(Some(10), Some(0)).as_deref(), Some("context 10"));
+        assert_eq!(context_meter(None, Some(32768)), None);
+    }
+
+    #[test]
+    fn typed_text_becomes_a_message_and_commands_are_sent_as_commands() {
         assert_eq!(typed("  where is my config?  "), Typed::Send(ToCore::UserMessage { text: "where is my config?".into() }));
         assert_eq!(typed("   "), Typed::Nothing);
         assert_eq!(typed("/reset"), Typed::Send(ToCore::Reset));
-        assert!(matches!(typed("/cloud delete everything"), Typed::Notice(_)));
-        assert!(matches!(typed("/brain venice"), Typed::Notice(_)));
+        // Commands go to the core as commands, never as something for the model to read.
+        assert_eq!(typed("/load big-q3"), Typed::Send(ToCore::Command { text: "/load big-q3".into() }));
+        assert_eq!(typed(" /cloud review this "), Typed::Send(ToCore::Command { text: "/cloud review this".into() }));
+        assert_eq!(ToCore::Command { text: "/unload".into() }.line(), "{\"type\":\"command\",\"text\":\"/unload\"}\n");
+        assert_eq!(ToCore::Complete { text: "/lo".into() }.line(), "{\"type\":\"complete\",\"text\":\"/lo\"}\n");
         assert!(matches!(typed(&"x".repeat(4001)), Typed::Notice(_)));
         assert!(matches!(typed(&"é".repeat(4000)), Typed::Send(_))); // counted in characters, like the core does
     }

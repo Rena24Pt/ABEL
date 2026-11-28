@@ -19,7 +19,7 @@ use gtk::{gdk, gio, glib};
 use gtk4 as gtk;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
-use crate::protocol::{self, FromCore, ToCore, Typed};
+use crate::protocol::{self, FromCore, Suggestion, ToCore, Typed};
 
 pub const WIDTH: i32 = 380;
 const MAX_LOG_HEIGHT: i32 = 340;
@@ -39,6 +39,11 @@ window.kiri-chat { background: none; }
 .kiri-confirm.cloud { border-color: #e23a48; }
 .kiri-confirm .title { font-weight: bold; }
 .kiri-confirm .key { color: #9a9aa2; font-size: 11px; }
+.kiri-command { font-family: monospace; font-size: 11px; color: #cfcfd6; }
+.kiri-suggest { border-top: 1px solid rgba(235, 235, 235, 0.14); padding-top: 4px; }
+.kiri-suggest button { background: none; border: none; box-shadow: none; padding: 2px 6px; border-radius: 6px; min-height: 0; }
+.kiri-suggest button.chosen, .kiri-suggest button:hover { background: rgba(47, 184, 184, 0.22); }
+.kiri-suggest .what { color: #9a9aa2; font-size: 11px; }
 .kiri-panel entry { background: rgba(255, 255, 255, 0.07); color: #ececec; border-radius: 8px; border: 1px solid rgba(235, 235, 235, 0.18); }
 ";
 
@@ -59,6 +64,14 @@ pub struct Chat {
     log: gtk::Box,
     scroller: gtk::ScrolledWindow,
     question: gtk::Box,
+    /// What the user could type next, shown while a command is being typed.
+    suggest: gtk::Box,
+    suggestions: RefCell<Vec<Suggestion>>,
+    chosen: Cell<usize>,
+    /// "context 6.7k of 32k": how full the model's memory of the conversation is.
+    meter: gtk::Label,
+    /// Stay at the newest entry. Off while the user has scrolled up to read.
+    follow: Rc<Cell<bool>>,
     entry: gtk::Entry,
     connection: RefCell<Option<gio::SocketConnection>>,
     /// The id of the confirmation the core is waiting for, if any.
@@ -66,6 +79,8 @@ pub struct Chat {
     retrying: Cell<bool>,
     /// A message to send as soon as the core says hello (`--say`).
     say_first: RefCell<Option<String>>,
+    /// Text to put into the entry, unsent, once the core says hello (`--type`; for trying things out).
+    type_first: RefCell<Option<String>>,
 }
 
 fn socket_path() -> Option<PathBuf> {
@@ -86,7 +101,7 @@ fn text_label(text: &str, class: &str) -> gtk::Label {
 }
 
 impl Chat {
-    pub fn new(app: &gtk::Application, say_first: Option<String>) -> Rc<Chat> {
+    pub fn new(app: &gtk::Application, say_first: Option<String>, type_first: Option<String>) -> Rc<Chat> {
         let css = gtk::CssProvider::new();
         css.load_from_string(CSS);
         if let Some(display) = gdk::Display::default() {
@@ -115,6 +130,43 @@ impl Chat {
         scroller.set_max_content_height(MAX_LOG_HEIGHT);
         scroller.set_child(Some(&log));
         let question = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        let suggest = gtk::Box::new(gtk::Orientation::Vertical, 1);
+        suggest.add_css_class("kiri-suggest");
+        suggest.set_visible(false);
+        let meter = gtk::Label::new(None);
+        meter.set_xalign(1.0);
+        meter.add_css_class("kiri-status");
+        meter.set_visible(false);
+
+        // Keep the newest entry in view. The list's length changes a moment after an entry is added
+        // (once it has been measured), so the scrolling happens when the length changes, not when
+        // the entry is added. Scrolling up by hand turns this off; back at the bottom turns it on.
+        //
+        // The length changes in the middle of GTK's layout pass. A new position set right then is
+        // stored but not drawn (the list has already been placed for this pass), so the scrolling is
+        // done just after the pass, from the event loop.
+        let follow = Rc::new(Cell::new(true));
+        let adjustment = scroller.vadjustment();
+        let scroll_queued = Rc::new(Cell::new(false));
+        adjustment.connect_changed({
+            let follow = follow.clone();
+            move |adjustment| {
+                if !follow.get() || scroll_queued.replace(true) {
+                    return;
+                }
+                let (adjustment, follow, scroll_queued) = (adjustment.clone(), follow.clone(), scroll_queued.clone());
+                glib::idle_add_local_once(move || {
+                    scroll_queued.set(false);
+                    if follow.get() {
+                        adjustment.set_value(adjustment.upper() - adjustment.page_size());
+                    }
+                });
+            }
+        });
+        adjustment.connect_value_changed({
+            let follow = follow.clone();
+            move |adjustment| follow.set(adjustment.value() >= adjustment.upper() - adjustment.page_size() - 2.0)
+        });
         let entry = gtk::Entry::new();
         entry.set_placeholder_text(Some("Ask Mr. Kiri…"));
         entry.set_max_length(protocol::MAX_TEXT_CHARS as i32);
@@ -125,6 +177,8 @@ impl Chat {
         panel.append(&status);
         panel.append(&scroller);
         panel.append(&question);
+        panel.append(&meter);
+        panel.append(&suggest);
         panel.append(&entry);
         window.set_child(Some(&panel));
 
@@ -134,11 +188,17 @@ impl Chat {
             log,
             scroller,
             question,
+            suggest,
+            suggestions: RefCell::new(Vec::new()),
+            chosen: Cell::new(0),
+            meter,
+            follow,
             entry,
             connection: RefCell::new(None),
             pending: RefCell::new(None),
             retrying: Cell::new(false),
             say_first: RefCell::new(say_first),
+            type_first: RefCell::new(type_first),
         });
 
         let weak = Rc::downgrade(&chat);
@@ -149,15 +209,29 @@ impl Chat {
                 chat.typed(&text);
             }
         });
+        // While a command is typed, ask the core what it could become.
+        let weak = Rc::downgrade(&chat);
+        chat.entry.connect_changed(move |entry| {
+            let Some(chat) = weak.upgrade() else { return };
+            match protocol::suggestions_for(&entry.text()) {
+                Some(request) if chat.connection.borrow().is_some() => chat.send(&request),
+                _ => chat.show_suggestions(Vec::new()),
+            }
+        });
         let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture); // before the entry handles Tab and the arrows itself
         let weak = Rc::downgrade(&chat);
         keys.connect_key_pressed(move |_, key, _, _| {
             let Some(chat) = weak.upgrade() else { return glib::Propagation::Proceed };
-            if key == gdk::Key::Escape {
-                chat.close();
-                return glib::Propagation::Stop;
+            let offered = chat.suggestions.borrow().len();
+            match key {
+                gdk::Key::Escape => chat.close(),
+                gdk::Key::Tab | gdk::Key::ISO_Left_Tab if offered > 0 => chat.take_suggestion(chat.chosen.get()),
+                gdk::Key::Down if offered > 0 => chat.choose((chat.chosen.get() + 1) % offered),
+                gdk::Key::Up if offered > 0 => chat.choose((chat.chosen.get() + offered - 1) % offered),
+                _ => return glib::Propagation::Proceed,
             }
-            glib::Propagation::Proceed
+            glib::Propagation::Stop
         });
         chat.window.add_controller(keys);
 
@@ -208,6 +282,7 @@ impl Chat {
     }
 
     fn add(&self, widget: &impl IsA<gtk::Widget>) {
+        let reading_up = !self.follow.get();
         self.log.append(widget);
         let mut count = 0;
         let mut child = self.log.first_child();
@@ -221,13 +296,68 @@ impl Chat {
             }
             count -= 1;
         }
-        self.scroll_down();
+        if !reading_up {
+            self.scroll_down(); // the user is at the newest entry: stay there
+        }
     }
 
     fn scroll_down(&self) {
+        self.follow.set(true);
         let adjustment = self.scroller.vadjustment();
-        // After the new entry has been measured: on the next turn of the event loop.
-        glib::idle_add_local_once(move || adjustment.set_value(adjustment.upper()));
+        adjustment.set_value(adjustment.upper() - adjustment.page_size());
+    }
+
+    // --- suggestions ---------------------------------------------------------------------------
+
+    fn show_suggestions(self: &Rc<Self>, items: Vec<Suggestion>) {
+        while let Some(child) = self.suggest.first_child() {
+            self.suggest.remove(&child);
+        }
+        for (index, item) in items.iter().enumerate() {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            let text = gtk::Label::new(Some(&item.text));
+            text.add_css_class("kiri-command");
+            let what = gtk::Label::new(Some(&item.note));
+            what.add_css_class("what");
+            what.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            what.set_xalign(0.0);
+            row.append(&text);
+            row.append(&what);
+            let button = gtk::Button::new();
+            button.set_child(Some(&row));
+            button.set_focus_on_click(false);
+            let weak = Rc::downgrade(self);
+            button.connect_clicked(move |_| {
+                if let Some(chat) = weak.upgrade() {
+                    chat.take_suggestion(index);
+                }
+            });
+            self.suggest.append(&button);
+        }
+        self.suggest.set_visible(!items.is_empty());
+        self.suggestions.replace(items);
+        self.choose(0);
+    }
+
+    fn choose(&self, index: usize) {
+        self.chosen.set(index);
+        let mut child = self.suggest.first_child();
+        let mut at = 0;
+        while let Some(row) = child {
+            if at == index { row.add_css_class("chosen") } else { row.remove_css_class("chosen") }
+            child = row.next_sibling();
+            at += 1;
+        }
+    }
+
+    /// Put a suggestion into the entry (Tab, or a click on it). Nothing is sent: Enter does that.
+    fn take_suggestion(&self, index: usize) {
+        let Some(item) = self.suggestions.borrow().get(index).cloned() else { return };
+        // A command that takes something after it gets a space, so its own suggestions come up next.
+        let takes_more = !item.text.contains(' ') && item.note.starts_with(&format!("{} ", item.text));
+        self.entry.set_text(&if takes_more { format!("{} ", item.text) } else { item.text });
+        self.entry.set_position(-1);
+        self.entry.grab_focus_without_selecting();
     }
 
     fn note(&self, text: &str) {
@@ -243,7 +373,7 @@ impl Chat {
                     self.note("Mr. Kiri's core is not running, so nobody is there to answer.");
                     return;
                 }
-                if let ToCore::UserMessage { text } = &message {
+                if let ToCore::UserMessage { text } | ToCore::Command { text } = &message {
                     let bubble = text_label(text, "kiri-user");
                     bubble.set_halign(gtk::Align::End);
                     self.add(&bubble);
@@ -316,6 +446,10 @@ impl Chat {
                 if let Some(text) = self.say_first.take() {
                     self.typed(&text);
                 }
+                if let Some(text) = self.type_first.take() {
+                    self.entry.set_text(&text);
+                    self.entry.set_position(-1);
+                }
             }
             FromCore::State { value } => self.set_status(match value.as_str() {
                 "thinking" => "thinking…",
@@ -323,7 +457,16 @@ impl Chat {
                 "offline" => "NO SIGNAL: the model server is not answering",
                 _ => "",
             }),
-            FromCore::AssistantMessage { text, source, actions, cost_usd } => {
+            FromCore::CommandResult { text } => self.add(&text_label(&text, "kiri-command")),
+            FromCore::Completions { typed, items } => {
+                if typed == self.entry.text().as_str() {
+                    self.show_suggestions(items); // an answer for something typed earlier is out of date
+                }
+            }
+            FromCore::AssistantMessage { text, source, actions, cost_usd, context_used, context_size } => {
+                let meter = protocol::context_meter(context_used, context_size);
+                self.meter.set_text(meter.as_deref().unwrap_or(""));
+                self.meter.set_visible(meter.is_some());
                 if !actions.is_empty() {
                     let ran: Vec<String> = actions.iter().map(|a| format!("· {} → {}", a.tool, a.error_code.as_deref().unwrap_or(&a.outcome))).collect();
                     self.add(&text_label(&ran.join("\n"), "kiri-tools"));
@@ -349,6 +492,7 @@ impl Chat {
                 while let Some(child) = self.log.first_child() {
                     self.log.remove(&child);
                 }
+                self.meter.set_visible(false);
                 self.note("Conversation forgotten.");
             }
         }

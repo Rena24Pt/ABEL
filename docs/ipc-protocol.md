@@ -1,6 +1,6 @@
 # IPC protocol: avatar ↔ core
 
-Version 1. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
+Version 2. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
 user typed or clicked. They talk over a Unix socket.
 
 - **Socket:** `$XDG_RUNTIME_DIR/kiri.sock`, created by the core with mode 600. Start the core with
@@ -14,9 +14,11 @@ user typed or clicked. They talk over a Unix socket.
 
 | Message | Fields | Meaning |
 |---|---|---|
-| `hello` | `protocol` (number), `state` | first message after connecting |
+| `hello` | `protocol` (number), `state`, `commands` (list of `{name, usage, help}`) | first message after connecting |
 | `state` | `value`: `idle`, `thinking`, `confirm_request`, `offline` | what Mr. Kiri is doing; drives the animation |
-| `assistant_message` | `text`, `request_id`, `source` (`local`, `cloud`, ...), `actions`, `cost_usd` (number or null) | the answer |
+| `assistant_message` | `text`, `request_id`, `source` (`local`, `cloud`, ...), `actions`, `cost_usd` (number or null), `context_used` and `context_size` (tokens, or null) | the answer, and how full the model's context is after it |
+| `command_result` | `text` | what one of Mr. Kiri's own commands had to say |
+| `completions` | `for` (the typed text it answers), `items` (list of `{text, note}`) | suggestions for what is being typed |
 | `confirm_request` | `id`, `action` (tool name), `level` (`change` or `cloud`), `summary`, `details` (list of `[label, value]`) | the user must say yes or no |
 | `error` | `code`, `message`, sometimes `request_id` | a request failed, or a message was not accepted |
 | `reset_done` | | the conversation was forgotten |
@@ -34,6 +36,8 @@ reached.
 | `user_message` | `text` (1 to 4000 characters) | what the user typed |
 | `confirm_response` | `id`, `approved` | the answer to the open `confirm_request` |
 | `reset` | | forget the conversation |
+| `command` | `text` (1 to 4000 characters, starts with `/`) | one of Mr. Kiri's own commands; the core runs it and never shows it to a model |
+| `complete` | `text` (at most 200 characters) | what is typed so far; answered with `completions` |
 
 Messages are validated strictly: an unknown type, a missing or extra field or a wrong value type gets
 `error` with code `bad_message`, and nothing else happens.
@@ -69,7 +73,18 @@ can be confirmed.
 ← {"type": "state", "value": "idle"}
 ```
 
-## Not in version 1 yet
+## Commands and suggestions
 
-The dev terminal's commands (`/brain`, `/cloud`, `/model`, `/cd`, `/guide`), cancelling a running request, and
-the `listening` / `speaking` states (voice).
+A `command` whose answer is text (`/help`, `/guide`, `/cd`, `/brain`, `/model`, `/load`, `/unload`) is answered
+with `state: thinking`, `command_result`, `state: idle`. `/reset` is answered with `reset_done`. `/cloud ...`
+runs like a question: a `confirm_request` first, then `assistant_message` or `error`. `/brain add`,
+`/brain key` and `/quit` need the terminal and say so.
+
+While the user types a command, the avatar may send `complete` with the text so far. The core answers with the
+commands that start that way, or with what can follow a command: model names with their state after `/load `
+and `/model `, topics after `/guide `, brains after `/brain `. Text that does not start with `/` gets no
+suggestions, and the avatar does not send it: what the user is writing to Mr. Kiri goes nowhere until Enter.
+
+## Not in this version yet
+
+Cancelling a running request, `/brain add` and `/brain key`, and the `listening` / `speaking` states (voice).
