@@ -300,7 +300,7 @@ cargo run --release        # cargo test runs its unit tests
 
 It is built to cost little while it is always on: idle, it uses about 20 MB of memory, about 0.1% of one
 CPU core and no video memory (it draws with the CPU by default, so the local model keeps the
-GPU; set `GSK_RENDERER` to choose another renderer). It does not talk to the core yet.
+GPU; set `GSK_RENDERER` to choose another renderer).
 
 Animations are sprite strips in `assets/sprites/`: one PNG per clip (`<name>.png`, a grid of equally sized
 frames on a transparent background) and an entry in `clips.json` with `name`, `count`, `fps`, `cellWidth`,
@@ -311,6 +311,13 @@ An optional `eyeRegion` holds his eyes and brows (not the whole mouth) and lets 
 `headRegion` (his head in the first frame) and `faceRegion` (the TV's screen, edge included) make head mode
 possible.
 `cargo run --release -- --clip NAME` previews one clip in a loop.
+
+**Chat:** start the core with `uv run python -m kiri_core --serve` (in `core/`), then left-click Mr. Kiri: a
+chat box opens next to him. Type a question and press Enter; the answer appears with the tools that really
+ran. When the core needs a yes (a note, a commit, a cloud task), a card shows exactly what would happen, with
+Yes and No; Esc or closing the box means no. `/reset` forgets the conversation; the terminal's other commands
+are not available in the box yet. If the core is not running the box says so and finds it by itself once it
+starts. `--chat` opens the box at start, `--say TEXT` sends one message.
 
 **Head mode:** a right click on him switches between the full body and only his head (the TV), a little
 bigger. Drag the head anywhere on its monitor and it stays there, also after a restart; his face looks toward
@@ -331,7 +338,7 @@ form one seamless loop, and scales them to the sprite size. Its docstring says h
 | 2 | Cloud brain: confirmation, outgoing check, read-only and workspace modes, budgets, evaluation | done |
 | 2b | Daily assistant: local-only folders, model switching, git with confirmation, opening things, system information, notes and reminders | done |
 | 2c | Brain profiles: settings and permissions per model (local, cloud, self-hosted) | done |
-| 3 | Avatar: a transparent, click-through character on the desktop with a chat box (Rust, Wayland) | in progress (done: the core's side of the connection, [`docs/ipc-protocol.md`](docs/ipc-protocol.md); the avatar window with the idle animation and click-through) |
+| 3 | Avatar: a transparent, click-through character on the desktop with a chat box (Rust, Wayland) | in progress (done: the connection on both sides, [`docs/ipc-protocol.md`](docs/ipc-protocol.md); the avatar window, head mode, the chat box with confirmations. Open: commands in the chat box, more animations) |
 | 4 | Behaviour: wandering, perching on windows, napping, asking for attention | planned |
 | 5 | Memory and personality | planned |
 | 6 | Proactive messages and reminders | planned |

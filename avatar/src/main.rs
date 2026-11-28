@@ -6,20 +6,26 @@
 //! - Full body: he stands in a screen corner, sways now and then, blinks, his glitch marks twitch.
 //! - Head mode: only his head (the TV), a little bigger. Drag it anywhere and it stays there; his
 //!   face looks toward the mouse pointer. A right click on him switches between the two.
+//! - A left click opens and closes the chat box (`chat.rs`), which talks to the core.
 //!
 //! ```text
 //! cargo run --release                      # looks for ./assets or ../assets
 //! cargo run --release -- --assets PATH
 //! cargo run --release -- --head            # start in head mode
 //! cargo run --release -- --clip walk       # preview one clip, playing in a loop
+//! cargo run --release -- --chat            # start with the chat box open
+//! cargo run --release -- --say "hello"     # send this once the core is connected
 //! ```
 
+mod chat;
 mod clips;
 mod face;
 mod glitch;
 mod head;
 mod hypr;
+mod protocol;
 mod sprite;
+mod text;
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -54,6 +60,8 @@ struct Options {
     assets: PathBuf,
     preview: Option<String>,
     head: bool,
+    chat: bool,
+    say: Option<String>,
 }
 
 fn main() -> ExitCode {
@@ -92,18 +100,21 @@ fn main() -> ExitCode {
 /// The command line: `--assets PATH` (else `$KIRI_ASSETS`, else `./assets` or `../assets`),
 /// `--clip NAME` to preview one clip, `--head` to start in head mode.
 fn arguments(args: Vec<String>) -> Result<Options, String> {
-    let usage = "usage: kiri-avatar [--assets PATH] [--clip NAME] [--head]";
+    let usage = "usage: kiri-avatar [--assets PATH] [--clip NAME] [--head] [--chat] [--say TEXT]";
     let (mut chosen, mut preview, mut head) = (std::env::var_os("KIRI_ASSETS").map(PathBuf::from), None, false);
+    let (mut chat, mut say) = (false, None);
     let mut rest = args.into_iter();
     while let Some(flag) = rest.next() {
         match flag.as_str() {
             "--head" => head = true,
+            "--chat" => chat = true,
+            "--say" => say = Some(rest.next().ok_or(usage)?),
             "--assets" => chosen = Some(PathBuf::from(rest.next().ok_or(usage)?)),
             "--clip" => preview = Some(rest.next().ok_or(usage)?),
             _ => return Err(usage.into()),
         }
     }
-    Ok(Options { assets: assets_dir(chosen)?, preview, head })
+    Ok(Options { assets: assets_dir(chosen)?, preview, head, chat, say })
 }
 
 fn assets_dir(chosen: Option<PathBuf>) -> Result<PathBuf, String> {
@@ -213,6 +224,8 @@ struct Avatar {
     options: Rc<Options>,
     window: gtk::ApplicationWindow,
     view: SpriteView,
+    /// The chat box and the connection to the core. None while a clip is only being previewed.
+    chat: Option<Rc<chat::Chat>>,
     /// The part of the window that takes the mouse; everything else lets clicks through.
     click_area: Cell<Option<Rect>>,
     remembered: Cell<Remembered>,
@@ -243,10 +256,12 @@ impl Avatar {
         let remembered = memory_file().and_then(|path| std::fs::read_to_string(path).ok()).map(|json| Remembered::parse(&json)).unwrap_or_default();
         let view = SpriteView::new();
         window.set_child(Some(&view));
+        let chat = options.preview.is_none().then(|| chat::Chat::new(app, options.say.clone()));
         let avatar = Rc::new(Avatar {
             options: options.clone(),
             window,
             view,
+            chat,
             click_area: Cell::new(None),
             remembered: Cell::new(remembered),
             head_mode: Cell::new(false),
@@ -280,6 +295,9 @@ impl Avatar {
             });
         });
         avatar.window.present();
+        if options.chat {
+            avatar.toggle_chat();
+        }
         // The window keeps the avatar alive: it is dropped when the window is destroyed.
         let keep = avatar.clone();
         avatar.window.connect_destroy(move |_| {
@@ -288,6 +306,30 @@ impl Avatar {
             }
         });
         Ok(())
+    }
+
+    /// Put the chat box next to him: beside the full body, under (or above) the head.
+    fn place_chat(&self) {
+        let Some(chat) = self.chat.as_ref() else { return };
+        if !self.head_mode.get() {
+            chat.place(chat::Place::Corner { right: MARGIN + self.view.width().max(240) + 8, bottom: MARGIN });
+            return;
+        }
+        let (x, y) = self.head_position();
+        let (width, height) = self.monitor().map_or((1920, 1080), |(_, _, w, h)| (w, h));
+        let left = x.min(width - chat::WIDTH - 24).max(0);
+        if y > height / 2 {
+            chat.place(chat::Place::Above { left, bottom: height - y + 8 });
+        } else {
+            chat.place(chat::Place::Below { left, top: y + self.view.height() + 8 });
+        }
+    }
+
+    fn toggle_chat(&self) {
+        if let Some(chat) = self.chat.as_ref() {
+            self.place_chat();
+            chat.toggle();
+        }
     }
 
     fn apply_click_area(&self) {
@@ -322,6 +364,7 @@ impl Avatar {
         // A previewed clip just loops; idle stands still between plays.
         self.view.play(strip.clip, frames, self.options.preview.is_none().then_some(IDLE_REST_MS));
         self.apply_click_area();
+        self.place_chat();
         Ok(())
     }
 
@@ -339,6 +382,7 @@ impl Avatar {
         self.view.play(clip, vec![frame], None);
         self.apply_click_area();
         let _ = position;
+        self.place_chat();
 
         if self.pointer_timer.borrow().is_none() {
             let weak = Rc::downgrade(self);
@@ -435,12 +479,16 @@ impl Avatar {
             let (Some((from_pointer, from_head)), Some(pointer)) = (avatar.drag_from.get(), hypr::cursor()) else { return };
             let wanted = (from_head.0 + pointer.0 - from_pointer.0, from_head.1 + pointer.1 - from_pointer.1);
             avatar.place_head(wanted, (avatar.view.width(), avatar.view.height()));
+            avatar.place_chat(); // an open chat box comes along
         });
         let weak = Rc::downgrade(self);
-        drag.connect_drag_end(move |_, _, _| {
+        drag.connect_drag_end(move |_, dx, dy| {
             let Some(avatar) = weak.upgrade() else { return };
-            if avatar.drag_from.take().is_some() {
+            let moved = avatar.drag_from.take().is_some_and(|(_, from_head)| from_head != avatar.head_position());
+            if moved {
                 avatar.remember(); // pinned: this is where he is next time too
+            } else if dx.abs() < 4.0 && dy.abs() < 4.0 {
+                avatar.toggle_chat(); // a click, not a drag: open or close the chat box
             }
         });
         self.view.add_controller(drag);
