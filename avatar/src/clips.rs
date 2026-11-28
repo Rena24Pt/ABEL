@@ -160,7 +160,7 @@ mod tests {
     }
 
     const IDLE: &str = r#"{"name": "idle", "count": 16, "fps": 8, "cellWidth": 240, "cellHeight": 384,
-                           "columns": 16, "rows": 1, "pivotX": 0.5, "pivotY": 0.05, "loop": true, "source": "x"}"#;
+                           "columns": 16, "rows": 1, "pivotX": 0.5, "pivotY": 0.05, "loop": true, "madeBy": "x"}"#;
 
     #[test]
     fn the_real_clips_file_is_valid() {
