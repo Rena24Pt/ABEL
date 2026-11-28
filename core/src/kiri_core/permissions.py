@@ -23,8 +23,9 @@ local config file (``$XDG_CONFIG_HOME/kiri/policy.toml``) can only *add* denied 
 and names; it can never allow more. It can also mark folders as **local-only**
 (``[local_only] paths``): the local model may read them, but they are never proposed to
 a cloud brain, and a conversation that read from one cannot be escalated by the model.
-Its ``[assistant]`` section names two places that single-purpose tools use: the system map
-folder (read by ``system_map`` only) and the notes file (appended to by ``add_note`` only). A config file that cannot be parsed, or that has
+Its ``[assistant]`` section names the places that single-purpose tools use: the system map
+folder (read by ``system_map`` only), the notes file (appended to by ``add_note`` only) and
+the folders where notes may be created and changed (``write_note``, ``replace_in_note``). A config file that cannot be parsed, or that has
 unknown keys, is an error: failing closed beats silently dropping a deny rule.
 """
 
@@ -145,6 +146,7 @@ class Policy:
     local_only_paths: tuple[Path, ...] = ()  # readable here, never proposed to a cloud brain
     system_map: Path | None = None  # folder of documents about this machine, for the system_map tool only
     notes_file: Path | None = None  # the one file add_note appends to
+    editable_paths: tuple[Path, ...] = ()  # folders where the note-editing tools may write (after asking)
     max_results: int = DEFAULT_MAX_RESULTS
     max_read_bytes: int = DEFAULT_MAX_READ_BYTES
     subprocess_timeout_s: float = DEFAULT_SUBPROCESS_TIMEOUT_S
@@ -221,6 +223,10 @@ class Policy:
         """Is this (real) path inside a local-only folder?"""
         return any(_is_under(Path(path), folder) for folder in self.local_only_paths)
 
+    def is_editable(self, path: Path) -> bool:
+        """Is this (real) path inside a folder the note-editing tools may write to?"""
+        return any(_is_under(Path(path), folder) for folder in self.editable_paths)
+
     def is_readable(self, path: str | Path) -> bool:
         try:
             self.check_read(path)
@@ -269,7 +275,7 @@ def _default_config_path(home: Path) -> Path:
 
 def _parse_config(
     data: dict, home: Path, path: Path
-) -> tuple[list[Path], tuple[str, ...], list[Path], dict[str, Path]]:
+) -> tuple[list[Path], tuple[str, ...], list[Path], dict]:
     def fail(why: str) -> PolicyError:
         return PolicyError(f"Invalid policy file {path}: {why}")
 
@@ -281,14 +287,20 @@ def _parse_config(
     assistant = data.get("assistant", {})
     if not all(isinstance(section, dict) for section in (deny, local_only, assistant)):
         raise fail("[deny], [local_only] and [assistant] must be tables")
-    unknown = set(assistant) - {"system_map", "notes_file"}
+    unknown = set(assistant) - {"system_map", "notes_file", "editable"}
     if unknown:
-        raise fail(f"unknown key(s) {sorted(unknown)} in [assistant]; use 'system_map' and 'notes_file'")
-    places: dict[str, Path] = {}
-    for key, value in assistant.items():
+        raise fail(f"unknown key(s) {sorted(unknown)} in [assistant]; use 'system_map', 'notes_file' and 'editable'")
+
+    def place(key: str, value: object) -> Path:
         if not isinstance(value, str) or not (value.startswith("~/") or os.path.isabs(value)):
             raise fail(f"assistant.{key} must be a path starting with '/' or '~/'")
-        places[key] = home / value[2:] if value.startswith("~/") else Path(value)
+        return home / value[2:] if value.startswith("~/") else Path(value)
+
+    places: dict = {key: place(key, assistant[key]) for key in ("system_map", "notes_file") if key in assistant}
+    if "editable" in assistant:
+        if not isinstance(assistant["editable"], list):
+            raise fail("assistant.editable must be a list of folders")
+        places["editable_paths"] = _with_resolved([place("editable", entry) for entry in assistant["editable"]])
     unknown = set(deny) - {"paths", "names"}
     if unknown:
         raise fail(f"unknown key(s) {sorted(unknown)} in [deny]; use 'paths' and 'names'")

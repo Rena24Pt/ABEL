@@ -42,7 +42,7 @@ from kiri_core.tools import Confirmer, ToolError, ToolRegistry, ToolResult
 from kiri_core.tools.cloud import CloudCommand, EscalateToCloud
 from kiri_core.tools.files import ListDir, ReadFile
 from kiri_core.tools.git import GitCommit, GitDiff, GitLog, GitPush, GitRunner, GitStatus
-from kiri_core.tools.notes import AddNote
+from kiri_core.tools.notes import AddNote, ReplaceInNote, WriteNote
 from kiri_core.tools.opening import ListApps, OpenApp, Opener, OpenPath, OpenUrl
 from kiri_core.tools.reminders import AddReminder, CancelReminder, ListReminders
 from kiri_core.tools.system import SystemMap, SystemStatus
@@ -73,6 +73,7 @@ _ABILITIES = (  # (a tool that proves the ability exists, how to say it)
     ("open_path", "open files, folders, links and installed apps on the user's screen "
                   "(open_path, open_url, open_app; list_apps shows what is installed)"),
     ("add_note", "save a note for the user (add_note)"),
+    ("write_note", "create and change notes in the user's notes folder when they ask (write_note, replace_in_note)"),
     ("add_reminder", "set and cancel reminders (add_reminder, cancel_reminder; list_reminders shows them)"),
 )  # fmt: skip
 assert READ_ONLY_RULE in SYSTEM_PROMPT  # replaced by change_rule() when tools that change things exist
@@ -156,6 +157,7 @@ def build_registry(
     assistant: bool = False,
     clock: Callable[[], datetime] | None = None,
     reminders: Reminders | None = None,
+    undo_dir: Path | None = None,
 ) -> ToolRegistry:
     """The tools offered to the local model.
 
@@ -180,6 +182,9 @@ def build_registry(
             registry.register(SystemMap(policy))
         if policy.notes_file is not None:
             registry.register(AddNote(policy, clock))
+        if policy.editable_paths:
+            registry.register(WriteNote(policy))
+            registry.register(ReplaceInNote(policy, clock, undo_dir))
     if reminders is not None:
         for tool in (AddReminder(reminders), ListReminders(reminders), CancelReminder(reminders)):
             registry.register(tool)
