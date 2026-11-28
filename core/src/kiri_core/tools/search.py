@@ -1,6 +1,6 @@
 """Search tools: ``find_files`` (by name, with fd) and ``search_text`` (inside files, with ripgrep).
 
-How the subprocesses are run (AGENTS.md principles 1 and 5):
+How the subprocesses are run (principles 1 and 5 in docs/PRINCIPLES.md):
 
 - argument lists only, never a shell; absolute binary paths from a fixed PATH;
 - ``--`` before the model's text, so ``--exec=...`` is a search term, not an option;

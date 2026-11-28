@@ -1,4 +1,4 @@
-"""Tests for the audit log (phase 1, step 4): AGENTS.md principle 8."""
+"""Tests for the audit log (phase 1, step 4): principle 8 in docs/PRINCIPLES.md."""
 
 from __future__ import annotations
 

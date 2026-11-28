@@ -7,3 +7,15 @@ target/
 logs/
 *.sqlite3
 .env
+.ruff_cache/
+.mypy_cache/
+*.log
+.claude/
+
+# Local-only: planning notes for AI agents, the art brief, concept art and raw eval output.
+# They stay on the owner's machine and are not part of the public repository.
+AGENTS.md
+CLAUDE.md
+MR_KIRI_2D_BRIEF.md
+assets/concept/
+eval/results/*.json

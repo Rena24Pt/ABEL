@@ -1,9 +1,23 @@
 # Decisions
 
-The main decisions are in `AGENTS.md` (section 13). This file records new ones, with date and reason.
+The project's decisions, with date and reason. The security principles they refer to are in [`PRINCIPLES.md`](PRINCIPLES.md).
 
 | Date | Decision | Why |
 |---|---|---|
+| 2026-11-24 | Core in Python, avatar in Rust | Python: AI ecosystem and fast iteration (latency is the model's, not the code's). Rust: smooth UI, single binary, learning |
+| 2026-11-24 | Phase 1 desktop only | Keep it simple; remote/laptop later |
+| 2026-11-24 | Local model for simple tasks, Claude Code for hard ones | Local models on 16 GB are fast but get facts and complex tasks wrong |
+| 2026-11-24 | Typed tools, no free shell | Security: the model can err, but only within what it's allowed to do |
+| 2026-11-24 | Character: Mr. Kiri v1 (TV head, angular graphic face, white suit, "ON AIR" tie) | Design chosen by the owner from several generations; more adult and original than sketch v0.1 |
+| 2026-11-24 | Animation: 2D sprite strips (desktop-pet format) + face/screen/tie by code over key colours | 3D dropped; avoids drawing every animation several times |
+| 2026-11-25 | Model server: PolyStrata + Inkling 2 Mini (LM Studio as alternative) | 70 tok/s vs 8–10 tok/s on LM Studio with the same model, thanks to the GPU expert cache |
+| 2026-11-27 | Project language: English (program, docs, code and conversation with agents) | The owner's choice; also better for a public GitHub portfolio |
+| 2026-11-27 | Vision restated: a living desktop companion with a real agent brain (local for basic tasks, cloud for medium and hard ones); capri-desktop added as inspiration | The owner's goal; the first plan docs were AI-written and gave the companion and the cloud agent too little weight |
+| 2026-11-27 | Roadmap after phase 1: cloud brain (with a small eval), avatar, behaviour engine, memory + personality, proactive messages, rest mode, voice, change tools + cloud stage 2, Claude Code body mode; Discord calls later | The owner's choices after comparing the plan with capri-syn and capri-desktop |
+| 2026-11-27 | The cloud agent's power grows in stages; requests reach it two ways (the local model proposes, or the user sends with `/cloud`) | A real agent for harder tasks, without giving up confirmation and least privilege |
+| 2026-11-27 | Mr. Kiri must act as a good, reliable personal assistant: everyday `change` tools (git, opening things, notes, vault edits on request) come right after phase 2, and the principles are reworded so they shape how he acts instead of blocking everyday tasks | The owner's direction: "something that helps me daily"; typed tools, confirmation and the audit log make this manageable |
+| 2026-11-27 | The Obsidian vault becomes readable by the local model (local-only), editable on the owner's request; cloud brains get it only when he shares it | The owner studies from their notes and struggles to find things in them |
+| 2026-11-27 | Every brain gets its own profile (settings and permissions), including future API models and self-hosted remote models | Models differ in what they are good at and in how far they are trusted |
 | 2026-11-24 | Provisional Python package name `kiri_core` | The project name is still open; easy to rename |
 | 2026-11-24 | Phase 0 tests use a local fake server | They run without a model server or GPU, so they work in CI |
 | 2026-11-27 | Everything in English (program, docs, code, agent conversation) | The owner's choice; public portfolio |
@@ -27,7 +41,7 @@ The main decisions are in `AGENTS.md` (section 13). This file records new ones, 
 | 2026-11-27 | Dev terminal shows the tool calls that actually ran (from the agent's record) under each answer, and escapes control characters in everything it prints | The model's text is not evidence of what happened; model output can carry escape sequences from files it read (OSC 52 clipboard writes, screen rewrites) |
 | 2026-11-27 | One-shot `python -m kiri_core "..."` now goes through the agent and tools (phase 0 used a plain prompt) | One code path for both modes; exit codes 0 ok, 1 request failed, 2 bad configuration |
 | 2026-11-27 | Tests run with `XDG_STATE_HOME`/`XDG_CONFIG_HOME` pointed at a temporary folder (autouse fixture) | No test may write to the real audit log or read the real policy file |
-| 2026-11-27 | Vision and roadmap revised after phase 1 (living companion, staged cloud agent, new phases 2-10) | See `AGENTS.md` sections 1, 7, 9.5, 11 and 13 |
+| 2026-11-27 | Vision and roadmap revised after phase 1 (living companion, staged cloud agent, new phases 2-10) | See the roadmap in the README |
 | 2026-11-27 | Cloud agent modes, chosen per request: **read-only** (default), **workspace** (write, run code, web; sandboxed), **full** (unsandboxed, each risky step approved through the avatar; phase 9) | The cloud model should work like a normal cloud agent, without combining private data, untrusted content and a way to send data out in one unsupervised run |
 | 2026-11-27 | Workspace mode network: the agent's web tools work; commands it runs can only reach an allowlist of domains | Web research and package installs stay possible; an injected page cannot make a command send data to an arbitrary host |
 | 2026-11-27 | Cloud model and budget are chosen per request (defaults in a local config file); a daily budget is enforced by Kiri from its own audit log | The owner's choice; Claude Code's own cap is checked between turns and can overshoot by one turn |
@@ -47,7 +61,7 @@ The main decisions are in `AGENTS.md` (section 13). This file records new ones, 
 | 2026-11-27 | Workspace mode: one workspace folder and no extra read folders; the sandbox hides the whole home folder (`denyRead`) and re-allows only the workspace (plus `sandbox_allow_read` toolchain folders that pass the permission engine); commands reach only `allowed_domains`; `failIfUnavailable` on, unsandboxed commands off | Claude Code makes `--add-dir` folders writable in the sandbox, so sharing one would grant write access; sandbox reads are open by default, so hiding home beats a denylist |
 | 2026-11-27 | Only the user can choose workspace mode (`/cloud --mode workspace`); the model's `escalate_to_cloud` is always read-only | Granting write and run access is the user's decision, never the local model's |
 | 2026-11-27 | Each cloud mode keeps its own conversation | Claude Code stores sessions per working folder, and the two modes run in different folders |
-| 2026-11-27 | Direction after phase 2: a daily-assistant phase (2b) and brain profiles (2c) before the avatar; security principles reworded (see `AGENTS.md` sections 5, 11, 13) | The owner: everyday requests in plain words, git push, vault access, model choice |
+| 2026-11-27 | Direction after phase 2: a daily-assistant phase (2b) and brain profiles (2c) before the avatar; security principles reworded (see `PRINCIPLES.md` and the roadmap in the README) | The owner: everyday requests in plain words, git push, vault access, model choice |
 | 2026-11-27 | The vault stays denied in the local policy until the local-only rule exists in code | Making it readable today would also let the model propose it to the cloud; the rule and the policy change ship together in phase 2b |
 | 2026-11-28 | The evaluation (`eval/cases.jsonl`, `python -m kiri_core.evaluation`) runs everyday requests through the whole agent on a fresh fixture home per case, never sends anything to the cloud, and is how a new local model is checked | The agent, not just the model, is what the user talks to; a fixture keeps the real home out and makes reports safe to commit |
 | 2026-11-28 | The eval tests escalation in both directions: a 3-file project must be reviewed locally, a 24-module one must be handed to the cloud | First version expected escalation for a 3-file review; the model rightly did it itself, so the cases were wrong, not the model |

@@ -1,5 +1,5 @@
 """Tests for the tool framework: every tool has a level, a Pydantic model and a description,
-and invalid calls never reach the tool's code (AGENTS.md principles 2, 3)."""
+and invalid calls never reach the tool's code (principles 2 and 3 in docs/PRINCIPLES.md)."""
 
 from __future__ import annotations
 

@@ -3,9 +3,9 @@
 A living desktop companion with a real agent brain: a local AI model for everyday questions, a cloud
 agent for the hard ones, and security by design.
 
-> Work in progress. Done: the local brain (phase 1) and the cloud brain (phase 2). Next: everyday action
-> tools such as git and opening things (phase 2b), then the avatar. Full context for AI agents in
-> [`AGENTS.md`](AGENTS.md); decisions and their reasons in [`docs/DECISIONS.md`](docs/DECISIONS.md).
+> Work in progress: see the [roadmap](#roadmap). The rules it is built to are in
+> [`docs/PRINCIPLES.md`](docs/PRINCIPLES.md); every decision and its reason in
+> [`docs/DECISIONS.md`](docs/DECISIONS.md).
 
 ## What it can do now
 
@@ -205,3 +205,25 @@ KIRI_LLM_BASE_URL=http://127.0.0.1:8080/v1 uv run python -m kiri_core.evaluation
 
 Every case runs on a fresh fake home folder and nothing is sent to the cloud. Reports are in
 [`eval/results/`](eval/results/); the first one: Inkling 2 Mini passes 24 of 25.
+
+## Roadmap
+
+| Phase | What | Status |
+|---|---|---|
+| 0 | Connection to the local model server | done |
+| 1 | Local brain: read-only tools, permission engine, audit log, dev terminal | done |
+| 2 | Cloud brain: confirmation, outgoing check, read-only and workspace modes, budgets, evaluation | done |
+| 2b | Daily assistant: local-only folders, model switching, git with confirmation, opening things, system information, notes and reminders | in progress |
+| 2c | Brain profiles: settings and permissions per model (local, cloud, self-hosted) | planned |
+| 3 | Avatar: a transparent, click-through character on the desktop with a chat box (Rust, Wayland) | planned |
+| 4 | Behaviour: wandering, perching on windows, napping, asking for attention | planned |
+| 5 | Memory and personality | planned |
+| 6 | Proactive messages and reminders | planned |
+| 7 | Rest mode while gaming (free the GPU, cloud on request) | planned |
+| 8 | Voice (local speech-to-text and text-to-speech) | planned |
+| 9 | Cloud full mode, each risky step approved through the avatar | planned |
+| 10 | The avatar as the body of running coding-agent sessions | planned |
+
+Inspired by [capri-syn](https://github.com/HaseebKhalid1507/capri-syn) and
+[capri-desktop](https://github.com/lachydotmcg/capri-desktop) (ideas only: no code or art from either;
+Mr. Kiri is an original character).

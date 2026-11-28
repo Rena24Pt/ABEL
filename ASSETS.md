@@ -1,5 +1,8 @@
 # Assets: origin and licences
 
+Every asset the project uses or was derived from. The concept art (`assets/concept/`) is source
+material kept outside the repository; it is listed because the faces and sprites were made from it.
+
 | Asset | Tool / model | Date | Terms | Changes |
 |---|---|---|---|---|
 | `assets/concept/mr-kiri-v1-kling.png` | Kling AI (text-to-image) | 2026-11-24 | Free plan; public use allowed (confirmed by the owner) | None (has KlingAI watermark) |

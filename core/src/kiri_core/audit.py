@@ -1,6 +1,6 @@
 """Audit log: a JSON Lines record of what Mr. Kiri was asked and what it actually did.
 
-AGENTS.md principle 8. What the model *says* it did is not evidence (see the step 0
+Principle 8 in docs/PRINCIPLES.md. What the model *says* it did is not evidence (see the step 0
 probe in docs/DECISIONS.md); this file is. One JSON object per line:
 
     {"ts": "2026-11-27T21:04:05.123+00:00", "event": "tool_call", "request_id": "...", ...}
