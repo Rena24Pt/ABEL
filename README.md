@@ -230,6 +230,11 @@ each keeps its own cloud conversation.
 it asks a few questions, shows the entry and writes it after a yes. A brain may be called
 local only if its address is this machine; one on another host must be declared `location = "remote"`.
 
+A remote brain uses the same typed tools, but what it reads leaves the machine, so the cloud rules apply:
+choosing it needs a confirmation that shows the address and whether the connection is encrypted; local-only
+folders cannot be read, listed or searched by it; it is not offered the system map; and secret-shaped text,
+in a message or in a tool result, is not sent to it.
+
 `cloud.toml`: the cloud brain.
 
 ```toml
@@ -279,7 +284,7 @@ with 23 tools on offer.
 | 1 | Local brain: read-only tools, permission engine, audit log, dev terminal | done |
 | 2 | Cloud brain: confirmation, outgoing check, read-only and workspace modes, budgets, evaluation | done |
 | 2b | Daily assistant: local-only folders, model switching, git with confirmation, opening things, system information, notes and reminders | done |
-| 2c | Brain profiles: settings and permissions per model (local, cloud, self-hosted) | in progress |
+| 2c | Brain profiles: settings and permissions per model (local, cloud, self-hosted) | done |
 | 3 | Avatar: a transparent, click-through character on the desktop with a chat box (Rust, Wayland) | planned |
 | 4 | Behaviour: wandering, perching on windows, napping, asking for attention | planned |
 | 5 | Memory and personality | planned |

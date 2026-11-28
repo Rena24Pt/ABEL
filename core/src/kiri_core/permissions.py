@@ -191,6 +191,23 @@ class Policy:
             **assistant,
         )
 
+    def off_machine(self) -> Policy:
+        """This policy for a brain on another machine: what its tools read is sent away.
+
+        Local-only folders become denied folders (they cannot be read, listed or searched), the
+        system map is gone (it describes this machine), and so are a notes file and editable
+        folders that lie inside a local-only folder.
+        """
+        notes = self.notes_file
+        return dataclasses.replace(
+            self,
+            deny_paths=self.deny_paths + self.local_only_paths,
+            local_only_paths=(),
+            system_map=None,
+            notes_file=None if notes is not None and self.is_local_only(notes) else notes,
+            editable_paths=tuple(p for p in self.editable_paths if not self.is_local_only(p)),
+        )
+
     # --- checks --------------------------------------------------------------------
 
     def check_read(self, path: str | Path) -> Path:

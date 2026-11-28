@@ -146,8 +146,19 @@ url = "http://192.0.2.10:8080/v1"
 location = "remote"
 ```
 
-Whatever a remote brain reads is sent over the network, so it follows the stricter cloud rules. Remote
-`tools` brains can be listed but not used yet.
+A remote brain works like a local one, with the same typed tools, but whatever it is told and whatever
+its tools read is sent over the network. So the cloud rules apply to it:
+
+- `/brain NAME` asks you to confirm first, and shows the address and whether the connection is encrypted
+  (`https`) or not (`http`). Enter means no.
+- Local-only folders do not exist for it: it cannot read, list or search them. It is not offered the
+  system map, nor a notes file or notes folder that lies inside a local-only folder.
+- Text shaped like a secret (a password line, a key, a token) is not sent: a message of yours that contains
+  one is refused, and a tool result that contains one is withheld from the brain.
+- Mr. Kiri always starts on a brain on this machine; `defaults.chat` cannot be a remote one.
+- `/model` is not available while you talk to it.
+
+Use `https`, or a private network such as a VPN, when the server is not on your own network.
 
 ### Rules worth knowing
 

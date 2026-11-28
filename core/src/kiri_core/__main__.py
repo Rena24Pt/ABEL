@@ -188,8 +188,9 @@ def _brain_command(agent: Agent, line: str, out: TextIO, input_fn: Callable[[str
             agent.audit.log("brain_switch", brain=argument, ok=False, error=exc.code)
             print(sanitize(str(exc)), file=out)
             return
-        agent.audit.log("brain_switch", brain=brain.name, ok=True)
-        print(sanitize(f"Now talking to {brain.name}. This is a new conversation."), file=out)
+        agent.audit.log("brain_switch", brain=brain.name, ok=True, location=brain.location)
+        where = "" if brain.location == "local" else " It runs on another machine: what you type is sent there."
+        print(sanitize(f"Now talking to {brain.name}. This is a new conversation.{where}"), file=out)
         return
     for brain in session.brains.all.values():
         mark = "*" if agent.brain is not None and brain.name == agent.brain.name else " "
@@ -225,7 +226,8 @@ def _cd_command(agent: Agent, line: str, out: TextIO) -> None:
 def _model_command(agent: Agent, line: str, out: TextIO) -> None:
     """/model: list the local models, switch to one, or unload the current one."""
     if agent.models is None:
-        print("Choosing a model is not available: no model server is configured.", file=out)
+        why = "this brain runs on another machine" if agent.off_machine else "no model server is configured"
+        print(f"Choosing a model is not available: {why}.", file=out)
         return
     argument = line.split(maxsplit=1)[1].strip() if " " in line.strip() else ""
     try:

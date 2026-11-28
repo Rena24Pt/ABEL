@@ -36,6 +36,7 @@ from kiri_core.cloud import CloudService
 from kiri_core.context import Context
 from kiri_core.llm import ChatReply, LLMError, LLMUnavailableError, ToolCall
 from kiri_core.models import ModelManager
+from kiri_core.outgoing import find_secrets
 from kiri_core.permissions import Policy
 from kiri_core.reminders import Reminders
 from kiri_core.tools import Confirmer, ToolError, ToolRegistry, ToolResult
@@ -223,6 +224,8 @@ class Agent:
         self.llm = llm
         self.brain = None  # the brain profile this agent thinks with, when it was built by a Session
         self.session = None
+        # True while the brain is on another machine: secret-shaped text is then not sent to it.
+        self.off_machine = False
         self.clock = clock or datetime.now
         self.context = context  # the current folder, set by the user (/cd)
         self.policy = policy  # for the user's own commands that take a path
@@ -326,6 +329,12 @@ class Agent:
 
     def _handle(self, request_id: str, user_text: str) -> AgentReply:
         self.audit.request(request_id, user_text)
+        if self.off_machine and find_secrets(user_text):
+            return self._fail(
+                request_id, "outgoing_blocked",
+                "That message looks like it contains a secret, and this brain runs on another machine, so "
+                "I did not send it. Remove the secret, or switch to a brain on this machine with /brain.", 0, 0,
+            )  # fmt: skip
         messages: list[dict[str, Any]] = [{"role": "system", "content": self.system_prompt}]
         for question, answer in self.history[-self.max_history_turns :]:
             messages += [{"role": "user", "content": question}, {"role": "assistant", "content": answer}]
@@ -449,6 +458,16 @@ class Agent:
         except Exception:  # a bug in a tool: already logged as "crash" by call_tool
             self._actions.append(ToolAction(call.name, call.arguments, "error", "tool_crashed"))
             return _error(call, "tool_crashed", "The tool failed unexpectedly."), None
+        if self.off_machine and result.final_answer is None:
+            rules = sorted({rule for value in _strings(result.data) for rule in find_secrets(value)})
+            if rules:  # the tool ran, but its result would carry a secret to another machine
+                self.audit.log("result_withheld", request_id=request_id, tool=call.name, rules=rules)
+                self._actions.append(ToolAction(call.name, call.arguments, "error", "withheld"))
+                return _error(
+                    call, "withheld",
+                    "That result looks like it contains a secret, so it was not sent to you: you run on "
+                    "another machine. Tell the user they can ask a brain on their own machine instead.",
+                ), None  # fmt: skip
         self._actions.append(ToolAction(call.name, call.arguments, "ok"))
         if self._touches_local_only(result):
             self._local_only_seen = True
@@ -485,6 +504,19 @@ def _assistant_message(reply: ChatReply) -> dict[str, Any]:
             for c in reply.tool_calls
         ],
     }
+
+
+def _strings(value: Any):
+    """Every piece of text inside a tool result (keys included), however deeply nested."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            yield from _strings(key)
+            yield from _strings(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from _strings(item)
 
 
 def _error(call: ToolCall, code: str, message: str) -> dict[str, Any]:

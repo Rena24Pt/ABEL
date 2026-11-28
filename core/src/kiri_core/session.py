@@ -7,6 +7,7 @@ what one brain was told is not handed to the next one, which may be allowed less
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -20,6 +21,7 @@ from kiri_core.models import ModelError, ModelManager
 from kiri_core.permissions import Policy
 from kiri_core.reminders import Reminders
 from kiri_core.tools import ToolRegistry
+from kiri_core.tools.base import ConfirmRequest, PermissionLevel
 from kiri_core.tools.opening import Opener
 
 
@@ -41,14 +43,27 @@ class Session:
     def agent(self) -> Agent:
         """A new agent that thinks with the default chat brain."""
         brain = self._chat_brain(self.brains.chat)
+        if brain.location != "local":
+            raise BrainError(
+                "not_available",
+                f"Mr. Kiri starts on a brain on this machine, and {brain.name} is on another one. "
+                "Make a local brain the default, then choose that one with /brain NAME.",
+            )
         agent = Agent(self.llm_factory(brain), self._registry(brain), self.audit, cloud=self.cloud,
                       models=self._models(brain), context=self.context, policy=self.policy)  # fmt: skip
         agent.brain, agent.session = brain, self
         return agent
 
     def switch(self, agent: Agent, name: str) -> Brain:
-        """Make ``name`` the brain this agent thinks with. Raises ``BrainError``."""
+        """Make ``name`` the brain this agent thinks with. Raises ``BrainError``.
+
+        A brain on another machine is used only after the user's yes: from then on what they type
+        and what its tools read is sent there.
+        """
         brain = self._chat_brain(name)
+        if brain.location != "local":
+            self._confirm_remote(agent, brain)
+        agent.off_machine = brain.location != "local"
         agent.llm, agent.registry, agent.models, agent.brain = (
             self.llm_factory(brain), self._registry(brain), self._models(brain), brain,
         )  # fmt: skip
@@ -67,15 +82,36 @@ class Session:
             raise BrainError("not_found", f"There is no brain called {name!r}. Brains: {', '.join(self.brains.all)}.")
         if brain.kind != "tools":
             raise BrainError("not_a_chat_brain", f"{name} is a cloud agent: send it a task with /cloud.")
-        if brain.location != "local":
-            raise BrainError("not_available", f"{name} runs on another machine; brains like that cannot be used yet.")
         return brain
 
+    @staticmethod
+    def _confirm_remote(agent: Agent, brain: Brain) -> None:
+        encrypted = (brain.url or "").lower().startswith("https://")
+        request = ConfirmRequest(
+            id=uuid.uuid4().hex[:8],
+            action="use_remote_brain",
+            level=PermissionLevel.CLOUD,
+            summary=f"Talk to {brain.name}, a brain on another machine?",
+            details=(
+                ("Brain", brain.name),
+                ("Address", brain.url or ""),
+                ("Connection", "encrypted (https)" if encrypted
+                 else "not encrypted (http): others on the network path could read it"),
+                ("Sent there", "everything you type, and whatever its tools read for it"),
+                ("Kept here", "local-only folders, the system map, and anything shaped like a secret"),
+            ),
+        )  # fmt: skip
+        if agent.confirmer is None or agent.confirmer.confirm(request) is not True:
+            raise BrainError("declined", f"Not switched: {brain.name} is on another machine and needs your yes.")
+
     def _registry(self, brain: Brain) -> ToolRegistry:
-        return build_registry(self.policy, cloud=self.cloud, context=self.context, desktop=self.desktop,
+        policy = self.policy if brain.location == "local" else self.policy.off_machine()
+        return build_registry(policy, cloud=self.cloud, context=self.context, desktop=self.desktop,
                               assistant=True, reminders=self.reminders, groups=brain.tools)  # fmt: skip
 
     def _models(self, brain: Brain) -> ModelManager | None:
+        if brain.location != "local":
+            return None  # /model manages this machine's server only
         try:
             return ModelManager(brain.url or "")
         except ModelError:

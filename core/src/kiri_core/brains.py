@@ -27,6 +27,7 @@ Two rules are enforced when the file is read:
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
@@ -75,8 +76,17 @@ class Brain:
 
 
 def is_this_machine(url: str) -> bool:
-    host = (urlsplit(url).hostname or "").lower()
-    return host in ("localhost", "::1") or host.startswith("127.")
+    """Is the server at ``url`` on this machine? Only ``localhost`` and loopback addresses are."""
+    try:
+        host = (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return False
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback  # 127.x.x.x or ::1; a name like 127.example.org is not
+    except ValueError:
+        return False
 
 
 @dataclass(frozen=True)

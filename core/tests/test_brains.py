@@ -178,7 +178,7 @@ def test_switching_starts_a_new_conversation(tmp_path, policy) -> None:
     assert users == ["second question"]  # what one brain was told is not handed to the next
 
 
-@pytest.mark.parametrize("name, code", [("ghost", "not_found"), ("strong", "not_a_chat_brain"), ("homelab", "not_available")])
+@pytest.mark.parametrize("name, code", [("ghost", "not_found"), ("strong", "not_a_chat_brain"), ("homelab", "declined")])
 def test_brains_that_cannot_be_talked_to(tmp_path, policy, name: str, code: str) -> None:
     body = (TWO_LOCAL + '\n[brains.strong]\nkind = "claude-code"\n'
             '\n[brains.homelab]\nkind = "tools"\nurl = "http://192.0.2.5:8080/v1"\nlocation = "remote"\n')  # fmt: skip
@@ -368,3 +368,27 @@ def test_text_is_written_so_that_it_reads_back_as_the_same_text(value: str) -> N
     from kiri_core.brains import _block
 
     assert tomllib.loads(_block("x", {"kind": value}))["brains"]["x"] == {"kind": value}
+
+
+@pytest.mark.parametrize(
+    "url, local",
+    [
+        ("http://127.0.0.1:8080/v1", True),
+        ("http://127.0.0.2/v1", True),
+        ("http://localhost:1234/v1", True),
+        ("http://LOCALHOST:1234/v1", True),
+        ("http://[::1]:8080/v1", True),
+        ("http://127.example.org/v1", False),  # a name, not an address
+        ("http://127.0.0.1.example.org/v1", False),
+        ("http://localhost.example.org/v1", False),
+        ("http://192.0.2.5/v1", False),
+        ("http://0.0.0.0:8080/v1", False),
+        ("http://user@example.org/v1", False),
+        ("http://127.0.0.1@example.org/v1", False),
+        ("http:///v1", False),
+    ],
+)
+def test_what_counts_as_this_machine(url: str, local: bool) -> None:
+    from kiri_core.brains import is_this_machine
+
+    assert is_this_machine(url) is local
