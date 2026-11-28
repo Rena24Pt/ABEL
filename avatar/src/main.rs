@@ -8,6 +8,7 @@
 //!     cargo run --release -- --assets PATH
 
 mod clips;
+mod glitch;
 mod sprite;
 
 use std::path::{Path, PathBuf};
@@ -22,6 +23,8 @@ const APP_ID: &str = "dev.kiri.Avatar";
 const MARGIN: i32 = 24;
 /// Pixels fainter than this (0 to 255) are not part of the click area.
 const ALPHA_THRESHOLD: u8 = 24;
+/// While idle he plays his sway once, then stands still for a random time in this range (ms).
+const IDLE_REST_MS: (u32, u32) = (7_000, 16_000);
 
 fn main() -> ExitCode {
     let assets = match assets_dir(std::env::args().skip(1).collect()) {
@@ -87,13 +90,22 @@ fn build(app: &gtk::Application, assets: &Path) -> Result<(), String> {
     texture.download(&mut pixels, stride);
     drop(texture);
     let click_area = clips::opaque_bounds(&pixels, stride, &idle, ALPHA_THRESHOLD);
+    // `download` gives premultiplied BGRA, the format the CPU renderer draws without converting.
+    let texture_of = |pixels: Vec<u8>, w: i32, h: i32| {
+        let format = gdk::MemoryFormat::B8g8r8a8Premultiplied;
+        gdk::MemoryTexture::new(w, h, format, &glib::Bytes::from_owned(pixels), w as usize * 4).upcast::<gdk::Texture>()
+    };
     let frames = (0..idle.count)
         .map(|index| {
-            let frame = clips::frame_pixels(&pixels, stride, &idle, index)?;
+            let mut frame = clips::frame_pixels(&pixels, stride, &idle, index)?;
             let (w, h) = (idle.cell_width as i32, idle.cell_height as i32);
-            // `download` gives premultiplied BGRA, the format the CPU renderer draws without converting.
-            let format = gdk::MemoryFormat::B8g8r8a8Premultiplied;
-            Some(gdk::MemoryTexture::new(w, h, format, &glib::Bytes::from_owned(frame), w as usize * 4).upcast::<gdk::Texture>())
+            // Lift the glitch marks out of the frame, so they can twitch on their own.
+            let marks = match idle.glitch_region {
+                Some([x, y, rw, rh]) => glitch::split(&mut frame, w as usize, h as usize, (x, y, rw, rh)),
+                None => [None, None],
+            };
+            let marks = marks.map(|layer| layer.map(|l| sprite::Mark { x: l.x, y: l.y, texture: texture_of(l.pixels, l.width, l.height) }));
+            Some(sprite::Frame { body: texture_of(frame, w, h), marks })
         })
         .collect::<Option<Vec<_>>>()
         .ok_or("the sprite strip is smaller than clips.json says")?;
@@ -117,7 +129,7 @@ fn build(app: &gtk::Application, assets: &Path) -> Result<(), String> {
     window.set_keyboard_mode(KeyboardMode::None); // he never takes the keyboard until a chat box asks for it
 
     let view = sprite::SpriteView::new();
-    view.play(idle, frames);
+    view.play(idle, frames, Some(IDLE_REST_MS));
     let click = gtk::GestureClick::new();
     click.connect_pressed(|_, _, _, _| println!("clicked"));
     view.add_controller(click);

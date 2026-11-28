@@ -3,8 +3,14 @@
 //! Every frame is its own small texture, made once at start. An animation step swaps which one is
 //! shown: one small redraw, no new memory. (One big texture for the whole strip looked simpler but
 //! cost about 4% of a CPU core with the CPU renderer, which reprocessed the entire strip for every
-//! frame.) A timer advances the frame at the clip's own rate (8 fps for idle); nothing runs
-//! between frames.
+//! frame.)
+//!
+//! Timing is done with timers that sleep until the next thing has to happen, never with the
+//! display's frame clock:
+//! - the clip plays at its own rate (8 fps for idle);
+//! - with a rest range, he plays the clip once, then stands still on its first frame for a random
+//!   pause before the next play, so he is not in constant motion;
+//! - the glitch marks (see `glitch.rs`) twitch in short bursts with calm pauses between them.
 
 use std::cell::{Cell, RefCell};
 use std::time::Duration;
@@ -16,16 +22,40 @@ use gtk::{gdk, graphene};
 use gtk4 as gtk;
 
 use crate::clips::Clip;
+use crate::glitch::{GlitchClock, Twitch};
+
+/// A glitch layer of one frame, ready to draw: its place in the frame and its texture.
+pub struct Mark {
+    pub x: i32,
+    pub y: i32,
+    pub texture: gdk::Texture,
+}
+
+/// One frame: the body, and the glitch marks lifted out of it (red, cyan), if it has any.
+pub struct Frame {
+    pub body: gdk::Texture,
+    pub marks: [Option<Mark>; 2],
+}
+
+fn random_below(n: u32) -> u32 {
+    glib::random_int_range(0, n.max(1) as i32) as u32
+}
 
 mod imp {
     use super::*;
 
     #[derive(Default)]
     pub struct SpriteView {
-        pub frames: RefCell<Vec<gdk::Texture>>,
+        pub frames: RefCell<Vec<Frame>>,
         pub clip: RefCell<Option<Clip>>,
         pub frame: Cell<u32>,
-        pub timer: RefCell<Option<glib::SourceId>>,
+        /// Milliseconds he stands still between two plays of the clip: (shortest, longest).
+        pub rest_ms: Cell<Option<(u32, u32)>>,
+        pub twitch: Cell<Twitch>,
+        pub glitch_clock: RefCell<GlitchClock>,
+        // A timer id is taken out of its cell before the timer ends, so a finished timer is never removed twice.
+        pub frame_timer: RefCell<Option<glib::SourceId>>,
+        pub glitch_timer: RefCell<Option<glib::SourceId>>,
     }
 
     #[glib::object_subclass]
@@ -37,7 +67,7 @@ mod imp {
 
     impl ObjectImpl for SpriteView {
         fn dispose(&self) {
-            if let Some(timer) = self.timer.take() {
+            for timer in [self.frame_timer.take(), self.glitch_timer.take()].into_iter().flatten() {
                 timer.remove();
             }
         }
@@ -55,9 +85,19 @@ mod imp {
 
         fn snapshot(&self, snapshot: &gtk::Snapshot) {
             let frames = self.frames.borrow();
-            if let Some(texture) = frames.get(self.frame.get() as usize) {
-                let bounds = graphene::Rect::new(0.0, 0.0, texture.width() as f32, texture.height() as f32);
+            let Some(frame) = frames.get(self.frame.get() as usize) else {
+                return;
+            };
+            let draw = |texture: &gdk::Texture, x: i32, y: i32| {
+                let bounds = graphene::Rect::new(x as f32, y as f32, texture.width() as f32, texture.height() as f32);
                 snapshot.append_texture(texture, &bounds);
+            };
+            draw(&frame.body, 0, 0);
+            let twitch = self.twitch.get();
+            for (layer, mark) in frame.marks.iter().enumerate() {
+                if let Some(mark) = mark.as_ref().filter(|_| twitch.visible[layer]) {
+                    draw(&mark.texture, mark.x + twitch.dx[layer], mark.y + twitch.dy[layer]);
+                }
             }
         }
     }
@@ -74,41 +114,99 @@ impl SpriteView {
         glib::Object::new()
     }
 
-    /// Start playing `clip` from its first frame. `frames` holds one texture per frame, in order.
-    pub fn play(&self, clip: Clip, frames: Vec<gdk::Texture>) {
+    /// Show `clip` from its first frame. `frames` holds one entry per frame, in order.
+    ///
+    /// With `rest_ms`, he plays the clip once, stands still for a random time in that range, and
+    /// repeats. Without it, a looping clip loops and a one-shot clip stops on its last frame.
+    pub fn play(&self, clip: Clip, frames: Vec<Frame>, rest_ms: Option<(u32, u32)>) {
         let imp = self.imp();
-        if let Some(timer) = imp.timer.take() {
+        for timer in [imp.frame_timer.take(), imp.glitch_timer.take()].into_iter().flatten() {
             timer.remove();
         }
-        let (interval, count) = (Duration::from_millis(clip.frame_ms()), frames.len());
+        let has_marks = frames.iter().any(|f| f.marks.iter().any(Option::is_some));
         imp.frame.set(0);
+        imp.twitch.set(Twitch::REST);
+        imp.rest_ms.set(rest_ms);
         imp.frames.replace(frames);
         imp.clip.replace(Some(clip));
         self.queue_resize();
-        if count > 1 {
-            let weak = self.downgrade();
-            let timer = glib::timeout_add_local(interval, move || {
-                let Some(view) = weak.upgrade() else {
-                    return glib::ControlFlow::Break;
-                };
-                let imp = view.imp();
-                let next = imp.clip.borrow().as_ref().map(|c| c.next_frame(imp.frame.get()));
-                match next {
-                    Some(next) if next != imp.frame.get() => {
-                        imp.frame.set(next);
-                        if view.is_mapped() {
-                            view.queue_draw(); // hidden (for example behind a fullscreen game): no drawing
-                        }
-                        glib::ControlFlow::Continue
-                    }
-                    // A one-shot clip reached its last frame: the timer ends, nothing wakes up any more.
-                    _ => {
-                        imp.timer.take();
-                        glib::ControlFlow::Break
-                    }
-                }
-            });
-            imp.timer.replace(Some(timer));
+        self.start_frames();
+        if has_marks {
+            self.schedule_glitch(1000);
         }
+    }
+
+    fn redraw(&self) {
+        if self.is_mapped() {
+            self.queue_draw(); // hidden (for example behind a fullscreen game): no drawing
+        }
+    }
+
+    /// Run through the clip's frames at its own rate.
+    fn start_frames(&self) {
+        let imp = self.imp();
+        let Some((interval, count)) = imp.clip.borrow().as_ref().map(|c| (Duration::from_millis(c.frame_ms()), c.count)) else {
+            return;
+        };
+        if count < 2 {
+            return;
+        }
+        let weak = self.downgrade();
+        let timer = glib::timeout_add_local(interval, move || {
+            let Some(view) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            let imp = view.imp();
+            let current = imp.frame.get();
+            let next = imp.clip.borrow().as_ref().map_or(current, |c| c.next_frame(current));
+            let wrapped = next < current;
+            if next != current {
+                imp.frame.set(next);
+                view.redraw();
+            }
+            match imp.rest_ms.get() {
+                // Back on the first frame after one play: stand still for a while.
+                Some((shortest, longest)) if wrapped || next == current => {
+                    imp.frame_timer.take();
+                    if next != 0 {
+                        imp.frame.set(0);
+                        view.redraw();
+                    }
+                    let pause = shortest + random_below(longest.saturating_sub(shortest) + 1);
+                    let weak = view.downgrade();
+                    let rest = glib::timeout_add_local_once(Duration::from_millis(pause as u64), move || {
+                        if let Some(view) = weak.upgrade() {
+                            view.imp().frame_timer.take();
+                            view.start_frames();
+                        }
+                    });
+                    imp.frame_timer.replace(Some(rest));
+                    glib::ControlFlow::Break
+                }
+                // A one-shot clip reached its last frame: the timer ends, nothing wakes up any more.
+                None if next == current => {
+                    imp.frame_timer.take();
+                    glib::ControlFlow::Break
+                }
+                _ => glib::ControlFlow::Continue,
+            }
+        });
+        imp.frame_timer.replace(Some(timer));
+    }
+
+    /// In `delay_ms`, give the glitch marks their next look, then schedule the one after it.
+    fn schedule_glitch(&self, delay_ms: u64) {
+        let weak = self.downgrade();
+        let timer = glib::timeout_add_local_once(Duration::from_millis(delay_ms), move || {
+            let Some(view) = weak.upgrade() else { return };
+            let imp = view.imp();
+            imp.glitch_timer.take();
+            let (twitch, lasts_ms) = imp.glitch_clock.borrow_mut().next(&mut random_below);
+            if imp.twitch.replace(twitch) != twitch {
+                view.redraw();
+            }
+            view.schedule_glitch(lasts_ms);
+        });
+        self.imp().glitch_timer.replace(Some(timer));
     }
 }

@@ -288,8 +288,9 @@ with 23 tools on offer.
 ## The avatar (work in progress)
 
 `avatar/` is a small Rust program (GTK4 with layer-shell) that shows Mr. Kiri on the desktop: a transparent
-window on the compositor's overlay layer, pinned to a screen corner, playing the idle animation. Clicks go
-through everywhere except on the character. It needs a Wayland compositor with layer-shell (Hyprland, Sway and
+window on the compositor's overlay layer, pinned to a screen corner. While idle he stands still, sways once
+every few seconds, and the glitch marks on his head twitch on their own. Clicks go through everywhere except
+on the character. It needs a Wayland compositor with layer-shell (Hyprland, Sway and
 others) and the `gtk4` and `gtk4-layer-shell` libraries.
 
 ```bash
@@ -297,9 +298,15 @@ cd avatar
 cargo run --release        # cargo test runs its unit tests
 ```
 
-It is built to cost little while it is always on: with the idle animation it uses about 20 MB of memory,
-about 0.1% of one CPU core and no video memory (it draws with the CPU by default, so the local model keeps the
+It is built to cost little while it is always on: idle, it uses about 20 MB of memory, about 0.1% of one
+CPU core and no video memory (it draws with the CPU by default, so the local model keeps the
 GPU; set `GSK_RENDERER` to choose another renderer). It does not talk to the core yet.
+
+Animations are sprite strips in `assets/sprites/`: one PNG per clip (`<name>.png`, a grid of equally sized
+frames on a transparent background) and an entry in `clips.json` with `name`, `count`, `fps`, `cellWidth`,
+`cellHeight`, `columns`, `rows` and `loop`. An optional `glitchRegion` (`[x, y, width, height]` inside a
+frame) marks where the red and cyan glitch marks on the head are; the avatar lifts them out of the drawing
+and animates them. The region must cover the head in every frame and stay clear of other colour (the tie).
 
 ## Roadmap
 

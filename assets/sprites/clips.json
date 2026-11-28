@@ -11,6 +11,7 @@
    "pivotX": 0.5,
    "pivotY": 0.0547,
    "loop": true,
+   "glitchRegion": [60, 15, 120, 50],
    "source": "Leonardo AI (Hailuo 03 image-to-video) from mr-kiri-v1-kling.png; frames 1-144 resampled to 16"
   }
  ]

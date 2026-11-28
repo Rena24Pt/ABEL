@@ -18,6 +18,11 @@ pub struct Clip {
     pub rows: u32,
     #[serde(rename = "loop", default)]
     pub looped: bool,
+    /// Where, inside a frame, the coloured glitch marks on the head are: `[x, y, width, height]`.
+    /// It must cover the head in every frame of the clip and stay clear of other colour (the tie).
+    /// Without it the frames are shown as drawn.
+    #[serde(default)]
+    pub glitch_region: Option<[i32; 4]>,
 }
 
 #[derive(Deserialize)]
@@ -62,6 +67,12 @@ impl Clip {
         }
         if self.columns > MAX_FRAMES || self.rows > MAX_FRAMES {
             return bad("the grid is too large");
+        }
+        if let Some([x, y, w, h]) = self.glitch_region {
+            let inside = x >= 0 && y >= 0 && w > 0 && h > 0 && x.saturating_add(w) <= self.cell_width as i32 && y.saturating_add(h) <= self.cell_height as i32;
+            if !inside {
+                return bad("glitchRegion must lie inside a frame");
+            }
         }
         Ok(())
     }
@@ -176,6 +187,16 @@ mod tests {
         assert_eq!((looping.next_frame(0), looping.next_frame(15)), (1, 0));
         let once = &clip(r#"{"name": "wave", "count": 3, "fps": 10, "cellWidth": 1, "cellHeight": 1, "columns": 3, "rows": 1}"#).unwrap()[0];
         assert_eq!((once.next_frame(1), once.next_frame(2), once.next_frame(7)), (2, 2, 2));
+    }
+
+    #[test]
+    fn the_glitch_region_is_optional_and_must_fit_in_a_frame() {
+        let with = |region: &str| clip(&format!(r#"{{"name": "a", "count": 1, "fps": 8, "cellWidth": 10, "cellHeight": 10, "columns": 1, "rows": 1, "glitchRegion": {region}}}"#));
+        assert_eq!(with("[2, 3, 4, 5]").unwrap()[0].glitch_region, Some([2, 3, 4, 5]));
+        assert_eq!(clip(IDLE).unwrap()[0].glitch_region, None);
+        for bad in ["[8, 0, 4, 4]", "[0, 8, 4, 4]", "[-1, 0, 4, 4]", "[0, 0, 0, 4]", "[0, 0, 2147483647, 2147483647]", "[1, 2, 3]", "\"head\""] {
+            assert!(with(bad).is_err(), "accepted: {bad}");
+        }
     }
 
     #[test]
