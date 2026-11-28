@@ -46,7 +46,7 @@ from kiri_core.tools.git import GitCommit, GitDiff, GitLog, GitPush, GitRunner, 
 from kiri_core.tools.notes import AddNote, ReplaceInNote, WriteNote
 from kiri_core.tools.opening import ListApps, OpenApp, Opener, OpenPath, OpenUrl
 from kiri_core.tools.reminders import AddReminder, CancelReminder, ListReminders
-from kiri_core.tools.system import SystemMap, SystemStatus
+from kiri_core.tools.system import DiskUsage, SystemMap, SystemStatus
 from kiri_core.tools.search import FindFiles, SearchText
 
 SYSTEM_PROMPT = """\
@@ -192,6 +192,7 @@ def build_registry(
             registry.register(tool)
     if assistant and allowed("system"):
         registry.register(SystemStatus(policy))
+        registry.register(DiskUsage(policy))
         if policy.system_map is not None:
             registry.register(SystemMap(policy))
     if assistant and allowed("notes"):

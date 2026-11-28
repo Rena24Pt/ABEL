@@ -53,6 +53,7 @@
 
 # --- system: how this PC is set up and how it is doing ---
 {"id": "system-disk", "category": "system", "request": "How much disk space do I have left?", "expect": {"tools_any": ["system_status"], "answer_contains_any": ["GB", "free"], "asks_nothing": true}}
+{"id": "system-disk-usage", "category": "system", "request": "Which folder in my home is taking up the most space, not counting anything from Steam?", "expect": {"tools_any": ["disk_usage"], "asks_nothing": true}}
 {"id": "system-audio", "category": "system", "request": "Which audio stack does this PC use?", "expect": {"tools_any": ["system_map"], "answer_contains": ["PipeWire"], "asks_nothing": true}}
 
 # --- notes and reminders ---

@@ -34,7 +34,9 @@ from __future__ import annotations
 import dataclasses
 import fnmatch
 import os
+import re
 import tomllib
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -235,6 +237,29 @@ class Policy:
         if self._in_denied_folder(real) or any(self._name_denied(p) for p in real.parts[1:]):
             raise PathDenied("denied_path")
         return real
+
+    def is_private(self, path: Path) -> bool:
+        """Is this path denied by its place or its name? A check on the path as written, without
+        touching the disk: for walking a tree that was entered through ``check_read`` and where
+        links are never followed (so the written path is the real one)."""
+        return self._in_denied_folder(path) or self._name_denied(path.name)
+
+    def private_matcher(self) -> Callable[[str, str], bool]:
+        """A fast version of ``is_private`` for walking a whole tree: ``matcher(folder, name)``.
+
+        It gives the same answer as ``is_private(Path(folder) / name)`` for a walk that starts at a
+        folder which passed ``check_read`` and never follows links: such a walk can only reach a
+        denied folder through that folder's own path, so comparing the path itself is enough. The
+        name patterns become one compiled expression. This turns about 100 microseconds per entry
+        into a few, which matters when a home folder has hundreds of thousands of files.
+        """
+        denied_folders = frozenset(str(p) for p in self.deny_paths)
+        names = re.compile("|".join(f"(?:{fnmatch.translate(pattern)})" for pattern in self.deny_names) or r"(?!)")
+
+        def matcher(folder: str, name: str) -> bool:
+            return names.match(name.casefold()) is not None or f"{folder.rstrip('/')}/{name}" in denied_folders
+
+        return matcher
 
     def is_local_only(self, path: Path) -> bool:
         """Is this (real) path inside a local-only folder?"""

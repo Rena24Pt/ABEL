@@ -25,11 +25,14 @@ import platform
 import shutil
 import stat
 import subprocess
+import time
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from kiri_core.permissions import Policy
+from kiri_core.permissions import MAX_PATH_CHARS, Policy
 from kiri_core.tools.base import PermissionLevel, Tool, ToolError, ToolResult
 
 _FIND_SCAN_BYTES = 2 * 1024 * 1024
@@ -190,3 +193,147 @@ def _gpus() -> list[dict]:
             gpus.append({"name": parts[0], "memory_used_gb": round(int(parts[1]) / 1024, 1),
                          "memory_total_gb": round(int(parts[2]) / 1024, 1)})  # fmt: skip
     return gpus
+
+
+# --- what takes up the disk --------------------------------------------------------------------
+
+MAX_DISK_ENTRIES = 15
+MAX_DEPTH = 64
+_Word = Annotated[str, Field(min_length=1, max_length=40, pattern=r"^[^/\x00]+$")]
+
+
+class DiskUsageParams(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    folder: str = Field(min_length=1, max_length=MAX_PATH_CHARS,
+                        description="The folder to measure, e.g. '~' or '~/Documents'.")  # fmt: skip
+    exclude: list[_Word] = Field(
+        default_factory=list, max_length=8,
+        description="Words to leave out: any folder or file whose name contains one of them is not counted, "
+                    "however deep it is. E.g. ['steam'] to ignore Steam and its games.",
+    )  # fmt: skip
+
+
+@dataclass
+class _Scan:
+    device: int
+    deadline: float
+    exclude: tuple[str, ...]
+    left_out: int = 0
+    private: int = 0
+    unreadable: int = 0
+    other_filesystems: int = 0
+    timed_out: bool = False
+    children: list = field(default_factory=list)
+
+
+def _human(size: int) -> str:
+    for unit, factor in (("GB", 1e9), ("MB", 1e6), ("KB", 1e3)):
+        if size >= factor:
+            return f"{size / factor:.1f} {unit}"
+    return f"{size} bytes"
+
+
+class DiskUsage(Tool):
+    """Show what takes up the disk space in a folder: its sub-folders and files, biggest first, with
+    their sizes and, for each big sub-folder, what is biggest inside it.
+
+    Use it for "what is using my disk?" or "which folder is the biggest?". To look deeper, call it
+    again on the biggest folder. Use `exclude` to leave things out, e.g. exclude=["steam"] when the
+    user says "not counting Steam and its games". Private folders are not measured.
+    """
+
+    name = "disk_usage"
+    level = PermissionLevel.READ
+    Params = DiskUsageParams
+
+    def __init__(self, policy: Policy, time_limit_s: float = 20.0) -> None:
+        self.policy = policy
+        self.time_limit_s = time_limit_s
+
+    def run(self, params: DiskUsageParams) -> ToolResult:
+        from kiri_core.tools.files import _open_checked  # the same checked, link-safe open as list_dir
+
+        fd, real = _open_checked(self.policy, params.folder, directory=True)
+        scan = _Scan(device=os.fstat(fd).st_dev, deadline=time.monotonic() + self.time_limit_s,
+                     exclude=tuple(dict.fromkeys(word.casefold() for word in params.exclude)))  # fmt: skip
+        self._private = self.policy.private_matcher()
+        try:
+            top: list[tuple[str, str, int, tuple[str, int] | None]] = []
+            total = self._measure(fd, str(real), 0, scan, top)
+        finally:
+            os.close(fd)
+        top.sort(key=lambda entry: (-entry[2], entry[0].casefold()))
+        entries = []
+        for name, kind, size, inside in top[:MAX_DISK_ENTRIES]:
+            entry = {"name": name, "type": kind, "size": _human(size), "bytes": size, "path": str(real / name)}
+            if inside is not None:
+                entry["biggest_inside"] = {"name": inside[0], "size": _human(inside[1])}
+            entries.append(entry)
+        data = {
+            "folder": str(real), "total": _human(total), "total_bytes": total, "entries": entries,
+            "truncated": len(top) > len(entries), "excluded": list(scan.exclude), "left_out": scan.left_out,
+            "private_skipped": scan.private, "unreadable": scan.unreadable,
+            "other_filesystems_skipped": scan.other_filesystems, "timed_out": scan.timed_out,
+        }  # fmt: skip
+        if scan.timed_out:
+            data["note"] = "This took too long, so the sizes are incomplete. Try a smaller folder."
+        # Sizes and counts only: the names of the user's files do not go into the audit log.
+        audit = {"folder": str(real), "entries": len(top), "total_bytes": total, "excluded": len(scan.exclude),
+                 "timed_out": scan.timed_out}  # fmt: skip
+        return ToolResult(data=data, audit=audit)
+
+    def _measure(self, fd: int, path: str, depth: int, scan: _Scan, collect: list | None) -> int:
+        """The bytes inside the open folder ``fd``. Links are never followed, other file systems and
+        private or excluded entries are skipped. With ``collect``, every child is recorded in it."""
+        total = 0
+        try:
+            entries = os.scandir(fd)
+        except OSError:
+            scan.unreadable += 1
+            return 0
+        with entries:
+            for entry in entries:
+                if time.monotonic() > scan.deadline:
+                    scan.timed_out = True
+                    break
+                name = entry.name
+                if any(word in name.casefold() for word in scan.exclude):
+                    scan.left_out += 1
+                    continue
+                if self._private(path, name):
+                    scan.private += 1
+                    continue
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                except OSError:
+                    continue  # vanished while measuring
+                kind, size, inside = "file", info.st_size, None
+                if stat.S_ISLNK(info.st_mode):
+                    kind = "symlink"  # the link itself, never what it points to
+                elif stat.S_ISDIR(info.st_mode):
+                    kind = "folder"
+                    if info.st_dev != scan.device:
+                        scan.other_filesystems += 1  # another disk or volume mounted here
+                        size = 0
+                    elif depth >= MAX_DEPTH:
+                        size = 0
+                    else:
+                        try:
+                            child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, dir_fd=fd)
+                        except OSError:
+                            scan.unreadable += 1
+                            size = 0
+                        else:
+                            try:
+                                # Children are recorded for the folder asked about and one level below it only.
+                                grandchildren: list | None = [] if collect is not None and depth == 0 else None
+                                size = self._measure(child, f"{path}/{name}", depth + 1, scan, grandchildren)
+                            finally:
+                                os.close(child)
+                            if grandchildren:
+                                biggest = max(grandchildren, key=lambda g: g[2])
+                                inside = (biggest[0], biggest[2])
+                total += size
+                if collect is not None:
+                    collect.append((name, kind, size, inside))
+        return total
