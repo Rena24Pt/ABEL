@@ -25,7 +25,9 @@ from __future__ import annotations
 import json
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -39,7 +41,9 @@ from kiri_core.tools import Confirmer, ToolError, ToolRegistry, ToolResult
 from kiri_core.tools.cloud import CloudCommand, EscalateToCloud
 from kiri_core.tools.files import ListDir, ReadFile
 from kiri_core.tools.git import GitCommit, GitDiff, GitLog, GitPush, GitRunner, GitStatus
+from kiri_core.tools.notes import AddNote
 from kiri_core.tools.opening import ListApps, OpenApp, Opener, OpenPath, OpenUrl
+from kiri_core.tools.system import SystemMap, SystemStatus
 from kiri_core.tools.search import FindFiles, SearchText
 
 SYSTEM_PROMPT = """\
@@ -66,6 +70,7 @@ _ABILITIES = (  # (a tool that proves the ability exists, how to say it)
     ("git_commit", "make git commits and pushes (git_commit, git_push; commit only the files the user means)"),
     ("open_path", "open files, folders, links and installed apps on the user's screen "
                   "(open_path, open_url, open_app; list_apps shows what is installed)"),
+    ("add_note", "save a note for the user (add_note)"),
 )  # fmt: skip
 assert READ_ONLY_RULE in SYSTEM_PROMPT  # replaced by change_rule() when tools that change things exist
 
@@ -145,12 +150,15 @@ def build_registry(
     cloud: CloudService | None = None,
     context: Context | None = None,
     desktop: Opener | None = None,
+    assistant: bool = False,
+    clock: Callable[[], datetime] | None = None,
 ) -> ToolRegistry:
     """The tools offered to the local model.
 
     Always the four read-only file tools. With a ``context`` (a notion of "the current folder"),
-    the git tools too. With a ``desktop``, opening files, links and apps. With a cloud brain,
-    escalation.
+    the git tools too. With a ``desktop``, opening files, links and apps. With ``assistant``, the
+    live system status, and the system map and notes when the local policy names them. With a
+    cloud brain, escalation.
     """
     registry = ToolRegistry()
     for tool in (FindFiles(policy), SearchText(policy), ReadFile(policy), ListDir(policy)):
@@ -162,6 +170,12 @@ def build_registry(
     if desktop is not None:
         for tool in (OpenPath(desktop), OpenUrl(desktop), OpenApp(desktop), ListApps(desktop)):
             registry.register(tool)
+    if assistant:
+        registry.register(SystemStatus(policy))
+        if policy.system_map is not None:
+            registry.register(SystemMap(policy))
+        if policy.notes_file is not None:
+            registry.register(AddNote(policy, clock))
     if cloud is not None:
         registry.register(EscalateToCloud(cloud))
     return registry
@@ -414,6 +428,8 @@ class Agent:
 
     def _touches_local_only(self, result: ToolResult) -> bool:
         """Did this tool result come from a local-only folder (a file read, a listing, a search hit)?"""
+        if result.local_only:
+            return True
         if self.cloud is None or not self.cloud.policy.local_only_paths:
             return False
         paths = [result.data.get("path"), result.data.get("folder"), result.data.get("repo")]

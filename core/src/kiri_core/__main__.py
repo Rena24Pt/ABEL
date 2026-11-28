@@ -74,7 +74,8 @@ def build_agent() -> Agent:
         models = None
     context = Context()
     return Agent(
-        LocalLLM(llm_config), build_registry(policy, cloud=cloud, context=context, desktop=Opener(policy)), audit,
+        LocalLLM(llm_config), build_registry(policy, cloud=cloud, context=context, desktop=Opener(policy), assistant=True),
+        audit,
         cloud=cloud, models=models, context=context, policy=policy,
     )  # fmt: skip
 

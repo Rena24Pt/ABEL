@@ -54,6 +54,9 @@ class ToolResult:
     # Set when the result *is* the reply to the user (a cloud answer): the agent returns it as is,
     # instead of handing it to the local model to rewrite.
     final_answer: str | None = None
+    # Set when the result itself is local-only knowledge (the system map): from then on the
+    # conversation cannot be sent out by the model, as after reading a local-only folder.
+    local_only: bool = False
 
 
 @dataclass(frozen=True)

@@ -22,7 +22,9 @@ The built-in rules live in this file, so changing them takes a reviewed commit. 
 local config file (``$XDG_CONFIG_HOME/kiri/policy.toml``) can only *add* denied paths
 and names; it can never allow more. It can also mark folders as **local-only**
 (``[local_only] paths``): the local model may read them, but they are never proposed to
-a cloud brain, and a conversation that read from one cannot be escalated by the model. A config file that cannot be parsed, or that has
+a cloud brain, and a conversation that read from one cannot be escalated by the model.
+Its ``[assistant]`` section names two places that single-purpose tools use: the system map
+folder (read by ``system_map`` only) and the notes file (appended to by ``add_note`` only). A config file that cannot be parsed, or that has
 unknown keys, is an error: failing closed beats silently dropping a deny rule.
 """
 
@@ -141,6 +143,8 @@ class Policy:
     deny_paths: tuple[Path, ...]
     deny_names: tuple[str, ...]
     local_only_paths: tuple[Path, ...] = ()  # readable here, never proposed to a cloud brain
+    system_map: Path | None = None  # folder of documents about this machine, for the system_map tool only
+    notes_file: Path | None = None  # the one file add_note appends to
     max_results: int = DEFAULT_MAX_RESULTS
     max_read_bytes: int = DEFAULT_MAX_READ_BYTES
     subprocess_timeout_s: float = DEFAULT_SUBPROCESS_TIMEOUT_S
@@ -176,12 +180,13 @@ class Policy:
             data = tomllib.loads(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
             raise PolicyError(f"Cannot read the policy file {path}: {exc}") from exc
-        extra_paths, extra_names, local_only = _parse_config(data, base.home, path)
+        extra_paths, extra_names, local_only, assistant = _parse_config(data, base.home, path)
         return dataclasses.replace(
             base,
             deny_paths=base.deny_paths + _with_resolved(extra_paths),
             deny_names=base.deny_names + extra_names,
             local_only_paths=_with_resolved(local_only),
+            **assistant,
         )
 
     # --- checks --------------------------------------------------------------------
@@ -262,17 +267,28 @@ def _default_config_path(home: Path) -> Path:
     return base / "kiri" / "policy.toml"
 
 
-def _parse_config(data: dict, home: Path, path: Path) -> tuple[list[Path], tuple[str, ...], list[Path]]:
+def _parse_config(
+    data: dict, home: Path, path: Path
+) -> tuple[list[Path], tuple[str, ...], list[Path], dict[str, Path]]:
     def fail(why: str) -> PolicyError:
         return PolicyError(f"Invalid policy file {path}: {why}")
 
-    unknown = set(data) - {"deny", "local_only"}
+    unknown = set(data) - {"deny", "local_only", "assistant"}
     if unknown:
-        raise fail(f"unknown section(s) {sorted(unknown)}; only [deny] and [local_only] are supported")
+        raise fail(f"unknown section(s) {sorted(unknown)}; only [deny], [local_only] and [assistant] are supported")
     deny = data.get("deny", {})
     local_only = data.get("local_only", {})
-    if not isinstance(deny, dict) or not isinstance(local_only, dict):
-        raise fail("[deny] and [local_only] must be tables")
+    assistant = data.get("assistant", {})
+    if not all(isinstance(section, dict) for section in (deny, local_only, assistant)):
+        raise fail("[deny], [local_only] and [assistant] must be tables")
+    unknown = set(assistant) - {"system_map", "notes_file"}
+    if unknown:
+        raise fail(f"unknown key(s) {sorted(unknown)} in [assistant]; use 'system_map' and 'notes_file'")
+    places: dict[str, Path] = {}
+    for key, value in assistant.items():
+        if not isinstance(value, str) or not (value.startswith("~/") or os.path.isabs(value)):
+            raise fail(f"assistant.{key} must be a path starting with '/' or '~/'")
+        places[key] = home / value[2:] if value.startswith("~/") else Path(value)
     unknown = set(deny) - {"paths", "names"}
     if unknown:
         raise fail(f"unknown key(s) {sorted(unknown)} in [deny]; use 'paths' and 'names'")
@@ -300,4 +316,4 @@ def _parse_config(data: dict, home: Path, path: Path) -> tuple[list[Path], tuple
     names = str_list(deny, "deny", "names")
     if any("/" in n for n in names):
         raise fail("deny.names are file or folder names, not paths (no '/')")
-    return folders(deny, "deny"), tuple(n.casefold() for n in names), folders(local_only, "local_only")
+    return folders(deny, "deny"), tuple(n.casefold() for n in names), folders(local_only, "local_only"), places

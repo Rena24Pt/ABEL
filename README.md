@@ -21,6 +21,9 @@ anything that changes something asks you first:
 | `git_status`, `git_diff`, `git_log` | look at a repository: branch, changes, latest commits |
 | `git_commit`, `git_push` | commit the files you mean and push the current branch, **after you confirm** |
 | `open_path`, `open_url`, `open_app` | open a file, folder, link or installed app on your screen, **after you confirm** (`list_apps` shows what is installed) |
+| `system_status` | memory, disk space, load, uptime and GPU memory right now |
+| `system_map` | look up how this PC is set up, from a folder of documents you maintain about it (optional) |
+| `add_note` | append a dated note to your notes file, **after you confirm** (optional) |
 | `escalate_to_cloud` | hand a task that is too big to a cloud model, after you confirm |
 
 ```text
@@ -166,7 +169,16 @@ names = ["*.secret"]
 
 [local_only]                     # the local model may read these; a cloud brain never gets them
 paths = ["~/Documents/Notes"]    # unless you share one yourself with /cloud --folder
+
+[assistant]                                      # optional places for two single-purpose tools
+system_map = "~/Documents/system-map"            # Markdown documents about this machine (system_map reads them)
+notes_file = "~/Documents/Notes/Mr. Kiri notes.md"   # the one file add_note appends to
 ```
+
+The system map is a folder you write yourself: an overview (`SKILL.md`), one document per area in
+`references/`, generated facts in `generated/`, plus `OPEN-ISSUES.md` and `CHANGELOG.md`. Mr. Kiri reads
+only those documents, and what they say stays local: after using the map, the model cannot send the
+conversation to the cloud.
 
 Once a conversation has read from a local-only folder, the local model can no longer propose sending
 anything from that conversation to the cloud (until `/reset`): notes cannot leave inside a task text.

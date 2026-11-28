@@ -1,0 +1,192 @@
+"""Knowing this PC: the system map (how it is set up) and live status (how it is doing).
+
+``system_map`` reads a folder of Markdown documents that describe the machine: an overview,
+one document per area (audio, network, packages, ...), generated facts, known problems and
+the history of changes. The folder is named in the local policy file.
+
+It is one narrow exception to the path rules: the map may live somewhere the permission
+engine denies (it does on the owner's machine), so this tool does not use the general
+file tools. Instead it is confined to that one folder and to a fixed set of documents:
+the overview, ``references/*.md``, ``generated/*.md``, the open issues and the changelog.
+No scripts, no state, no ``.git``, no symlinks, nothing reached through ``..``. Everything
+else in that place stays denied to every other tool.
+
+What the map says is about this one machine, so its results are **local-only**: once the
+map was used, the conversation cannot be sent to a cloud brain by the model.
+
+``system_status`` reports live numbers (memory, disk space, load, uptime, GPU memory)
+from ``/proc`` and the standard library; the only program it runs is ``nvidia-smi``.
+"""
+
+from __future__ import annotations
+
+import os
+import platform
+import shutil
+import stat
+import subprocess
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from kiri_core.permissions import Policy
+from kiri_core.tools.base import PermissionLevel, Tool, ToolError, ToolResult
+
+_FIND_SCAN_BYTES = 2 * 1024 * 1024
+_TOP_LEVEL = (("overview", "SKILL.md"), ("open-issues", "OPEN-ISSUES.md"), ("changelog", "CHANGELOG.md"))
+
+
+class SystemMapParams(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    topic: str = Field(default="", max_length=80, description="A topic name, e.g. 'audio' or 'facts/services'. Leave empty to list the topics.")
+    find: str = Field(default="", max_length=100, description="Optional: return only the lines of that topic that contain this text.")
+
+
+class SystemMap(Tool):
+    """Look up how this PC is set up: hardware, boot and disks, the desktop, audio, network, installed
+    packages, services, known problems and the history of changes. Call it with no topic first to see
+    which topics exist, then with a topic to read it. Use it for questions about this machine instead
+    of guessing; it describes the setup, it cannot change it.
+    """
+
+    name = "system_map"
+    level = PermissionLevel.READ
+    Params = SystemMapParams
+
+    def __init__(self, policy: Policy) -> None:
+        self.policy = policy
+
+    def run(self, params: SystemMapParams) -> ToolResult:
+        topics = self._topics()
+        wanted = params.topic.strip().casefold()
+        if not wanted:
+            index = [{"topic": name, "title": _title(path)} for name, path in topics.items()]
+            return ToolResult(data={"topics": index}, audit={"topics": len(index)})
+        path = topics.get(wanted)
+        if path is None:
+            raise ToolError("not_found", f"There is no topic called that. Topics: {', '.join(topics)}.")
+        limit = self.policy.max_read_bytes
+        text = _read(path, _FIND_SCAN_BYTES if params.find else limit + 1)
+        if params.find:
+            needle = params.find.casefold()
+            text = "\n".join(line for line in text.splitlines() if needle in line.casefold())
+        raw = text.encode("utf-8")
+        truncated = len(raw) > limit
+        if truncated:
+            text = raw[:limit].decode("utf-8", errors="ignore")
+        return ToolResult(
+            data={"topic": wanted, "content": text, "truncated": truncated},
+            audit={"topic": wanted, "bytes": min(len(raw), limit), "truncated": truncated, "filtered": bool(params.find)},
+            local_only=True,
+        )
+
+    def _topics(self) -> dict[str, Path]:
+        """Topic name -> document, for the fixed set of documents this tool may read."""
+        if self.policy.system_map is None or not self.policy.system_map.is_dir():
+            raise ToolError("not_found", "The system map folder is not there.")
+        root = self.policy.system_map.resolve()
+        candidates = [(name, root / file) for name, file in _TOP_LEVEL]
+        candidates += [(p.stem.casefold(), p) for p in sorted((root / "references").glob("*.md"))]
+        candidates += [(f"facts/{p.stem.casefold()}", p) for p in sorted((root / "generated").glob("*.md"))]
+        topics: dict[str, Path] = {}
+        for name, path in candidates:
+            # A real file inside the map: a symlink could point anywhere, so it is not a document.
+            if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root):
+                continue
+            topics.setdefault(name, path)
+        return topics
+
+
+def _read(path: Path, limit: int) -> str:
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        raise ToolError("not_found", "That topic could not be read.") from None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ToolError("not_found", "That topic could not be read.")
+        chunks, total = [], 0
+        while total < limit:
+            chunk = os.read(fd, min(65536, limit - total))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+    finally:
+        os.close(fd)
+    return b"".join(chunks).decode("utf-8", errors="replace")
+
+
+def _title(path: Path) -> str:
+    try:
+        for line in _read(path, 2048).splitlines():
+            if line.strip():
+                return line.strip().lstrip("# ").strip()[:120]
+    except ToolError:
+        pass
+    return ""
+
+
+class NoParams(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class SystemStatus(Tool):
+    """Report how this PC is doing right now: memory in use, free disk space, load, uptime and GPU
+    memory. Use it for questions like "how much disk space do I have left?" or "is my RAM full?".
+    """
+
+    name = "system_status"
+    level = PermissionLevel.READ
+    Params = NoParams
+
+    def __init__(self, policy: Policy) -> None:
+        self.policy = policy
+
+    def run(self, params: NoParams) -> ToolResult:
+        data: dict = {"kernel": platform.release(), "load": [round(x, 2) for x in os.getloadavg()]}
+        try:
+            data["uptime_hours"] = round(float(Path("/proc/uptime").read_text().split()[0]) / 3600, 1)
+            meminfo = dict(line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines() if ":" in line)
+            total, available = (int(meminfo[k].split()[0]) / 1024 / 1024 for k in ("MemTotal", "MemAvailable"))
+            data["memory"] = {"total_gb": round(total, 1), "available_gb": round(available, 1),
+                              "used_percent": round(100 * (total - available) / total)}  # fmt: skip
+        except (OSError, KeyError, ValueError, IndexError, ZeroDivisionError):
+            raise ToolError("io_error", "The system's status could not be read.") from None
+        data["disks"], seen = [], set()
+        for label, mount in (("/", Path("/")), ("~ (home)", self.policy.home)):
+            try:
+                device, usage = os.stat(mount).st_dev, shutil.disk_usage(mount)
+            except OSError:
+                continue
+            # Btrfs subvolumes have their own device numbers but share one pool of space: list it once.
+            if device not in seen and (usage.total, usage.free) not in seen:
+                seen.update({device, (usage.total, usage.free)})
+                data["disks"].append({"where": label, "total_gb": round(usage.total / 1e9, 1),
+                                      "free_gb": round(usage.free / 1e9, 1),
+                                      "used_percent": round(100 * usage.used / usage.total)})  # fmt: skip
+        gpus = _gpus()
+        if gpus:
+            data["gpus"] = gpus
+        return ToolResult(data=data, audit={"disks": len(data["disks"]), "gpus": len(gpus)})
+
+
+def _gpus() -> list[dict]:
+    binary = shutil.which("nvidia-smi", path="/usr/bin:/bin")
+    if not binary:
+        return []
+    try:
+        done = subprocess.run(
+            [binary, "--query-gpu=name,memory.used,memory.total", "--format=csv,noheader,nounits"],
+            env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}, capture_output=True, text=True, timeout=5,
+            stdin=subprocess.DEVNULL,
+        )  # fmt: skip
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    gpus = []
+    for line in done.stdout.splitlines() if done.returncode == 0 else []:
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) == 3 and parts[1].isdigit() and parts[2].isdigit() and int(parts[2]) > 0:
+            gpus.append({"name": parts[0], "memory_used_gb": round(int(parts[1]) / 1024, 1),
+                         "memory_total_gb": round(int(parts[2]) / 1024, 1)})  # fmt: skip
+    return gpus
