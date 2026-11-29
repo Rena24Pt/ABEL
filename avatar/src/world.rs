@@ -186,7 +186,7 @@ pub struct Body {
 }
 
 impl Body {
-    fn feet(self) -> i32 {
+    pub fn feet(self) -> i32 {
         self.figure.1 + self.figure.3
     }
 }

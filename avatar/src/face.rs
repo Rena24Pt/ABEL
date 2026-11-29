@@ -99,6 +99,16 @@ pub fn screen_box(frame: &[u8], width: usize, height: usize, region: Rect) -> Op
     (w >= 12 && h >= 8 && largest.pixels.len() * 10 >= w * h * 6).then_some((largest.left as i32, largest.top as i32, w as i32, h as i32))
 }
 
+/// Where his tie is when the clip does not say: under his screen, a little to its left (his head
+/// sits to the right of his neck in the drawings), about one and a half screens tall.
+pub fn tie_below(screen: Rect, width: usize, height: usize) -> Rect {
+    let (x, y, w, h) = screen;
+    let (width, height) = (width as i32, height as i32);
+    let (left, top) = ((x + w * 2 / 100).clamp(0, width), (y + h * 130 / 100).clamp(0, height));
+    let (right, bottom) = ((x + w * 80 / 100).clamp(left, width), (y + h * 275 / 100).clamp(top, height));
+    (left, top, right - left, bottom - top)
+}
+
 /// The lit letters of his tie for this frame: a layer that, drawn over the frame, turns the faint
 /// "ON AIR" inside `region` (roughly the tie) into glowing red. The letters are the pixels a little
 /// lighter than the dark tie; pixels beside something bright are the tie's edge against the shirt
@@ -561,6 +571,18 @@ mod tests {
     fn a_small_highlight_is_not_a_screen() {
         let (pixels, w, h) = frame(&["##########", "#..#######", "##########"]);
         assert_eq!(screen_box(&pixels, w, h, (0, 0, 10, 3)), None);
+    }
+
+    #[test]
+    fn without_a_named_place_the_tie_is_looked_for_under_the_screen() {
+        // The idle pose: screen at (88, 15) 54x40, tie letters around x 100..120, y 78..120.
+        let (x, y, w, h) = tie_below((88, 15, 54, 40), 240, 384);
+        assert!(x <= 98 && x + w >= 120 && y <= 76 && y + h >= 120, "{:?}", (x, y, w, h));
+        assert!(x >= 80 && y >= 55 + 5, "it must stay clear of the screen itself"); // screen ends at row 55
+        // At the edges of the frame it is cut, never outside.
+        let (x, y, w, h) = tie_below((200, 340, 54, 40), 240, 384);
+        assert!(x + w <= 240 && y + h <= 384 && w >= 0 && h >= 0);
+        assert_eq!(tie_below((0, 380, 10, 10), 240, 384).3, 0); // nothing below: an empty place, no panic
     }
 
     #[test]

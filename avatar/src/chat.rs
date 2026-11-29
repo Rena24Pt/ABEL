@@ -95,6 +95,10 @@ pub enum Body {
     Mood(Mood),
     /// The box was opened (true) or closed.
     Shown(bool),
+    /// The user said hello.
+    Greeting,
+    /// An answer of this many characters arrived.
+    Answered(usize),
 }
 
 /// What he is doing, as far as the chat box knows.
@@ -593,6 +597,11 @@ impl Chat {
                     self.note("Mr. Kiri's core is not running, so nobody is there to answer.");
                     return;
                 }
+                if let ToCore::UserMessage { text } = &message
+                    && protocol::is_greeting(text)
+                {
+                    self.tell_body(Body::Greeting);
+                }
                 if let ToCore::UserMessage { text } | ToCore::Command { text } = &message {
                     let bubble = self.text_label(text, "kiri-user");
                     bubble.set_halign(gtk::Align::End);
@@ -757,6 +766,7 @@ impl Chat {
             FromCore::AssistantMessage { text, source, actions, cost_usd, context_used, context_size } => {
                 self.meter.set_text(protocol::context_short(context_used, context_size).as_deref().unwrap_or(""));
                 self.meter.set_tooltip_text(protocol::context_meter(context_used, context_size).as_deref());
+                self.tell_body(Body::Answered(text.chars().count()));
                 if !actions.is_empty() {
                     let ran: Vec<String> = actions.iter().map(|a| format!("· {} → {}", a.tool, a.error_code.as_deref().unwrap_or(&a.outcome))).collect();
                     self.add(&self.text_label(&ran.join("\n"), "kiri-tools"));

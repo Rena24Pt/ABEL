@@ -174,6 +174,19 @@ pub enum Typed {
     Nothing,
 }
 
+/// Is this message a greeting ("hi", "hello there", "good morning Kiri")? He waves back.
+pub fn is_greeting(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let hello = match words.as_slice() {
+        ["hi" | "hello" | "hey" | "hiya" | "yo" | "howdy" | "greetings", ..] => 1,
+        ["good", "morning" | "afternoon" | "evening", ..] => 2,
+        _ => return false,
+    };
+    // A greeting and little else: "hey, find my notes on TLS" is a request, not a hello.
+    words[hello..].iter().all(|w| matches!(*w, "there" | "kiri" | "mr" | "mister" | "again" | "buddy" | "friend")) && words.len() <= hello + 3
+}
+
 pub fn typed(input: &str) -> Typed {
     let text = input.trim();
     if text.is_empty() {
@@ -195,6 +208,16 @@ pub fn typed(input: &str) -> Typed {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_greeting_is_a_hello_and_little_else() {
+        for hello in ["hi", "Hello!", "hey Kiri", "Hi there, Mr. Kiri!", "good morning", "Good evening, Kiri.", "yo"] {
+            assert!(is_greeting(hello), "{hello}");
+        }
+        for other in ["", "hey, find my notes on TLS", "high load?", "history of git", "good", "good morning, what is on my disk", "say hi", "/help", "hi hi hi hi hi hi"] {
+            assert!(!is_greeting(other), "{other}");
+        }
+    }
 
     #[test]
     fn every_message_of_the_core_is_understood() {

@@ -84,6 +84,8 @@ mod imp {
         pub glitch_clock: RefCell<GlitchClock>,
         // A timer id is taken out of its cell before the timer ends, so a finished timer is never removed twice.
         pub frame_timer: RefCell<Option<glib::SourceId>>,
+        /// Called once when a clip played with `play_once` reaches its last frame.
+        pub on_end: RefCell<Option<Box<dyn FnOnce()>>>,
         pub glitch_timer: RefCell<Option<glib::SourceId>>,
         /// Asleep: he stands still on his first frame with his eyes closed and his screen dimmed
         /// (this rectangle of the picture). Nothing ticks and nothing is redrawn while he sleeps.
@@ -259,6 +261,7 @@ impl SpriteView {
         for timer in [imp.frame_timer.take(), imp.glitch_timer.take(), imp.blink_timer.take(), imp.teleport_timer.take()].into_iter().flatten() {
             timer.remove();
         }
+        imp.on_end.replace(None); // whoever waited for the clip before this one is not called
         imp.tear.replace(None);
         imp.gone.set(false);
         imp.is_asleep.set(false);
@@ -280,6 +283,32 @@ impl SpriteView {
         if has_eyes {
             self.schedule_blink(2500);
         }
+    }
+
+    /// Play `clip` once from its first frame to its last, then call `then`. If something else is
+    /// played before it ends, `then` is never called.
+    pub fn play_once(&self, mut clip: Clip, frames: Vec<Frame>, then: impl FnOnce() + 'static) {
+        clip.looped = false;
+        let single = clip.count < 2;
+        self.play(clip, frames, None);
+        self.imp().on_end.replace(Some(Box::new(then)));
+        if single {
+            // Nothing to run through: over at once (from the event loop, as every other ending is).
+            let weak = self.downgrade();
+            glib::idle_add_local_once(move || {
+                let ended = weak.upgrade().and_then(|view| view.imp().on_end.take());
+                if let Some(then) = ended {
+                    then();
+                }
+            });
+        }
+    }
+
+    /// Between a teleport's two halves he is not drawn: said again after his picture was changed
+    /// while he was gone (playing a clip makes him visible).
+    pub fn stay_gone(&self) {
+        self.imp().gone.set(true);
+        self.queue_draw();
     }
 
     /// In `delay_ms`, open or close his eyes, then schedule the next change.
@@ -471,6 +500,10 @@ impl SpriteView {
                 // A one-shot clip reached its last frame: the timer ends, nothing wakes up any more.
                 None if next == current => {
                     imp.frame_timer.take();
+                    let ended = imp.on_end.take();
+                    if let Some(then) = ended {
+                        then();
+                    }
                     glib::ControlFlow::Break
                 }
                 _ => glib::ControlFlow::Continue,

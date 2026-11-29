@@ -312,8 +312,22 @@ frames on a transparent background) and an entry in `clips.json` with `name`, `c
 `cellHeight`, `columns`, `rows` and `loop`. An optional `glitchRegion` (`[x, y, width, height]` inside a
 frame) marks where the red and cyan glitch marks on the head are; the avatar lifts them out of the drawing
 and animates them. The region must cover the head in every frame and stay clear of other colour (the tie).
+**What he does with his body.** Each animation is one strip in `assets/sprites/`:
+
+| Clip | When it plays |
+|---|---|
+| `idle` | standing; played once, then held still for a while, so he is not in constant motion |
+| `wave` | when he appears, when you say hello, when he wants attention |
+| `think_start`, `think` | hand to his chin while the brain works, with the loading wheel on his screen |
+| `talk_gesture` | with a long answer |
+| `grab_start`, `grab`, `grab_end` | picked up with the mouse, carried, set down |
+| `sit_down`, `sit` | on a window's top edge he sits, his legs over it (`seatPivotY` says where his seat is); he stands up again (the same pictures backwards) before he leaves |
+| `walk` | short level stretches on the floor; mirrored by code to walk left |
+
+Only the two he rests in (`idle`, `sit`) stay in memory; the others are loaded when they play and let go after.
+
 **Newer clips are drawn blank:** his TV screen empty and his tie dark (`"blank": true`, with `headRegion`
-saying where his head is and `tieRegion` where his tie is). On those the avatar draws everything that
+saying where his head is; the tie is looked for under the screen, or where an optional `tieRegion` says). On those the avatar draws everything that
 changes: his face (a drawing from `assets/faces/`, with a closed-eyes version made from it for blinking), the
 cyan and red glitch marks, a loading wheel while he thinks, and the tie's "ON AIR" lit in red while he is busy
 with you and dark when he is left to himself. The older clips have a face painted in; for those:

@@ -41,6 +41,10 @@ pub struct Clip {
     /// Roughly where his tie is, in every frame: the faint letters inside it can be lit.
     #[serde(default)]
     pub tie_region: Option<[i32; 4]>,
+    /// A sitting clip: how far up from the bottom of a frame his seat is, as a part of its height.
+    /// That line is put level with the edge he sits on, so that his legs hang over it.
+    #[serde(default)]
+    pub seat_pivot_y: Option<f32>,
 }
 
 #[derive(Deserialize)]
@@ -83,6 +87,9 @@ impl Clip {
         if self.columns == 0 || self.rows == 0 || self.columns.saturating_mul(self.rows) < self.count {
             return bad("the grid has fewer cells than frames");
         }
+        if self.seat_pivot_y.is_some_and(|seat| !(seat > 0.0 && seat < 1.0)) {
+            return bad("seatPivotY must be between 0 and 1");
+        }
         if self.columns > MAX_FRAMES || self.rows > MAX_FRAMES {
             return bad("the grid is too large");
         }
@@ -94,6 +101,11 @@ impl Clip {
             }
         }
         Ok(())
+    }
+
+    /// The row of a frame (from its top) where he sits, for a sitting clip.
+    pub fn seat_line(&self) -> Option<i32> {
+        self.seat_pivot_y.map(|seat| (self.cell_height as f32 * (1.0 - seat)).round() as i32)
     }
 
     /// The size the PNG must have: (width, height).
@@ -222,6 +234,15 @@ mod tests {
     }
 
     #[test]
+    fn a_sitting_clip_says_where_his_seat_is() {
+        let json = |seat: &str| format!(r#"{{"clips": [{{"name": "sit", "count": 14, "fps": 6, "cellWidth": 240, "cellHeight": 384, "columns": 14, "rows": 1, "loop": true, "seatPivotY": {seat}}}]}}"#);
+        assert_eq!(parse(&json("0.4343")).unwrap()[0].seat_line(), Some(217)); // 43% up from the bottom
+        assert!(parse(&json("1.2")).unwrap_err().contains("seatPivotY"));
+        assert!(parse(&json("0")).unwrap_err().contains("seatPivotY"));
+        assert!(parse(&json("-0.5")).is_err());
+    }
+
+    #[test]
     fn a_blank_clip_says_so_and_names_its_tie() {
         let blank = &clip(r#"{"name": "stand", "count": 1, "fps": 1, "cellWidth": 240, "cellHeight": 384, "columns": 1, "rows": 1,
                              "blank": true, "headRegion": [78, 2, 88, 62], "tieRegion": [98, 76, 22, 44]}"#).unwrap()[0];
@@ -229,7 +250,13 @@ mod tests {
         assert!(!clip(IDLE).unwrap()[0].blank);
         assert!(clip(r#"{"name": "a", "count": 1, "fps": 1, "cellWidth": 10, "cellHeight": 10, "columns": 1, "rows": 1, "tieRegion": [5, 5, 9, 9]}"#).is_err());
         let real = parse(include_str!("../../assets/sprites/clips.json")).unwrap();
-        assert!(real.iter().any(|c| c.name == "stand" && c.blank && c.head_region.is_some()));
+        // The real clips: every one drawn blank says where his head is; the walk has its face painted in;
+        // the sitting one names its seat.
+        for name in ["idle", "wave", "talk_gesture", "think_start", "think", "grab_start", "grab", "grab_end", "sit_down", "sit"] {
+            assert!(real.iter().any(|c| c.name == name && c.blank && c.head_region.is_some()), "{name}");
+        }
+        assert!(real.iter().any(|c| c.name == "walk" && !c.blank));
+        assert_eq!(real.iter().find(|c| c.name == "sit").and_then(|c| c.seat_line()), Some(217));
     }
 
     #[test]
