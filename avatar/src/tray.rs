@@ -231,20 +231,30 @@ pub fn install(app: &gtk::Application, icons: Vec<Icon>, state: impl Fn() -> Men
             })
             .build();
     }
-    // Tell the bar's tray about the item. If no tray is running, the call fails and nothing more happens.
+    // Tell the bar's tray about the item, now and every time a tray appears: the avatar may start
+    // before the bar does, and a bar that restarts has forgotten every item.
     let Some(name) = connection.unique_name() else { return false };
-    connection.call(
-        Some(WATCHER),
-        "/StatusNotifierWatcher",
+    let watch = gio::bus_watch_name_on_connection(
+        &connection,
         WATCHER,
-        "RegisterStatusNotifierItem",
-        Some(&(name.as_str(),).to_variant()),
-        None,
-        gio::DBusCallFlags::NONE,
-        2000,
-        gio::Cancellable::NONE,
-        |_| {},
+        gio::BusNameWatcherFlags::NONE,
+        move |connection, _, _| {
+            connection.call(
+                Some(WATCHER),
+                "/StatusNotifierWatcher",
+                WATCHER,
+                "RegisterStatusNotifierItem",
+                Some(&(name.as_str(),).to_variant()),
+                None,
+                gio::DBusCallFlags::NONE,
+                2000,
+                gio::Cancellable::NONE,
+                |_| {},
+            );
+        },
+        |_, _| {},
     );
+    std::mem::forget(watch); // watched for as long as the program runs
     true
 }
 
