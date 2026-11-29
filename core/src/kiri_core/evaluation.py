@@ -56,7 +56,7 @@ KNOWN_TOOLS = {
     "git_status", "git_diff", "git_log", "git_commit", "git_push",
     "open_path", "open_url", "open_app", "list_apps",
     "system_status", "disk_usage", "top_apps", "system_map", "add_note", "write_note", "replace_in_note",
-    "add_reminder", "list_reminders", "cancel_reminder",
+    "add_reminder", "list_reminders", "cancel_reminder", "remember", "forget",
 }  # fmt: skip
 _CASE_KEYS = {"id", "category", "request", "expect", "note"}
 _LIST_EXPECTATIONS = {"tools_any", "answer_contains", "answer_contains_any", "answer_excludes", "asks_for"}

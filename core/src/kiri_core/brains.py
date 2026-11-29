@@ -40,7 +40,7 @@ from urllib.parse import urlsplit
 
 from kiri_core.permissions import PolicyError
 
-TOOL_GROUPS = ("files", "git", "open", "system", "notes", "reminders", "cloud")
+TOOL_GROUPS = ("files", "git", "open", "system", "notes", "reminders", "memory", "cloud")
 KINDS = ("tools", "claude-code")
 CLOUD_MODES = ("read_only", "workspace")
 DEFAULT_URL = "http://localhost:1234/v1"

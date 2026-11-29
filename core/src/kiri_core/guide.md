@@ -45,6 +45,7 @@ Everything that starts with `/` is a command for Mr. Kiri himself; it is never s
 | `/load`, `/load NAME` | list the local models, or load one. Mr. Kiri never picks a model himself: with none loaded, a question brings back the one you used last |
 | `/unload` | free the model's memory (for a game, for example). It stays free until you ask him something or use `/load` |
 | `/model`, `/model NAME`, `/model unload` | list the models on the current brain's server, switch, or free the GPU memory |
+| `/memory`, `/memory forget N` | what he remembers about you, each fact with its number; remove fact number N (see `/guide memory`) |
 | `/cloud [options] TASK` | send a task straight to a cloud agent (see `/guide cloud`) |
 | `/reset` | forget the conversation, including the cloud one |
 | `/quit` | leave (Ctrl-D works too) |
@@ -137,6 +138,7 @@ and start Mr. Kiri again. `/brain` then lists it and `/brain NAME` switches to i
 | `system` | memory, disk and GPU right now; what takes up the disk space in a folder; which apps use the most memory, CPU and video memory; the system map, if you have one |
 | `notes` | add a note; create or change notes in your notes folder (asks first) |
 | `reminders` | set, list and cancel reminders (setting and cancelling ask first) |
+| `memory` | remember a fact about you, or forget one (both ask first). Only for brains on this PC |
 | `cloud` | propose sending a hard task to the cloud agent (asks first) |
 
 ### Local and remote
@@ -288,6 +290,22 @@ Notes and reminders.
   when you log in again. "Which reminders do I have?" lists them; "cancel the dentist reminder" removes one.
 
 Where the notes file and the editable folders are is set in `policy.toml` (see `/guide settings`).
+
+## Memory
+
+What Mr. Kiri remembers about you from one conversation to the next.
+
+- "Remember that my cat is called Miso" or "I prefer short answers, remember that": he shows you the exact
+  sentence he would keep and asks for a yes. Nothing is ever saved without that yes.
+- "Forget that I have a cat" removes a fact, again after a yes. `/memory` lists everything he remembers with
+  its number, and `/memory forget 3` removes fact 3 straight away.
+- A fact is one short sentence (at most 200 characters), and he keeps at most 100 of them. Passwords, keys and
+  tokens are refused; longer things belong in a note.
+- The facts live in `~/.local/state/kiri/memory.db` on this PC. They are shown to a brain on this PC with
+  every question, so he knows them without being asked; a brain on another machine never gets them and
+  cannot save any. `/reset` forgets the conversation, not the memory.
+- This is separate from notes: a note is something you wanted written down in your notes file; a fact is
+  something he should simply know about you.
 
 ## Settings
 

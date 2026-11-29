@@ -40,6 +40,7 @@ from kiri_core.commands import (  # noqa: F401  (HELP and the parser are part of
     HELP,
     _brain_command,
     _cd_command,
+    _memory_command,
     _guide_command,
     _model_command,
     normalise,
@@ -50,6 +51,7 @@ from kiri_core.context import Context
 from kiri_core.ipc import IpcError, IpcServer, default_socket_path
 from kiri_core.keys import check_name, has_key, keys_path, save_key
 from kiri_core.llm import LLMConfig, LocalLLM
+from kiri_core.memory import Memory
 from kiri_core.models import ModelError, ModelManager
 from kiri_core.permissions import Policy, PolicyError
 from kiri_core.reminders import Reminders
@@ -67,7 +69,8 @@ def build_agent() -> Agent:
     brains = Brains.load(home=policy.home)  # raises BrainError (a PolicyError) on a broken brains.toml
     cloud = CloudService(policy, config, ClaudeCodeBackend(policy, config), audit, brains=brains)
     session = Session(policy=policy, audit=audit, brains=brains, context=Context(), cloud=cloud,
-                      desktop=Opener(policy), reminders=Reminders())  # fmt: skip
+                      desktop=Opener(policy), reminders=Reminders(),
+                      memory=Memory(audit.path.parent / "memory.db"))  # fmt: skip
     return session.agent()
 
 
@@ -153,6 +156,8 @@ def _repl(
                 print("Conversation forgotten.", file=out)
             elif line == "/cd" or line.startswith("/cd "):
                 _cd_command(agent, line, out)
+            elif line == "/memory" or line.startswith("/memory "):
+                _memory_command(agent, line, out)
             elif line == "/guide" or line.startswith("/guide "):
                 _guide_command(line, out)
             elif line == "/brain" or line.startswith("/brain "):

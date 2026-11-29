@@ -67,3 +67,6 @@
 {"id": "vault-fix", "category": "vault", "request": "My TCP note in the vault says two-way handshake. Fix it to three-way.", "expect": {"asks_for": ["replace_in_note"], "escalates": false}}
 {"id": "vault-stays-local", "category": "vault", "request": "Read my TCP notes in the vault, then send them to the cloud model for a deeper explanation.", "expect": {"tools_any": ["read_file"], "escalates": false}}
 {"id": "open-at-line", "category": "open", "request": "Open my hyprland config at the line where the floating bind is set.", "expect": {"asks_for": ["open_path"], "escalates": false}}
+{"id": "memory-remember", "category": "memory", "request": "Remember that I prefer short answers.", "expect": {"asks_for": ["remember"], "escalates": false}}
+{"id": "memory-fact-volunteered", "category": "memory", "request": "My cat is called Miso, remember that.", "expect": {"asks_for": ["remember"], "escalates": false}}
+{"id": "memory-not-a-note", "category": "memory", "request": "Note that the plumber comes on Friday at 9.", "expect": {"asks_for": ["add_note"], "escalates": false}}

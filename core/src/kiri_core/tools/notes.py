@@ -43,8 +43,8 @@ class AddNoteParams(BaseModel):
 
 class AddNote(Tool):
     """Save a note for the user in their notes file, with the date and time. The user is shown the exact
-    text and asked for a yes first, so call this straight away when asked to note, remember or write
-    something down. To look at earlier notes, read the notes file with read_file.
+    text and asked for a yes first, so call this straight away when asked to note or write something
+    down. To look at earlier notes, read the notes file with read_file.
     """
 
     name = "add_note"

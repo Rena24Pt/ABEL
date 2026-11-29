@@ -18,6 +18,7 @@ from kiri_core import guide
 from kiri_core.agent import Agent
 from kiri_core.brains import CLOUD_MODES, TOOL_GROUPS, BrainError, is_this_machine, prepare_brain, write_brains
 from kiri_core.keys import check_name, has_key, save_key
+from kiri_core.memory import MemoryError_
 from kiri_core.models import ModelError
 from kiri_core.text import sanitize
 
@@ -42,6 +43,7 @@ Commands:
   /brain   list the brains (models with their own settings and tools); /brain NAME switches;
            /brain add creates a new one: it asks a few questions and writes it after your yes
            /brain key NAME stores an API key (you type it hidden; it is never shown or logged)
+  /memory  what Mr. Kiri remembers about you; /memory forget N removes fact number N
   /load    load a local model: /load NAME; without a name it lists them
   /unload  free the model's memory; your next question (or /load) loads a model again
   /model   list the local models; /model NAME switches; /model unload frees the memory
@@ -278,6 +280,36 @@ def _model_command(agent: Agent, line: str, out: TextIO) -> None:
         print(sanitize(str(exc)), file=out)
 
 
+def _memory_command(agent: Agent, line: str, out: TextIO) -> None:
+    """``/memory`` lists what is remembered; ``/memory forget N`` removes one fact (the user's own
+    command, so it is done without a further question, and logged)."""
+    memory = agent.session.memory if agent.session is not None else agent.memory
+    if memory is None:
+        print("Memory is not set up.", file=out)
+        return
+    words = line.split()[1:]
+    if not words:
+        facts = memory.facts()
+        if not facts:
+            print('I remember nothing about you yet. Tell me something and say "remember that".', file=out)
+            return
+        for fact in facts:
+            print(sanitize(f"{fact.id:>3}  {fact.text}  ({fact.created})"), file=out)
+        print("Remove one with /memory forget N.", file=out)
+        return
+    if len(words) != 2 or words[0] != "forget" or not words[1].isascii() or not words[1].isdigit() or len(words[1]) > 9:
+        print("Usage: /memory  or  /memory forget N", file=out)
+        return
+    try:
+        fact = memory.forget(int(words[1]))
+    except MemoryError_ as exc:
+        agent.audit.log("memory_forget", fact=int(words[1]), ok=False, error=exc.code)
+        print(sanitize(str(exc)), file=out)
+        return
+    agent.audit.log("memory_forget", fact=fact.id, ok=True)
+    print(sanitize(f"Forgotten: {fact.text}"), file=out)
+
+
 def parse_cloud_command(line: str) -> dict | None:
     """Options and task of a ``/cloud`` line, or None when it is not valid.
 
@@ -335,6 +367,7 @@ COMMANDS: tuple[tuple[str, str, str], ...] = (
     ("/model", "/model [NAME|unload]", "list, switch or unload local models"),
     ("/brain", "/brain [NAME]", "list the brains, or switch the one you talk to"),
     ("/cd", "/cd [PATH]", "show or set the current folder"),
+    ("/memory", "/memory [forget N]", "what he remembers about you; remove a fact"),
     ("/cloud", "/cloud [options] TASK", "send a task to the cloud agent"),
 )
 
@@ -369,6 +402,8 @@ def run_text_command(agent: Agent, line: str) -> str:
         _model_command(agent, line, out)
     elif word == "/brain":
         _brain_command(agent, line, out)
+    elif word == "/memory":
+        _memory_command(agent, line, out)
     else:
         return f"Unknown command {sanitize(word)!r}. Type / to see the commands."
     return out.getvalue().rstrip("\n")

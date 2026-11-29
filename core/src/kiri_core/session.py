@@ -19,6 +19,7 @@ from kiri_core.cloud import CloudService
 from kiri_core.context import Context
 from kiri_core.keys import read_key
 from kiri_core.llm import DEFAULT_TIMEOUT_S, LLMConfig, LocalLLM
+from kiri_core.memory import Memory
 from kiri_core.models import ModelError, ModelManager
 from kiri_core.permissions import Policy
 from kiri_core.reminders import Reminders
@@ -36,6 +37,7 @@ class Session:
     cloud: CloudService | None = None
     desktop: Opener | None = None
     reminders: Reminders | None = None
+    memory: Memory | None = None  # what is remembered about the user; brains on this machine only
     llm_factory: Callable[[Brain], ChatModel] | None = None  # tests put a scripted model here
     keys_path: Path | None = None  # the API keys file; None: the default one
 
@@ -51,6 +53,7 @@ class Session:
         agent = Agent(self._llm(brain, self._key(brain)), self._registry(brain), self.audit, cloud=self.cloud,
                       models=self._models(brain), context=self.context, policy=self.policy)  # fmt: skip
         agent.brain, agent.session = brain, self
+        agent.memory = self.memory
         return agent
 
     def switch(self, agent: Agent, name: str) -> Brain:
@@ -65,6 +68,7 @@ class Session:
             self._confirm_remote(agent, brain)
         llm = self._llm(brain, api_key)
         agent.off_machine = brain.location != "local"
+        agent.memory = self.memory if brain.location == "local" else None
         agent.llm, agent.registry, agent.models, agent.brain = llm, self._registry(brain), self._models(brain), brain
         agent.reset()
         return brain
@@ -124,8 +128,10 @@ class Session:
 
     def _registry(self, brain: Brain) -> ToolRegistry:
         policy = self.policy if brain.location == "local" else self.policy.off_machine()
+        # Memory is for brains on this machine: one elsewhere neither sees the facts nor saves any.
+        memory = self.memory if brain.location == "local" else None
         return build_registry(policy, cloud=self.cloud, context=self.context, desktop=self.desktop,
-                              assistant=True, reminders=self.reminders, groups=brain.tools)  # fmt: skip
+                              assistant=True, reminders=self.reminders, groups=brain.tools, memory=memory)  # fmt: skip
 
     def _models(self, brain: Brain) -> ModelManager | None:
         if brain.location != "local":
