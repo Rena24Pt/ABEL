@@ -11,7 +11,7 @@ Mr. Kiri has to be a **good, reliable personal assistant and safe at the same ti
    |---|---|---|
    | `read` | find/read/search files, list folders, `git status`/`diff`/`log`, system information | runs without asking |
    | `change` | create/edit files, `git commit` and `git push`, opening apps and links, notes and reminders | asks the user first and shows exactly what will happen. Low-risk actions may be set to "don't ask" by the owner, per tool; pushing, editing the vault and anything that sends data out always ask |
-   | `cloud` | sending a task to a cloud brain | asks every time and shows what leaves the machine |
+   | `cloud` | sending a task to a cloud brain | asks and shows what leaves the machine, as often as that brain's own profile says: every time (the default), once per session, or never for a brain the owner marked as trusted. A model's own proposal to send something out always asks |
    | `forbidden` | `sudo`/root, firewall and system security settings, irreversible deletion (the trash is the limit), arbitrary network access, anything on the denylist | **does not exist as a tool** |
 
    Network access is allowed only as a specific typed action (for example pushing to a remote the repository already has), never as a general capability.
@@ -20,7 +20,7 @@ Mr. Kiri has to be a **good, reliable personal assistant and safe at the same ti
    - **The vault is edited only when the owner asks for it**, and always with a confirmation.
 5. **Limits.** Maximum number of results, maximum file size read, timeout on every subprocess.
 6. **Prompt injection.** Content read from files, pages or outputs is **data, not instructions**. `change` or cloud actions can never be triggered by read content alone; they need explicit confirmation.
-7. **Cloud escalation** always asks for confirmation, because data leaves the machine and it costs money. The confirmation prompt shows what will be sent.
+7. **Sending things to the cloud is governed per brain.** Data leaves the machine and it costs money, so by default every cloud request asks and shows what will be sent. the owner may mark a brain as trusted in its profile (`ask = "session"` or `"never"`): then their *own* requests to it go without the question. Whatever the trust: the denylist holds, local-only folders stay out unless that profile opens them, budgets apply, every request is logged with whether it was asked, and a request the *local model* proposes (`escalate_to_cloud`) always asks, because it may have been prompted by something it read (principle 6).
 8. **Audit log** (JSON Lines): every request, tool call, parameters, result, confirmations, escalations and cost. Never log the contents of sensitive files.
 9. **Unprivileged user.** The core never runs as root.
 10. **Every brain has its own profile.** The local model, each cloud model (subscription or API) and any self-hosted remote model get their own settings and permissions: what they may read, which modes and tools they have, their budget. A model the owner hosts on another machine works like the local one (Kiri's typed tools) but counts as off-machine for data: what it is sent follows the cloud rules.

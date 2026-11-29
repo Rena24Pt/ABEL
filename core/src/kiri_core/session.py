@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from kiri_core.agent import Agent, ChatModel, build_registry
@@ -22,7 +22,7 @@ from kiri_core.llm import DEFAULT_TIMEOUT_S, LLMConfig, LocalLLM
 from kiri_core import persona
 from kiri_core.memory import Memory
 from kiri_core.models import ModelError, ModelManager
-from kiri_core.permissions import Policy
+from kiri_core.permissions import PathDenied, Policy
 from kiri_core.reminders import Reminders
 from kiri_core.tools import ToolRegistry
 from kiri_core.tools.base import ConfirmRequest, PermissionLevel
@@ -41,6 +41,7 @@ class Session:
     memory: Memory | None = None  # what is remembered about the user; brains on this machine only
     llm_factory: Callable[[Brain], ChatModel] | None = None  # tests put a scripted model here
     keys_path: Path | None = None  # the API keys file; None: the default one
+    _asked: set[str] = field(default_factory=set)  # remote brains the user said yes to since the start
 
     def agent(self) -> Agent:
         """A new agent that thinks with the default chat brain."""
@@ -66,8 +67,9 @@ class Session:
         """
         brain = self._chat_brain(name)
         api_key = self._key(brain)  # first: a brain whose key is missing is refused before anything is asked
-        if brain.location != "local":
+        if brain.location != "local" and self._must_ask(brain):
             self._confirm_remote(agent, brain)
+            self._asked.add(brain.name)
         agent.end_conversation()  # noted by the brain that had the conversation, before it is replaced
         llm = self._llm(brain, api_key)
         agent.off_machine = brain.location != "local"
@@ -129,8 +131,24 @@ class Session:
         if agent.confirmer is None or agent.confirmer.confirm(request) is not True:
             raise BrainError("declined", f"Not switched: {brain.name} is on another machine and needs your yes.")
 
+    def _must_ask(self, brain: Brain) -> bool:
+        """Is the user asked before this (remote) brain is talked to? By its own profile: every time,
+        once since Mr. Kiri started, or never."""
+        return brain.ask == "always" or (brain.ask == "session" and brain.name not in self._asked)
+
+    def _policy(self, brain: Brain) -> Policy:
+        """What this brain's tools may read. Off this machine, local-only folders are closed unless
+        the profile opens them; a profile's own list of folders narrows it further."""
+        policy = self.policy if brain.location == "local" or brain.local_only else self.policy.off_machine()
+        if brain.folders:
+            try:
+                policy = policy.limited_to(brain.folders)
+            except PathDenied as exc:
+                raise BrainError("bad_config", f"The brain {brain.name} lists a folder it may not read ({exc.code}).") from None
+        return policy
+
     def _registry(self, brain: Brain) -> ToolRegistry:
-        policy = self.policy if brain.location == "local" else self.policy.off_machine()
+        policy = self._policy(brain)
         # Memory is for brains on this machine: one elsewhere neither sees the facts nor saves any.
         memory = self.memory if brain.location == "local" else None
         return build_registry(policy, cloud=self.cloud, context=self.context, desktop=self.desktop,

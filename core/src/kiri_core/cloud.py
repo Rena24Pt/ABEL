@@ -137,6 +137,10 @@ class CloudRequest:
     shielded: tuple[Path, ...] = ()  # local-only folders the user did not share: denied for this run
     brain: str | None = None  # the cloud brain profile this request uses, if profiles exist
     timeout_s: float | None = None  # that profile's own time limit, if it has one
+    # The user is not asked before this one is sent: it is their own request and the brain's profile
+    # says so (ask = "never", or "session" after a first yes). Never true for the model's own proposals.
+    preapproved: bool = False
+    note: str | None = None  # added to the cloud agent's instructions (how to answer; never the task)
 
 
 @dataclass(frozen=True)
@@ -272,6 +276,8 @@ class ClaudeCodeBackend:
         else:
             self._unprotectable(request.folders, request.shielded)
             argv += ["--tools", READ_ONLY_TOOLS]
+            if request.note:
+                argv += ["--append-system-prompt", request.note]
         argv += ["--settings", json.dumps(settings)]
         if model is not None:
             argv += ["--model", model]
@@ -369,6 +375,7 @@ class CloudService:
         # One cloud conversation per mode: Claude Code stores sessions per working folder, and the
         # two modes run in different folders.
         self._sessions: dict[str, str] = {}
+        self._asked: set[str] = set()  # cloud brains the user said yes to since Mr. Kiri started
 
     def prepare(
         self,
@@ -381,6 +388,7 @@ class CloudService:
         new_session: bool = False,
         by_user: bool = False,
         brain: str | None = None,
+        note: str | None = None,
     ) -> CloudRequest:
         """``by_user``: the user typed this request (``/cloud``), so they may share local-only folders.
 
@@ -403,7 +411,14 @@ class CloudService:
                 "Workspace mode works only in the workspace folder. Copy what it needs there, "
                 "or share folders in read-only mode.",
             )
-        real_folders = check_folders(self.policy, list(folders), by_user=by_user)
+        trusted_with_local_only = profile is not None and profile.local_only
+        real_folders = check_folders(self.policy, list(folders), by_user=by_user or trusted_with_local_only)
+        if profile is not None and profile.folders and mode == READ_ONLY:
+            # The folders this brain always gets (its profile, written by the user). A local-only one
+            # among them needs the profile's own local_only = true.
+            for folder in check_folders(self.policy, list(profile.folders), by_user=trusted_with_local_only):
+                if folder not in real_folders:
+                    real_folders.append(folder)
         # A local-only folder is shared only when it (or a part of it) was named. One that merely sits
         # inside a shared parent folder stays shielded.
         shielded = tuple(
@@ -441,7 +456,11 @@ class CloudService:
             shielded=shielded,
             brain=profile.name if profile is not None else None,
             timeout_s=profile.timeout_s if profile is not None else None,
-        )
+            # Only the user's own requests can go unasked, and only as far as that brain's profile says.
+            preapproved=by_user and profile is not None
+            and (profile.ask == "never" or (profile.ask == "session" and profile.name in self._asked)),
+            note=note,
+        )  # fmt: skip
         if not new_session:
             request = dataclasses.replace(request, resume=self._sessions.get(self._session_key(request)))
         check = getattr(self.backend, "check", None)  # backend-specific checks, before the user is asked
@@ -488,6 +507,7 @@ class CloudService:
             "cloud_run",
             request_id=request_id,
             brain=request.brain,
+            asked=not request.preapproved,
             backend=self.backend.name,
             mode=request.mode,
             model=result.model or request.model,
@@ -505,6 +525,8 @@ class CloudService:
         )
         if result.ok and result.session_id:
             self._sessions[self._session_key(request)] = result.session_id
+        if request.brain is not None:
+            self._asked.add(request.brain)  # it ran: the user said yes, or the profile did
         return result
 
     def spent_today(self) -> float:

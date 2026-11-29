@@ -71,6 +71,7 @@ class CloudCommandParams(BaseModel):
     budget_usd: float | None = None
     new_session: bool = False
     brain: str | None = Field(default=None, max_length=32)
+    note: str | None = Field(default=None, max_length=6000)  # how to answer (the persona); set by the core, not typed
 
 
 class CloudCommand(Tool):
@@ -89,6 +90,10 @@ class CloudCommand(Tool):
     def run(self, params: CloudCommandParams) -> ToolResult:
         return _run(self.service, self._prepare(params))
 
+    def preapproved(self, params: CloudCommandParams) -> bool:
+        """The user's own request to a brain whose profile says it need not be asked about."""
+        return self._prepare(params).preapproved
+
     def _prepare(self, params: CloudCommandParams) -> CloudRequest:
         return self.service.prepare(
             params.task,
@@ -99,6 +104,7 @@ class CloudCommand(Tool):
             new_session=params.new_session,
             by_user=True,  # the user typed this: they may share a local-only folder themselves
             brain=params.brain,
+            note=params.note,
         )
 
 

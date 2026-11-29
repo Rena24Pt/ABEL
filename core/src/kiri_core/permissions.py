@@ -211,6 +211,13 @@ class Policy:
             editable_paths=tuple(p for p in self.editable_paths if not self.is_local_only(p)),
         )
 
+    def limited_to(self, folders: tuple[str, ...] | list[str]) -> Policy:
+        """This policy for a brain that may read only these folders. Each must itself be readable
+        under this policy (so the denylist and the allowed folders still hold); what is denied
+        inside them stays denied. Raises ``PathDenied`` for a folder that may not be read."""
+        roots = tuple(dict.fromkeys(self.check_read(folder) for folder in folders))
+        return dataclasses.replace(self, read_roots=roots)
+
     # --- checks --------------------------------------------------------------------
 
     def check_read(self, path: str | Path) -> Path:

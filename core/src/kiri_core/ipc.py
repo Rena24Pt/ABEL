@@ -17,6 +17,7 @@ Safety properties of the server:
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import socket
@@ -29,7 +30,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from kiri_core import commands
+from kiri_core import commands, persona
 from kiri_core.agent import Agent, AgentReply
 from kiri_core.confirm import DenyAll
 from kiri_core.tools.base import ConfirmRequest
@@ -259,6 +260,7 @@ class IpcServer:
         self._voice_times: list[float] = []
         self._notice_times: list[float] = []
         self._notice_lock = threading.Lock()
+        self._before_rest: str | None = None  # the brain he had before a chat brain stood in for his rest
         agent.rest.on_change = self._rest_changed
         agent.about = self._about
         self.confirm_timeout_s = confirm_timeout_s
@@ -591,8 +593,16 @@ class IpcServer:
         """The state he is in when nothing is being asked of him."""
         return "resting" if self.agent.rest.active else "idle"
 
+    def _rest_brain(self):
+        """The brain that answers while he rests, if the user named one (``[defaults] rest``)."""
+        session = self.agent.session
+        name = session.brains.rest if session is not None else None
+        return session.brains.all.get(name) if name else None
+
     def _rest_changed(self, active: bool) -> None:
-        """He starts or stops resting. Resting, the local model leaves the GPU; the avatar is told."""
+        """He starts or stops resting. Resting, the local model leaves the GPU; the avatar is told.
+        With a rest brain that is a chat brain, he thinks with that one meanwhile and with the one
+        he had before again afterwards."""
         unloaded = False
         if active and self.agent.models is not None and not self.agent.off_machine:
             try:
@@ -602,8 +612,21 @@ class IpcServer:
                     unloaded = True
             except Exception:  # noqa: BLE001  (a server that cannot unload: he rests all the same)
                 unloaded = False
+        stand_in = self._rest_brain()
+        session = self.agent.session
         try:
-            self.agent.audit.log("rest", active=active, forced=self.agent.rest.forced, model_unloaded=unloaded)
+            if active and stand_in is not None and stand_in.kind == "tools" and session is not None:
+                before = self.agent.brain.name if self.agent.brain is not None else None
+                session.switch(self.agent, stand_in.name)  # asks, or not, as that brain's profile says
+                self._before_rest = before
+            elif not active and self._before_rest is not None and session is not None:
+                before, self._before_rest = self._before_rest, None
+                session.switch(self.agent, before)
+        except Exception:  # noqa: BLE001  (no yes, no key, no such brain: he rests without a stand-in)
+            pass
+        try:
+            self.agent.audit.log("rest", active=active, forced=self.agent.rest.forced, model_unloaded=unloaded,
+                                 stand_in=stand_in.name if stand_in is not None else None)  # fmt: skip
         except Exception:  # noqa: BLE001
             pass
         avatar = self._avatar
@@ -613,9 +636,40 @@ class IpcServer:
             except OSError:
                 pass
 
-    def _answer_resting(self, link: _Link, text: str) -> None:
+    def _rest_note(self) -> str:
+        """How a cloud agent standing in for him is told to answer: in his manner, and plainly."""
+        manner = self.agent.persona or ""
+        return (manner + "\n\n" if manner else "") + (
+            "You are answering in place of the local model, which is resting while the user plays a game. "
+            "Answer the user directly and briefly. You can read but change nothing here: if they ask for a "
+            "change, say what to do, step by step."
+        )
+
+    def _answer_resting(self, link: _Link, text: str, spoken: bool = False) -> None:
         """A question while he rests: the local model stays unloaded. It goes to the cloud brain, which
         asks for a yes and shows what would be sent, as always; without one, he says he is resting."""
+        stand_in = self._rest_brain()
+        if stand_in is not None and stand_in.kind == "claude-code" and self.agent.cloud is not None:
+            # The rest brain is a cloud agent: it answers in his manner, asked or not as its profile says.
+            link.send({"type": "state", "value": "thinking"})
+            try:
+                reply = self.agent.handle_cloud(text, brain=stand_in.name, note=self._rest_note())
+            except Exception:
+                link.send(_error("internal_error", "Something went wrong inside Mr. Kiri."))
+                link.send({"type": "state", "value": self._at_ease()})
+                return
+            if not reply.error_code:
+                said, face = persona.split_face(reply.text)
+                reply = dataclasses.replace(reply, text=said or reply.text, face=face)
+                self._send_reply(link, reply, typing_ms=self._speak(reply.text, spoken))
+                return
+            if reply.error_code != "declined":
+                self._send_reply(link, reply)
+                return
+            reply = AgentReply("Then it waits: I am resting while your game runs. /rest off wakes me and loads the model again.",
+                               reply.request_id, None, actions=reply.actions, face="tired")  # fmt: skip
+            self._send_reply(link, reply)
+            return
         if self.agent.cloud is None:
             link.send({
                 "type": "assistant_message", "source": "local", "actions": [], "cost_usd": None, "request_id": "",
@@ -638,8 +692,9 @@ class IpcServer:
         self._send_reply(link, reply)
 
     def _answer(self, link: _Link, text: str, spoken: bool = False) -> None:
-        if self.agent.rest.active:
-            return self._answer_resting(link, text)
+        chat_stand_in = self._before_rest is not None  # resting, but thinking with the rest brain meanwhile
+        if self.agent.rest.active and not chat_stand_in:
+            return self._answer_resting(link, text, spoken)
         link.send({"type": "state", "value": "thinking"})
         try:
             reply = self.agent.handle(text)

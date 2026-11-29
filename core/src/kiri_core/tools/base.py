@@ -156,6 +156,11 @@ class ToolRegistry:
         if tool.level is PermissionLevel.READ:
             return tool.run(params)
         summary, details = tool.describe(params)  # the tool's own pre-checks run here
+        # A tool may say that this one call needs no question (the user's own request to a brain they
+        # marked as trusted). The checks above ran all the same; only the question is left out.
+        unasked = getattr(tool, "preapproved", None)
+        if unasked is not None and unasked(params) is True:
+            return tool.run(params)
         if confirm is None:
             raise ToolError("needs_confirmation", "That action needs your confirmation, and nobody can be asked.")
         request = ConfirmRequest(

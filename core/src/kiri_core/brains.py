@@ -17,6 +17,23 @@
 Without the file there is one brain, ``local``, taken from the ``KIRI_LLM_*`` environment
 variables, with every tool group: what Mr. Kiri did before profiles existed.
 
+**Trust is set per brain** (for brains that are not on this machine):
+
+    [brains.haiku]
+    kind = "claude-code"
+    model = "haiku"
+    ask = "never"                       # "always" (default), "session" or "never": how often the
+                                        # "this leaves your machine" question is asked for it
+    folders = ["~/Projects/demo"]       # what it may read: for a cloud agent, shared with every
+                                        # task; for a "tools" brain, the only folders its tools see
+    local_only = true                   # it may be given your local-only folders (default: false)
+
+    [defaults]
+    rest = "haiku"                      # the brain that answers while Mr. Kiri rests (a game runs)
+
+``ask`` covers only *sending the question out*. Whatever a brain is trusted with, the denylist
+holds, changes still show their own confirmation, every request is logged, and budgets apply.
+
 Two rules are enforced when the file is read:
 
 - strict parsing: an unknown key, kind, tool group or mode is an error, never ignored;
@@ -48,10 +65,13 @@ _NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 _MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:\[\]/-]{0,95}$")
 _URL_RE = re.compile(r"^[!-~]{1,2000}$")  # printable ASCII, no spaces
 _RESERVED_NAMES = {"add", "key"}  # words the /brain command uses itself
+ASK_CHOICES = ("always", "session", "never")
+MAX_BRAIN_FOLDERS = 8
+_TRUST_KEYS = {"ask", "folders", "local_only"}
 _KEYS = {
     "tools": {"kind", "url", "model", "timeout_s", "tools", "location", "key", "budget_per_request",
-              "usd_per_mtok_in", "usd_per_mtok_out"},
-    "claude-code": {"kind", "model", "modes", "budget_per_request", "timeout_s"},
+              "usd_per_mtok_in", "usd_per_mtok_out"} | _TRUST_KEYS,
+    "claude-code": {"kind", "model", "modes", "budget_per_request", "timeout_s"} | _TRUST_KEYS,
 }
 
 
@@ -79,6 +99,15 @@ class Brain:
     # None: not priced, so nothing is counted. Both are set, or neither.
     usd_per_mtok_in: float | None = None
     usd_per_mtok_out: float | None = None
+    # Trust, for a brain that is not on this machine. How often the user is asked before something
+    # is sent to it: "always" (every cloud task; every switch to a remote chat brain), "session"
+    # (the first time after Mr. Kiri starts) or "never".
+    ask: str = "always"
+    # What it may read. A cloud agent is given these folders with every read-only task; a "tools"
+    # brain's tools see only these (empty: the usual allowed folders). Written as typed ("~/x").
+    folders: tuple[str, ...] = ()
+    # May it be given local-only folders (the notes vault)? Off unless the user says so here.
+    local_only: bool = False
 
 
 def is_this_machine(url: str) -> bool:
@@ -100,6 +129,7 @@ class Brains:
     all: dict[str, Brain]
     chat: str  # the default brain to talk to (a "tools" brain)
     cloud: str | None = None  # the default cloud agent, if any
+    rest: str | None = None  # the brain that answers while he rests (a game runs), if any
     path: Path | None = None  # the brains file these came from (or would be written to)
 
     @classmethod
@@ -135,8 +165,8 @@ def _parse(data: dict, path: Path) -> Brains:
     tables, defaults = data.get("brains", {}), data.get("defaults", {})
     if not isinstance(tables, dict) or not isinstance(defaults, dict) or not tables:
         raise fail("it must define at least one [brains.NAME]")
-    if set(defaults) - {"chat", "cloud"}:
-        raise fail(f"unknown key(s) {sorted(set(defaults) - {'chat', 'cloud'})} in [defaults]")
+    if set(defaults) - {"chat", "cloud", "rest"}:
+        raise fail(f"unknown key(s) {sorted(set(defaults) - {'chat', 'cloud', 'rest'})} in [defaults]")
 
     brains: dict[str, Brain] = {}
     for name, table in tables.items():
@@ -194,6 +224,24 @@ def _parse(data: dict, path: Path) -> Brains:
         else:
             values["location"] = "remote"  # a cloud agent is never on this machine
             values["modes"] = _choices(table, "modes", CLOUD_MODES, name, fail)
+        if values["location"] == "local" and _TRUST_KEYS & set(table) - {"folders"}:
+            raise fail(f"brains.{name} is on this machine: ask and local_only are for brains that are not")
+        if "ask" in table:
+            if table["ask"] not in ASK_CHOICES:
+                raise fail(f"brains.{name}.ask must be one of {list(ASK_CHOICES)}")
+            values["ask"] = table["ask"]
+        if "local_only" in table:
+            if table["local_only"] not in (True, False):
+                raise fail(f"brains.{name}.local_only must be true or false")
+            values["local_only"] = table["local_only"]
+        if "folders" in table:
+            folders = table["folders"]
+            good = isinstance(folders, list) and 0 < len(folders) <= MAX_BRAIN_FOLDERS and all(
+                isinstance(f, str) and 0 < len(f) <= 500 and (f == "~" or f.startswith("~/") or f.startswith("/"))
+                and "\x00" not in f and "\n" not in f for f in folders)  # fmt: skip
+            if not good:
+                raise fail(f"brains.{name}.folders must be a list of up to {MAX_BRAIN_FOLDERS} folders starting with '/' or '~/'")
+            values["folders"] = tuple(dict.fromkeys(folders))
         brains[name] = Brain(**values)
 
     chat_brains = [b.name for b in brains.values() if b.kind == "tools"]
@@ -204,7 +252,10 @@ def _parse(data: dict, path: Path) -> Brains:
         raise fail("defaults.chat must name a brain of kind 'tools' (there must be at least one)")
     if cloud is not None and cloud not in cloud_brains:
         raise fail("defaults.cloud must name a brain of kind 'claude-code'")
-    return Brains(brains, chat=chat, cloud=cloud, path=path)
+    rest = defaults.get("rest")
+    if rest is not None and (rest not in brains or brains[rest].location == "local"):
+        raise fail("defaults.rest must name a brain that is not on this machine (the local model is what rests)")
+    return Brains(brains, chat=chat, cloud=cloud, rest=rest, path=path)
 
 
 def _choices(table: dict, key: str, allowed: tuple[str, ...], name: str, fail) -> tuple[str, ...]:
@@ -218,12 +269,14 @@ def _choices(table: dict, key: str, allowed: tuple[str, ...], name: str, fail) -
 
 # --- adding a brain -----------------------------------------------------------------------
 
-_KEY_ORDER = ("kind", "url", "location", "model", "key", "tools", "modes", "usd_per_mtok_in", "usd_per_mtok_out",
-              "budget_per_request", "timeout_s")
+_KEY_ORDER = ("kind", "url", "location", "model", "key", "tools", "modes", "ask", "folders", "local_only",
+              "usd_per_mtok_in", "usd_per_mtok_out", "budget_per_request", "timeout_s")
 
 
 def _toml(value: Any) -> str:
     """A TOML value. Text is written as a quoted, escaped string, so it cannot add lines of its own."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
     if isinstance(value, str):
         return json.dumps(value)
     if isinstance(value, (int, float)) and not isinstance(value, bool):
@@ -253,6 +306,12 @@ def _settings_of(brain: Brain) -> dict[str, Any]:
     for key in ("model", "key", "usd_per_mtok_in", "usd_per_mtok_out", "budget_per_request", "timeout_s"):
         if getattr(brain, key) is not None:
             settings[key] = getattr(brain, key)
+    if brain.ask != "always":
+        settings["ask"] = brain.ask
+    if brain.folders:
+        settings["folders"] = list(brain.folders)
+    if brain.local_only:
+        settings["local_only"] = True
     return settings
 
 

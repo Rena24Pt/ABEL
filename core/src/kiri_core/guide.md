@@ -168,6 +168,31 @@ its tools read is sent over the network. So the cloud rules apply to it:
 
 Use `https`, or a private network such as a VPN, when the server is not on your own network.
 
+### Trust
+
+A brain that is not on this PC has a trust setting of its own. You decide which brains you trust and how far:
+
+```toml
+[brains.haiku]
+kind = "claude-code"
+model = "haiku"
+ask = "never"                 # "always" (default), "session" or "never"
+folders = ["~/Projects/demo"] # what it may read without being told each time
+local_only = false            # true: it may be given your local-only folders too
+
+[defaults]
+rest = "haiku"                # who answers while Mr. Kiri rests (see /guide rest)
+```
+
+- `ask` is how often you get the "this leaves your machine" card for that brain: every time, the first
+  time after Mr. Kiri starts, or never. It only covers sending *your own* request out. A request the local
+  model proposes always asks, and anything that changes something still shows its own card.
+- `folders`: for a cloud agent, folders shared with every read-only task; for a chat brain on another
+  machine, the only folders its tools can see.
+- `local_only`: off unless you turn it on for that brain.
+- Always the same, whatever the trust: the privacy rules (keys, `~/.ssh`, browser profiles), the budgets,
+  and the audit log, which records every request and whether you were asked.
+
 ### API keys
 
 Some servers, such as a model provider on the internet, need an API key. The key never goes into
@@ -353,9 +378,11 @@ Rest mode: while you play, Mr. Kiri gives the graphics card back.
   is running: the local model is unloaded (its video memory is what the game needs) and he rests. A film in
   fullscreen does not do this: the GPU stays calm. About 30 seconds after nothing is fullscreen any more he is
   back; the model returns with your next question.
-- **Asking him something meanwhile.** The model stays unloaded. Your question is offered to the cloud agent
-  instead, with the usual card that shows what would be sent and asks for a yes. Say no, or have no cloud agent
-  set up, and he tells you he is resting.
+- **Asking him something meanwhile.** The model stays unloaded. If you named a rest brain (`rest = "NAME"`
+  under `[defaults]` in `brains.toml`), that brain answers in his place: a chat brain on another machine takes
+  over the conversation, a cloud agent answers each question in his manner. Whether you are asked first is that
+  brain's own `ask` setting (see `/guide brains`). Without a rest brain, your question is offered to the default
+  cloud agent with its usual card, and on a no he tells you he is resting.
 - **You decide.** `/rest on` rests now and until `/rest off`. `/rest off` wakes him; if he was wrong about a
   game, he then leaves that fullscreen window alone until it is gone. `/rest` says which it is.
 - `/load NAME` still loads a model whenever you say so, resting or not.
