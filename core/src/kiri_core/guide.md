@@ -308,7 +308,8 @@ What Mr. Kiri remembers about you from one conversation to the next.
   silence, switching brains, or Mr. Kiri shutting down), the local model writes a note of a sentence or two
   about what you wanted and what came of it. The newest five are shown to it in later conversations, so he
   knows what you talked about last time. They appear in `/memory` as `c1`, `c2`, ...; `/memory forget c2`
-  removes one. He keeps the last 50. No note is written when no model is loaded at that moment, for a
+  removes one. He keeps the last 50. The model itself decides whether a conversation is worth a note: small
+  talk, jokes and playing around get none. No note is written when no model is loaded at that moment, for a
   conversation that read your local-only folders, or with a brain on another machine. A note is the model's
   own wording, so it can be imprecise: it is a reminder of the topic, not a record.
 - This is separate from notes: a note is something you wanted written down in your notes file; a fact is

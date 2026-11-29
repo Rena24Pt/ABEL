@@ -469,3 +469,19 @@ def test_the_memory_command_lists_and_forgets_conversation_notes(tmp_path: Path,
     for bad in ["/memory forget c", "/memory forget cc1", "/memory forget c-1", "/memory forget c1 2", "/memory forget C1"]:
         assert run_text_command(agent, bad).startswith("Usage:"), bad
     assert "Downloads" not in (tmp_path / "audit.jsonl").read_text()
+
+
+@pytest.mark.parametrize("answer", ["NOTHING", "nothing", "Nothing.", " NOTHING \n[face: smirk]", "**NOTHING**", '"NOTHING"'])
+def test_a_conversation_the_model_finds_not_worth_remembering_gets_no_note(policy: Policy, memory: Memory, tmp_path: Path, answer: str) -> None:
+    agent, llm = talk(policy, memory, tmp_path, text("Ha! Good one, sir."), text(answer))
+    agent.reset()
+    assert memory.chat_notes() == [] and len(llm.calls) == 2
+    assert '"skipped":true' in (tmp_path / "audit.jsonl").read_text()
+    assert "NOTHING" in NOTE_INSTRUCTIONS and "small talk" in NOTE_INSTRUCTIONS
+
+
+def test_a_note_that_merely_contains_the_word_is_still_a_note(policy: Policy, memory: Memory, tmp_path: Path) -> None:
+    note = "The user checked the backup job and nothing was missing."
+    agent, _ = talk(policy, memory, tmp_path, text("All there."), text(note))
+    agent.reset()
+    assert [n.text for n in memory.chat_notes()] == [note]

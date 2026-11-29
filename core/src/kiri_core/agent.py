@@ -122,11 +122,16 @@ DEFAULT_MAX_HISTORY_CHARS = 12_000
 CONVERSATION_PAUSE_S = 60 * 60
 NOTE_TURNS = 10  # how much of a conversation the note is written from
 NOTE_TURN_CHARS = 400
+NOTHING_TO_NOTE = "NOTHING"  # the model's answer for a conversation not worth remembering
 NOTE_INSTRUCTIONS = (
     "You are writing a note for your own memory about a conversation with the user that has just "
     "ended. Write at most two sentences: what the user wanted and what came of it. Topics and "
     "outcomes only: no file contents, no passwords, keys or tokens, no quotations, no greeting. "
-    "Plain text. Write only the note."
+    "Plain text. Write only the note.\n"
+    "Not every conversation is worth a note. If it was only small talk, greetings, jokes, teasing or "
+    "playing around, or a one-off question nobody will care about tomorrow, write exactly the one "
+    f"word {NOTHING_TO_NOTE} instead. Write a note only for something the user did, decided, was working "
+    "on, or would want you to know next time."
 )
 STEP_LIMIT_NOTE = (
     "[Step limit reached] Answer now, using only what you have already found. Do not call any more "
@@ -363,8 +368,11 @@ class Agent:
                 {"role": "user", "content": "The conversation:\n\n" + "\n\n".join(lines)},
             ])  # fmt: skip
             text = persona_text.split_face(reply.content or "")[0]
-            note = self.memory.add_chat_note(text) if not reply.tool_calls else None
-            self.audit.log("chat_note", ok=note is not None, turns=len(turns), chars=len(note.text) if note else 0)
+            # The model's own judgement: small talk and the like get no note.
+            skipped = text.strip().strip(".!\"'`*").upper() == NOTHING_TO_NOTE
+            note = self.memory.add_chat_note(text) if not reply.tool_calls and not skipped else None
+            self.audit.log("chat_note", ok=note is not None, turns=len(turns), chars=len(note.text) if note else 0,
+                           skipped=skipped)  # fmt: skip
             return note is not None
         except Exception:  # noqa: BLE001  (a model, a database, a log: none of them may break a reset or a shutdown)
             return False
