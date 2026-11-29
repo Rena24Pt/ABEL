@@ -86,6 +86,16 @@ pub enum FromCore {
         message: String,
     },
     ResetDone,
+    /// Coding agents at work elsewhere on this PC (Claude Code, Codex), as they report themselves:
+    /// one line to show, and how many are working and how many wait for the user.
+    CodeSessions {
+        #[serde(default)]
+        line: String,
+        #[serde(default)]
+        working: u32,
+        #[serde(default)]
+        waiting: u32,
+    },
     /// What the voice service heard the user say: it goes into the chat as if it had been typed.
     Heard {
         text: String,
@@ -321,6 +331,11 @@ mod tests {
         );
         assert_eq!(parse(r#"{"type": "notice", "text": "x", "title": null}"#), Some(FromCore::Notice { text: "x".into(), title: None }));
         assert_eq!(parse(r#"{"type": "heard", "text": "what time is it"}"#), Some(FromCore::Heard { text: "what time is it".into() }));
+        assert_eq!(
+            parse(r#"{"type": "code_sessions", "line": "Claude Code is working in demo", "working": 1, "waiting": 0}"#),
+            Some(FromCore::CodeSessions { line: "Claude Code is working in demo".into(), working: 1, waiting: 0 })
+        );
+        assert_eq!(parse(r#"{"type": "code_sessions"}"#), Some(FromCore::CodeSessions { line: String::new(), working: 0, waiting: 0 }));
         assert_eq!(
             parse(r#"{"type": "error", "code": "llm_unavailable", "message": "Down.", "request_id": "r1"}"#),
             Some(FromCore::Error { code: "llm_unavailable".into(), message: "Down.".into() })

@@ -345,6 +345,21 @@ is never read by a model and cannot start anything. Without him running, the sam
 desktop notification (`--no-fallback` turns that off). At most six notices a minute are shown, 500 characters
 each. With do-not-disturb on (`/quiet`) the notice still appears in the chat box, but he stays where he is.
 
+## Sessions
+
+Other agents at work: Mr. Kiri can mirror your coding-agent sessions (Claude Code, Codex).
+
+- While one works, his chat box says so ("Claude Code is working in PROJECT") and his tie is lit.
+- When one **needs your OK**, he comes over with a card, and looks curious until it is answered.
+- When one finishes a real piece of work (45 seconds or more) or fails, he tells you. A quick answer is not
+  worth a word.
+- He learns this from the agent's own hooks, which call `kiri session working`, `waiting`, `done`, `error` or
+  `gone`. That command passes on the state and the name of the project folder and nothing else: not your
+  prompt, not the agent's output, no file. It prints nothing and never fails, so it cannot disturb the agent.
+- For Claude Code the hooks go into its settings file (`~/.claude/settings.json`): `UserPromptSubmit` runs
+  `kiri session working`, `Notification` runs `kiri session waiting`, `Stop` runs `kiri session done`, and
+  `SessionEnd` runs `kiri session gone`.
+
 ## Voice
 
 Talking to Mr. Kiri and hearing him answer. Everything runs on this PC.

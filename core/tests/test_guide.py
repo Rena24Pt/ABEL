@@ -36,7 +36,7 @@ def run_cli(tmp_path: Path, *lines: str) -> str:
 
 def test_the_guide_has_the_main_topics() -> None:
     topics = guide.topics()
-    for name in ["start", "commands", "confirmations", "brains", "cloud", "privacy", "notes", "voice", "rest", "memory", "settings", "problems"]:
+    for name in ["start", "commands", "confirmations", "brains", "cloud", "privacy", "notes", "sessions", "voice", "rest", "memory", "settings", "problems"]:
         assert name in topics, name
         assert len(topics[name]) > 200  # a real section, not a stub
 

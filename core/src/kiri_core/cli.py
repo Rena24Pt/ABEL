@@ -13,15 +13,13 @@ import sys
 import json
 import socket
 
-from kiri_core import notify
-from kiri_core.ipc import VOICE_SOCKET_NAME, IpcError, default_socket_path
-
 USAGE = """\
 usage: kiri notify [--title TITLE] [--no-fallback] TEXT...
        kiri listen [start|stop]
        kiri say [--voice NAME] TEXT...
        kiri voices
        kiri hush
+       kiri session working|waiting|done|error|gone [--source claude-code|codex] [--project NAME]
 
   notify   say something through Mr. Kiri: he comes over and shows it. Without him, a desktop
            notification is sent instead (--no-fallback: do not).
@@ -30,11 +28,16 @@ usage: kiri notify [--title TITLE] [--no-fallback] TEXT...
   say      he says this aloud (it is not sent to a model). --voice NAME tries another installed
            voice for this one sentence.
   voices   the voices that are installed, and which one is his.
-  hush     he stops talking and listening at once."""
+  hush     he stops talking and listening at once.
+  session  for a coding agent's hooks: tells Mr. Kiri that a session is working, waits for you, is
+           done, failed or is gone. It reads the hook's own data on its input only for the session's
+           id and folder name, prints nothing, and always succeeds, so it can never disturb the agent."""
 
 
 def voice(request: dict, show: bool = False) -> int:
     """Send one request to the voice service. 0: done; 1: not done, or the voice service is not running."""
+    from kiri_core.ipc import VOICE_SOCKET_NAME, IpcError, default_socket_path
+
     try:
         path = default_socket_path().with_name(VOICE_SOCKET_NAME)
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
@@ -59,7 +62,13 @@ def voice(request: dict, show: bool = False) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
+    if args[:1] == ["session"]:  # first, and without loading anything else: hooks call this all the time
+        from kiri_core.session_hook import session
+
+        return session(args[1:])
     if args[:1] == ["notify"]:
+        from kiri_core import notify
+
         return notify.main(args[1:])
     if args[:1] == ["listen"] and args[1:] in ([], ["start"], ["stop"], ["toggle"]):
         return voice({"type": "listen", "action": args[1] if len(args) > 1 else "toggle"})

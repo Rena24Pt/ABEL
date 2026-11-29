@@ -46,6 +46,7 @@ window.kiri-chat { background: none; }
 .kiri-tag.on-air { background: #210c0f; color: #ff3b47; text-shadow: 0 0 6px rgba(255,59,71,0.75); }
 .kiri-tag.no-signal { color: #2fb8b8; }
 .kiri-meter, .kiri-detail, .kiri-note, .kiri-tools { color: #8f8f98; font-size: 11px; }
+.kiri-code { color: #2fb8b8; font-family: monospace; font-size: 10px; letter-spacing: 1px; }
 .kiri-meter { font-family: monospace; font-size: 10px; letter-spacing: 1px; }
 .kiri-grip { color: #5d5d66; font-size: 12px; padding: 0 3px; }
 .kiri-grip:hover { color: #2fb8b8; }
@@ -107,6 +108,8 @@ pub enum Body {
     Face(&'static str),
     /// A notice from a script or a reminder arrived: he comes over to say it.
     Notice,
+    /// Coding agents elsewhere on this PC: how many are working, how many wait for the user.
+    Code(u32, u32),
 }
 
 /// What he is doing, as far as the chat box knows.
@@ -147,6 +150,8 @@ pub struct Chat {
     tag: gtk::Label,
     /// A sentence under the header when there is something to explain ("the core is not running").
     detail: gtk::Label,
+    /// Who is at work elsewhere (Claude Code, Codex): shown under the header while there is anyone.
+    code: gtk::Label,
     /// "CTX 22%": how full the model's memory of the conversation is.
     meter: gtk::Label,
     log: gtk::Box,
@@ -239,6 +244,11 @@ impl Chat {
         detail.set_wrap(true);
         detail.add_css_class("kiri-detail");
         detail.set_visible(false);
+        let code = gtk::Label::new(None);
+        code.set_xalign(0.0);
+        code.set_wrap(true);
+        code.add_css_class("kiri-code");
+        code.set_visible(false);
 
         let log = gtk::Box::new(gtk::Orientation::Vertical, 8);
         let scroller = gtk::ScrolledWindow::new();
@@ -294,6 +304,7 @@ impl Chat {
         panel.append(&header);
         panel.append(&rule);
         panel.append(&detail);
+        panel.append(&code);
         panel.append(&scroller);
         panel.append(&question);
         panel.append(&suggest);
@@ -305,6 +316,7 @@ impl Chat {
             panel,
             tag,
             detail,
+            code,
             meter,
             log,
             scroller,
@@ -872,6 +884,11 @@ impl Chat {
             FromCore::Error { message, .. } => {
                 self.add(&self.text_label(&message, "kiri-error"));
                 self.tell_body(Body::Mood(Mood::Trouble));
+            }
+            FromCore::CodeSessions { line, working, waiting } => {
+                self.code.set_text(&line);
+                self.code.set_visible(!line.is_empty());
+                self.tell_body(Body::Code(working, waiting));
             }
             FromCore::Heard { text } => {
                 // What the user said aloud: shown and sent like a typed message, but never run as a

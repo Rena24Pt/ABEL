@@ -434,6 +434,8 @@ struct Avatar {
     drag_at: Cell<(i32, i32)>,
     /// In the user's hand right now (dragged far enough to count).
     held: Cell<bool>,
+    /// Coding agents elsewhere on this PC: (how many are working, how many wait for the user).
+    code: Cell<(u32, u32)>,
     /// The expression that came with his last answer, and until when he keeps it.
     said_with: Cell<Option<(&'static str, Instant)>>,
     /// Counts the one-shot animations started: one that was overtaken knows it and does nothing more.
@@ -513,6 +515,7 @@ impl Avatar {
             drag_at: Cell::new((0, 0)),
             held: Cell::new(false),
             said_with: Cell::new(None),
+            code: Cell::new((0, 0)),
             scene: Cell::new(0),
             acting: Cell::new(false),
             wave_on_arrival: Cell::new(false),
@@ -1189,6 +1192,7 @@ impl Avatar {
             _ if self.said_with.get().is_some_and(|(_, until)| until > now) => self.said_with.get().map_or("smirk", |(face, _)| face),
             _ if self.pleased_until.get().is_some_and(|until| until > now) => "playful",
             _ if bidding => "curious", // looking over at the user
+            _ if self.code.get().1 > 0 => "curious", // an agent elsewhere waits for the user's OK
             _ if matches!(feeling, world::Feeling::Sulking(_)) && !busy => "bored",
             chat::Mood::NoSignal => "tired",
             chat::Mood::Resting => "bored", // off duty while the user plays
@@ -1197,7 +1201,8 @@ impl Avatar {
         };
         self.view.set_thinking(mood == chat::Mood::Thinking);
         self.view.set_listening(mood == chat::Mood::Listening);
-        self.view.set_tie((busy || bidding) && !matches!(mood, chat::Mood::NoSignal | chat::Mood::Resting));
+        let at_work_elsewhere = self.code.get() != (0, 0); // he is "on air" while an agent of the user's is busy
+        self.view.set_tie((busy || bidding || at_work_elsewhere) && !matches!(mood, chat::Mood::NoSignal | chat::Mood::Resting));
         self.view.set_expression(self.expression(name).or_else(|| self.expression("neutral")));
     }
 
@@ -1356,6 +1361,10 @@ impl Avatar {
                 return self.refresh_look();
             }
             chat::Body::Greeting => return self.greet(),
+            chat::Body::Code(working, waiting) => {
+                self.code.set((working, waiting));
+                return self.refresh_look();
+            }
             chat::Body::Notice => {
                 // Something to tell the user: he shows himself, wakes, lights his tie, and (unless
                 // told not to disturb) comes to the monitor in use and waves.

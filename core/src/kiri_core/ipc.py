@@ -33,6 +33,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from kiri_core import commands, persona
 from kiri_core.agent import Agent, AgentReply
 from kiri_core.confirm import DenyAll
+from kiri_core.sessions import Sessions
 from kiri_core.tools.base import ConfirmRequest
 
 PROTOCOL = 2
@@ -52,6 +53,7 @@ NOTIFY_READ_TIMEOUT_S = 2.0
 VOICE_SOCKET_NAME = "kiri-voice.sock"  # the voice service's own socket: answers go there to be said aloud
 MAX_HEARD_CHARS = 1000
 VOICE_EVENTS_PER_MINUTE = 60
+SESSION_EVENTS_PER_MINUTE = 120
 VOICE_ANSWER_TIMEOUT_S = 0.5  # the voice only has to say what it will do; an answer never waits longer for it
 
 
@@ -131,8 +133,19 @@ class _Voice(_Strict):
     text: str | None = Field(default=None, max_length=MAX_HEARD_CHARS)
 
 
-_INCOMING = {"user_message": _UserMessage, "confirm_response": _ConfirmResponse, "reset": _Reset,
-             "command": _Command, "complete": _Complete, "notify": _Notify, "voice": _Voice}  # fmt: skip
+class _SessionEvent(_Strict):
+    """A coding agent somewhere on this PC reports its state (see sessions.py): a state and a project
+    name, nothing of what it is working on."""
+
+    type: Literal["session"]
+    source: Literal["claude-code", "codex"]
+    event: Literal["working", "waiting", "done", "error", "gone"]
+    id: str = Field(min_length=1, max_length=80)
+    project: str | None = Field(default=None, max_length=200)
+
+
+_INCOMING = {"user_message": _UserMessage, "confirm_response": _ConfirmResponse, "reset": _Reset, "command": _Command,
+             "complete": _Complete, "notify": _Notify, "voice": _Voice, "session": _SessionEvent}  # fmt: skip
 
 
 def _parse(line: bytes) -> _Strict | None:
@@ -258,6 +271,8 @@ class IpcServer:
         self._avatar: _Link | None = None  # the connected avatar, for notices
         self.voice_path = Path(voice_path) if voice_path is not None else None
         self._voice_times: list[float] = []
+        self.sessions = Sessions()  # coding agents at work elsewhere on this PC, as they report themselves
+        self._session_times: list[float] = []
         self._notice_times: list[float] = []
         self._notice_lock = threading.Lock()
         self._before_rest: str | None = None  # the brain he had before a chat brain stood in for his rest
@@ -350,6 +365,9 @@ class IpcServer:
             if isinstance(message, _Voice):
                 link.send(self._voice_event(message))
                 return
+            if isinstance(message, _SessionEvent):
+                link.send(self._session_event(message))
+                return
             text = clean_notice(message.text) if isinstance(message, _Notify) else ""
             if not text:
                 link.send(_error("bad_message", "That is not a notice I can show."))
@@ -440,6 +458,8 @@ class IpcServer:
             "type": "hello", "protocol": PROTOCOL, "state": self._at_ease(),
             "commands": [{"name": name, "usage": usage, "help": what} for name, usage, what in commands.COMMANDS],
         })  # fmt: skip
+        if self.sessions.line(time.monotonic()):
+            link.send(self._sessions_status(time.monotonic()))  # who is at work elsewhere right now
         while not self._closed:
             try:
                 line = link.read_line(None)
@@ -449,7 +469,7 @@ class IpcServer:
             if line is None:
                 return
             message = _parse(line)
-            if message is None or isinstance(message, (_Notify, _Voice)):  # those have a socket of their own
+            if message is None or isinstance(message, (_Notify, _Voice, _SessionEvent)):  # those have a socket of their own
                 link.send(_error("bad_message", "That message is not valid."))
             elif isinstance(message, _ConfirmResponse):
                 link.send(_error("nothing_to_confirm", "There is no open confirmation."))
@@ -535,6 +555,33 @@ class IpcServer:
         else:
             text += " You have no voice right now: the voice service is not running."
         return text
+
+    # --- other agents' sessions -----------------------------------------------------------------
+
+    def _session_event(self, message: _SessionEvent) -> dict[str, Any]:
+        """A coding agent reports its state. The avatar is told who is at work and who waits; what is
+        worth a word (it needs the user, it finished a real piece of work, it failed) becomes a notice."""
+        now = time.monotonic()
+        with self._notice_lock:
+            self._session_times = [t for t in self._session_times if now - t < 60.0]
+            if len(self._session_times) >= SESSION_EVENTS_PER_MINUTE:
+                return _error("too_many", "Too many session events in a minute: this one was dropped.")
+            self._session_times.append(now)
+            say = self.sessions.update(message.source, message.id, message.event, message.project, now)
+            status = self._sessions_status(now)
+        avatar = self._avatar
+        if avatar is not None:
+            try:
+                avatar.send(status)
+                if say:
+                    avatar.send({"type": "notice", "text": say, "title": "At work elsewhere"})
+            except OSError:
+                pass
+        return {"type": "session_done", "shown": avatar is not None}
+
+    def _sessions_status(self, now: float) -> dict[str, Any]:
+        working, waiting = self.sessions.counts(now)
+        return {"type": "code_sessions", "line": self.sessions.line(now), "working": working, "waiting": waiting}
 
     # --- voice ----------------------------------------------------------------------------------
 

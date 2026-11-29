@@ -102,6 +102,15 @@ sent. A `user_message` in this state is not answered by the local model: with a 
 `confirm_request` of level `cloud` (as `/cloud TEXT` would), otherwise an `assistant_message` saying that he is
 resting. `idle` is sent when rest ends.
 
+## Other agents' sessions
+
+A coding agent's hooks report its state with `kiri session EVENT`, which sends one line to the notice socket:
+`{"type": "session", "source": "claude-code"|"codex", "event": "working"|"waiting"|"done"|"error"|"gone",
+"id": "...", "project": "..."}`. No other field is accepted: nothing of what the agent is working on can
+travel this way. The core answers `{"type": "session_done", "shown": true|false}` and sends the avatar
+`{"type": "code_sessions", "line": "...", "working": N, "waiting": N}` (also right after `hello`, when someone
+is at work), plus a `notice` when a session needs the user, finished at least 45 s of work, or failed.
+
 ## Voice
 
 The voice service reports over the notice socket with `{"type": "voice", "event": ..., "text": ...}`; the core
