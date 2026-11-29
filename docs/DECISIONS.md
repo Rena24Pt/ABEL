@@ -212,6 +212,10 @@ The project's decisions, with date and reason. The security principles they refe
 | 2026-11-30 | Codex runs have no network (commands) and no web search, in both modes; hooks, apps, plugins, skills, memories, subagents, browser and computer use are switched off per run | Domain allow-lists in Codex need an experimental proxy feature, and without it "network on" is unrestricted |
 | 2026-11-30 | Codex is not priced: it reports tokens only (logged as `tokens_in`/`tokens_out`), so its runs skip the money budget and the card says so. `cloud.toml`'s `default_model` is not passed to it (found live: it was handed "sonnet") | It runs on the owner's ChatGPT plan |
 | 2026-11-30 | `~/.codex` joins the default denylist | It holds Codex's login token and session transcripts, like `~/.claude` |
+| 2026-11-30 | Control panel, part 1 (interactive commands): the core owns the choices and the avatar only draws them. A typed command is sent with `menus: true`; one that still needs a choice is answered with a `menu` (protocol 3) whose items are a complete command to run, a partial command to open next, or text to put in the entry line. `menus.py` builds them; `picker.rs` is the avatar's state machine | One place knows models, brains, modes and folders. A picked item is an ordinary command line, so it goes through the same handler, checks, confirmations and log as a typed one, and the avatar still decides nothing |
+| 2026-11-30 | A menu is shown only if it answers the latest thing asked (`Picker::accepts`); typing, a confirmation, a notice, an error or a lost connection closes it | A late answer must not open over what the user is doing, and a confirmation always comes first |
+| 2026-11-30 | His body's one-step commands (`/hide`, `/monitor`, `/head`, `/body`, `/quiet`, `/away`) have no picker of their own; they are rows in the list of all commands (`/`), added by the avatar | They have nothing to choose. A deviation from the design's list |
+| 2026-11-30 | Menus hold at most 16 rows (the plan said 12) | Found live: the guide has 13 topics, and two were cut off |
 
 ## 2026-11-27: Step 0 probe, tool calling on PolyStrata (Inkling 2 Mini UD-Q4_K_XL)
 

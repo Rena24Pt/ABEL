@@ -127,9 +127,9 @@ def test_a_model_server_that_is_down_gives_no_menu(tmp_path) -> None:
 def test_a_long_list_is_cut_and_says_so(tmp_path) -> None:
     agent = agent_with(tmp_path, Models(*[f"model-{n:02}" for n in range(40)]))
     m = menus.menu(agent, "/model")
-    assert len(m.items) == menus.MAX_ITEMS == 12 and m.items[-1].run == "/model unload"
-    assert [i.label for i in m.items[:11]] == [f"model-{n:02}" for n in range(11)]
-    assert m.note == "29 more: type the name instead"
+    assert len(m.items) == menus.MAX_ITEMS == 16 and m.items[-1].run == "/model unload"
+    assert [i.label for i in m.items[:15]] == [f"model-{n:02}" for n in range(15)]
+    assert m.note == "25 more: type the name instead"
     assert menus.menu(agent_with(tmp_path, Models("a", "b")), "/model").note == ""
 
 
@@ -282,7 +282,7 @@ def test_a_long_memory_is_cut_but_all_of_it_can_be_shown(remembering) -> None:
     for n in range(20):
         remembering.memory.add(f"fact number {n}")
     m = menus.menu(remembering, "/memory")
-    assert len(m.items) == menus.MAX_ITEMS and m.items[-1].run == "/memory" and m.note == "12 more: choose \"show all\""
+    assert len(m.items) == menus.MAX_ITEMS and m.items[-1].run == "/memory" and m.note == "8 more: choose \"show all\""
 
 
 def test_an_empty_memory_has_no_menu(agent, tmp_path) -> None:
@@ -405,3 +405,10 @@ def test_reset_and_cloud_lines_still_take_their_own_paths_with_the_flag(served) 
     assert him.read() == {"type": "reset_done"}
     him.send({"type": "command", "text": "/cloud", "menus": True})  # no cloud here: no menu, the usage line as always
     assert him.read()["type"] == "command_result"
+
+
+def test_every_guide_topic_fits_in_its_menu(agent) -> None:
+    from kiri_core import guide
+
+    g = menus.menu(agent, "/guide")
+    assert g.note == "" and len(g.items) == len(guide.topics()) + 1  # found live: two topics were cut off at 12 rows

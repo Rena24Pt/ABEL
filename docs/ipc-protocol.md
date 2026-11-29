@@ -65,7 +65,7 @@ Each item has exactly one of:
 
 A command that is complete, unknown, or whose menu cannot be built is simply run, as without the flag. The
 core alone knows the choices; the avatar draws what it is sent. A picked item is an ordinary command line: it
-goes through the same handler, checks, confirmations and log as a typed one. A menu has at most 12 items;
+goes through the same handler, checks, confirmations and log as a typed one. A menu has at most 16 items;
 when more exist, `note` says how to reach them.
 
 ## Confirmations

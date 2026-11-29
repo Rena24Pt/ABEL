@@ -27,7 +27,7 @@ from kiri_core.text import sanitize
 if TYPE_CHECKING:
     from kiri_core.agent import Agent
 
-MAX_ITEMS = 12
+MAX_ITEMS = 16
 MAX_LABEL = 60
 MAX_DETAIL = 80
 

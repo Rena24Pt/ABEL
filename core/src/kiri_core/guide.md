@@ -34,6 +34,13 @@ To ask one question without opening the terminal: `uv run python -m kiri_core "w
 
 Everything that starts with `/` is a command for Mr. Kiri himself; it is never sent to the model.
 
+**Choosing instead of typing.** In the chat box, press Enter on a command that still needs something
+(`/model`, `/brain`, `/cloud`, `/rest`, `/memory`, `/guide`, `/cd`, or just `/` for all of them) and he shows
+the choices. Move with the up and down arrows, Enter picks, Backspace or the left arrow goes back a step, Esc
+closes; a click works too. `/cloud` leads you through the brain, the mode and the folder, then leaves the line
+ready for you to type the task. Start typing and the choices go away. Typing a whole command yourself still
+works exactly as before, and a picked command is the same command: same checks, same confirmations, same log.
+
 | Command | What it does |
 |---|---|
 | `/help` | the short list of commands |

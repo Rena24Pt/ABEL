@@ -25,6 +25,7 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use crate::head;
 use crate::hypr;
+use crate::picker::{self, Picker};
 use crate::protocol::{self, FromCore, Suggestion, ToCore, Typed};
 
 const MAX_ENTRIES: usize = 60;
@@ -68,6 +69,12 @@ window.kiri-chat { background: none; }
 .kiri-suggest button { background: none; border: none; box-shadow: none; padding: 2px 6px; border-radius: 3px; min-height: 0; }
 .kiri-suggest button.chosen, .kiri-suggest button:hover { background: rgba(47,184,184,0.20); }
 .kiri-suggest .what { color: #8f8f98; font-size: 11px; }
+.kiri-picker { border: 1px solid #2b2b33; border-radius: 3px; padding: 3px; background: #131317; }
+.kiri-panel .kiri-picker label.kiri-picker-head { color: #2fb8b8; font-family: monospace; font-size: 10px; letter-spacing: 1px; padding: 2px 6px; }
+.kiri-picker .note { color: #8f8f98; font-size: 11px; padding: 0 6px 2px 6px; }
+.kiri-picker button { border-radius: 0; }
+.kiri-picker button.chosen, .kiri-picker button.chosen:hover { background: #2a1517; box-shadow: inset 2px 0 0 #ff3b47; }
+.kiri-picker button:hover { background: rgba(255,255,255,0.05); }
 .kiri-panel entry { background: #18181c; color: #ececec; border: 1px solid #34343a; border-radius: 3px; box-shadow: none; min-height: 28px; }
 .kiri-panel entry:focus-within { border-color: #2fb8b8; }
 ";
@@ -160,6 +167,11 @@ pub struct Chat {
     /// What the user could type next, shown while a command is being typed.
     suggest: gtk::Box,
     suggestions: RefCell<Vec<Suggestion>>,
+    /// The menu the core sent for a command that still needs a choice (drawn where suggestions are).
+    picker: RefCell<Picker>,
+    /// The typed command whose menu is awaited: its line in the log is taken away when the menu
+    /// opens, because the command that really runs is the one picked.
+    asked_bubble: RefCell<Option<gtk::Label>>,
     chosen: Cell<usize>,
     /// Stay at the newest entry. Off while the user has scrolled up to read.
     follow: Rc<Cell<bool>>,
@@ -192,6 +204,19 @@ fn socket_path() -> Option<PathBuf> {
 /// About how many characters fit on a line of a box this wide.
 fn chars_for(width: i32) -> i32 {
     ((width - 44) as f32 / 7.4) as i32
+}
+
+/// His body's own commands: carried out by the avatar, never sent to the core.
+fn body_command(text: &str) -> Option<Body> {
+    match text {
+        "/away" => Some(Body::Away),
+        "/quiet" => Some(Body::Quiet),
+        "/hide" => Some(Body::Hide),
+        "/monitor" => Some(Body::NextMonitor),
+        "/head" => Some(Body::Head),
+        "/body" => Some(Body::Whole),
+        _ => None,
+    }
 }
 
 impl Chat {
@@ -323,6 +348,8 @@ impl Chat {
             question,
             suggest,
             suggestions: RefCell::new(Vec::new()),
+            picker: RefCell::new(Picker::new()),
+            asked_bubble: RefCell::new(None),
             chosen: Cell::new(0),
             follow,
             entry,
@@ -356,6 +383,7 @@ impl Chat {
         chat.entry.connect_changed(move |entry| {
             let Some(chat) = weak.upgrade() else { return };
             let text = entry.text();
+            chat.drop_picker(); // typing takes over from choosing
             chat.show_suggestions(protocol::body_suggestions(&text));
             if let Some(request) = protocol::suggestions_for(&text).filter(|_| chat.connection.borrow().is_some()) {
                 chat.send(&request);
@@ -366,6 +394,20 @@ impl Chat {
         let weak = Rc::downgrade(&chat);
         keys.connect_key_pressed(move |_, key, _, _| {
             let Some(chat) = weak.upgrade() else { return glib::Propagation::Proceed };
+            if chat.picker.borrow().is_open() {
+                let pressed = match key {
+                    gdk::Key::Up => picker::Key::Up,
+                    gdk::Key::Down => picker::Key::Down,
+                    gdk::Key::Return | gdk::Key::KP_Enter => picker::Key::Enter,
+                    gdk::Key::Left | gdk::Key::BackSpace => picker::Key::Back,
+                    gdk::Key::Escape => picker::Key::Close, // closes the choices, not the chat box
+                    gdk::Key::Tab | gdk::Key::ISO_Left_Tab => return glib::Propagation::Stop,
+                    _ => return glib::Propagation::Proceed, // a letter goes to the entry line, which closes the choices
+                };
+                let action = chat.picker.borrow_mut().key(pressed);
+                chat.picker_action(action);
+                return glib::Propagation::Stop;
+            }
             let offered = chat.suggestions.borrow().len();
             match key {
                 gdk::Key::Escape => chat.close(),
@@ -429,6 +471,7 @@ impl Chat {
 
     /// Hide the box. An unanswered question from the core is answered with no.
     pub fn close(&self) {
+        self.drop_picker();
         self.answer(false);
         self.window.set_visible(false);
         self.tell_body(Body::Shown(false));
@@ -648,16 +691,7 @@ impl Chat {
         }
         self.input_at.set(None);
         // His body's own commands are carried out here; they are not the core's business.
-        let body = match text {
-            "/away" => Some(Body::Away),
-            "/quiet" => Some(Body::Quiet),
-            "/hide" => Some(Body::Hide),
-            "/monitor" => Some(Body::NextMonitor),
-            "/head" => Some(Body::Head),
-            "/body" => Some(Body::Whole),
-            _ => None,
-        };
-        if let Some(body) = body {
+        if let Some(body) = body_command(text) {
             self.tell_body(body);
             return;
         }
@@ -674,10 +708,16 @@ impl Chat {
                 {
                     self.tell_body(Body::Greeting);
                 }
+                self.asked_bubble.replace(None);
                 if let ToCore::UserMessage { text, .. } | ToCore::Command { text, .. } = &message {
                     let bubble = self.text_label(text, "kiri-user");
                     bubble.set_halign(gtk::Align::End);
                     self.add(&bubble);
+                    if let ToCore::Command { text, menus: true } = &message {
+                        // It may come back as choices instead of an answer (see `take_menu`).
+                        self.picker.borrow_mut().expect(text);
+                        self.asked_bubble.replace(Some(bubble));
+                    }
                 }
                 self.send(&message);
             }
@@ -690,6 +730,135 @@ impl Chat {
         // A short line into a local socket: written at once. If it fails, the reading side notices
         // the broken connection and the box goes back to looking for the core.
         let _ = connection.output_stream().write_all(message.line().as_bytes(), gio::Cancellable::NONE);
+    }
+
+    // --- choices (the picker) --------------------------------------------------------------------
+
+    /// A menu came from the core. Only the answer to what was asked last is shown: one that comes
+    /// late, after the user went on, is dropped.
+    fn take_menu(self: &Rc<Self>, menu: protocol::Menu) {
+        if !self.picker.borrow().accepts(&menu) {
+            return;
+        }
+        if let Some(bubble) = self.asked_bubble.take() {
+            self.log.remove(&bubble);
+            if self.log.first_child().is_none() {
+                self.scroller.set_visible(false); // an empty list would still take room
+            }
+        }
+        let mut menu = menu;
+        if menu.typed == "/" {
+            // The list of all commands also has his body's own, which the core knows nothing about.
+            menu.items.extend(protocol::BODY_COMMANDS.iter().map(|(name, what)| protocol::MenuItem {
+                label: name.to_string(),
+                detail: what.to_string(),
+                run: Some(name.to_string()),
+                more: None,
+                fill: None,
+            }));
+        }
+        self.picker.borrow_mut().open(menu);
+        self.draw_picker();
+    }
+
+    /// Draw the open menu where suggestions are shown (the two are never shown together). It only
+    /// reads the picker: every change goes through `picker_action`.
+    fn draw_picker(self: &Rc<Self>) {
+        self.clear_choices();
+        let picker = self.picker.borrow();
+        if !picker.is_open() {
+            return;
+        }
+        self.suggest.add_css_class("kiri-picker");
+        let head = gtk::Label::new(Some(&format!("{} · ↑↓ ENTER · ESC", picker.title())));
+        head.set_xalign(0.0);
+        head.add_css_class("kiri-picker-head");
+        self.suggest.append(&head);
+        if !picker.note().is_empty() {
+            let note = gtk::Label::new(Some(picker.note()));
+            note.set_xalign(0.0);
+            note.set_wrap(true);
+            note.add_css_class("note");
+            self.suggest.append(&note);
+        }
+        for (index, item) in picker.items().iter().enumerate() {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+            let label = gtk::Label::new(Some(&item.label));
+            label.set_xalign(0.0);
+            label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            let detail = gtk::Label::new(Some(&item.detail));
+            detail.add_css_class("what");
+            detail.set_hexpand(true);
+            detail.set_xalign(1.0);
+            detail.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            row.append(&label);
+            row.append(&detail);
+            let button = gtk::Button::new();
+            button.set_child(Some(&row));
+            button.set_focus_on_click(false);
+            if index == picker.chosen() {
+                button.add_css_class("chosen");
+            }
+            let weak = Rc::downgrade(self);
+            button.connect_clicked(move |_| {
+                if let Some(chat) = weak.upgrade() {
+                    let action = chat.picker.borrow_mut().click(index);
+                    chat.picker_action(action);
+                }
+            });
+            self.suggest.append(&button);
+        }
+        self.suggest.set_visible(true);
+    }
+
+    /// Carry out what the picker decided after a key or a click.
+    fn picker_action(self: &Rc<Self>, action: picker::Action) {
+        match action {
+            picker::Action::None => {}
+            picker::Action::Redraw | picker::Action::Closed => self.draw_picker(),
+            picker::Action::Ask(text) => {
+                self.asked_bubble.replace(None);
+                self.send(&ToCore::Command { text, menus: true });
+            }
+            picker::Action::Run(text) => {
+                self.draw_picker();
+                if let Some(body) = body_command(&text) {
+                    self.tell_body(body); // one of his body's own: carried out here, never sent
+                    return;
+                }
+                // What was picked is a command line like a typed one: it is shown and sent as one.
+                let bubble = self.text_label(&text, "kiri-user");
+                bubble.set_halign(gtk::Align::End);
+                self.add(&bubble);
+                self.send(&ToCore::Command { text, menus: false });
+            }
+            picker::Action::Fill(text) => {
+                self.draw_picker();
+                self.entry.set_text(&text);
+                self.entry.set_position(-1);
+                self.entry.grab_focus_without_selecting();
+            }
+        }
+    }
+
+    /// Something else needs the box (typing, a question, a notice, the box closing): the choices go.
+    fn drop_picker(&self) {
+        let mut picker = self.picker.borrow_mut();
+        let was_open = picker.is_open();
+        picker.close();
+        drop(picker);
+        if was_open {
+            self.clear_choices();
+        }
+    }
+
+    fn clear_choices(&self) {
+        while let Some(child) = self.suggest.first_child() {
+            self.suggest.remove(&child);
+        }
+        self.suggest.remove_css_class("kiri-picker");
+        self.suggest.set_visible(false);
+        self.suggestions.replace(Vec::new());
     }
 
     // --- suggestions ---------------------------------------------------------------------------
@@ -841,9 +1010,9 @@ impl Chat {
                 }
             },
             FromCore::CommandResult { text } => self.add(&self.text_label(&text, "kiri-command")),
-            FromCore::Menu(_) => {} // drawn by the picker (next commit)
+            FromCore::Menu(menu) => self.take_menu(menu),
             FromCore::Completions { typed, items } => {
-                if typed == self.entry.text().as_str() {
+                if typed == self.entry.text().as_str() && !self.picker.borrow().is_open() {
                     // An answer for something typed earlier is out of date and is dropped.
                     self.show_suggestions(protocol::merged(items, protocol::body_suggestions(&typed)));
                 }
@@ -881,8 +1050,12 @@ impl Chat {
                     _ => {}
                 }
             }
-            FromCore::ConfirmRequest { id, level, summary, details, .. } => self.ask(id, &level, &summary, &details),
+            FromCore::ConfirmRequest { id, level, summary, details, .. } => {
+                self.drop_picker();
+                self.ask(id, &level, &summary, &details)
+            }
             FromCore::Error { message, .. } => {
+                self.drop_picker();
                 self.add(&self.text_label(&message, "kiri-error"));
                 self.tell_body(Body::Mood(Mood::Trouble));
             }
@@ -914,6 +1087,7 @@ impl Chat {
                 // Shown as it came (plain text, no markup), under its heading. The body is told
                 // first, so that he comes over before the box opens beside him.
                 self.tell_body(Body::Notice);
+                self.drop_picker();
                 let heading = gtk::Label::new(Some(&title.unwrap_or_else(|| "Notice".to_string()).to_uppercase()));
                 heading.set_xalign(0.0);
                 heading.add_css_class("key");
@@ -979,6 +1153,7 @@ impl Chat {
     /// No core: say so, drop what was open, and look again in a few seconds.
     fn lost(self: &Rc<Self>, why: &str) {
         self.connection.replace(None);
+        self.drop_picker();
         if self.pending.take().is_some() {
             self.clear_question(); // the core is gone: for it, the question was answered with no
         }

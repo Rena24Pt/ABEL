@@ -7,8 +7,6 @@
 //! The avatar still decides nothing: a row is a command line the core wrote, and choosing it sends
 //! that line back.
 
-#![allow(dead_code)] // the chat box starts using this in the next commit
-
 use crate::protocol::{Menu, MenuItem, Step};
 
 /// The keys the picker cares about. Back is the Left arrow or Backspace; Close is Esc.
