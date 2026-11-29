@@ -18,9 +18,13 @@ Image and video brains come after this, and will show their results in the panel
 3. **Memory in view**: every fact and conversation note, removable; facts can be added by hand.
 4. **A better chat**: wide, scrollable history of the conversation, cards and pickers inline, room for pictures
    and video later.
-5. **His place.** At full size he glitch-teleports into a studio inside the panel; at the small floating size he
+5. **Saved chats in folders.** The owner chooses which conversations to keep, sorts them into folders
+   (teacher, cybersecurity, note writing), and resumes one later. Each chat keeps its own context.
+6. **"Don't ask" for low-risk actions**: a switch per kind of action, so that for example a reminder is just
+   added. The risky ones cannot be switched.
+7. **His place.** At full size he glitch-teleports into a studio inside the panel; at the small floating size he
    sits on the panel's top edge; when it closes he teleports back to the floor.
-6. **Costs next to nothing when closed.** Never opened, the avatar's idle footprint stays as it is (about
+8. **Costs next to nothing when closed.** Never opened, the avatar's idle footprint stays as it is (about
    22 MB, 0.1% of a core). After the panel has been opened and closed, it may keep at most 15 MB more (GTK's
    font and style caches) and no CPU. This is measured with a throwaway test window before the real one is
    built; if it cannot be met, the work stops and the owner is asked, because the fix would be approach 2.
@@ -31,8 +35,9 @@ Image and video brains come after this, and will show their results in the panel
 - Editing PolyStrata's own launch files (context size, VRAM reserve): they belong to another project. The
   panel lists, loads and unloads models and shows the server's state.
 - Remote access, themes, a settings search, Codex's own session hooks.
-- Per-tool "don't ask" switches. They do not exist yet, and which actions may skip the confirmation is a
-  security decision of its own (my call; the owner may put it back).
+- Role-play characters. A folder's instructions shape how he helps (a teacher who quizzes), on top of his own
+  persona; they do not replace him.
+- Saving every conversation. Only the ones the owner saves are kept.
 - A core that does two things at once. It handles one request at a time, as today (see "While he is busy").
 
 ## Anti-goals (it has failed if)
@@ -76,6 +81,11 @@ The owner chose 1, with layout A (studio on the left, channels across the top, c
 - The small size stays open while the owner works, and it **replaces today's chat box**: a left click on him
   opens it. Only the full size behaves like a launcher.
 - At most 15 MB kept after the panel was opened and closed.
+- "Don't ask" switches, with this split. May be switched: opening apps, files and links; adding and cancelling
+  reminders; adding a line to the notes file; remembering and forgetting a fact. Always ask, no switch:
+  pushing, committing, editing the vault, anything sent to a cloud brain.
+- Saved chats: only the ones the owner chooses; folders that fit a personal assistant (so: with their own
+  instructions and brain); each chat has its own context and does not share it.
 - Layout A. The look: his style (dark, near-monochrome, red and cyan accents, broadcast-desk idea: pages are
   channels, ON AIR lamp, the glitch edge).
 
@@ -119,6 +129,7 @@ Two new kinds of message from the avatar, both the user's own actions:
 | the rest stand-in or the default cloud brain changed | |
 | a denylist entry or a local-only folder removed; an editable folder or the notes file added or moved | a denylist entry or local-only folder added |
 | a budget raised; an allowed network domain added; the workspace folder moved | a budget lowered; a domain removed |
+| a "don't ask" switch turned on | turned off |
 | | voice, looks, behaviour timings, how he addresses the owner, which local model is loaded |
 
 Fields the table does not name ask in both directions, because the direction that widens is not obvious: a
@@ -156,6 +167,40 @@ My calls here:
 - Looks and behaviour that live in the avatar's own state file (nap, wander and attention timings, quiet, head
   or body, monitor) are changed by the avatar itself; they are not security settings.
 
+### "Don't ask" switches
+
+A new `[dont_ask]` part of `policy.toml`: one switch per tool, accepted only for the tools the owner listed
+(`open_app`, `open_path`, `open_url`, `add_reminder`, `cancel_reminder`, `add_note`, `remember`, `forget`); any
+other name in it is an error when the file is read, so a hand edit cannot switch off the card for pushing. With
+a switch on, the tool's own checks still run (what it refuses, it still refuses), the action is logged with
+`asked: false`, and his answer says what he did. A call that the model makes in a turn that read a file or a
+page still asks, whatever the switch says: read content must never be able to trigger a change by itself
+(principle 6). My call, and the one place where "don't ask" is narrower than it sounds.
+
+### Saved chats and folders
+
+- **Saving is the owner's act**: a Save button on the chat, or `/save [TITLE]`. An unsaved conversation ends as
+  it does today (a short note at most). A saved one keeps being saved as it goes on.
+- **What is stored**: what the owner said and what he answered, with times, in a local database beside his
+  memory (owner-only file). Not stored: tool output (file contents he read), cards, and anything shaped like a
+  secret, which is blanked the same way his memory refuses secrets. A chat during which a local-only folder
+  was read is marked local-only.
+- **A folder** has a name and, optionally, its own instructions (up to 2,000 characters, the owner's words:
+  "you are my networking teacher; quiz me after each topic") and its own brain. A new chat started in a folder
+  begins with both. The instructions are added after his persona and working rules; they are text for the
+  model and change nothing about tools, confirmations, the denylist or what may leave the machine. A folder
+  whose brain is not on this machine asks as that brain's profile says, like any switch to it.
+- **Each chat has its own context.** A saved chat sees its own history and its folder's instructions, not other
+  chats. It writes no conversation note into his general memory and is given none. Facts about the owner
+  (the ones confirmed with `remember`) stay shared, on local brains only as today (my call: they are about
+  the person, not about a conversation).
+- **Resuming**: `/chats` (a picker: folders, then chats) or the CHATS page. The current conversation ends
+  first. The model gets the chat's recent part, within the same history limit as today, and a summary of the
+  older part, written when the chat outgrows the limit. A chat marked local-only cannot be resumed on a brain
+  that is not on this machine.
+- **Managing**: rename, move to another folder, delete (asks "sure?", then it is gone for good); folders can
+  be created, renamed and deleted (their chats move to "Unsorted").
+
 ### Part 3: the panel window
 
 - Opened and closed by `kiri panel` (bound to a key; proposed Super+M, to be checked against the owner's
@@ -185,21 +230,22 @@ My calls here:
 
 1. **CHAT**: the conversation, wide; tool lines; cards and pickers inline; code blocks with a copy button; a
    message can hold a media tile (unused until the image and video brains exist).
-2. **MEMORY**: facts (add by hand, forget) and conversation notes (forget), with a filter box. Forgetting asks
+2. **CHATS**: saved chats by folder: resume, rename, move, delete; a folder's instructions and brain.
+3. **MEMORY**: facts (add by hand, forget) and conversation notes (forget), with a filter box. Forgetting asks
    "sure?" in place; it is the owner's own click, so no model is involved.
-3. **BRAINS**: one block per brain: kind, model, where it is, how often it asks, modes, folders, local-only,
+4. **BRAINS**: one block per brain: kind, model, where it is, how often it asks, modes, folders, local-only,
    budget, key state; which brain is the default for chat, for cloud tasks and for rest; add and remove a brain.
-4. **MODELS**: PolyStrata's installed models with size and state, load and unload, the server's state, the
+5. **MODELS**: PolyStrata's installed models with size and state, load and unload, the server's state, the
    last model used.
-5. **VOICE**: blips or voice, pitch, volume, which voice (with a "say something" test), when he speaks, wake
+6. **VOICE**: blips or voice, pitch, volume, which voice (with a "say something" test), when he speaks, wake
    word, microphone.
-6. **BEHAVIOUR**: how he addresses the owner, nap, wander and attention timings, do not disturb, head or body,
+7. **BEHAVIOUR**: how he addresses the owner, nap, wander and attention timings, do not disturb, head or body,
    monitor, rest mode (automatic, on, off).
-7. **PRIVACY**: the denylist additions, local-only folders, editable folders, notes file, budgets, currency,
-   workspace folder, allowed network domains. Most of the cards live here.
-8. **LOG**: the audit log, newest first, filtered by kind (cloud runs with cost and tokens, confirmations and
+8. **PRIVACY**: the denylist additions, local-only folders, editable folders, notes file, budgets, currency,
+   workspace folder, allowed network domains, the "don't ask" switches. Most of the cards live here.
+9. **LOG**: the audit log, newest first, filtered by kind (cloud runs with cost and tokens, confirmations and
    their answers, setting changes); today's spend. Read-only.
-9. **ABOUT**: the guide's topics, key binds, the state of his services (core, voice, PolyStrata), where the
+10. **ABOUT**: the guide's topics, key binds, the state of his services (core, voice, PolyStrata), where the
    settings files are, version.
 
 ## Build order
@@ -207,9 +253,10 @@ My calls here:
 Each part is usable on its own and is committed separately, with tests and a live check:
 
 1. Interactive commands (improves the small chat box at once).
-2. Settings in the core, with the widening table and its tests.
-3. The panel window: studio, big chat, two sizes, teleports.
-4. The pages, one at a time, in the order above.
+2. Settings in the core, with the widening table and its tests; the "don't ask" switches.
+3. Saved chats and folders in the core (`/save`, `/chats`), usable from the chat box before the panel exists.
+4. The panel window: studio, big chat, two sizes, teleports.
+5. The pages, one at a time, in the order above.
 
 ## Testing
 
@@ -217,6 +264,11 @@ Each part is usable on its own and is committed separately, with tests and a liv
   refusal leaves the file byte-for-byte unchanged, and that tightening does not ask; that settings messages are
   refused from anything but the avatar's own connection; that no key appears in any message or log. Each guard
   is broken on purpose once to see a test catch it.
+- "Don't ask": that only the listed tools can be switched, that a switched tool still refuses what it refused,
+  that a turn which read content still asks, and that every unasked action is logged as such.
+- Saved chats: that nothing is stored unless saved, that tool output and secret-shaped text never reach the
+  database, that one chat never sees another's text, that a local-only chat is refused on an off-machine
+  brain, and that a folder's instructions cannot switch off a confirmation.
 - Avatar: protocol parsing, the picker's walk through a tree, and the layout arithmetic as pure functions;
   the look by screenshots.
 - Live: each part tried through the real services; memory and CPU measured closed, open small and open full.
