@@ -330,8 +330,9 @@ The up arrow brings back what was typed before. Four commands concern his body a
 itself: `/hide`, `/monitor`, `/head`, `/body`.
 
 **Hiding him and moving him:** his head is an icon in the bar's tray (StatusNotifierItem). A click on it hides
-him or brings him back, a middle click moves him to the next monitor; `/hide` and `/monitor` do the same from
-the chat box, and the head can simply be dragged across. Starting `kiri-avatar` again while it runs brings him
+him or brings him back, a middle click moves him to the next monitor, and a right click opens a small menu
+(hide or show, head or full body, other monitor, chat box). `/hide` and `/monitor` do the same from the chat
+box, and the head can be dragged to the other monitor: it stops at the edge and hops over on release. Starting `kiri-avatar` again while it runs brings him
 back too. Hidden, he draws nothing.
 
 **Head mode:** a right click on him switches between the full body and only his head (the TV), a little

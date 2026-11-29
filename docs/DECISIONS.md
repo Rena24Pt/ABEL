@@ -137,6 +137,8 @@ The project's decisions, with date and reason. The security principles they refe
 | 2026-11-29 | He can change monitors: `/monitor`, the tray's middle click, or dragging the head across. The monitor is remembered by connector name | The owner could not move him to the other screen |
 | 2026-11-29 | `/hide`, `/monitor`, `/head`, `/body` are carried out by the avatar and never sent to the core; they are offered with the core's suggestions | They concern the body, not the brain |
 | 2026-11-29 | The avatar keeps its own size in a field set when the mode changes | Fix: after switching to head mode with the chat box open, the box was placed with the widget's old size (a gap), because a widget learns its new size only at the next layout |
+| 2026-11-29 | The head changes monitor when a drag is released over another monitor, from the event loop after the drag has ended; during the drag it stops at the edge of its own monitor | Fix: changing the window's monitor in the middle of a drag (the compositor takes the surface away and gives it back) left the window gone for good, and showing it again did nothing. The same change outside a drag works every time |
+| 2026-11-29 | The tray item has a menu (the dbusmenu protocol, as a second D-Bus object made with GIO): hide or show, head or full body, other monitor, chat box; its wording follows his state | Without one the bar opened an empty box on right click. The menu's text is written as GVariant text from this file's fixed labels only |
 
 ## 2026-11-27: Step 0 probe, tool calling on PolyStrata (Inkling 2 Mini UD-Q4_K_XL)
 

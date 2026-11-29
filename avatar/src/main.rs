@@ -351,11 +351,29 @@ impl Avatar {
         if options.preview.is_none() {
             let weak = Rc::downgrade(&avatar);
             let icons = tray_icons(&options.assets.join("sprites"));
-            avatar.has_tray.set(tray::install(app, icons, move |click| {
+            let state = {
+                let weak = weak.clone();
+                move || {
+                    let avatar = weak.upgrade();
+                    tray::MenuState {
+                        hidden: avatar.as_ref().is_some_and(|a| !a.window.is_visible()),
+                        head: avatar.as_ref().is_some_and(|a| a.head_mode.get()),
+                        chat_open: avatar.as_ref().and_then(|a| a.chat.as_ref().map(|c| c.is_open())).unwrap_or(false),
+                    }
+                }
+            };
+            avatar.has_tray.set(tray::install(app, icons, state, move |click| {
                 let Some(avatar) = weak.upgrade() else { return };
                 match click {
                     tray::Click::Toggle => avatar.set_hidden(avatar.window.is_visible()),
                     tray::Click::NextMonitor => avatar.next_monitor(),
+                    tray::Click::Shape => avatar.body_command(if avatar.head_mode.get() { chat::Body::Whole } else { chat::Body::Head }),
+                    tray::Click::Chat => {
+                        if !avatar.window.is_visible() {
+                            avatar.set_hidden(false); // the chat box belongs next to him
+                        }
+                        avatar.toggle_chat();
+                    }
                 }
             }));
         }
@@ -614,7 +632,7 @@ impl Avatar {
 
         // Dragging the head. The window moves under the pointer while it is dragged, so distances
         // reported relative to the window are useless; the pointer's place on the desktop is asked
-        // instead. Dragged onto another monitor, he moves over to it.
+        // instead. Released over another monitor, he moves over to it.
         let drag = gtk::GestureDrag::new();
         drag.set_button(gdk::BUTTON_PRIMARY);
         let weak = Rc::downgrade(self);
@@ -630,14 +648,10 @@ impl Avatar {
         drag.connect_drag_update(move |_, _, _| {
             let Some(avatar) = weak.upgrade() else { return };
             let (Some((from_pointer, from_head)), Some(pointer)) = (avatar.drag_from.get(), hypr::cursor()) else { return };
-            let all = screens();
-            let areas: Vec<_> = all.iter().map(|s| s.area).collect();
-            let current = avatar.screen_index(&all);
-            let under_pointer = head::monitor_at(pointer, &areas);
-            if let Some(target) = under_pointer.filter(|&i| Some(i) != current) {
-                avatar.move_to_screen(&all[target]); // the pointer crossed onto another monitor: he follows
-            }
-            let Some((origin_x, origin_y, _, _)) = under_pointer.or(current).map(|i| areas[i]) else { return };
+            // While the button is held he stays on his monitor and stops at its edge. Moving a window
+            // to another monitor makes the compositor take it away and give it back, and doing that
+            // in the middle of a drag leaves it gone for good; the hop happens on release instead.
+            let (origin_x, origin_y) = avatar.monitor().map_or((0, 0), |(mx, my, _, _)| (mx, my));
             let wanted = (from_head.0 + pointer.0 - from_pointer.0 - origin_x, from_head.1 + pointer.1 - from_pointer.1 - origin_y);
             avatar.place_head(wanted, avatar.size.get());
             avatar.place_chat(); // an open chat box comes along
@@ -651,7 +665,23 @@ impl Avatar {
             };
             let origin = avatar.monitor().map_or((0, 0), |(mx, my, _, _)| (mx, my));
             let (x, y) = avatar.head_position();
-            if (origin.0 + x, origin.1 + y) != from_head {
+            let moved = (origin.0 + x, origin.1 + y) != from_head;
+            // Released over another monitor: he goes there, to where the pointer is. Done from the
+            // event loop, once the drag is completely over.
+            let all = screens();
+            let areas: Vec<_> = all.iter().map(|s| s.area).collect();
+            let target = hypr::cursor().and_then(|pointer| head::monitor_at(pointer, &areas).map(|i| (i, pointer)));
+            if let Some((index, pointer)) = target.filter(|&(i, _)| moved && Some(i) != avatar.screen_index(&all)) {
+                let (name, area, avatar) = (all[index].name.clone(), areas[index], avatar.clone());
+                glib::idle_add_local_once(move || {
+                    let Some(screen) = screens().into_iter().find(|s| s.name == name) else { return };
+                    avatar.move_to_screen(&screen);
+                    let (width, height) = avatar.size.get();
+                    avatar.place_head((pointer.0 - area.0 - width / 2, pointer.1 - area.1 - height / 2), (width, height));
+                    avatar.place_chat();
+                    avatar.remember();
+                });
+            } else if moved {
                 avatar.remember(); // pinned: this is where he is next time too
             } else if click {
                 avatar.toggle_chat();
@@ -663,8 +693,7 @@ impl Avatar {
                 finish(&avatar, dx.abs() < 4.0 && dy.abs() < 4.0);
             }
         });
-        // Moving to another monitor mid-drag takes the window from under the pointer: the drag is
-        // cancelled, not ended. He stays where he got to.
+        // A drag can also be cancelled (the compositor takes the pointer away): he stays where he got to.
         let weak = Rc::downgrade(self);
         drag.connect_cancel(move |_, _| {
             if let Some(avatar) = weak.upgrade() {
