@@ -1,6 +1,6 @@
 # Control panel and interactive commands: design
 
-Status: proposed, waiting for the owner's approval. Nothing here is built yet.
+Status: approved by the owner. Built in five parts; the plans are in `docs/plans/`.
 
 ## Intent
 
