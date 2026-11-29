@@ -26,6 +26,7 @@ use crate::face::BlinkClock;
 use crate::glitch::{self, GlitchClock, Tear, Twitch};
 
 /// A glitch layer of one frame, ready to draw: its place in the frame and its texture.
+#[derive(Clone)]
 pub struct Mark {
     pub x: i32,
     pub y: i32,
@@ -33,6 +34,7 @@ pub struct Mark {
 }
 
 /// His face lifted off the screen (head mode): drawn shifted toward the pointer, open or closed.
+#[derive(Clone)]
 pub struct Face {
     pub x: i32,
     pub y: i32,
@@ -42,7 +44,9 @@ pub struct Face {
 
 /// One frame: the body, the glitch marks lifted out of it (red, cyan) and the patch that closes
 /// his eyes, where the frame has them. With a lifted `face`, the body's screen is empty and the
-/// face is drawn on top instead of the blink patch.
+/// face is drawn on top instead of the blink patch. Copying a frame copies no pixels: the textures
+/// are shared.
+#[derive(Clone)]
 pub struct Frame {
     pub body: gdk::Texture,
     pub marks: [Option<Mark>; 2],
@@ -69,6 +73,12 @@ mod imp {
         // A timer id is taken out of its cell before the timer ends, so a finished timer is never removed twice.
         pub frame_timer: RefCell<Option<glib::SourceId>>,
         pub glitch_timer: RefCell<Option<glib::SourceId>>,
+        /// Asleep: he stands still on his first frame with his eyes closed and his screen dimmed
+        /// (this rectangle of the picture). Nothing ticks and nothing is redrawn while he sleeps.
+        pub asleep: Cell<Option<(i32, i32, i32, i32)>>,
+        pub is_asleep: Cell<bool>,
+        /// Drawn facing left (the pictures face right).
+        pub mirrored: Cell<bool>,
         /// During a teleport: how his picture is torn right now. None the rest of the time.
         pub tear: RefCell<Option<Tear>>,
         /// Between vanishing and appearing: nothing of him is drawn.
@@ -108,9 +118,15 @@ mod imp {
 
         fn snapshot(&self, snapshot: &gtk::Snapshot) {
             let frames = self.frames.borrow();
-            let Some(frame) = frames.get(self.frame.get() as usize) else {
+            let asleep = self.is_asleep.get();
+            let Some(frame) = frames.get(if asleep { 0 } else { self.frame.get() as usize }) else {
                 return;
             };
+            if self.mirrored.get() {
+                // Flip the drawing about its vertical middle: he faces the other way.
+                snapshot.translate(&graphene::Point::new(frame.body.width() as f32, 0.0));
+                snapshot.scale(-1.0, 1.0);
+            }
             if self.gone.get() {
                 return;
             }
@@ -134,17 +150,22 @@ mod imp {
                 snapshot.append_texture(texture, &bounds);
             };
             draw(&frame.body, 0, 0);
+            let eyes_closed = asleep || self.eyes_closed.get();
             if let Some(face) = frame.face.as_ref() {
-                let (dx, dy) = self.look.get();
-                draw(if self.eyes_closed.get() { &face.closed } else { &face.open }, face.x + dx, face.y + dy);
-            } else if let Some(patch) = frame.blink.as_ref().filter(|_| self.eyes_closed.get()) {
+                let (dx, dy) = if asleep { (0, 0) } else { self.look.get() };
+                draw(if eyes_closed { &face.closed } else { &face.open }, face.x + dx, face.y + dy);
+            } else if let Some(patch) = frame.blink.as_ref().filter(|_| eyes_closed) {
                 draw(&patch.texture, patch.x, patch.y);
             }
-            let twitch = self.twitch.get();
+            let twitch = if asleep { Twitch::REST } else { self.twitch.get() };
             for (layer, mark) in frame.marks.iter().enumerate() {
                 if let Some(mark) = mark.as_ref().filter(|_| twitch.visible[layer]) {
                     draw(&mark.texture, mark.x + twitch.dx[layer], mark.y + twitch.dy[layer]);
                 }
+            }
+            if let Some((x, y, w, h)) = self.asleep.get().filter(|_| asleep) {
+                // His screen turned down, like a TV on standby.
+                snapshot.append_color(&gdk::RGBA::new(0.0, 0.0, 0.0, 0.5), &graphene::Rect::new(x as f32, y as f32, w as f32, h as f32));
             }
         }
     }
@@ -172,6 +193,7 @@ impl SpriteView {
         }
         imp.tear.replace(None);
         imp.gone.set(false);
+        imp.is_asleep.set(false);
         let has_marks = frames.iter().any(|f| f.marks.iter().any(Option::is_some));
         let has_eyes = frames.iter().any(|f| f.blink.is_some() || f.face.is_some());
         imp.eyes_closed.set(false);
@@ -205,6 +227,44 @@ impl SpriteView {
             view.schedule_blink(lasts_ms);
         });
         self.imp().blink_timer.replace(Some(timer));
+    }
+
+    /// Fall asleep or wake up. `screen` is the rectangle of his picture that is his TV screen (it is
+    /// dimmed while he sleeps). Asleep, every timer of his is stopped: he costs nothing at all.
+    pub fn set_asleep(&self, asleep: bool, screen: Option<(i32, i32, i32, i32)>) {
+        let imp = self.imp();
+        if imp.is_asleep.replace(asleep) == asleep {
+            return;
+        }
+        imp.asleep.set(screen);
+        for timer in [imp.frame_timer.take(), imp.glitch_timer.take(), imp.blink_timer.take()].into_iter().flatten() {
+            timer.remove();
+        }
+        if !asleep {
+            // Awake again: his sway, his glitches and his blinking start over.
+            let (has_marks, has_eyes) = {
+                let frames = imp.frames.borrow();
+                (frames.iter().any(|f| f.marks.iter().any(Option::is_some)), frames.iter().any(|f| f.blink.is_some() || f.face.is_some()))
+            };
+            imp.frame.set(0);
+            imp.twitch.set(Twitch::REST);
+            imp.eyes_closed.set(false);
+            self.start_frames();
+            if has_marks {
+                self.schedule_glitch(600);
+            }
+            if has_eyes {
+                self.schedule_blink(1800);
+            }
+        }
+        self.queue_draw();
+    }
+
+    /// Draw him facing left (true) or right, the way the pictures are (false).
+    pub fn set_mirrored(&self, mirrored: bool) {
+        if self.imp().mirrored.replace(mirrored) != mirrored {
+            self.queue_draw();
+        }
     }
 
     /// Vanish in a big glitch, then call `then` (he is gone, and stays gone until `appear`).

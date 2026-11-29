@@ -254,7 +254,7 @@ pub fn install(app: &gtk::Application, icons: Vec<Icon>, state: impl Fn() -> Men
         },
         |_, _| {},
     );
-    std::mem::forget(watch); // watched for as long as the program runs
+    let _ = watch; // watched for as long as the program runs
     true
 }
 

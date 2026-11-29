@@ -342,8 +342,18 @@ red and cyan across him, vanishes, and reappears at the new place. When a window
 it is moved. When a big tiled window opens on his monitor he goes to the other monitor's floor. When his
 window closes or is hidden he returns to the floor. "Not here" (`/away`, or the tray menu) sends him somewhere
 else, and he does not come back to that window. He stays put while the chat box is open, as a head, and when
-hidden. For this the avatar reads Hyprland's lists of windows and monitors and its event stream, read-only,
-and never keeps window titles.
+hidden.
+
+He also has a life of his own. Every few minutes he **wanders** to another place: a window he can stand on,
+or one of three places on a monitor's floor, more often on the monitor in use; at most eight times an hour.
+A short stretch along one level he **walks**; anything else is a teleport. With no sign of you for five
+minutes (the pointer not moving, nothing happening on the desktop) he **naps**: he stands still, eyes closed,
+his screen dimmed, and nothing of him runs until you are back. When a **fullscreen** window is on his
+monitor he gets out of the way and returns when it ends. `--nap-after SECONDS` and `--wander-every SECONDS`
+change the timing.
+
+For all this the avatar reads Hyprland's lists of windows and monitors, the pointer's position and its event
+stream, read-only, and never keeps window titles.
 
 **Head mode:** a right click on him switches between the full body and only his head (the TV), a little
 bigger. Drag the head anywhere, onto another monitor too, and it stays there, also after a restart; his face looks toward
@@ -365,7 +375,7 @@ form one seamless loop, and scales them to the sprite size. Its docstring says h
 | 2b | Daily assistant: local-only folders, model switching, git with confirmation, opening things, system information, notes and reminders | done |
 | 2c | Brain profiles: settings and permissions per model (local, cloud, self-hosted) | done |
 | 3 | Avatar: a transparent, click-through character on the desktop with a chat box (Rust, Wayland) | in progress (done: the connection on both sides, [`docs/ipc-protocol.md`](docs/ipc-protocol.md); the avatar window, head mode, the chat box with confirmations. Open: commands in the chat box, more animations) |
-| 4 | Behaviour: wandering, perching on windows, napping, asking for attention | in progress (done: knowing the desktop, the glitch teleport, standing on windows, "not here". Open: wandering and attention on his own, naps) |
+| 4 | Behaviour: wandering, perching on windows, napping, asking for attention | in progress (done: the glitch teleport, standing on windows, "not here", wandering, walking short stretches, naps, hiding in fullscreen. Open: coming over for attention, a sleeping animation) |
 | 5 | Memory and personality | planned |
 | 6 | Proactive messages and reminders | planned |
 | 7 | Rest mode while gaming (free the GPU, cloud on request) | planned |

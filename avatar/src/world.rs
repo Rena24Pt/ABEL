@@ -40,6 +40,8 @@ pub struct Monitor {
     pub workspace: i64,
     /// The special ("scratchpad") workspace shown on top, if one is open.
     pub special: Option<i64>,
+    /// The monitor the user is working on.
+    pub focused: bool,
 }
 
 #[derive(Deserialize)]
@@ -79,6 +81,8 @@ struct RawMonitor {
     active: RawWorkspace,
     #[serde(rename = "specialWorkspace", default)]
     special: Option<RawWorkspace>,
+    #[serde(default)]
+    focused: bool,
 }
 
 fn plain(text: &str, most: usize) -> String {
@@ -114,6 +118,7 @@ pub fn parse_monitors(json: &str) -> Vec<Monitor> {
             reserved: m.reserved.unwrap_or((0, 0, 0, 0)),
             workspace: m.active.id.unwrap_or(0),
             special: m.special.and_then(|s| s.id).filter(|id| *id != 0),
+            focused: m.focused,
         })
         .collect()
 }
@@ -217,6 +222,90 @@ pub fn floor(monitor: &Monitor, body: Body, margin: i32) -> Spot {
     Spot { monitor: monitor.name.clone(), x: x.max(0), y: y.max(0), on: None }
 }
 
+/// The three places on a monitor's floor: the right corner (his usual one), the middle, the left corner.
+pub fn floor_spots(monitor: &Monitor, body: Body, margin: i32) -> [Spot; 3] {
+    let right = floor(monitor, body, margin);
+    let left = Spot { x: (monitor.reserved.0 + margin).min(right.x), ..right.clone() };
+    let middle = Spot { x: (left.x + right.x) / 2, ..right.clone() };
+    [right, middle, left]
+}
+
+/// Everywhere he could be right now: on every window he can stand on (never one he was sent away
+/// from), and on the floor of every monitor.
+pub fn wander_spots(windows: &[Window], monitors: &[Monitor], body: Body, unwanted: &[String], margin: i32) -> Vec<Spot> {
+    let on_windows = windows.iter().filter(|w| !unwanted.contains(&w.address)).filter_map(|w| perch(w, monitors, body));
+    on_windows.chain(monitors.iter().flat_map(|m| floor_spots(m, body, margin))).collect()
+}
+
+/// Where he wanders to next: any spot but his own, picked at random. A spot on the monitor the user
+/// is working on is three times as likely as one elsewhere, and a window twice as likely as a
+/// piece of floor: he likes company and a seat. `random(n)` returns a number below `n`.
+pub fn pick_wander(spots: &[Spot], here: &Spot, monitors: &[Monitor], random: &mut dyn FnMut(u32) -> u32) -> Option<Spot> {
+    let focused = monitors.iter().find(|m| m.focused).map(|m| m.name.as_str());
+    let weight = |spot: &Spot| (if Some(spot.monitor.as_str()) == focused { 3 } else { 1 }) * (if spot.on.is_some() { 2 } else { 1 });
+    let others: Vec<&Spot> = spots.iter().filter(|s| *s != here).collect();
+    let total: u32 = others.iter().map(|s| weight(s)).sum();
+    if total == 0 {
+        return None;
+    }
+    let mut ticket = random(total);
+    for spot in others {
+        if ticket < weight(spot) {
+            return Some(spot.clone());
+        }
+        ticket -= weight(spot);
+    }
+    None
+}
+
+/// The farthest he walks; anything longer is a teleport.
+pub const WALK_MAX: i32 = 900;
+const WALK_MIN: i32 = 12;
+
+/// Can he simply walk from `here` to `to`? Only along one level: the same monitor, the same height,
+/// and either both on the floor or both on the same window. Returns how far, in pixels (negative:
+/// to the left).
+pub fn walk(here: &Spot, to: &Spot) -> Option<i32> {
+    let distance = to.x - here.x;
+    let level = here.monitor == to.monitor && here.y == to.y && here.on == to.on;
+    (level && distance.abs() >= WALK_MIN && distance.abs() <= WALK_MAX).then_some(distance)
+}
+
+/// Is a fullscreen window showing on this monitor? Then he gets out of the way entirely.
+pub fn fullscreen_on(monitor: &str, windows: &[Window], monitors: &[Monitor]) -> bool {
+    windows.iter().any(|w| w.fullscreen && on_screen(w, monitors) && monitor_of(w.area, monitors).is_some_and(|m| m.name == monitor))
+}
+
+/// Keeps track of whether the user is there, from what the avatar can see: the mouse pointer
+/// moving, and things happening on the desktop. Times are in milliseconds from any fixed start.
+#[derive(Debug, Default)]
+pub struct Presence {
+    pointer: Option<(i32, i32)>,
+    last_sign: u64,
+}
+
+impl Presence {
+    /// The pointer is here now. Returns true when that is a sign of life (it moved).
+    pub fn pointer_at(&mut self, pointer: (i32, i32), now: u64) -> bool {
+        let moved = self.pointer.is_some_and(|before| before != pointer);
+        self.pointer = Some(pointer);
+        if moved || self.last_sign == 0 {
+            self.last_sign = now.max(1);
+        }
+        moved
+    }
+
+    /// Something happened on the desktop (a window opened, the focus changed, ...).
+    pub fn something_happened(&mut self, now: u64) {
+        self.last_sign = now.max(1);
+    }
+
+    /// Has there been no sign of the user for `quiet` milliseconds?
+    pub fn away(&self, now: u64, quiet: u64) -> bool {
+        self.last_sign != 0 && now.saturating_sub(self.last_sign) >= quiet
+    }
+}
+
 /// Where he goes when `opened` appears, if anywhere: onto it when he can stand there; to another
 /// monitor's floor when the window is too big to stand on, is not floating, and has landed on the
 /// monitor he is on (it took his place). Windows he was sent away from are left alone.
@@ -276,8 +365,8 @@ mod tests {
 
     fn monitors() -> Vec<Monitor> {
         vec![
-            Monitor { name: "DP-2".into(), area: (0, 0, 1920, 1080), reserved: (0, 24, 0, 0), workspace: 2, special: None },
-            Monitor { name: "HDMI-A-2".into(), area: (1920, 0, 1920, 1080), reserved: (0, 24, 0, 0), workspace: 11, special: None },
+            Monitor { name: "DP-2".into(), area: (0, 0, 1920, 1080), reserved: (0, 24, 0, 0), workspace: 2, special: None, focused: false },
+            Monitor { name: "HDMI-A-2".into(), area: (1920, 0, 1920, 1080), reserved: (0, 24, 0, 0), workspace: 11, special: None, focused: true },
         ]
     }
 
@@ -310,12 +399,12 @@ mod tests {
 
         let found = parse_monitors(
             r#"[{"id": 0, "name": "HDMI-A-2", "x": 1920, "y": 0, "width": 1920, "height": 1080, "reserved": [0, 24, 0, 0],
-                 "activeWorkspace": {"id": 11, "name": "11"}, "specialWorkspace": {"address": "", "name": ""}},
+                 "activeWorkspace": {"id": 11, "name": "11"}, "specialWorkspace": {"address": "", "name": ""}, "focused": true},
                 {"id": 1, "name": "DP-2", "x": 0, "y": 0, "width": 1920, "height": 1080,
                  "activeWorkspace": {"id": 2}, "specialWorkspace": {"id": -98, "name": "special:magic"}}]"#,
         );
-        assert_eq!(found[0], Monitor { name: "HDMI-A-2".into(), area: (1920, 0, 1920, 1080), reserved: (0, 24, 0, 0), workspace: 11, special: None });
-        assert_eq!((found[1].reserved, found[1].special), ((0, 0, 0, 0), Some(-98)));
+        assert_eq!(found[0], Monitor { name: "HDMI-A-2".into(), area: (1920, 0, 1920, 1080), reserved: (0, 24, 0, 0), workspace: 11, special: None, focused: true });
+        assert_eq!((found[1].reserved, found[1].special, found[1].focused), ((0, 0, 0, 0), Some(-98), false));
         for bad in ["", "not json", "{}", r#"[{"address": 5}]"#] {
             assert!(parse_windows(bad).is_empty() && parse_monitors(bad).is_empty(), "{bad}");
         }
@@ -387,10 +476,104 @@ mod tests {
     #[test]
     fn the_floor_is_the_bottom_right_corner_above_a_bar() {
         assert_eq!(floor_of("DP-2"), Spot { monitor: "DP-2".into(), x: 1920 - 24 - 240, y: 1080 - 24 - 384, on: None });
-        let docked = Monitor { name: "X".into(), area: (0, 0, 1920, 1080), reserved: (0, 24, 60, 70), workspace: 1, special: None };
+        let docked = Monitor { name: "X".into(), area: (0, 0, 1920, 1080), reserved: (0, 24, 60, 70), workspace: 1, special: None, focused: false };
         assert_eq!(floor(&docked, BODY, 24), Spot { monitor: "X".into(), x: 1920 - 60 - 24 - 240, y: 1080 - 70 - 24 - 384, on: None });
-        let tiny = Monitor { name: "T".into(), area: (0, 0, 200, 200), reserved: (0, 0, 0, 0), workspace: 1, special: None };
+        let tiny = Monitor { name: "T".into(), area: (0, 0, 200, 200), reserved: (0, 0, 0, 0), workspace: 1, special: None, focused: false };
         assert_eq!((floor(&tiny, BODY, 24).x, floor(&tiny, BODY, 24).y), (0, 0));
+    }
+
+    fn dice(seed: u32) -> impl FnMut(u32) -> u32 {
+        let mut state = seed;
+        move |n: u32| {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            (state >> 8) % n.max(1)
+        }
+    }
+
+    #[test]
+    fn a_monitors_floor_has_three_places() {
+        let [right, middle, left] = floor_spots(&monitors()[0], BODY, MARGIN);
+        assert_eq!(right, floor_of("DP-2"));
+        assert_eq!((left.x, left.y), (24, right.y));
+        assert_eq!(middle.x, (24 + right.x) / 2);
+        assert!(left.x < middle.x && middle.x < right.x);
+    }
+
+    #[test]
+    fn he_can_wander_to_windows_and_floors_but_not_where_he_is_or_was_sent_from() {
+        let all = monitors();
+        let (a, b) = (window("a", (400, 500, 900, 500), true, 2), window("b", (2300, 600, 700, 400), true, 11));
+        let spots = wander_spots(&[a.clone(), b.clone(), tiled("t", 2)], &all, BODY, &["b".into()], MARGIN);
+        assert_eq!(spots.len(), 1 + 6); // one window he may stand on, three floor places on each monitor
+        assert!(spots.iter().all(|s| s.on.as_deref() != Some("b") && s.on.as_deref() != Some("t")));
+        let here = floor_of("DP-2");
+        for seed in 0..200 {
+            let to = pick_wander(&spots, &here, &all, &mut dice(seed)).unwrap();
+            assert_ne!(to, here);
+        }
+        assert_eq!(pick_wander(std::slice::from_ref(&here), &here, &all, &mut dice(1)), None); // nowhere else to go
+        assert_eq!(pick_wander(&[], &here, &all, &mut dice(1)), None);
+    }
+
+    #[test]
+    fn he_prefers_the_monitor_in_use_and_a_window_to_the_floor() {
+        let all = monitors(); // HDMI-A-2 is the one in use
+        let a = window("a", (400, 500, 900, 500), true, 2); // a window on the other monitor
+        let spots = wander_spots(&[a], &all, BODY, &[], MARGIN);
+        let here = Spot { monitor: "nowhere".into(), x: 0, y: 0, on: None };
+        let (mut in_use, mut on_window) = (0, 0);
+        for seed in 0..3000 {
+            let to = pick_wander(&spots, &here, &all, &mut dice(seed)).unwrap();
+            in_use += (to.monitor == "HDMI-A-2") as u32;
+            on_window += to.on.is_some() as u32;
+        }
+        // Weights: 3 floor places in use (3 each), 3 elsewhere (1 each), 1 window elsewhere (2): 9, 3 and 2 of 14.
+        assert!((1700..2150).contains(&in_use), "{in_use}");
+        assert!((330..530).contains(&on_window), "{on_window}");
+    }
+
+    #[test]
+    fn he_walks_only_short_level_stretches() {
+        let [right, middle, left] = floor_spots(&monitors()[0], BODY, MARGIN);
+        assert_eq!(walk(&right, &middle), Some(middle.x - right.x)); // to the left: negative
+        assert!(walk(&right, &middle).unwrap() < 0 && walk(&left, &middle).unwrap() > 0);
+        assert_eq!(walk(&right, &left), None); // across the whole screen: too far, a teleport
+        assert_eq!(walk(&right, &right), None);
+        assert_eq!(walk(&right, &floor_of("HDMI-A-2")), None); // another monitor
+        let on_a = Spot { monitor: "DP-2".into(), x: right.x - 200, y: right.y, on: Some("a".into()) };
+        assert_eq!(walk(&right, &on_a), None); // from the floor onto a window, even at the same height
+        let further = Spot { x: on_a.x - 300, ..on_a.clone() };
+        assert_eq!(walk(&on_a, &further), Some(-300)); // along the same window's edge
+        assert_eq!(walk(&right, &Spot { y: right.y - 50, x: right.x - 100, ..right.clone() }), None); // another height
+    }
+
+    #[test]
+    fn a_fullscreen_window_counts_only_where_and_when_it_is_shown() {
+        let all = monitors();
+        let mut game = window("g", (1920, 0, 1920, 1080), false, 11);
+        game.fullscreen = true;
+        assert!(fullscreen_on("HDMI-A-2", &[game.clone()], &all));
+        assert!(!fullscreen_on("DP-2", &[game.clone()], &all));
+        let mut elsewhere = game.clone();
+        elsewhere.workspace = 14; // fullscreen on a workspace that is not shown
+        assert!(!fullscreen_on("HDMI-A-2", &[elsewhere], &all));
+        assert!(!fullscreen_on("HDMI-A-2", &[tiled("t", 11)], &all));
+    }
+
+    #[test]
+    fn the_user_is_away_after_a_quiet_while_and_back_at_any_sign() {
+        let mut presence = Presence::default();
+        assert!(!presence.away(1_000_000, 300_000)); // nothing known yet: not "away"
+        assert!(!presence.pointer_at((10, 10), 1_000)); // the first look is not a movement
+        assert!(!presence.away(200_000, 300_000));
+        assert!(!presence.pointer_at((10, 10), 250_000)); // still there, not moving
+        assert!(presence.away(301_000, 300_000));
+        assert!(presence.pointer_at((11, 10), 400_000)); // it moved: a sign of life
+        assert!(!presence.away(401_000, 300_000));
+        assert!(presence.away(700_000, 300_000));
+        presence.something_happened(700_500); // a window opened: someone is there
+        assert!(!presence.away(701_000, 300_000));
+        assert!(!presence.away(0, 300_000)); // a clock that went backwards does not panic or fake an absence
     }
 
     #[test]

@@ -7,6 +7,9 @@
 //! - Head mode: only his head (the TV), a little bigger. Drag it anywhere and it stays there; his
 //!   face looks toward the mouse pointer. A right click on him switches between the two.
 //! - A left click opens and closes the chat box (`chat.rs`), which talks to the core.
+//! - He has a life of his own (`world.rs`): he stands on windows that open, wanders now and then
+//!   (on foot for a short level stretch, by glitch teleport otherwise), naps when nobody is there,
+//!   and gets out of the way of a fullscreen window.
 //! - His icon in the bar's tray hides him and brings him back (`tray.rs`); a middle click there, or
 //!   `/monitor` in the chat box, moves him to the next monitor.
 //!
@@ -18,6 +21,8 @@
 //! cargo run --release -- --chat            # start with the chat box open
 //! cargo run --release -- --say "hello"     # send this once the core is connected
 //! cargo run --release -- --type "/lo"      # put this in the chat entry without sending it
+//! cargo run --release -- --nap-after 120   # nap after two minutes without a sign of the user (default: 5 minutes)
+//! cargo run --release -- --wander-every 60 # wander every one to two minutes (default: every 4 to 9 minutes)
 //! ```
 
 mod chat;
@@ -65,6 +70,17 @@ const SETTLE_MS: u64 = 400;
 const WATCH_MS: u64 = 700;
 /// He does not move by himself again within this long of his last move (ms).
 const COOLDOWN_MS: u128 = 1500;
+/// He wanders to another place after a random time in this range (ms), when he may.
+const WANDER_MS: (u32, u32) = (4 * 60_000, 9 * 60_000);
+/// The most moves he makes by himself in an hour.
+const MOVES_PER_HOUR: usize = 8;
+/// With no sign of the user for this long (ms), he takes a nap.
+const NAP_AFTER_MS: u64 = 5 * 60_000;
+/// How often he looks whether the user is there (ms): one tiny question to Hyprland about the pointer.
+const PRESENCE_MS: u64 = 1000;
+/// Walking: pixels per second, and how often his window is moved along (ms).
+const WALK_SPEED: f64 = 150.0;
+const WALK_TICK_MS: u64 = 33;
 /// A window that moved less than this many pixels takes him along without a teleport.
 const CARRY_PIXELS: i32 = 120;
 /// Head mode: how often the pointer's position is asked for (ms). Ten times a second looks alive
@@ -78,6 +94,10 @@ struct Options {
     chat: bool,
     say: Option<String>,
     type_first: Option<String>,
+    /// With no sign of the user for this long (ms), he takes a nap.
+    nap_after_ms: u64,
+    /// He wanders after a random time in this range (ms).
+    wander_ms: (u32, u32),
 }
 
 fn main() -> ExitCode {
@@ -125,9 +145,11 @@ fn main() -> ExitCode {
 /// The command line: `--assets PATH` (else `$KIRI_ASSETS`, else `./assets` or `../assets`),
 /// `--clip NAME` to preview one clip, `--head` to start in head mode.
 fn arguments(args: Vec<String>) -> Result<Options, String> {
-    let usage = "usage: kiri-avatar [--assets PATH] [--clip NAME] [--head] [--chat] [--say TEXT] [--type TEXT]";
+    let usage = "usage: kiri-avatar [--assets PATH] [--clip NAME] [--head] [--chat] [--say TEXT] [--type TEXT] [--nap-after SECONDS] [--wander-every SECONDS]";
     let (mut chosen, mut preview, mut head) = (std::env::var_os("KIRI_ASSETS").map(PathBuf::from), None, false);
     let (mut chat, mut say, mut type_first) = (false, None, None);
+    let (mut nap_after_ms, mut wander_ms) = (NAP_AFTER_MS, WANDER_MS);
+    let seconds = |text: Option<String>| text.and_then(|t| t.parse::<u32>().ok()).filter(|s| (1..=86_400).contains(s)).ok_or(usage);
     let mut rest = args.into_iter();
     while let Some(flag) = rest.next() {
         match flag.as_str() {
@@ -135,12 +157,17 @@ fn arguments(args: Vec<String>) -> Result<Options, String> {
             "--chat" => chat = true,
             "--say" => say = Some(rest.next().ok_or(usage)?),
             "--type" => type_first = Some(rest.next().ok_or(usage)?),
+            "--nap-after" => nap_after_ms = seconds(rest.next())? as u64 * 1000,
+            "--wander-every" => {
+                let least = seconds(rest.next())? * 1000;
+                wander_ms = (least, least * 2); // between that long and twice that long
+            }
             "--assets" => chosen = Some(PathBuf::from(rest.next().ok_or(usage)?)),
             "--clip" => preview = Some(rest.next().ok_or(usage)?),
             _ => return Err(usage.into()),
         }
     }
-    Ok(Options { assets: assets_dir(chosen)?, preview, head, chat, say, type_first })
+    Ok(Options { assets: assets_dir(chosen)?, preview, head, chat, say, type_first, nap_after_ms, wander_ms })
 }
 
 fn assets_dir(chosen: Option<PathBuf>) -> Result<PathBuf, String> {
@@ -216,7 +243,7 @@ fn body_frames(strip: &Strip) -> Result<Vec<Frame>, String> {
 
 /// Head mode's one picture: his head from the clip's first frame, enlarged, with the glitch marks
 /// and the face lifted off so they can move. Returns it with a one-frame "clip" of its size.
-fn head_frame(strip: &Strip) -> Result<(Clip, Frame), String> {
+fn head_frame(strip: &Strip) -> Result<(Clip, Frame, Option<Rect>), String> {
     let clip = &strip.clip;
     let region = clip.head_region.map(|[x, y, w, h]| (x, y, w, h)).ok_or("this clip has no headRegion in clips.json, so there is no head mode")?;
     let small = clips::frame_pixels(&strip.pixels, strip.stride, clip, 0).and_then(|frame| head::crop(&frame, clip.cell_width as usize, region));
@@ -238,10 +265,20 @@ fn head_frame(strip: &Strip) -> Result<(Clip, Frame), String> {
         name: "head".into(), count: 1, fps: 1.0, cell_width: w as u32, cell_height: h as u32, columns: 1, rows: 1, looped: false,
         glitch_region: None, eye_region: None, head_region: None, face_region: None,
     };
-    Ok((one, Frame { body: texture_of(pixels, w as i32, h as i32), marks: marks.map(|m| m.map(mark_of)), blink: None, face }))
+    let screen = placed(clip.face_region);
+    Ok((one, Frame { body: texture_of(pixels, w as i32, h as i32), marks: marks.map(|m| m.map(mark_of)), blink: None, face }, screen))
 }
 
 // --- the avatar ------------------------------------------------------------------------------
+
+/// One animation, ready to play: loaded and cut up once, then kept (copying it copies no pixels).
+#[derive(Clone)]
+struct Art {
+    clip: Clip,
+    frames: Vec<Frame>,
+    /// The visible figure inside a frame.
+    figure: Option<Rect>,
+}
 
 /// (the pointer, the head's top-left corner) on the whole desktop at the start of a drag.
 type DragStart = ((i32, i32), (i32, i32));
@@ -295,6 +332,19 @@ struct Avatar {
     last_move: Cell<Option<Instant>>,
     watch_timer: RefCell<Option<glib::SourceId>>,
     check_queued: Cell<bool>,
+    /// The animations loaded so far, by name.
+    art: RefCell<Vec<(String, Art)>>,
+    /// His TV screen inside his picture as it is now (dimmed while he naps).
+    screen: Cell<Option<Rect>>,
+    /// Is the user there? (the pointer moving, things happening on the desktop)
+    presence: RefCell<world::Presence>,
+    started: Instant,
+    asleep: Cell<bool>,
+    /// Out of the way because a fullscreen window is on his monitor (not the same as hidden by the user).
+    tucked: Cell<bool>,
+    /// When he last moved by himself, for the hourly limit.
+    moves: RefCell<Vec<Instant>>,
+    walk_timer: RefCell<Option<glib::SourceId>>,
 }
 
 impl Avatar {
@@ -341,6 +391,14 @@ impl Avatar {
             last_move: Cell::new(None),
             watch_timer: RefCell::new(None),
             check_queued: Cell::new(false),
+            art: RefCell::new(Vec::new()),
+            screen: Cell::new(None),
+            presence: RefCell::new(world::Presence::default()),
+            started: Instant::now(),
+            asleep: Cell::new(false),
+            tucked: Cell::new(false),
+            moves: RefCell::new(Vec::new()),
+            walk_timer: RefCell::new(None),
         });
         avatar.apply_monitor();
 
@@ -381,9 +439,19 @@ impl Avatar {
         if options.preview.is_none() {
             let weak = Rc::downgrade(&avatar);
             hypr::listen(move |event| {
-                if let Some(avatar) = weak.upgrade() {
+                let Some(avatar) = weak.upgrade() else { return };
+                avatar.sign_of_life(); // whatever it was, someone is using the desktop
+                if let Some(event) = event {
                     avatar.desktop_changed(event);
                 }
+            });
+            // A life of his own: wandering now and then, napping when nobody is there.
+            avatar.schedule_wander();
+            let weak = Rc::downgrade(&avatar);
+            glib::timeout_add_local(Duration::from_millis(PRESENCE_MS), move || {
+                let Some(avatar) = weak.upgrade() else { return glib::ControlFlow::Break };
+                avatar.look_for_the_user();
+                glib::ControlFlow::Continue
             });
         }
 
@@ -428,7 +496,7 @@ impl Avatar {
         // The window keeps the avatar alive: it is dropped when the window is destroyed.
         let keep = avatar.clone();
         avatar.window.connect_destroy(move |_| {
-            for timer in [keep.pointer_timer.take(), keep.watch_timer.take()].into_iter().flatten() {
+            for timer in [keep.pointer_timer.take(), keep.watch_timer.take(), keep.walk_timer.take()].into_iter().flatten() {
                 timer.remove();
             }
         });
@@ -451,6 +519,7 @@ impl Avatar {
             }
             self.window.set_visible(false);
         } else {
+            self.tucked.set(false); // asked for by name: he comes even over a fullscreen window
             self.window.present();
             self.queue_check(); // the desktop may have changed while he was away
         }
@@ -554,6 +623,11 @@ impl Avatar {
     /// Go to a spot the way he travels: vanish in a big glitch, reappear there.
     fn teleport(self: &Rc<Self>, to: world::Spot) {
         self.last_move.set(Some(Instant::now()));
+        if let Some(timer) = self.walk_timer.take() {
+            timer.remove(); // a walk under way is cut short
+            self.view.set_mirrored(false);
+            self.stand();
+        }
         if self.head_mode.get() || !self.window.is_visible() || self.moving.get() {
             self.place_body(&to); // nobody is watching: just be there
             self.remember();
@@ -579,6 +653,7 @@ impl Avatar {
         self.options.preview.is_none()
             && !self.head_mode.get()
             && !self.moving.get()
+            && !self.asleep.get()
             && self.window.is_visible()
             && !self.chat.as_ref().is_some_and(|chat| chat.is_open())
     }
@@ -620,6 +695,7 @@ impl Avatar {
         glib::timeout_add_local_once(Duration::from_millis(SETTLE_MS), move || {
             if let Some(avatar) = weak.upgrade() {
                 avatar.check_queued.set(false);
+                avatar.check_fullscreen();
                 avatar.check_standing();
             }
         });
@@ -640,7 +716,7 @@ impl Avatar {
             world::Standing::Same => {}
             world::Standing::Shifted(now) => {
                 let carried = now.monitor == here.monitor && (now.x - here.x).abs() + (now.y - here.y).abs() <= CARRY_PIXELS;
-                if carried { self.place_body(&now) } else { self.teleport(now) }
+                if carried { self.place_body(&now) } else { self.go(now) }
             }
             world::Standing::Lost => {
                 let floor = monitors.iter().find(|m| m.name == here.monitor).or(monitors.first()).map(|m| world::floor(m, body, MARGIN));
@@ -649,6 +725,147 @@ impl Avatar {
                 }
             }
         }
+    }
+
+    /// Go to a spot: on foot when it is a short stretch on the same level, by teleport otherwise.
+    fn go(self: &Rc<Self>, to: world::Spot) {
+        let on_foot = self.spot.borrow().as_ref().and_then(|here| world::walk(here, &to));
+        match on_foot {
+            Some(distance) if self.window.is_visible() && !self.asleep.get() && !self.head_mode.get() && !self.moving.get() => self.walk(to, distance),
+            _ => self.teleport(to),
+        }
+    }
+
+    /// Walk `distance` pixels along his level to `to` (negative: to the left).
+    fn walk(self: &Rc<Self>, to: world::Spot, distance: i32) {
+        let (Ok(art), Some(from)) = (self.art("walk"), self.spot.borrow().clone()) else { return self.teleport(to) };
+        if (art.clip.cell_width as i32, art.clip.cell_height as i32) != self.size.get() {
+            return self.teleport(to); // a walk drawn at another size would not line up with where he stands
+        }
+        self.moving.set(true);
+        self.last_move.set(Some(Instant::now()));
+        self.view.set_mirrored(distance < 0); // the pictures face right
+        self.view.play(art.clip, art.frames, None);
+        let (began, seconds) = (Instant::now(), distance.abs() as f64 / WALK_SPEED);
+        let weak = Rc::downgrade(self);
+        let timer = glib::timeout_add_local(Duration::from_millis(WALK_TICK_MS), move || {
+            let Some(avatar) = weak.upgrade() else { return glib::ControlFlow::Break };
+            let along = (began.elapsed().as_secs_f64() / seconds).min(1.0);
+            avatar.window.set_margin(Edge::Left, (from.x as f64 + distance as f64 * along).round().max(0.0) as i32);
+            if along < 1.0 {
+                return glib::ControlFlow::Continue;
+            }
+            avatar.walk_timer.take();
+            avatar.view.set_mirrored(false);
+            avatar.stand();
+            avatar.place_body(&to);
+            avatar.moving.set(false);
+            glib::ControlFlow::Break
+        });
+        self.walk_timer.replace(Some(timer));
+    }
+
+    /// Back to standing: the idle animation, with its rests.
+    fn stand(self: &Rc<Self>) {
+        if let Ok(art) = self.art("idle") {
+            self.view.play(art.clip, art.frames, Some(IDLE_REST_MS));
+        }
+    }
+
+    fn schedule_wander(self: &Rc<Self>) {
+        let (least, most) = self.options.wander_ms;
+        let wait = least + glib::random_int_range(0, (most - least).max(1) as i32) as u32;
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local_once(Duration::from_millis(wait as u64), move || {
+            if let Some(avatar) = weak.upgrade() {
+                avatar.wander();
+                avatar.schedule_wander();
+            }
+        });
+    }
+
+    /// Pick another place and go there, if this is a good moment and he has not moved too much lately.
+    fn wander(self: &Rc<Self>) {
+        let (Some(body), Some(here)) = (self.body.get(), self.spot.borrow().clone()) else { return };
+        let recent = {
+            let mut moves = self.moves.borrow_mut();
+            moves.retain(|at| at.elapsed() < Duration::from_secs(3600));
+            moves.len()
+        };
+        if !self.may_wander() || recent >= MOVES_PER_HOUR {
+            return;
+        }
+        let (windows, monitors) = (hypr::windows(), hypr::monitors());
+        let spots = world::wander_spots(&windows, &monitors, body, &self.unwanted.borrow(), MARGIN);
+        let mut random = |n: u32| glib::random_int_range(0, n.max(1) as i32) as u32;
+        if let Some(to) = world::pick_wander(&spots, &here, &monitors, &mut random) {
+            self.moves.borrow_mut().push(Instant::now());
+            self.go(to);
+        }
+    }
+
+    fn now(&self) -> u64 {
+        self.started.elapsed().as_millis() as u64
+    }
+
+    /// Someone is using the desktop: remember when, and wake him if he was napping.
+    fn sign_of_life(&self) {
+        self.presence.borrow_mut().something_happened(self.now());
+        self.wake();
+    }
+
+    /// Once a second: has the pointer moved? Asleep, that wakes him; with no sign of the user for
+    /// long enough, he takes a nap.
+    fn look_for_the_user(&self) {
+        if !self.window.is_visible() {
+            return;
+        }
+        let now = self.now();
+        let moved = hypr::cursor().is_some_and(|pointer| self.presence.borrow_mut().pointer_at(pointer, now));
+        if moved {
+            self.wake();
+        } else if !self.asleep.get() && !self.moving.get() && self.presence.borrow().away(now, self.options.nap_after_ms) && !self.chat.as_ref().is_some_and(|chat| chat.is_open()) {
+            self.asleep.set(true);
+            self.view.set_asleep(true, self.screen.get());
+        }
+    }
+
+    fn wake(&self) {
+        if self.asleep.replace(false) {
+            self.view.set_asleep(false, self.screen.get());
+        }
+    }
+
+    /// A fullscreen window on his monitor: he gets out of the way, and comes back when it ends.
+    fn check_fullscreen(self: &Rc<Self>) {
+        let name = self.remembered.borrow().monitor.clone().or_else(|| self.spot.borrow().as_ref().map(|s| s.monitor.clone()));
+        let (Some(name), monitors) = (name, hypr::monitors()) else { return };
+        if monitors.is_empty() || self.options.preview.is_some() {
+            return;
+        }
+        let tucked = world::fullscreen_on(&name, &hypr::windows(), &monitors);
+        if self.tucked.replace(tucked) == tucked || self.remembered.borrow().hidden {
+            return;
+        }
+        if tucked {
+            if let Some(chat) = self.chat.as_ref() {
+                chat.close();
+            }
+            self.window.set_visible(false);
+        } else {
+            self.window.present();
+        }
+    }
+
+    /// An animation by name, loaded and cut up the first time it is asked for.
+    fn art(&self, name: &str) -> Result<Art, String> {
+        if let Some((_, art)) = self.art.borrow().iter().find(|(known, _)| known == name) {
+            return Ok(art.clone());
+        }
+        let strip = load_strip(&self.options.assets.join("sprites"), name)?;
+        let art = Art { frames: body_frames(&strip)?, figure: clips::opaque_bounds(&strip.pixels, strip.stride, &strip.clip, ALPHA_THRESHOLD), clip: strip.clip };
+        self.art.borrow_mut().push((name.to_string(), art.clone()));
+        Ok(art)
     }
 
     /// "Not here": he goes somewhere else, and remembers not to come back to this window.
@@ -751,14 +968,15 @@ impl Avatar {
     /// Full body: where he last stood, or on the floor of his monitor.
     fn show_body(self: &Rc<Self>) -> Result<(), String> {
         let name = self.options.preview.as_deref().unwrap_or("idle");
-        let strip = load_strip(&self.options.assets.join("sprites"), name)?;
-        let frames = body_frames(&strip)?;
-        self.click_area.set(clips::opaque_bounds(&strip.pixels, strip.stride, &strip.clip, ALPHA_THRESHOLD));
+        let Art { clip, frames, figure } = self.art(name)?;
+        self.click_area.set(figure);
+        self.screen.set(clip.face_region.map(|[x, y, w, h]| (x, y, w, h)));
+        self.asleep.set(false);
         if let Some(timer) = self.pointer_timer.take() {
             timer.remove();
         }
         self.head_mode.set(false);
-        let size = (strip.clip.cell_width as i32, strip.clip.cell_height as i32);
+        let size = (clip.cell_width as i32, clip.cell_height as i32);
         self.size.set(size);
         self.body.set(Some(world::Body { size, figure: self.click_area.get().unwrap_or((0, 0, size.0, size.1)) }));
         let spot = if self.options.preview.is_some() { None } else { self.spot.borrow().clone().or_else(|| self.home()) };
@@ -772,7 +990,7 @@ impl Avatar {
         }
         self.window.set_default_size(size.0, size.1);
         // A previewed clip just loops; idle stands still between plays.
-        self.view.play(strip.clip, frames, self.options.preview.is_none().then_some(IDLE_REST_MS));
+        self.view.play(clip, frames, self.options.preview.is_none().then_some(IDLE_REST_MS));
         self.apply_click_area();
         self.place_chat();
         self.queue_check(); // the place he remembers may be gone by now
@@ -782,7 +1000,9 @@ impl Avatar {
     /// Only his head, where the user pinned it, looking at the pointer.
     fn show_head(self: &Rc<Self>) -> Result<(), String> {
         let strip = load_strip(&self.options.assets.join("sprites"), "idle")?;
-        let (clip, frame) = head_frame(&strip)?;
+        let (clip, frame, screen) = head_frame(&strip)?;
+        self.screen.set(screen);
+        self.asleep.set(false);
         let size = (clip.cell_width as i32, clip.cell_height as i32);
         self.click_area.set(Some((0, 0, size.0, size.1)));
         self.head_mode.set(true);
@@ -825,7 +1045,7 @@ impl Avatar {
     }
 
     fn look_at_pointer(&self) {
-        if !self.head_mode.get() || !self.view.is_mapped() || self.drag_from.get().is_some() {
+        if !self.head_mode.get() || !self.view.is_mapped() || self.drag_from.get().is_some() || self.asleep.get() {
             return;
         }
         let (Some(pointer), Some((monitor_x, monitor_y, _, _))) = (hypr::cursor(), self.monitor()) else { return };
