@@ -295,7 +295,7 @@ def test_brain_key_stores_the_key_without_showing_or_logging_it(tmp_path) -> Non
     out = run_cli(s, ["/brain", "/brain key provider", "/brain", "/brain venice", "y", "hi"], [KEY])
     assert read_key("provider", tmp_path / "keys.toml") == KEY
     assert KEY not in out and KEY not in (tmp_path / "audit.jsonl").read_text()
-    assert "key: provider (missing" in out and "key: provider (stored)" in out
+    assert "key: provider (missing" in out and "key: provider (stored, NOT sealed: in a plain file)" in out  # no sealing in tests
     assert "kiri> hello from venice" in out
     events = [json.loads(line) for line in (tmp_path / "audit.jsonl").read_text().splitlines()]
     assert [(e["key"], e["ok"]) for e in events if e["event"] == "brain_key"] == [("provider", True)]

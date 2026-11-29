@@ -17,7 +17,7 @@ from typing import Any, TextIO
 from kiri_core import guide
 from kiri_core.agent import Agent
 from kiri_core.brains import CLOUD_MODES, TOOL_GROUPS, BrainError, is_this_machine, prepare_brain, write_brains
-from kiri_core.keys import check_name, has_key, save_key
+from kiri_core.keys import check_name, has_key, is_sealed, save_key
 from kiri_core.memory import MemoryError_
 from kiri_core.models import ModelError
 from kiri_core.text import sanitize
@@ -181,7 +181,9 @@ def _brain_key(agent: Agent, argument: str, secret_fn: Callable[[str], str], out
         print(sanitize(f"{exc} Nothing was saved."), file=out)
         return
     agent.audit.log("brain_key", key=name, ok=True)
-    print(sanitize(f"Stored the key {name} in {path} (only you can read it)."), file=out)
+    sealed = is_sealed(name, agent.session.keys_path)
+    how = "sealed: it can only be opened on this PC, by you" if sealed else "in a plain file only you can read: this system cannot seal keys"
+    print(sanitize(f"Stored the key {name} in {path} ({how})."), file=out)
 
 
 def _brain_command(
@@ -218,7 +220,8 @@ def _brain_command(
             details = f"{brain.url} ({where})  tools: {', '.join(brain.tools)}"
             if brain.key:
                 stored = has_key(brain.key, session.keys_path)
-                details += f"  key: {brain.key} ({'stored' if stored else f'missing: /brain key {brain.key}'})"
+                how = ("stored, sealed" if is_sealed(brain.key, session.keys_path) else "stored, NOT sealed: in a plain file") if stored else ""
+                details += f"  key: {brain.key} ({how if stored else f'missing: /brain key {brain.key}'})"
             if brain.usd_per_mtok_in is not None:
                 details += f"  price: ${brain.usd_per_mtok_in:g}/${brain.usd_per_mtok_out:g} per million tokens"
             elif brain.key:

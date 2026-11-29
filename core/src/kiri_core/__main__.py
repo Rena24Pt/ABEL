@@ -52,6 +52,7 @@ from kiri_core.confirm import TerminalConfirmer
 from kiri_core.context import Context
 from kiri_core.ipc import VOICE_SOCKET_NAME, IpcError, IpcServer, default_notify_path, default_socket_path
 from kiri_core.keys import check_name, has_key, keys_path, save_key
+from kiri_core.keys import migrate as migrate_keys
 from kiri_core.llm import LLMConfig, LocalLLM
 from kiri_core.memory import Memory
 from kiri_core.models import ModelError, ModelManager
@@ -68,6 +69,9 @@ def build_agent() -> Agent:
     policy = Policy.load()  # raises PolicyError on a broken policy file
     config = CloudConfig.load(policy.home)  # raises CloudConfigError (a PolicyError) on a broken cloud.toml
     audit = AuditLog()
+    moved = migrate_keys(keys_path(policy.home))  # keys still in the plain file are sealed, where this machine can
+    if moved:
+        audit.log("keys_sealed", keys=moved)
     brains = Brains.load(home=policy.home)  # raises BrainError (a PolicyError) on a broken brains.toml
     cloud = CloudService(policy, config, ClaudeCodeBackend(policy, config), audit, brains=brains)
     session = Session(policy=policy, audit=audit, brains=brains, context=Context(), cloud=cloud,

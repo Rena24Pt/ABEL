@@ -208,9 +208,15 @@ key = "venice"                 # the name of the key, not the key itself
 ```
 
 Store the key with `/brain key venice`. Mr. Kiri asks for it and what you type or paste is not shown. It
-is saved in `~/.config/kiri/keys.toml`, a file only you can read (mode 600) in a folder none of his tools
-can open. The key is never printed or written to the audit log, and it is sent to that brain's address
-only: a remote brain with a key must use `https`, and redirects to another address are not followed.
+is saved **sealed**, one file per key in `~/.config/kiri/keys/`: encrypted by systemd with a secret of this PC
+(its TPM chip, where it has one) and bound to your user. Such a file cannot be opened on another machine, from a
+copied or stolen disk, or from a backup, and opening it here needs no password. The folder is one none of his
+tools can read. A program that already runs as you on this PC could still ask for the key: nothing that lets
+him use it unattended can prevent that. On a system that cannot seal, the key goes into a plain file
+(`keys.toml`, readable only by you) and `/brain` says "NOT sealed".
+
+The key is never printed or written to the audit log, and it is sent to that brain's address only: a remote
+brain with a key must use `https`, and redirects to another address are not followed.
 
 `/brain` shows for each brain whether its key is stored or missing. Several brains can share one key
 name, for example two models at the same provider. To replace a key, run `/brain key NAME` again.

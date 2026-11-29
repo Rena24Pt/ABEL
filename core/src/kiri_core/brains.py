@@ -97,7 +97,7 @@ class Brain:
     tools: tuple[str, ...] = TOOL_GROUPS  # tool groups a "tools" brain is offered
     modes: tuple[str, ...] = DEFAULT_CLOUD_MODES  # what a "claude-code" brain may be used for
     budget_per_request: float | None = None  # in the user's currency; None: the cloud default
-    key: str | None = None  # the name of this brain's API key in keys.toml (never the key itself)
+    key: str | None = None  # the name of this brain's API key (kept sealed, see keys.py; never the key itself)
     # What a "tools" brain costs, in US dollars per million tokens (how providers list prices).
     # None: not priced, so nothing is counted. Both are set, or neither.
     usd_per_mtok_in: float | None = None
@@ -217,7 +217,7 @@ def _parse(data: dict, path: Path) -> Brains:
             values.update(url=url, location=location)
             if "key" in table:
                 if not isinstance(table["key"], str) or not _NAME_RE.fullmatch(table["key"]):
-                    raise fail(f"brains.{name}.key must be the name of a key (the key itself goes in keys.toml)")
+                    raise fail(f"brains.{name}.key must be the name of a key (the key itself is stored with /brain key)")
                 if "model" not in table:
                     raise fail(f"brains.{name} uses a key, so it must name its model")
                 if location == "remote" and parts.scheme != "https":

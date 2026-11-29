@@ -244,7 +244,10 @@ folders cannot be read, listed or searched by it; it is not offered the system m
 in a message or in a tool result, is not sent to it.
 
 A server that needs an API key gets `key = "NAME"` in its brain; the key itself is stored with
-`/brain key NAME` (typed hidden) in `~/.config/kiri/keys.toml`, a private file no tool can read. It is never
+`/brain key NAME` (typed hidden) and kept sealed: one file per key under `~/.config/kiri/keys/`, encrypted by
+systemd with a secret of the machine (its TPM where there is one) and bound to the user, so it cannot be opened
+from a copied disk or a backup, in a folder no tool can read. (A system that cannot seal falls back to a private
+plain file, and `/brain` says so.) It is never
 shown or logged, a remote brain with a key must use `https`, and redirects are not followed.
 
 A model paid per token can be given its prices (`usd_per_mtok_in`, `usd_per_mtok_out`, as providers list

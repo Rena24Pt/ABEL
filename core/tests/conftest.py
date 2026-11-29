@@ -11,3 +11,12 @@ def isolated_xdg_dirs(tmp_path_factory, monkeypatch):
     base = tmp_path_factory.mktemp("xdg")
     monkeypatch.setenv("XDG_STATE_HOME", str(base / "state"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(base / "config"))
+
+
+@pytest.fixture(autouse=True)
+def no_real_sealing(monkeypatch):
+    """Tests never seal with the real machine secret (the TPM): unless a test asks for a sealer of
+    its own, keys behave as on a machine that cannot seal."""
+    from kiri_core import keys
+
+    monkeypatch.setattr(keys, "sealer", lambda: None)
