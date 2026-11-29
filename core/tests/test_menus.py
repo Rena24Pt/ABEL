@@ -364,7 +364,9 @@ def test_a_command_that_needs_a_choice_is_answered_with_a_menu_and_nothing_runs(
     assert answer["type"] == "menu" and answer["for"] == "/rest" and answer["title"] == "REST"
     assert [i["run"] for i in answer["items"]] == ["/rest on", "/rest off"]
     him.send({"type": "command", "text": "/help"})  # the very next message is this one's answer: the menu sent nothing more
-    assert him.read() == {"type": "state", "value": "thinking"} and him.read()["type"] == "command_result"
+    assert him.read() == {"type": "state", "value": "thinking"}
+    result = him.read()
+    assert result["type"] == "command_result" and "/load" in result["text"]  # the help text, not what /rest would have said
     assert agent.rest.active is False
 
 
