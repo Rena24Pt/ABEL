@@ -81,9 +81,12 @@ fn connected(wanted: &dyn Fn(usize, usize) -> bool, x0: usize, y0: usize, x1: us
 // instead of being part of the picture.
 
 const BRIGHT: u32 = 232;
-/// Darker than this is the tie's own black; a letter is at most this many pixels from it on each side.
-const TIE_DARK: u32 = 60;
-const TIE_REACH: isize = 10;
+/// Darker than this is the tie's own black (its letters are only a little lighter); a letter is at
+/// most this many pixels from that black on each side.
+const TIE_DARK: u32 = 34;
+const TIE_REACH: isize = 12;
+/// The upper part of the tie that is its knot, in percent of the tie's height.
+const TIE_KNOT_PERCENT: usize = 24;
 
 /// His empty screen in this frame: the box around the largest bright area inside `region` (which
 /// is roughly where his head is). None when there is no such area of a sensible size.
@@ -113,11 +116,11 @@ pub fn tie_below(screen: Rect, width: usize, height: usize) -> Rect {
 }
 
 /// The lit letters of his tie for this frame: a layer that, drawn over the frame, turns the faint
-/// "ON AIR" inside `region` (roughly the tie) into glowing red. The letters are the pixels a little
-/// lighter than the dark tie; pixels beside something bright are the tie's edge against the shirt
-/// and are left alone. A letter also has the tie on all four sides of it: the tie is the largest
-/// dark shape in the region, and grey shading elsewhere (under the collar, at a cuff, on the neck)
-/// has it on one side at most.
+/// "ON AIR" inside `region` (roughly the tie) into glowing red. The tie is the largest black shape
+/// in the region; its letters are everything lighter that has the tie's black on all four sides
+/// close by. Grey shading elsewhere (under the collar, at a cuff, on the neck) and the tie's edge
+/// against the shirt have it on one side only. The top quarter of the tie is its knot, whose
+/// drawn folds are not letters and stay dark.
 pub fn tie_light(frame: &[u8], width: usize, height: usize, region: Rect) -> Option<Layer> {
     if frame.len() < width * height * 4 {
         return None;
@@ -141,20 +144,18 @@ pub fn tie_light(frame: &[u8], width: usize, height: usize, region: Rect) -> Opt
             nx >= x0 as isize && ny >= y0 as isize && (nx as usize) < x1 && (ny as usize) < y1 && in_tie[(ny as usize - y0) * w + (nx as usize - x0)]
         })
     };
+    let below_knot = tie.top + (tie.bottom - tie.top) * TIE_KNOT_PERCENT / 100;
     let mut pixels = vec![0u8; w * h * 4];
     let mut lit = 0;
-    for y in y0..y1 {
+    for y in (below_knot + 1).max(y0)..y1 {
         for x in x0..x1 {
-            let Some(here) = level(x, y).filter(|l| (26..=120).contains(l)) else { continue };
+            let Some(here) = level(x, y).filter(|l| *l >= TIE_DARK) else { continue };
             if ![(1, 0), (-1, 0), (0, 1), (0, -1)].into_iter().all(|(dx, dy)| tie_within(x, y, dx, dy)) {
-                continue; // not inside the tie: shading somewhere else
+                continue; // not inside the tie: shading somewhere else, or the tie's edge
             }
-            let near_bright = (y.saturating_sub(1)..=(y + 1).min(height - 1)).any(|ny| (x.saturating_sub(1)..=(x + 1).min(width - 1)).any(|nx| level(nx, ny).is_none_or(|l| l > 150)));
-            if near_bright {
-                continue;
-            }
-            // The lighter the letter's pixel, the stronger its light. Red, as "ON AIR" signs are.
-            let strength = ((here - 20) * 255 / 60).min(255);
+            // The lighter the letter's pixel, the stronger its light, but every part of a letter
+            // glows. Red, as "ON AIR" signs are.
+            let strength = ((here.saturating_sub(14)) * 255 / 50).clamp(60, 255);
             let at = ((y - y0) * w + (x - x0)) * 4;
             pixels[at..at + 4].copy_from_slice(&[(71 * strength / 255) as u8, (59 * strength / 255) as u8, strength as u8, strength as u8]); // premultiplied blue, green, red, alpha
             lit += 1;
@@ -610,31 +611,40 @@ mod tests {
     fn the_ties_letters_light_up_red_and_its_edge_does_not() {
         let rows = [
             "..........",
+            "...####...", // the knot
+            "...#gg#...", // a fold drawn on the knot: not a letter
+            "...####...",
             ".########.",
-            ".##gg####.", // letters: faint grey inside the dark tie
+            ".##gg####.", // letters: faint grey inside the black tie
             ".##gg#gg#.",
             ".####gg##.",
+            ".##gg####.",
             ".##gg####.",
             ".########.",
             "..........",
         ];
         let (pixels, w, h) = frame(&rows);
-        let light = tie_light(&pixels, w, h, (0, 0, 10, 8)).unwrap();
+        let light = tie_light(&pixels, w, h, (0, 0, 10, 12)).unwrap();
         let alpha = |x: usize, y: usize| light.pixels[(y * light.width as usize + x) * 4 + 3];
         let red = |x: usize, y: usize| light.pixels[(y * light.width as usize + x) * 4 + 2];
-        assert!(alpha(3, 2) > 100 && red(3, 2) >= alpha(3, 2) / 2); // a letter pixel: lit, and red
-        assert_eq!(alpha(1, 3), 0); // the dark tie itself stays dark
+        assert!(alpha(3, 5) > 100 && red(3, 5) >= alpha(3, 5) / 2); // a letter pixel: lit, and red
+        for (x, y) in [(3, 5), (4, 5), (3, 6), (4, 6), (6, 6), (7, 6), (5, 7), (6, 7), (3, 8), (4, 9)] {
+            assert!(alpha(x, y) > 0, "every part of a letter glows: {x},{y}");
+        }
+        assert_eq!(alpha(1, 6), 0); // the black tie itself stays dark
         assert_eq!(alpha(0, 0), 0); // the shirt is not touched
+        assert_eq!((alpha(4, 2), alpha(5, 2)), (0, 0)); // the knot stays dark
         // The same grey right at the tie's edge, against the white shirt, is the edge, not a letter.
         let (edge, w2, h2) = frame(&["......", ".g###.", ".g###.", ".g###.", ".g###.", ".g###.", ".g###.", "......"]);
         assert_eq!(tie_light(&edge, w2, h2, (0, 0, 6, 8)), None);
-        assert_eq!(tie_light(&pixels[..7], w, h, (0, 0, 10, 8)), None);
+        assert_eq!(tie_light(&pixels[..7], w, h, (0, 0, 10, 12)), None);
     }
 
     #[test]
     fn grey_shading_beside_the_tie_is_not_lit() {
         let rows = [
             "............",
+            ".....#####..",
             ".ggg.#####..", // left: a patch of shading, as under his collar or at a cuff
             ".ggg.#gg##..", // right: the tie with a letter in it
             ".ggg.#gg##..",
@@ -643,10 +653,10 @@ mod tests {
             "............",
         ];
         let (pixels, w, h) = frame(&rows);
-        let light = tie_light(&pixels, w, h, (0, 0, 12, 7)).unwrap();
+        let light = tie_light(&pixels, w, h, (0, 0, 12, 8)).unwrap();
         let alpha = |x: usize, y: usize| light.pixels[(y * light.width as usize + x) * 4 + 3];
-        assert!(alpha(6, 2) > 100 && alpha(7, 3) > 100); // the letter
-        for (x, y) in [(1, 1), (2, 2), (3, 3), (2, 1)] {
+        assert!(alpha(6, 3) > 100 && alpha(7, 5) > 100); // the letter
+        for (x, y) in [(1, 2), (2, 3), (3, 4), (2, 2)] {
             assert_eq!(alpha(x, y), 0, "shading at {x},{y}"); // the tie is on one side of it only
         }
         // No tie at all in the region: nothing to light.
