@@ -131,10 +131,17 @@ pub enum Event {
     Closed(String),
     /// A window was made floating (its address): a new place to sit, like one that just opened.
     Floated(String),
+    /// A screen-area picker (a screenshot tool, a colour picker) opened (true) or closed: while one
+    /// is open he lets every click through, so that an area can be chosen right across him.
+    Picker(bool),
     /// Something else changed the layout: a workspace switch, a window moved, floated or went
     /// fullscreen, a monitor came or went. He looks at the desktop again.
     Changed,
 }
+
+/// Layer names of the programs that let the user choose an area of the screen: MacShell's
+/// screenshot picker, slurp, hyprpicker.
+const PICKERS: [&str; 3] = ["macshot", "selection", "hyprpicker"];
 
 /// One line of Hyprland's event stream, e.g. `openwindow>>55d0c0a1b2c0,2,kitty,~`.
 pub fn parse_event(line: &str) -> Option<Event> {
@@ -147,6 +154,7 @@ pub fn parse_event(line: &str) -> Option<Event> {
     match name {
         "openwindow" => address().map(Event::Opened),
         "closewindow" => address().map(Event::Closed),
+        "openlayer" | "closelayer" => PICKERS.contains(&data).then_some(Event::Picker(name == "openlayer")),
         // `changefloatingmode>>ADDRESS,1`: floating now. Back to tiled (0) is a change of layout.
         "changefloatingmode" if data.rsplit(',').next() == Some("1") => address().map(Event::Floated).or(Some(Event::Changed)),
         "workspace" | "workspacev2" | "focusedmon" | "focusedmonv2" | "movewindow" | "movewindowv2" | "changefloatingmode" | "fullscreen"
@@ -577,6 +585,10 @@ mod tests {
     fn events_that_matter_are_recognised() {
         assert_eq!(parse_event("openwindow>>55d0c0a1b2c0,2,kitty,my secret title\n"), Some(Event::Opened("55d0c0a1b2c0".into())));
         assert_eq!(parse_event("changefloatingmode>>55d0c0a1b2c0,1\n"), Some(Event::Floated("55d0c0a1b2c0".into())));
+        assert_eq!(parse_event("openlayer>>selection\n"), Some(Event::Picker(true)));
+        assert_eq!(parse_event("closelayer>>macshot\n"), Some(Event::Picker(false)));
+        assert_eq!(parse_event("openlayer>>kiri-avatar\n"), None); // any other layer: none of his business
+        assert_eq!(parse_event("openlayer>>macshot,x\n"), None);
         assert_eq!(parse_event("closewindow>>55d0c0a1b2c0"), Some(Event::Closed("55d0c0a1b2c0".into())));
         for line in ["workspacev2>>3,3", "movewindowv2>>55d0,3,3", "changefloatingmode>>55d0,0", "changefloatingmode>>not-an-address,1", "fullscreen>>1", "monitorremoved>>DP-2", "focusedmonv2>>DP-2,2"] {
             assert_eq!(parse_event(line), Some(Event::Changed), "{line}");

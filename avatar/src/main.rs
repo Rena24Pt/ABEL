@@ -87,6 +87,8 @@ const ATTENTION_AFTER_MS: u64 = 40 * 60_000;
 const PINNED_FOR: Duration = Duration::from_secs(20 * 60);
 /// After being noticed (a bid answered), he looks pleased this long.
 const PLEASED_FOR: Duration = Duration::from_secs(5);
+/// A screen-area picker is taken to be closed after this long, even if its closing was not seen.
+const PICKER_AT_MOST: Duration = Duration::from_secs(90);
 /// He keeps the expression of an answer this long.
 const FACE_FOR: Duration = Duration::from_secs(8);
 /// An answer at least this long (characters) gets hand gestures.
@@ -440,6 +442,9 @@ struct Avatar {
     acting: Cell<bool>,
     /// Wave once he has arrived (a teleport is under way).
     wave_on_arrival: Cell<bool>,
+    /// How many screen-area pickers are open (one per monitor), and when the last one opened:
+    /// while there are any, every click goes through him.
+    pickers: Cell<(u32, Option<Instant>)>,
 }
 
 type FaceKey = ((String, (i32, i32)), sprite::Expression);
@@ -511,6 +516,7 @@ impl Avatar {
             scene: Cell::new(0),
             acting: Cell::new(false),
             wave_on_arrival: Cell::new(false),
+            pickers: Cell::new((0, None)),
         });
         avatar.apply_monitor();
 
@@ -941,6 +947,21 @@ impl Avatar {
                         avatar.window_opened(&address);
                     }
                 });
+            }
+            world::Event::Picker(opened) => {
+                let (open, _) = self.pickers.get();
+                let now = if opened { open + 1 } else { open.saturating_sub(1) };
+                self.pickers.set((now, (now > 0).then(Instant::now)));
+                self.apply_click_area();
+                if opened {
+                    // Should its closing ever be missed, he takes the mouse again by himself.
+                    let weak = Rc::downgrade(self);
+                    glib::timeout_add_local_once(PICKER_AT_MOST + Duration::from_millis(200), move || {
+                        if let Some(avatar) = weak.upgrade() {
+                            avatar.apply_click_area();
+                        }
+                    });
+                }
             }
             world::Event::Closed(_) | world::Event::Changed => self.queue_check(),
         }
@@ -1379,7 +1400,13 @@ impl Avatar {
 
     fn apply_click_area(&self) {
         let Some(surface) = self.window.surface() else { return };
-        let region = match self.click_area.get() {
+        // While the user is choosing an area of the screen, nothing of him takes the mouse.
+        let (open, since) = self.pickers.get();
+        let picking = open > 0 && since.is_some_and(|at| at.elapsed() < PICKER_AT_MOST);
+        if open > 0 && !picking {
+            self.pickers.set((0, None));
+        }
+        let region = match self.click_area.get().filter(|_| !picking) {
             Some((x, y, w, h)) => cairo::Region::create_rectangle(&cairo::RectangleInt::new(x, y, w, h)),
             None => cairo::Region::create(),
         };

@@ -81,6 +81,9 @@ fn connected(wanted: &dyn Fn(usize, usize) -> bool, x0: usize, y0: usize, x1: us
 // instead of being part of the picture.
 
 const BRIGHT: u32 = 232;
+/// Darker than this is the tie's own black; a letter is at most this many pixels from it on each side.
+const TIE_DARK: u32 = 60;
+const TIE_REACH: isize = 10;
 
 /// His empty screen in this frame: the box around the largest bright area inside `region` (which
 /// is roughly where his head is). None when there is no such area of a sensible size.
@@ -112,7 +115,9 @@ pub fn tie_below(screen: Rect, width: usize, height: usize) -> Rect {
 /// The lit letters of his tie for this frame: a layer that, drawn over the frame, turns the faint
 /// "ON AIR" inside `region` (roughly the tie) into glowing red. The letters are the pixels a little
 /// lighter than the dark tie; pixels beside something bright are the tie's edge against the shirt
-/// and are left alone.
+/// and are left alone. A letter also has the tie on all four sides of it: the tie is the largest
+/// dark shape in the region, and grey shading elsewhere (under the collar, at a cuff, on the neck)
+/// has it on one side at most.
 pub fn tie_light(frame: &[u8], width: usize, height: usize, region: Rect) -> Option<Layer> {
     if frame.len() < width * height * 4 {
         return None;
@@ -123,11 +128,27 @@ pub fn tie_light(frame: &[u8], width: usize, height: usize, region: Rect) -> Opt
         (px[3] >= SOLID).then(|| (px[0] as u32 + px[1] as u32 + px[2] as u32) / 3)
     };
     let (w, h) = (x1 - x0, y1 - y0);
+    // The tie itself: the largest dark shape in the region.
+    let dark = |x: usize, y: usize| level(x, y).is_some_and(|l| l < TIE_DARK);
+    let tie = connected(&dark, x0, y0, x1, y1).into_iter().max_by_key(|shape| shape.pixels.len())?;
+    let mut in_tie = vec![false; w * h];
+    for &(x, y) in &tie.pixels {
+        in_tie[(y - y0) * w + (x - x0)] = true;
+    }
+    let tie_within = |x: usize, y: usize, dx: isize, dy: isize| {
+        (1..=TIE_REACH).any(|step| {
+            let (nx, ny) = (x as isize + dx * step, y as isize + dy * step);
+            nx >= x0 as isize && ny >= y0 as isize && (nx as usize) < x1 && (ny as usize) < y1 && in_tie[(ny as usize - y0) * w + (nx as usize - x0)]
+        })
+    };
     let mut pixels = vec![0u8; w * h * 4];
     let mut lit = 0;
     for y in y0..y1 {
         for x in x0..x1 {
             let Some(here) = level(x, y).filter(|l| (26..=120).contains(l)) else { continue };
+            if ![(1, 0), (-1, 0), (0, 1), (0, -1)].into_iter().all(|(dx, dy)| tie_within(x, y, dx, dy)) {
+                continue; // not inside the tie: shading somewhere else
+            }
             let near_bright = (y.saturating_sub(1)..=(y + 1).min(height - 1)).any(|ny| (x.saturating_sub(1)..=(x + 1).min(width - 1)).any(|nx| level(nx, ny).is_none_or(|l| l > 150)));
             if near_bright {
                 continue;
@@ -608,6 +629,29 @@ mod tests {
         let (edge, w2, h2) = frame(&["......", ".g###.", ".g###.", ".g###.", ".g###.", ".g###.", ".g###.", "......"]);
         assert_eq!(tie_light(&edge, w2, h2, (0, 0, 6, 8)), None);
         assert_eq!(tie_light(&pixels[..7], w, h, (0, 0, 10, 8)), None);
+    }
+
+    #[test]
+    fn grey_shading_beside_the_tie_is_not_lit() {
+        let rows = [
+            "............",
+            ".ggg.#####..", // left: a patch of shading, as under his collar or at a cuff
+            ".ggg.#gg##..", // right: the tie with a letter in it
+            ".ggg.#gg##..",
+            ".....#gg##..",
+            ".....#####..",
+            "............",
+        ];
+        let (pixels, w, h) = frame(&rows);
+        let light = tie_light(&pixels, w, h, (0, 0, 12, 7)).unwrap();
+        let alpha = |x: usize, y: usize| light.pixels[(y * light.width as usize + x) * 4 + 3];
+        assert!(alpha(6, 2) > 100 && alpha(7, 3) > 100); // the letter
+        for (x, y) in [(1, 1), (2, 2), (3, 3), (2, 1)] {
+            assert_eq!(alpha(x, y), 0, "shading at {x},{y}"); // the tie is on one side of it only
+        }
+        // No tie at all in the region: nothing to light.
+        let (plain, w2, h2) = frame(&["ggggg", "ggggg", "ggggg", "ggggg", "ggggg", "ggggg"]);
+        assert_eq!(tie_light(&plain, w2, h2, (0, 0, 5, 6)), None);
     }
 
     /// A face drawing from rows of characters: '#' solid black, ' ' nothing.
