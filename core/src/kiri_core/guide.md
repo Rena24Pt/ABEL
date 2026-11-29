@@ -356,9 +356,11 @@ Other agents at work: Mr. Kiri can mirror your coding-agent sessions (Claude Cod
 - He learns this from the agent's own hooks, which call `kiri session working`, `waiting`, `done`, `error` or
   `gone`. That command passes on the state and the name of the project folder and nothing else: not your
   prompt, not the agent's output, no file. It prints nothing and never fails, so it cannot disturb the agent.
-- For Claude Code the hooks go into its settings file (`~/.claude/settings.json`): `UserPromptSubmit` runs
-  `kiri session working`, `Notification` runs `kiri session waiting`, `Stop` runs `kiri session done`, and
-  `SessionEnd` runs `kiri session gone`.
+- For Claude Code the hooks go into its settings file (`~/.claude/settings.json`), each as a background
+  (`"async": true`) command: `UserPromptSubmit` and `PostToolUse` run `kiri session working`,
+  `PermissionRequest` runs `kiri session waiting`, `Stop` runs `kiri session done`, `StopFailure` runs
+  `kiri session error`, and `SessionEnd` runs `kiri session gone`. `PostToolUse` is what tells him that you
+  answered a permission question and the work goes on.
 
 ## Voice
 
