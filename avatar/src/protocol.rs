@@ -1,4 +1,4 @@
-//! The messages between the avatar and the core (see `docs/ipc-protocol.md`, version 2).
+//! The messages between the avatar and the core (see `docs/ipc-protocol.md`, version 3).
 //!
 //! One JSON object per line. The avatar shows what the core sends and passes on what the user
 //! typed or clicked; it decides nothing. Everything here is plain data and is unit tested.
@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The protocol version this avatar speaks.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 /// The longest typed text a request for suggestions may carry.
 pub const MAX_TYPED_CHARS: usize = 200;
 /// The longest text the core accepts in one message.
@@ -27,6 +27,59 @@ pub struct Suggestion {
     pub text: String,
     #[serde(default)]
     pub note: String,
+}
+
+/// One row of a menu: a label, a short detail, and what choosing it does. The core writes exactly
+/// one of `run`, `more` and `fill`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct MenuItem {
+    pub label: String,
+    #[serde(default)]
+    pub detail: String,
+    #[serde(default)]
+    pub run: Option<String>,
+    #[serde(default)]
+    pub more: Option<String>,
+    #[serde(default)]
+    pub fill: Option<String>,
+}
+
+/// What choosing a menu row does.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Step {
+    /// A complete command: send it to be run.
+    Run(String),
+    /// A partial command: ask for its menu.
+    More(String),
+    /// Text for the entry line; the user types the rest.
+    Fill(String),
+    /// A row that is not exactly one of those: it does nothing (never guessed at).
+    Nothing,
+}
+
+impl MenuItem {
+    pub fn step(&self) -> Step {
+        match (&self.run, &self.more, &self.fill) {
+            (Some(text), None, None) => Step::Run(text.clone()),
+            (None, Some(text), None) => Step::More(text.clone()),
+            (None, None, Some(text)) => Step::Fill(text.clone()),
+            _ => Step::Nothing,
+        }
+    }
+}
+
+/// The choices a command still needs, as the core sent them.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Menu {
+    /// The command this menu answers (the field is called `for` on the wire).
+    #[serde(rename = "for")]
+    pub typed: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub note: String,
+    #[serde(default)]
+    pub items: Vec<MenuItem>,
 }
 
 /// What the core sends.
@@ -60,6 +113,8 @@ pub enum FromCore {
         #[serde(default)]
         typing_ms: Option<f64>,
     },
+    /// The choices a command still needs: answered to a command sent with `menus`.
+    Menu(Menu),
     /// What one of Mr. Kiri's own commands had to say.
     CommandResult {
         text: String,
@@ -127,7 +182,12 @@ pub enum ToCore {
     ConfirmResponse { id: String, approved: bool },
     Reset,
     /// One of Mr. Kiri's own commands ("/load ..."). The core runs it; it never goes to a model.
-    Command { text: String },
+    /// With `menus`, a command that still needs a choice is answered with a menu instead of run.
+    Command {
+        text: String,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        menus: bool,
+    },
     /// "This is what is typed so far: what could it become?"
     Complete { text: String },
 }
@@ -258,7 +318,8 @@ pub fn typed(input: &str) -> Typed {
     }
     if text.starts_with('/') {
         // A command is sent as a command: the core runs it itself and never shows it to a model.
-        return Typed::Send(ToCore::Command { text: text.to_string() });
+        // Typed commands ask for their menu: one that still needs a choice comes back as choices.
+        return Typed::Send(ToCore::Command { text: text.to_string(), menus: true });
     }
     Typed::Send(ToCore::UserMessage { text: text.to_string(), spoken: false })
 }
@@ -304,6 +365,28 @@ mod tests {
     }
 
     #[test]
+    fn a_menu_is_read_and_each_item_is_one_step() {
+        let line = r#"{"type":"menu","for":"/rest","title":"REST","note":"awake","items":[
+            {"label":"rest now","detail":"","run":"/rest on"},{"label":"x","more":"/a"},{"label":"y","fill":"/b "},
+            {"label":"both","run":"/a","more":"/b"},{"label":"none"}]}"#;
+        let Some(FromCore::Menu(menu)) = parse(&line.replace('\n', " ")) else { panic!("not read as a menu") };
+        assert_eq!((menu.typed.as_str(), menu.title.as_str(), menu.note.as_str()), ("/rest", "REST", "awake"));
+        let steps: Vec<Step> = menu.items.iter().map(MenuItem::step).collect();
+        assert_eq!(steps, vec![Step::Run("/rest on".into()), Step::More("/a".into()), Step::Fill("/b ".into()), Step::Nothing, Step::Nothing]);
+        assert_eq!(parse(r#"{"type":"menu","for":"/x"}"#), Some(FromCore::Menu(Menu { typed: "/x".into(), title: String::new(), note: String::new(), items: vec![] })));
+        assert_eq!(parse(r#"{"type":"menu","title":"no for"}"#), None);
+    }
+
+    #[test]
+    fn a_typed_command_asks_for_its_menu_and_a_picked_one_does_not() {
+        assert_eq!(typed("/model"), Typed::Send(ToCore::Command { text: "/model".into(), menus: true }));
+        assert_eq!(typed("/"), Typed::Send(ToCore::Command { text: "/".into(), menus: true }));
+        assert_eq!(ToCore::Command { text: "/model".into(), menus: true }.line(), "{\"type\":\"command\",\"text\":\"/model\",\"menus\":true}\n");
+        assert_eq!(ToCore::Command { text: "/model x".into(), menus: false }.line(), "{\"type\":\"command\",\"text\":\"/model x\"}\n");
+        assert_eq!(VERSION, 3);
+    }
+
+    #[test]
     fn a_greeting_is_a_hello_and_little_else() {
         for hello in ["hi", "Hello!", "hey Kiri", "Hi there, Mr. Kiri!", "good morning", "Good evening, Kiri.", "yo"] {
             assert!(is_greeting(hello), "{hello}");
@@ -315,7 +398,7 @@ mod tests {
 
     #[test]
     fn every_message_of_the_core_is_understood() {
-        assert_eq!(parse(r#"{"type": "hello", "protocol": 2, "state": "idle", "commands": [{"name": "/help"}]}"#), Some(FromCore::Hello { protocol: 2 }));
+        assert_eq!(parse(r#"{"type": "hello", "protocol": 3, "state": "idle", "commands": [{"name": "/help"}]}"#), Some(FromCore::Hello { protocol: 3 }));
         assert_eq!(parse(r#"{"type": "command_result", "text": "Model unloaded."}"#), Some(FromCore::CommandResult { text: "Model unloaded.".into() }));
         assert_eq!(
             parse(r#"{"type": "completions", "for": "/lo", "items": [{"text": "/load", "note": "load a model"}]}"#),
@@ -425,9 +508,9 @@ mod tests {
         assert_eq!(typed("   "), Typed::Nothing);
         assert_eq!(typed("/reset"), Typed::Send(ToCore::Reset));
         // Commands go to the core as commands, never as something for the model to read.
-        assert_eq!(typed("/load big-q3"), Typed::Send(ToCore::Command { text: "/load big-q3".into() }));
-        assert_eq!(typed(" /cloud review this "), Typed::Send(ToCore::Command { text: "/cloud review this".into() }));
-        assert_eq!(ToCore::Command { text: "/unload".into() }.line(), "{\"type\":\"command\",\"text\":\"/unload\"}\n");
+        assert_eq!(typed("/load big-q3"), Typed::Send(ToCore::Command { text: "/load big-q3".into(), menus: true }));
+        assert_eq!(typed(" /cloud review this "), Typed::Send(ToCore::Command { text: "/cloud review this".into(), menus: true }));
+        assert_eq!(ToCore::Command { text: "/unload".into(), menus: false }.line(), "{\"type\":\"command\",\"text\":\"/unload\"}\n");
         assert_eq!(ToCore::Complete { text: "/lo".into() }.line(), "{\"type\":\"complete\",\"text\":\"/lo\"}\n");
         assert!(matches!(typed(&"x".repeat(4001)), Typed::Notice(_)));
         assert!(matches!(typed(&"é".repeat(4000)), Typed::Send(_))); // counted in characters, like the core does

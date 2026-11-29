@@ -674,7 +674,7 @@ impl Chat {
                 {
                     self.tell_body(Body::Greeting);
                 }
-                if let ToCore::UserMessage { text, .. } | ToCore::Command { text } = &message {
+                if let ToCore::UserMessage { text, .. } | ToCore::Command { text, .. } = &message {
                     let bubble = self.text_label(text, "kiri-user");
                     bubble.set_halign(gtk::Align::End);
                     self.add(&bubble);
@@ -841,6 +841,7 @@ impl Chat {
                 }
             },
             FromCore::CommandResult { text } => self.add(&self.text_label(&text, "kiri-command")),
+            FromCore::Menu(_) => {} // drawn by the picker (next commit)
             FromCore::Completions { typed, items } => {
                 if typed == self.entry.text().as_str() {
                     // An answer for something typed earlier is out of date and is dropped.

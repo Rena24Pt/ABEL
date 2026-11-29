@@ -31,6 +31,7 @@ mod face;
 mod glitch;
 mod head;
 mod hypr;
+mod picker;
 mod protocol;
 mod sprite;
 mod text;
