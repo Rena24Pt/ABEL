@@ -199,6 +199,9 @@ pub struct Spot {
     pub y: i32,
     /// The window he stands on, if he stands on one.
     pub on: Option<String>,
+    /// Where that window's top-left corner was (on the monitor) when he took his place: when the
+    /// window moves, he moves by the same amount and keeps his place along its edge.
+    pub window_at: Option<(i32, i32)>,
 }
 
 const EDGE_INSET: i32 = 24;
@@ -224,7 +227,45 @@ pub fn perch(window: &Window, monitors: &[Monitor], body: Body) -> Option<Spot> 
     if ww < body.figure.2 {
         return None; // narrower than he is
     }
-    Some(Spot { monitor: monitor.name.clone(), x: x - monitor.area.0, y: y - monitor.area.1, on: Some(window.address.clone()) })
+    Some(Spot {
+        monitor: monitor.name.clone(),
+        x: x - monitor.area.0,
+        y: y - monitor.area.1,
+        on: Some(window.address.clone()),
+        window_at: Some((wx - monitor.area.0, wy - monitor.area.1)),
+    })
+}
+
+/// His place on `window` with his picture's left edge as near to `wanted_x` (on the monitor) as the
+/// window's edges allow: where the user put him.
+pub fn perch_at(window: &Window, monitors: &[Monitor], body: Body, wanted_x: i32) -> Option<Spot> {
+    let spot = perch(window, monitors, body)?;
+    let monitor = monitor_of(window.area, monitors)?;
+    let (left, right) = (window.area.0 - monitor.area.0 - body.figure.0, window.area.0 - monitor.area.0 + window.area.2 - body.figure.0 - body.figure.2);
+    Some(Spot { x: wanted_x.clamp(left.min(right), right.max(left)), ..spot })
+}
+
+/// Where he ends up when the user lets go of him with his picture's top-left corner at (`x`, `y`)
+/// on `monitor`: on a window whose top edge is close under his feet, else on the floor straight
+/// below, anywhere along it.
+pub fn drop_spot(x: i32, y: i32, monitor: &Monitor, windows: &[Window], monitors: &[Monitor], body: Body, margin: i32) -> Spot {
+    const NEAR: i32 = 70;
+    let feet = y + body.feet();
+    let (left, right) = (x + body.figure.0, x + body.figure.0 + body.figure.2);
+    let under = windows
+        .iter()
+        .filter(|w| monitor_of(w.area, monitors).is_some_and(|m| m.name == monitor.name))
+        .filter(|w| {
+            let (wx, wy) = (w.area.0 - monitor.area.0, w.area.1 - monitor.area.1);
+            (feet - wy).abs() <= NEAR && right > wx && left < wx + w.area.2
+        })
+        .filter_map(|w| perch_at(w, monitors, body, x))
+        .next();
+    under.unwrap_or_else(|| {
+        let ground = floor(monitor, body, margin);
+        let widest = (monitor.area.2 - body.size.0).max(0);
+        Spot { x: x.clamp(0, widest), ..ground }
+    })
 }
 
 /// His place on the floor of a monitor: the bottom-right corner, above a bar if there is one.
@@ -232,15 +273,20 @@ pub fn floor(monitor: &Monitor, body: Body, margin: i32) -> Spot {
     let (_, _, width, height) = monitor.area;
     let x = width - monitor.reserved.2 - margin - body.size.0;
     let y = height - monitor.reserved.3 - margin - body.size.1;
-    Spot { monitor: monitor.name.clone(), x: x.max(0), y: y.max(0), on: None }
+    Spot { monitor: monitor.name.clone(), x: x.max(0), y: y.max(0), on: None, window_at: None }
 }
 
-/// The three places on a monitor's floor: the right corner (his usual one), the middle, the left corner.
-pub fn floor_spots(monitor: &Monitor, body: Body, margin: i32) -> [Spot; 3] {
+/// The four places on a monitor's floor: the right corner (his usual one), a few steps in from it,
+/// a few steps in from the left corner, and the left corner. Never the middle: that is where the
+/// user is working.
+pub fn floor_spots(monitor: &Monitor, body: Body, margin: i32) -> [Spot; 4] {
     let right = floor(monitor, body, margin);
     let left = Spot { x: (monitor.reserved.0 + margin).min(right.x), ..right.clone() };
-    let middle = Spot { x: (left.x + right.x) / 2, ..right.clone() };
-    [right, middle, left]
+    let step = body.size.0 + 40;
+    // On a narrow monitor the inner places stay in their own half.
+    let right_inner = Spot { x: (right.x - step).max((left.x + right.x) * 2 / 3), ..right.clone() };
+    let left_inner = Spot { x: (left.x + step).min((left.x + right.x) / 3), ..right.clone() };
+    [right, right_inner, left_inner, left]
 }
 
 /// Everywhere he could be right now: on every window he can stand on (never one he was sent away
@@ -352,10 +398,81 @@ pub fn standing(here: &Spot, windows: &[Window], monitors: &[Monitor], body: Bod
         return Standing::Lost;
     }
     let Some(address) = here.on.as_ref() else { return Standing::Same };
-    match windows.iter().find(|w| &w.address == address).and_then(|w| perch(w, monitors, body)) {
-        Some(now) if &now == here => Standing::Same,
-        Some(now) => Standing::Shifted(now),
-        None => Standing::Lost,
+    let Some(window) = windows.iter().find(|w| &w.address == address) else { return Standing::Lost };
+    let Some(usual) = perch(window, monitors, body) else { return Standing::Lost };
+    if usual.monitor != here.monitor {
+        return Standing::Shifted(usual); // the window went to another monitor: his usual place on it
+    }
+    match (here.window_at, usual.window_at) {
+        (Some(before), Some(now)) if before == now => {
+            // The window did not move. Was it made narrower than where he stands? Then back inside its edge.
+            match perch_at(window, monitors, body, here.x) {
+                Some(kept) if kept.x == here.x => Standing::Same,
+                Some(kept) => Standing::Shifted(kept),
+                None => Standing::Lost,
+            }
+        }
+        (Some(before), Some(now)) => {
+            // It moved: he moves by the same amount and keeps his place along its edge.
+            match perch_at(window, monitors, body, here.x + now.0 - before.0) {
+                Some(kept) => Standing::Shifted(kept),
+                None => Standing::Lost,
+            }
+        }
+        _ => Standing::Shifted(usual),
+    }
+}
+
+/// His wish for company. Left alone long enough while the user is there, he makes a bid for
+/// attention; if nobody answers it he sulks for a while; any contact makes him content again.
+/// Times are in milliseconds from any fixed start.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum Feeling {
+    #[default]
+    Content,
+    /// Asking for attention since then.
+    Bidding(u64),
+    /// Ignored: sulking until then.
+    Sulking(u64),
+}
+
+#[derive(Debug, Default)]
+pub struct Attention {
+    pub feeling: Feeling,
+    last_contact: u64,
+}
+
+/// How long a bid lasts before he gives up, and how long he sulks after that.
+pub const BID_MS: u64 = 45_000;
+pub const SULK_MS: u64 = 5 * 60_000;
+
+impl Attention {
+    /// The user did something with him (opened the chat box, typed, picked him up).
+    pub fn contact(&mut self, now: u64) {
+        self.feeling = Feeling::Content;
+        self.last_contact = now.max(1);
+    }
+
+    /// Look at the clock. `wants_after` is how long without contact makes him want attention;
+    /// `may_bid` is whether this is a moment he may ask (the user is there, he is not asleep, not
+    /// told to be quiet). Returns the new feeling when it changed.
+    pub fn tick(&mut self, now: u64, wants_after: u64, may_bid: bool) -> Option<Feeling> {
+        if self.last_contact == 0 {
+            self.last_contact = now.max(1); // counting starts when he does
+        }
+        let next = match self.feeling {
+            Feeling::Content if may_bid && now.saturating_sub(self.last_contact) >= wants_after => Feeling::Bidding(now),
+            Feeling::Bidding(since) if now.saturating_sub(since) >= BID_MS => Feeling::Sulking(now + SULK_MS),
+            Feeling::Sulking(until) if now >= until => {
+                self.last_contact = now; // over it: the wait starts again
+                Feeling::Content
+            }
+            same => same,
+        };
+        (next != self.feeling).then(|| {
+            self.feeling = next;
+            next
+        })
     }
 }
 
@@ -499,9 +616,9 @@ mod tests {
 
     #[test]
     fn the_floor_is_the_bottom_right_corner_above_a_bar() {
-        assert_eq!(floor_of("DP-2"), Spot { monitor: "DP-2".into(), x: 1920 - 24 - 240, y: 1080 - 24 - 384, on: None });
+        assert_eq!(floor_of("DP-2"), Spot { monitor: "DP-2".into(), x: 1920 - 24 - 240, y: 1080 - 24 - 384, on: None, window_at: None });
         let docked = Monitor { name: "X".into(), area: (0, 0, 1920, 1080), reserved: (0, 24, 60, 70), workspace: 1, special: None, focused: false };
-        assert_eq!(floor(&docked, BODY, 24), Spot { monitor: "X".into(), x: 1920 - 60 - 24 - 240, y: 1080 - 70 - 24 - 384, on: None });
+        assert_eq!(floor(&docked, BODY, 24), Spot { monitor: "X".into(), x: 1920 - 60 - 24 - 240, y: 1080 - 70 - 24 - 384, on: None, window_at: None });
         let tiny = Monitor { name: "T".into(), area: (0, 0, 200, 200), reserved: (0, 0, 0, 0), workspace: 1, special: None, focused: false };
         assert_eq!((floor(&tiny, BODY, 24).x, floor(&tiny, BODY, 24).y), (0, 0));
     }
@@ -515,12 +632,20 @@ mod tests {
     }
 
     #[test]
-    fn a_monitors_floor_has_three_places() {
-        let [right, middle, left] = floor_spots(&monitors()[0], BODY, MARGIN);
+    fn a_monitors_floor_has_places_near_its_corners_and_none_in_the_middle() {
+        let [right, right_inner, left_inner, left] = floor_spots(&monitors()[0], BODY, MARGIN);
         assert_eq!(right, floor_of("DP-2"));
         assert_eq!((left.x, left.y), (24, right.y));
-        assert_eq!(middle.x, (24 + right.x) / 2);
-        assert!(left.x < middle.x && middle.x < right.x);
+        assert_eq!((right_inner.x, left_inner.x), (right.x - 280, 24 + 280));
+        // The middle half of the monitor is left free: that is where the user works.
+        for spot in [&right, &right_inner, &left_inner, &left] {
+            let (figure_left, figure_right) = (spot.x + 62, spot.x + 62 + 110);
+            assert!(figure_right <= 1920 / 4 + 70 || figure_left >= 1920 * 3 / 4 - 70, "{}", spot.x);
+        }
+        // A narrow monitor: still four places, in order, none past another.
+        let narrow = Monitor { name: "N".into(), area: (0, 0, 700, 800), reserved: (0, 0, 0, 0), workspace: 1, special: None, focused: false };
+        let xs = floor_spots(&narrow, BODY, MARGIN).map(|s| s.x);
+        assert!(xs[3] <= xs[2] && xs[2] <= xs[1] && xs[1] <= xs[0], "{xs:?}");
     }
 
     #[test]
@@ -528,7 +653,7 @@ mod tests {
         let all = monitors();
         let (a, b) = (window("a", (400, 500, 900, 500), true, 2), window("b", (2300, 600, 700, 400), true, 11));
         let spots = wander_spots(&[a.clone(), b.clone(), tiled("t", 2)], &all, BODY, &["b".into()], MARGIN);
-        assert_eq!(spots.len(), 1 + 6); // one window he may stand on, three floor places on each monitor
+        assert_eq!(spots.len(), 1 + 8); // one window he may stand on, four floor places on each monitor
         assert!(spots.iter().all(|s| s.on.as_deref() != Some("b") && s.on.as_deref() != Some("t")));
         let here = floor_of("DP-2");
         for seed in 0..200 {
@@ -544,27 +669,28 @@ mod tests {
         let all = monitors(); // HDMI-A-2 is the one in use
         let a = window("a", (400, 500, 900, 500), true, 2); // a window on the other monitor
         let spots = wander_spots(&[a], &all, BODY, &[], MARGIN);
-        let here = Spot { monitor: "nowhere".into(), x: 0, y: 0, on: None };
+        let here = Spot { monitor: "nowhere".into(), x: 0, y: 0, on: None, window_at: None };
         let (mut in_use, mut on_window) = (0, 0);
         for seed in 0..3000 {
             let to = pick_wander(&spots, &here, &all, &mut dice(seed)).unwrap();
             in_use += (to.monitor == "HDMI-A-2") as u32;
             on_window += to.on.is_some() as u32;
         }
-        // Weights: 3 floor places in use (3 each), 3 elsewhere (1 each), 1 window elsewhere (2): 9, 3 and 2 of 14.
-        assert!((1700..2150).contains(&in_use), "{in_use}");
-        assert!((330..530).contains(&on_window), "{on_window}");
+        // Weights: 4 floor places in use (3 each), 4 elsewhere (1 each), 1 window elsewhere (2): 12, 4 and 2 of 18.
+        assert!((1850..2150).contains(&in_use), "{in_use}");
+        assert!((240..430).contains(&on_window), "{on_window}");
     }
 
     #[test]
     fn he_walks_only_short_level_stretches() {
-        let [right, middle, left] = floor_spots(&monitors()[0], BODY, MARGIN);
-        assert_eq!(walk(&right, &middle), Some(middle.x - right.x)); // to the left: negative
-        assert!(walk(&right, &middle).unwrap() < 0 && walk(&left, &middle).unwrap() > 0);
+        let [right, right_inner, left_inner, left] = floor_spots(&monitors()[0], BODY, MARGIN);
+        assert_eq!(walk(&right, &right_inner), Some(-280)); // a few steps to the left: negative
+        assert_eq!(walk(&left, &left_inner), Some(280));
         assert_eq!(walk(&right, &left), None); // across the whole screen: too far, a teleport
+        assert_eq!(walk(&right_inner, &left_inner), None); // and he does not cross the middle on foot
         assert_eq!(walk(&right, &right), None);
         assert_eq!(walk(&right, &floor_of("HDMI-A-2")), None); // another monitor
-        let on_a = Spot { monitor: "DP-2".into(), x: right.x - 200, y: right.y, on: Some("a".into()) };
+        let on_a = Spot { monitor: "DP-2".into(), x: right.x - 200, y: right.y, on: Some("a".into()), window_at: Some((0, 0)) };
         assert_eq!(walk(&right, &on_a), None); // from the floor onto a window, even at the same height
         let further = Spot { x: on_a.x - 300, ..on_a.clone() };
         assert_eq!(walk(&on_a, &further), Some(-300)); // along the same window's edge
@@ -649,6 +775,71 @@ mod tests {
         assert_eq!(standing(&here, &[window("f1", (22, 46, 1876, 1012), false, 2)], &all, BODY), Standing::Lost); // tiled: too big now
         assert_eq!(standing(&floor_of("DP-2"), &[], &all, BODY), Standing::Same); // the floor does not go away
         assert_eq!(standing(&floor_of("DP-2"), &[], &all[1..], BODY), Standing::Lost); // unless its monitor does
+    }
+
+    #[test]
+    fn put_down_by_the_user_he_lands_on_a_window_edge_near_his_feet_or_on_the_floor_below() {
+        let all = monitors();
+        let dolphin = window("f1", (400, 500, 900, 500), true, 2);
+        // Let go with his feet 30 px above the window's top edge, over its left part.
+        let spot = drop_spot(450, 500 - 363 - 30, &all[0], &[dolphin.clone()], &all, BODY, MARGIN);
+        assert_eq!((spot.on.as_deref(), spot.x, spot.y + 363), (Some("f1"), 450, 500)); // on it, where he was put
+        // Let go hanging over the window's right end: on it, but pulled back inside its edge.
+        let spot = drop_spot(1200, 500 - 363, &all[0], &[dolphin.clone()], &all, BODY, MARGIN);
+        assert_eq!(spot.x + 62 + 110, 400 + 900);
+        // Far above it, or beside it: the floor straight below, at the same x, even in the middle.
+        let spot = drop_spot(900, 20, &all[0], &[dolphin.clone()], &all, BODY, MARGIN);
+        assert_eq!((spot.on, spot.x, spot.y), (None, 900, floor_of("DP-2").y));
+        let spot = drop_spot(-50, 300, &all[0], &[], &all, BODY, MARGIN);
+        assert_eq!(spot.x, 0); // not off the monitor
+        assert_eq!(drop_spot(5000, 300, &all[0], &[], &all, BODY, MARGIN).x, 1920 - 240);
+        // A window he cannot stand on (it fills the screen) does not catch him.
+        assert_eq!(drop_spot(450, 46 - 363, &all[0], &[tiled("t", 2)], &all, BODY, MARGIN).on, None);
+    }
+
+    #[test]
+    fn where_the_user_put_him_on_a_window_is_kept_when_the_window_moves() {
+        let all = monitors();
+        let dolphin = window("f1", (400, 500, 900, 500), true, 2);
+        let here = perch_at(&dolphin, &all, BODY, 450).unwrap();
+        assert_eq!(standing(&here, &[dolphin.clone()], &all, BODY), Standing::Same); // not pulled to his usual corner
+        let Standing::Shifted(now) = standing(&here, &[window("f1", (460, 540, 900, 460), true, 2)], &all, BODY) else { panic!("expected a shift") };
+        assert_eq!((now.x, now.y), (510, here.y + 40));
+        // Made narrower than where he stands: back inside its edge.
+        let here = perch_at(&dolphin, &all, BODY, 1100).unwrap();
+        let Standing::Shifted(now) = standing(&here, &[window("f1", (400, 500, 500, 500), true, 2)], &all, BODY) else { panic!("expected a shift") };
+        assert_eq!(now.x + 62 + 110, 400 + 500);
+    }
+
+    #[test]
+    fn left_alone_he_asks_for_attention_then_sulks_then_gets_over_it() {
+        let mut he = Attention::default();
+        let wants_after = 40 * 60_000;
+        assert_eq!(he.tick(1_000, wants_after, true), None); // counting starts now
+        assert_eq!(he.tick(wants_after, wants_after, true), None); // not quite yet
+        assert_eq!(he.tick(wants_after + 1_000, wants_after, true), Some(Feeling::Bidding(wants_after + 1_000)));
+        assert_eq!(he.tick(wants_after + 30_000, wants_after, true), None); // still asking
+        let gave_up = wants_after + 1_000 + BID_MS;
+        assert_eq!(he.tick(gave_up, wants_after, true), Some(Feeling::Sulking(gave_up + SULK_MS)));
+        assert_eq!(he.tick(gave_up + 60_000, wants_after, true), None);
+        assert_eq!(he.tick(gave_up + SULK_MS, wants_after, true), Some(Feeling::Content));
+        assert_eq!(he.tick(gave_up + SULK_MS + 60_000, wants_after, true), None); // and the wait starts over
+    }
+
+    #[test]
+    fn contact_makes_him_content_and_he_does_not_ask_at_a_bad_moment() {
+        let mut he = Attention::default();
+        he.tick(1, 1_000, true);
+        assert_eq!(he.tick(5_000, 1_000, false), None); // the user is away, or he was told to be quiet
+        assert!(matches!(he.tick(5_001, 1_000, true), Some(Feeling::Bidding(_))));
+        he.contact(6_000); // the user opened the chat box
+        assert_eq!(he.feeling, Feeling::Content);
+        assert_eq!(he.tick(6_500, 1_000, true), None);
+        assert!(matches!(he.tick(7_100, 1_000, true), Some(Feeling::Bidding(_))));
+        // A bid that began keeps its course even at a bad moment: it ends in a sulk, not in asking forever.
+        assert!(matches!(he.tick(7_100 + BID_MS, 1_000, false), Some(Feeling::Sulking(_))));
+        he.contact(999_999_999);
+        assert_eq!(he.tick(0, 1_000, true), None); // a clock that went backwards: no panic, no bid
     }
 
     #[test]

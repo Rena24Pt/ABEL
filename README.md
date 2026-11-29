@@ -351,12 +351,20 @@ else, and he does not come back to that window. He stays put while the chat box 
 hidden.
 
 He also has a life of his own. Every few minutes he **wanders** to another place: a window he can stand on,
-or one of three places on a monitor's floor, more often on the monitor in use; at most eight times an hour.
+or a place near a corner of a monitor's floor (never the middle, where you work), more often on the monitor
+in use; at most eight times an hour.
 A short stretch along one level he **walks**; anything else is a teleport. With no sign of you for five
 minutes (the pointer not moving, nothing happening on the desktop) he **naps**: he stands still, eyes closed,
 his screen dimmed, and nothing of him runs until you are back. When a **fullscreen** window is on his
-monitor he gets out of the way and returns when it ends. `--nap-after SECONDS` and `--wander-every SECONDS`
-change the timing.
+monitor he gets out of the way and returns when it ends. `--nap-after SECONDS`, `--wander-every SECONDS` and
+`--attention-after SECONDS` change the timing.
+
+You can **pick him up** with the mouse and put him anywhere: he lands on a window's top edge close under his
+feet, or on the floor straight below, and stays there for twenty minutes before he wanders again. Left
+without contact for forty minutes while you are there, he **comes over** to the monitor you are using and
+looks at you with his tie lit; unanswered, he sulks for a few minutes. When he needs a yes or a no he comes
+to your monitor too, so the question appears where you are. **Do not disturb** (`/quiet`, or the tray menu)
+stops the wandering and the asking.
 
 For all this the avatar reads Hyprland's lists of windows and monitors, the pointer's position and its event
 stream, read-only, and never keeps window titles.

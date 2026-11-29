@@ -83,6 +83,8 @@ pub enum Place {
 pub enum Body {
     /// "Not here": he goes somewhere else.
     Away,
+    /// Do not disturb, on or off.
+    Quiet,
     Hide,
     NextMonitor,
     Head,
@@ -572,6 +574,7 @@ impl Chat {
         // His body's own commands are carried out here; they are not the core's business.
         let body = match text {
             "/away" => Some(Body::Away),
+            "/quiet" => Some(Body::Quiet),
             "/hide" => Some(Body::Hide),
             "/monitor" => Some(Body::NextMonitor),
             "/head" => Some(Body::Head),

@@ -81,6 +81,12 @@ const PRESENCE_MS: u64 = 1000;
 /// Walking: pixels per second, and how often his window is moved along (ms).
 const WALK_SPEED: f64 = 150.0;
 const WALK_TICK_MS: u64 = 33;
+/// Without contact for this long (ms) he asks for attention.
+const ATTENTION_AFTER_MS: u64 = 40 * 60_000;
+/// Put somewhere by the user, he stays there this long before wandering again.
+const PINNED_FOR: Duration = Duration::from_secs(20 * 60);
+/// After being noticed (a bid answered), he looks pleased this long.
+const PLEASED_FOR: Duration = Duration::from_secs(5);
 /// Woken, he sleeps this much longer before his screen comes back up (ms).
 const WAKE_MS: u64 = 2500;
 /// After the last thing between him and the user, his tie stays lit this long.
@@ -104,6 +110,8 @@ struct Options {
     nap_after_ms: u64,
     /// He wanders after a random time in this range (ms).
     wander_ms: (u32, u32),
+    /// Without contact for this long (ms), he asks for attention.
+    attention_ms: u64,
 }
 
 fn main() -> ExitCode {
@@ -151,10 +159,10 @@ fn main() -> ExitCode {
 /// The command line: `--assets PATH` (else `$KIRI_ASSETS`, else `./assets` or `../assets`),
 /// `--clip NAME` to preview one clip, `--head` to start in head mode.
 fn arguments(args: Vec<String>) -> Result<Options, String> {
-    let usage = "usage: kiri-avatar [--assets PATH] [--clip NAME] [--head] [--chat] [--say TEXT] [--type TEXT] [--nap-after SECONDS] [--wander-every SECONDS]";
+    let usage = "usage: kiri-avatar [--assets PATH] [--clip NAME] [--head] [--chat] [--say TEXT] [--type TEXT] [--nap-after SECONDS] [--wander-every SECONDS] [--attention-after SECONDS]";
     let (mut chosen, mut preview, mut head) = (std::env::var_os("KIRI_ASSETS").map(PathBuf::from), None, false);
     let (mut chat, mut say, mut type_first) = (false, None, None);
-    let (mut nap_after_ms, mut wander_ms) = (NAP_AFTER_MS, WANDER_MS);
+    let (mut nap_after_ms, mut wander_ms, mut attention_ms) = (NAP_AFTER_MS, WANDER_MS, ATTENTION_AFTER_MS);
     let seconds = |text: Option<String>| text.and_then(|t| t.parse::<u32>().ok()).filter(|s| (1..=86_400).contains(s)).ok_or(usage);
     let mut rest = args.into_iter();
     while let Some(flag) = rest.next() {
@@ -164,6 +172,7 @@ fn arguments(args: Vec<String>) -> Result<Options, String> {
             "--say" => say = Some(rest.next().ok_or(usage)?),
             "--type" => type_first = Some(rest.next().ok_or(usage)?),
             "--nap-after" => nap_after_ms = seconds(rest.next())? as u64 * 1000,
+            "--attention-after" => attention_ms = seconds(rest.next())? as u64 * 1000,
             "--wander-every" => {
                 let least = seconds(rest.next())? * 1000;
                 wander_ms = (least, least * 2); // between that long and twice that long
@@ -173,7 +182,7 @@ fn arguments(args: Vec<String>) -> Result<Options, String> {
             _ => return Err(usage.into()),
         }
     }
-    Ok(Options { assets: assets_dir(chosen)?, preview, head, chat, say, type_first, nap_after_ms, wander_ms })
+    Ok(Options { assets: assets_dir(chosen)?, preview, head, chat, say, type_first, nap_after_ms, wander_ms, attention_ms })
 }
 
 fn assets_dir(chosen: Option<PathBuf>) -> Result<PathBuf, String> {
@@ -374,6 +383,13 @@ struct Avatar {
     screen_size: Cell<Option<(i32, i32)>>,
     /// Faces already scaled for a screen size, by name.
     faces: RefCell<Vec<FaceKey>>,
+    /// His wish for company (see `world::Attention`).
+    attention: RefCell<world::Attention>,
+    pleased_until: Cell<Option<Instant>>,
+    /// Put somewhere by the user: he does not wander off before then.
+    pinned_until: Cell<Option<Instant>>,
+    /// While the full body is dragged: where his picture's corner is on the monitor right now.
+    drag_at: Cell<(i32, i32)>,
 }
 
 type FaceKey = ((String, (i32, i32)), sprite::Expression);
@@ -436,6 +452,10 @@ impl Avatar {
             trouble_until: Cell::new(None),
             screen_size: Cell::new(None),
             faces: RefCell::new(Vec::new()),
+            attention: RefCell::new(world::Attention::default()),
+            pleased_until: Cell::new(None),
+            pinned_until: Cell::new(None),
+            drag_at: Cell::new((0, 0)),
         });
         avatar.apply_monitor();
 
@@ -506,6 +526,7 @@ impl Avatar {
                         hidden: avatar.as_ref().is_some_and(|a| !a.window.is_visible()),
                         head: avatar.as_ref().is_some_and(|a| a.head_mode.get()),
                         chat_open: avatar.as_ref().and_then(|a| a.chat.as_ref().map(|c| c.is_open())).unwrap_or(false),
+                        quiet: avatar.as_ref().is_some_and(|a| a.remembered.borrow().quiet),
                     }
                 }
             };
@@ -515,6 +536,7 @@ impl Avatar {
                     tray::Click::Toggle => avatar.set_hidden(avatar.window.is_visible()),
                     tray::Click::NextMonitor => avatar.next_monitor(),
                     tray::Click::Away => avatar.send_away(),
+                    tray::Click::Quiet => avatar.body_command(chat::Body::Quiet),
                     tray::Click::Shape => avatar.body_command(if avatar.head_mode.get() { chat::Body::Whole } else { chat::Body::Head }),
                     tray::Click::Chat => {
                         if !avatar.window.is_visible() {
@@ -624,9 +646,14 @@ impl Avatar {
     /// The floor of the monitor he is on (or, failing that, of any monitor).
     fn home(&self) -> Option<world::Spot> {
         let (monitors, body) = (hypr::monitors(), self.body.get()?);
-        let wanted = self.remembered.borrow().monitor.clone();
+        let (wanted, put_at) = (self.remembered.borrow().monitor.clone(), self.remembered.borrow().body_x);
         let monitor = monitors.iter().find(|m| Some(&m.name) == wanted.as_ref()).or(monitors.first())?;
-        Some(world::floor(monitor, body, MARGIN))
+        let corner = world::floor(monitor, body, MARGIN);
+        // Where the user last put him along the floor, if they did.
+        Some(match put_at {
+            Some(x) => world::Spot { x: x.clamp(0, (monitor.area.2 - body.size.0).max(0)), ..corner },
+            None => corner,
+        })
     }
 
     /// Put his full body at a spot: on its monitor, at its place. No effect, no questions.
@@ -693,6 +720,9 @@ impl Avatar {
             && !self.head_mode.get()
             && !self.moving.get()
             && !self.asleep.get()
+            && !self.remembered.borrow().quiet
+            && self.drag_from.get().is_none()
+            && !self.pinned_until.get().is_some_and(|until| until > Instant::now())
             && self.window.is_visible()
             && !self.chat.as_ref().is_some_and(|chat| chat.is_open())
     }
@@ -744,7 +774,7 @@ impl Avatar {
     /// hidden or too big now sends him back to the floor.
     fn check_standing(self: &Rc<Self>) {
         let (Some(body), Some(here)) = (self.body.get(), self.spot.borrow().clone()) else { return };
-        if self.options.preview.is_some() || self.moving.get() || self.head_mode.get() {
+        if self.options.preview.is_some() || self.moving.get() || self.head_mode.get() || self.drag_from.get().is_some() {
             return;
         }
         let (windows, monitors) = (hypr::windows(), hypr::monitors());
@@ -862,6 +892,17 @@ impl Avatar {
         }
         let now = self.now();
         let moved = hypr::cursor().is_some_and(|pointer| self.presence.borrow_mut().pointer_at(pointer, now));
+        // His wish for company: asked for only while the user is there and he may move about.
+        let here = !self.presence.borrow().away(now, 120_000);
+        let changed = self.attention.borrow_mut().tick(now, self.options.attention_ms, here && self.may_wander());
+        match changed {
+            Some(world::Feeling::Bidding(_)) => {
+                self.come_to_the_user();
+                self.refresh_look();
+            }
+            Some(_) => self.refresh_look(),
+            None => {}
+        }
         if moved {
             self.wake();
         } else if !self.asleep.get() && !self.moving.get() && self.presence.borrow().away(now, self.options.nap_after_ms) && !self.chat.as_ref().is_some_and(|chat| chat.is_open()) {
@@ -914,14 +955,19 @@ impl Avatar {
         let mood = self.mood.get();
         let chat_open = self.chat.as_ref().is_some_and(|chat| chat.is_open());
         let busy = chat_open || matches!(mood, chat::Mood::Thinking | chat::Mood::Asking) || self.active_until.get().is_some_and(|until| until > now);
+        let feeling = self.attention.borrow().feeling;
+        let bidding = matches!(feeling, world::Feeling::Bidding(_));
         let name = match mood {
             _ if self.trouble_until.get().is_some_and(|until| until > now) => "annoyed",
             chat::Mood::Asking => "curious",
+            _ if self.pleased_until.get().is_some_and(|until| until > now) => "playful",
+            _ if bidding => "curious", // looking over at the user
+            _ if matches!(feeling, world::Feeling::Sulking(_)) && !busy => "bored",
             chat::Mood::NoSignal => "tired",
             _ => "smirk",
         };
         self.view.set_thinking(mood == chat::Mood::Thinking);
-        self.view.set_tie(busy && mood != chat::Mood::NoSignal);
+        self.view.set_tie((busy || bidding) && mood != chat::Mood::NoSignal);
         self.view.set_expression(self.expression(name).or_else(|| self.expression("neutral")));
     }
 
@@ -938,6 +984,29 @@ impl Avatar {
     fn stay_busy(self: &Rc<Self>) {
         self.active_until.set(Some(Instant::now() + BUSY_FOR));
         self.refresh_in(BUSY_FOR);
+    }
+
+    /// The user did something with him: he is content again, and pleased if he had been asking.
+    fn contact(self: &Rc<Self>) {
+        let was_asking = !matches!(self.attention.borrow().feeling, world::Feeling::Content);
+        self.attention.borrow_mut().contact(self.now());
+        if was_asking {
+            self.pleased_until.set(Some(Instant::now() + PLEASED_FOR));
+            self.refresh_in(PLEASED_FOR);
+        }
+        self.refresh_look();
+    }
+
+    /// Go to the monitor the user is working on (a corner of its floor), if he is somewhere else.
+    fn come_to_the_user(self: &Rc<Self>) {
+        let (Some(body), Some(here)) = (self.body.get(), self.spot.borrow().clone()) else { return };
+        if self.head_mode.get() || !self.window.is_visible() || self.moving.get() {
+            return;
+        }
+        let monitors = hypr::monitors();
+        if let Some(theirs) = monitors.iter().find(|m| m.focused).filter(|m| m.name != here.monitor) {
+            self.teleport(world::floor(theirs, body, MARGIN));
+        }
     }
 
     /// The clip he stands in: the newer one with an empty screen when it is there, else the old idle one.
@@ -1014,6 +1083,18 @@ impl Avatar {
                 self.refresh_in(TROUBLE_FOR);
                 return self.refresh_look();
             }
+            chat::Body::Quiet => {
+                let quiet = !self.remembered.borrow().quiet;
+                self.remembered.borrow_mut().quiet = quiet;
+                self.attention.borrow_mut().contact(self.now());
+                self.refresh_look();
+                Ok(())
+            }
+            chat::Body::Mood(chat::Mood::Asking) => {
+                self.mood.set(chat::Mood::Asking);
+                self.come_to_the_user(); // he needs a yes or a no: the question appears where the user is
+                return self.refresh_look();
+            }
             chat::Body::Mood(mood) => {
                 let was = self.mood.replace(mood);
                 if matches!(was, chat::Mood::Thinking | chat::Mood::Asking) {
@@ -1022,7 +1103,9 @@ impl Avatar {
                 return self.refresh_look();
             }
             chat::Body::Shown(open) => {
-                if !open {
+                if open {
+                    self.contact();
+                } else {
                     self.stay_busy();
                 }
                 return self.refresh_look();
@@ -1215,62 +1298,87 @@ impl Avatar {
         });
         self.view.add_controller(switch);
 
-        // Dragging the head. The window moves under the pointer while it is dragged, so distances
-        // reported relative to the window are useless; the pointer's place on the desktop is asked
-        // instead. Released over another monitor, he moves over to it.
+        // Dragging him: the head, or the full body. The window moves under the pointer while it is
+        // dragged, so distances reported relative to the window are useless; the pointer's place on
+        // the desktop is asked instead. Released over another monitor, he moves over to it.
         let drag = gtk::GestureDrag::new();
         drag.set_button(gdk::BUTTON_PRIMARY);
         let weak = Rc::downgrade(self);
         drag.connect_drag_begin(move |_, _, _| {
             let Some(avatar) = weak.upgrade() else { return };
-            if avatar.head_mode.get() {
-                let ((x, y), origin) = (avatar.head_position(), avatar.monitor().map_or((0, 0), |(mx, my, _, _)| (mx, my)));
-                avatar.drag_from.set(hypr::cursor().map(|pointer| (pointer, (origin.0 + x, origin.1 + y))));
-                avatar.view.set_look((0, 0));
+            if avatar.options.preview.is_some() || avatar.moving.get() {
+                return;
             }
+            let origin = avatar.monitor().map_or((0, 0), |(mx, my, _, _)| (mx, my));
+            let at = if avatar.head_mode.get() { Some(avatar.head_position()) } else { avatar.spot.borrow().as_ref().map(|s| (s.x.max(0), s.y.max(0))) };
+            let Some((x, y)) = at else { return };
+            avatar.drag_at.set((x, y));
+            avatar.drag_from.set(hypr::cursor().map(|pointer| (pointer, (origin.0 + x, origin.1 + y))));
+            avatar.view.set_look((0, 0));
         });
         let weak = Rc::downgrade(self);
         drag.connect_drag_update(move |_, _, _| {
             let Some(avatar) = weak.upgrade() else { return };
-            let (Some((from_pointer, from_head)), Some(pointer)) = (avatar.drag_from.get(), hypr::cursor()) else { return };
+            let (Some((from_pointer, from_corner)), Some(pointer)) = (avatar.drag_from.get(), hypr::cursor()) else { return };
             // While the button is held he stays on his monitor and stops at its edge. Moving a window
             // to another monitor makes the compositor take it away and give it back, and doing that
             // in the middle of a drag leaves it gone for good; the hop happens on release instead.
-            let (origin_x, origin_y) = avatar.monitor().map_or((0, 0), |(mx, my, _, _)| (mx, my));
-            let wanted = (from_head.0 + pointer.0 - from_pointer.0 - origin_x, from_head.1 + pointer.1 - from_pointer.1 - origin_y);
-            avatar.place_head(wanted, avatar.size.get());
-            avatar.place_chat(); // an open chat box comes along
+            let (origin_x, origin_y, width, height) = avatar.monitor().unwrap_or((0, 0, 1920, 1080));
+            let wanted = (from_corner.0 + pointer.0 - from_pointer.0 - origin_x, from_corner.1 + pointer.1 - from_pointer.1 - origin_y);
+            if avatar.head_mode.get() {
+                avatar.place_head(wanted, avatar.size.get());
+                avatar.place_chat(); // an open chat box comes along
+            } else {
+                // The full body in the user's hand: anywhere on the monitor, also in mid-air.
+                let at = head::keep_on_screen(wanted, avatar.size.get(), (width, height));
+                avatar.drag_at.set(at);
+                avatar.window.set_margin(Edge::Left, at.0);
+                avatar.window.set_margin(Edge::Top, at.1);
+            }
         });
         let finish = |avatar: &Rc<Avatar>, click: bool| {
-            let Some((_, from_head)) = avatar.drag_from.take() else {
+            let Some((_, from_corner)) = avatar.drag_from.take() else {
                 if click {
-                    avatar.toggle_chat(); // the full body cannot be dragged: a click opens or closes the chat box
+                    avatar.toggle_chat();
                 }
                 return;
             };
             let origin = avatar.monitor().map_or((0, 0), |(mx, my, _, _)| (mx, my));
-            let (x, y) = avatar.head_position();
-            let moved = (origin.0 + x, origin.1 + y) != from_head;
+            let at = if avatar.head_mode.get() { avatar.head_position() } else { avatar.drag_at.get() };
+            let moved = (origin.0 + at.0, origin.1 + at.1) != from_corner;
+            if !moved {
+                if click {
+                    avatar.toggle_chat(); // a click, not a drag: open or close the chat box
+                }
+                return;
+            }
+            avatar.contact();
             // Released over another monitor: he goes there, to where the pointer is. Done from the
             // event loop, once the drag is completely over.
             let all = screens();
             let areas: Vec<_> = all.iter().map(|s| s.area).collect();
             let target = hypr::cursor().and_then(|pointer| head::monitor_at(pointer, &areas).map(|i| (i, pointer)));
-            if let Some((index, pointer)) = target.filter(|&(i, _)| moved && Some(i) != avatar.screen_index(&all)) {
-                let (name, area, avatar) = (all[index].name.clone(), areas[index], avatar.clone());
-                glib::idle_add_local_once(move || {
-                    let Some(screen) = screens().into_iter().find(|s| s.name == name) else { return };
-                    avatar.move_to_screen(&screen);
-                    let (width, height) = avatar.size.get();
-                    avatar.place_head((pointer.0 - area.0 - width / 2, pointer.1 - area.1 - height / 2), (width, height));
+            let elsewhere = target.filter(|&(i, _)| Some(i) != avatar.screen_index(&all));
+            let (width, height) = avatar.size.get();
+            let landing = elsewhere.map(|(index, pointer)| (all[index].name.clone(), (pointer.0 - areas[index].0 - width / 2, pointer.1 - areas[index].1 - height / 2)));
+            let avatar = avatar.clone();
+            glib::idle_add_local_once(move || {
+                let at = match landing {
+                    Some((name, at)) => {
+                        let Some(screen) = screens().into_iter().find(|s| s.name == name) else { return };
+                        avatar.move_to_screen(&screen);
+                        at
+                    }
+                    None => at,
+                };
+                if avatar.head_mode.get() {
+                    avatar.place_head(at, (width, height));
                     avatar.place_chat();
-                    avatar.remember();
-                });
-            } else if moved {
-                avatar.remember(); // pinned: this is where he is next time too
-            } else if click {
-                avatar.toggle_chat();
-            }
+                } else {
+                    avatar.put_down(at);
+                }
+                avatar.remember(); // this is where he is next time too
+            });
         };
         let weak = Rc::downgrade(self);
         drag.connect_drag_end(move |_, dx, dy| {
@@ -1286,6 +1394,20 @@ impl Avatar {
             }
         });
         self.view.add_controller(drag);
+    }
+
+    /// The user let go of his full body with his picture's corner at `at` on his monitor: he lands
+    /// on a window's top edge close under his feet, or on the floor straight below, and stays there
+    /// for a good while before he wanders again.
+    fn put_down(self: &Rc<Self>, at: (i32, i32)) {
+        let Some(body) = self.body.get() else { return };
+        let (windows, monitors) = (hypr::windows(), hypr::monitors());
+        let name = self.remembered.borrow().monitor.clone().or_else(|| self.spot.borrow().as_ref().map(|s| s.monitor.clone()));
+        let Some(monitor) = monitors.iter().find(|m| Some(&m.name) == name.as_ref()).or(monitors.first()) else { return };
+        let spot = world::drop_spot(at.0, at.1, monitor, &windows, &monitors, body, MARGIN);
+        self.remembered.borrow_mut().body_x = spot.on.is_none().then_some(spot.x);
+        self.pinned_until.set(Some(Instant::now() + PINNED_FOR));
+        self.place_body(&spot);
     }
 }
 

@@ -179,11 +179,15 @@ pub struct Remembered {
     /// The chat box: its width and the height of its message list.
     pub chat_width: i32,
     pub chat_height: i32,
+    /// Do not disturb: he does not wander or ask for attention.
+    pub quiet: bool,
+    /// Where along the floor the user put his full body (his picture's left edge on the monitor).
+    pub body_x: Option<i32>,
 }
 
 impl Default for Remembered {
     fn default() -> Self {
-        Remembered { head_mode: false, head_x: 40, head_y: 40, hidden: false, monitor: None, chat_width: 380, chat_height: 340 }
+        Remembered { head_mode: false, head_x: 40, head_y: 40, hidden: false, monitor: None, chat_width: 380, chat_height: 340, quiet: false, body_x: None }
     }
 }
 
@@ -192,7 +196,7 @@ impl Remembered {
     pub fn parse(json: &str) -> Remembered {
         let mut found: Remembered = serde_json::from_str(json).unwrap_or_default();
         let sane = |v: i32| (-100_000..=100_000).contains(&v);
-        if !sane(found.head_x) || !sane(found.head_y) {
+        if !sane(found.head_x) || !sane(found.head_y) || !found.body_x.is_none_or(sane) {
             return Remembered::default();
         }
         (found.chat_width, found.chat_height) = chat_size(found.chat_width, found.chat_height);
@@ -343,7 +347,7 @@ mod tests {
 
     #[test]
     fn what_is_remembered_survives_saving_and_bad_files_mean_defaults() {
-        let state = Remembered { head_mode: true, head_x: 300, head_y: 120, hidden: true, monitor: Some("HDMI-A-2".into()), chat_width: 500, chat_height: 420 };
+        let state = Remembered { head_mode: true, head_x: 300, head_y: 120, hidden: true, monitor: Some("HDMI-A-2".into()), chat_width: 500, chat_height: 420, quiet: true, body_x: Some(640) };
         assert_eq!(Remembered::parse(&state.to_json()), state);
         // A file from before these settings existed still reads, with the defaults for the new ones.
         assert_eq!(Remembered::parse(r#"{"head_mode": true, "head_x": 5, "head_y": 6}"#), Remembered { head_mode: true, head_x: 5, head_y: 6, ..Remembered::default() });
