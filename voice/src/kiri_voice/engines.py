@@ -48,6 +48,7 @@ class Config:
     speak: str = "spoken"  # which answers are said aloud: those asked by voice, all, or none
     microphone: str = ""  # a PipeWire source name; empty: the default microphone
     model: str = "base.en"
+    volume: float = 0.4  # how loud he speaks, 0.05 to 1.0 (1.0 is as loud as the system volume allows)
 
     @classmethod
     def load(cls, path: Path | None = None) -> Config:
@@ -60,7 +61,7 @@ class Config:
             data = tomllib.loads(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
             raise ConfigError(f"Cannot read {path}: {exc}") from exc
-        unknown = set(data) - {"voice", "wake_word", "speak", "microphone", "model"}
+        unknown = set(data) - {"voice", "wake_word", "speak", "microphone", "model", "volume"}
         if unknown:
             raise ConfigError(f"{path}: unknown key(s) {sorted(unknown)}")
         config = cls(**data)
@@ -72,12 +73,20 @@ class Config:
             raise ConfigError(f"{path}: speak must be one of {', '.join(SPEAK_CHOICES)}")
         if not isinstance(config.microphone, str) or (config.microphone and not _SOURCE_RE.fullmatch(config.microphone)):
             raise ConfigError(f"{path}: microphone must be a PipeWire source name (letters, digits, . _ : + -)")
+        volume = config.volume
+        if isinstance(volume, bool) or not isinstance(volume, (int, float)) or not 0.05 <= volume <= 1.0:
+            raise ConfigError(f"{path}: volume must be a number from 0.05 to 1.0")
         if config.model not in _WHISPER_MODELS:
             raise ConfigError(f"{path}: model must be one of {', '.join(_WHISPER_MODELS)}")
         return config
 
 
 _NOT_WORDS_RE = re.compile(r"[\[(][^\])]*[\])]")  # "[BLANK_AUDIO]", "(wind blowing)": the recogniser's own remarks
+
+
+def voice_name(name: object) -> str | None:
+    """A Piper voice name, if this is one (it becomes a file name: nothing else is accepted)."""
+    return name if isinstance(name, str) and _VOICE_RE.fullmatch(name) else None
 
 
 def clean_heard(text: str) -> str:
@@ -107,21 +116,30 @@ class Ears:
 
 class Mouth:
     def __init__(self, voice: str, folder: Path | None = None) -> None:
-        self.voice_name, self.folder, self._voice = voice, folder or data_dir() / "piper", None
+        self.voice_name, self.folder = voice, folder or data_dir() / "piper"
+        self._loaded: tuple[str, object] | None = None  # the one voice in memory
 
-    def say_to_file(self, text: str, path: Path) -> None:
-        if self._voice is None:
+    def installed(self) -> list[str]:
+        try:
+            return sorted(p.stem for p in self.folder.glob("*.onnx") if voice_name(p.stem))
+        except OSError:
+            return []
+
+    def say_to_file(self, text: str, path: Path, voice: str | None = None) -> None:
+        """Write ``text`` as speech to ``path``, in his voice or, to try one out, in another installed one."""
+        name = voice_name(voice) or self.voice_name
+        if self._loaded is None or self._loaded[0] != name:
             from piper import PiperVoice
 
-            model = self.folder / f"{self.voice_name}.onnx"
+            model = self.folder / f"{name}.onnx"
             if not model.exists():
-                raise FileNotFoundError(f"The voice {self.voice_name} is not installed in {self.folder}.")
-            self._voice = PiperVoice.load(model)
+                raise FileNotFoundError(f"The voice {name} is not installed in {self.folder}.")
+            self._loaded = (name, PiperVoice.load(model))
         with wave.open(str(path), "wb") as out:
-            self._voice.synthesize_wav(text, out)
+            self._loaded[1].synthesize_wav(text, out)
 
     def unload(self) -> None:
-        self._voice = None
+        self._loaded = None
 
 
 class Microphone:
@@ -158,15 +176,16 @@ class Microphone:
 class Speaker:
     """Plays one sound file at a time; ``stop`` cuts it off."""
 
-    def __init__(self) -> None:
+    def __init__(self, volume: float = 0.4) -> None:
         self._proc: subprocess.Popen | None = None
+        self.volume = min(1.0, max(0.05, float(volume)))
 
     def play(self, path: Path) -> None:
         binary = shutil.which("pw-play", path=SAFE_PATH)
         if not binary:
             raise FileNotFoundError("pw-play (PipeWire) is not installed.")
         env = {"PATH": SAFE_PATH, **{k: os.environ[k] for k in ("XDG_RUNTIME_DIR", "PIPEWIRE_REMOTE") if k in os.environ}}
-        self._proc = subprocess.Popen([binary, "--media-role", "Communication", str(path)], stdin=subprocess.DEVNULL,
+        self._proc = subprocess.Popen([binary, "--media-role", "Communication", "--volume", f"{self.volume:.2f}", str(path)], stdin=subprocess.DEVNULL,
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)  # fmt: skip
         self._proc.wait()
 

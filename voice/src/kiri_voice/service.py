@@ -117,7 +117,7 @@ class Voice:
 
     # --- speaking ----------------------------------------------------------------------------------
 
-    def say(self, text: str, *, spoken_question: bool = False, force: bool = False) -> bool:
+    def say(self, text: str, *, spoken_question: bool = False, force: bool = False, voice: str | None = None) -> bool:
         """Say an answer aloud, if the settings say this one is to be said. True when it was."""
         wanted = force or self.speak_policy == "all" or (self.speak_policy == "spoken" and spoken_question)
         words = speakable(text)
@@ -130,7 +130,7 @@ class Voice:
         path = None
         try:
             path = self._sound_file()
-            self.mouth.say_to_file(words, path)
+            self.mouth.say_to_file(words, path, voice) if voice else self.mouth.say_to_file(words, path)
             self._tell("speaking")
             self.speaker.play(path)
             return True

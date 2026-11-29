@@ -48,10 +48,15 @@ class Mouth:
     def __init__(self, fail: bool = False) -> None:
         self.said, self.fail, self.unloaded = [], fail, 0
 
-    def say_to_file(self, text: str, path: Path) -> None:
+    voice_name = "en_GB-alan-medium"
+
+    def installed(self) -> list[str]:
+        return ["en_GB-alan-medium", "en_US-joe-medium"]
+
+    def say_to_file(self, text: str, path: Path, voice: str | None = None) -> None:
         if self.fail:
             raise FileNotFoundError("no voice")
-        self.said.append(text)
+        self.said.append(text if voice is None else f"{voice}: {text}")
         path.write_bytes(b"RIFF")
 
     def unload(self) -> None:
@@ -318,3 +323,34 @@ def test_speaking_a_typed_answer_follows_the_setting(tmp_path: Path) -> None:
     answer(voice, b'{"type": "speak", "text": "x", "spoken": "true"}')  # only a real true counts
     time.sleep(0.1)
     assert mouth.said == ["Asked aloud."]
+
+
+def test_another_installed_voice_can_be_tried_once_and_nothing_else_becomes_a_file_name(tmp_path: Path) -> None:
+    from kiri_voice.__main__ import answer
+
+    mouth = Mouth()
+    voice, _ = make(tmp_path, mouth=mouth)
+    assert answer(voice, b'{"type": "voices"}') == {"ok": True, "voices": ["en_GB-alan-medium", "en_US-joe-medium"], "current": "en_GB-alan-medium"}
+    assert answer(voice, b'{"type": "speak", "text": "Try me.", "force": true, "voice": "en_US-joe-medium"}')["ok"] is True
+    wait_for(lambda: mouth.said == ["en_US-joe-medium: Try me."])
+    wait_for(lambda: voice.status() == "idle")
+    for bad in ["../../etc/passwd", "en_US-missing-medium", "joe", 5, "", "en_US-joe-medium.onnx"]:
+        import json as _json
+
+        reply = answer(voice, _json.dumps({"type": "speak", "text": "x", "force": True, "voice": bad}).encode())
+        assert reply["ok"] is False and reply["error"] == "no such voice", bad
+    assert len(mouth.said) == 1
+
+
+def test_the_volume_is_a_setting_and_quiet_by_default(tmp_path: Path) -> None:
+    from kiri_voice.engines import Speaker as RealSpeaker
+
+    assert Config().volume == 0.4 and RealSpeaker().volume == 0.4
+    assert RealSpeaker(5).volume == 1.0 and RealSpeaker(0).volume == 0.05
+    path = tmp_path / "voice.toml"
+    path.write_text("volume = 0.25\n")
+    assert Config.load(path).volume == 0.25
+    for bad in ["volume = 0", "volume = 1.5", 'volume = "loud"', "volume = true", "volume = -1"]:
+        path.write_text(bad + "\n")
+        with pytest.raises(ConfigError):
+            Config.load(path)

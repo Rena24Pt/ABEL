@@ -19,19 +19,22 @@ from kiri_core.ipc import VOICE_SOCKET_NAME, IpcError, default_socket_path
 USAGE = """\
 usage: kiri notify [--title TITLE] [--no-fallback] TEXT...
        kiri listen [start|stop]
-       kiri say TEXT...
+       kiri say [--voice NAME] TEXT...
+       kiri voices
        kiri hush
 
   notify   say something through Mr. Kiri: he comes over and shows it. Without him, a desktop
            notification is sent instead (--no-fallback: do not).
   listen   he listens to you now (bind it to a key); again, or "stop", ends it early. What you
            say goes into his chat box as if you had typed it.
-  say      he says this aloud (it is not sent to a model).
+  say      he says this aloud (it is not sent to a model). --voice NAME tries another installed
+           voice for this one sentence.
+  voices   the voices that are installed, and which one is his.
   hush     he stops talking and listening at once."""
 
 
-def voice(request: dict) -> int:
-    """Send one request to the voice service. 0: done; 1: the voice service is not running."""
+def voice(request: dict, show: bool = False) -> int:
+    """Send one request to the voice service. 0: done; 1: not done, or the voice service is not running."""
     try:
         path = default_socket_path().with_name(VOICE_SOCKET_NAME)
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
@@ -42,7 +45,16 @@ def voice(request: dict) -> int:
     except (OSError, ValueError, IpcError):
         print("kiri: Mr. Kiri's voice is not running.", file=sys.stderr)
         return 1
-    return 0 if isinstance(reply, dict) and reply.get("ok") is True else 1
+    if not isinstance(reply, dict):
+        return 1
+    voices = reply.get("voices")
+    if isinstance(voices, list) and (show or reply.get("ok") is not True):
+        if reply.get("ok") is not True:
+            print("kiri: that voice is not installed. Installed:", file=sys.stderr)
+        for name in voices:
+            if isinstance(name, str):
+                print(("* " if name == reply.get("current") else "  ") + name, file=sys.stdout if show else sys.stderr)
+    return 0 if reply.get("ok") is True else 1
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -51,8 +63,12 @@ def main(argv: list[str] | None = None) -> int:
         return notify.main(args[1:])
     if args[:1] == ["listen"] and args[1:] in ([], ["start"], ["stop"], ["toggle"]):
         return voice({"type": "listen", "action": args[1] if len(args) > 1 else "toggle"})
-    if args[:1] == ["say"] and len(args) > 1:
+    if args[:2] == ["say", "--voice"] and len(args) > 3:
+        return voice({"type": "speak", "text": " ".join(args[3:]), "force": True, "voice": args[2]})
+    if args[:1] == ["say"] and len(args) > 1 and args[1] != "--voice":
         return voice({"type": "speak", "text": " ".join(args[1:]), "force": True})
+    if args == ["voices"]:
+        return voice({"type": "voices"}, show=True)
     if args == ["hush"]:
         return voice({"type": "hush"})
     asked_for_help = args[:1] in (["-h"], ["--help"], ["help"])

@@ -323,9 +323,13 @@ voice = "en_GB-alan-medium"   # a Piper voice installed in the voice data folder
 wake_word = false             # true: listen all the time for "Mr. Kiri ..."
 speak = "spoken"              # which answers he says aloud: "spoken", "all" or "none"
 microphone = ""               # a PipeWire source name; empty: the default microphone
+volume = 0.4                  # how loud he speaks, 0.05 to 1.0
 ```
 
   After a change, restart the voice service.
+- **Choosing his voice.** `kiri voices` lists the installed voices (his is marked). `kiri say --voice NAME
+  "Good evening, sir."` says one sentence in another voice so you can compare. Put the one you like in
+  `voice.toml`.
 - If he hears nothing, check that the microphone is not muted (many have a button) and is the default input.
 
 ## Rest

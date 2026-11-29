@@ -5,6 +5,7 @@ and from Mr. Kiri's core) and tells the core what it hears through the core's no
 
     {"type": "listen", "action": "toggle"|"start"|"stop"}   push-to-talk
     {"type": "speak", "text": "...", "spoken": true|false, "force": true|false}
+    {"type": "voices"}                                        the installed voices, and his
     {"type": "hush"}                                          stop talking and listening
     {"type": "status"}
 
@@ -25,7 +26,7 @@ import sys
 import threading
 from pathlib import Path
 
-from kiri_voice.engines import Config, ConfigError, Ears, Microphone, Mouth, Speaker, sound_file
+from kiri_voice.engines import Config, ConfigError, Ears, Microphone, Mouth, Speaker, sound_file, voice_name
 from kiri_voice.service import Voice
 
 SOCKET_NAME = "kiri-voice.sock"
@@ -65,11 +66,16 @@ def answer(voice: Voice, line: bytes) -> dict:
     kind = request.get("type")
     if kind == "listen" and request.get("action", "toggle") in ("toggle", "start", "stop") and set(request) <= {"type", "action"}:
         return {"ok": True, "state": voice.listen(request.get("action", "toggle"))}
-    if kind == "speak" and isinstance(request.get("text"), str) and set(request) <= {"type", "text", "spoken", "force"}:
+    if kind == "speak" and isinstance(request.get("text"), str) and set(request) <= {"type", "text", "spoken", "force", "voice"}:
         text = request["text"][:MAX_SPEAK_CHARS]
         spoken, force = request.get("spoken") is True, request.get("force") is True
-        threading.Thread(target=voice.say, args=(text,), kwargs={"spoken_question": spoken, "force": force}, daemon=True).start()
+        other = request.get("voice")  # to try out another installed voice, once
+        if other is not None and (voice_name(other) is None or other not in voice.mouth.installed()):
+            return {"ok": False, "error": "no such voice", "voices": voice.mouth.installed()}
+        threading.Thread(target=voice.say, args=(text,), kwargs={"spoken_question": spoken, "force": force, "voice": other}, daemon=True).start()
         return {"ok": True, "state": voice.status()}
+    if kind == "voices" and set(request) == {"type"}:
+        return {"ok": True, "voices": voice.mouth.installed(), "current": voice.mouth.voice_name}
     if kind == "hush" and set(request) == {"type"}:
         voice.hush()
         return {"ok": True, "state": voice.status()}
@@ -143,7 +149,7 @@ def main() -> int:
         print(f"kiri-voice: {exc}", file=sys.stderr)
         return 2
     voice = Voice(ears=Ears(config.model), mouth=Mouth(config.voice), microphone=lambda: Microphone(config.microphone),
-                  speaker=Speaker(), report=report_to_core, sound_file=sound_file, speak=config.speak, wake_word=config.wake_word)  # fmt: skip
+                  speaker=Speaker(config.volume), report=report_to_core, sound_file=sound_file, speak=config.speak, wake_word=config.wake_word)  # fmt: skip
     stop = threading.Event()
 
     def end(signum: int, frame: object) -> None:

@@ -373,14 +373,28 @@ def test_the_kiri_command_talks_to_the_voice_service(tmp_path: Path, monkeypatch
                 return
             with conn:
                 got.append(json.loads(conn.recv(65536).split(b"\n")[0]))
-                conn.sendall(b'{"ok": true, "state": "idle"}\n')
+                request = got[-1]
+                if request.get("type") == "voices":
+                    conn.sendall(b'{"ok": true, "voices": ["en_GB-alan-medium", "en_US-joe-medium"], "current": "en_US-joe-medium"}\n')
+                elif request.get("voice") == "en_US-nobody-medium":
+                    conn.sendall(b'{"ok": false, "error": "no such voice", "voices": ["en_GB-alan-medium"]}\n')
+                else:
+                    conn.sendall(b'{"ok": true, "state": "idle"}\n')
 
     threading.Thread(target=voice_service, daemon=True).start()
     try:
         assert cli.main(["listen"]) == 0 and cli.main(["listen", "stop"]) == 0
         assert cli.main(["say", "Good", "evening,", "sir."]) == 0 and cli.main(["hush"]) == 0
         assert cli.main(["listen", "forever"]) == 2 and cli.main(["say"]) == 2 and cli.main(["hush", "now"]) == 2
+        assert cli.main(["say", "--voice", "en_US-joe-medium", "Try", "me."]) == 0
+        assert cli.main(["say", "--voice", "en_US-joe-medium"]) == 2 and cli.main(["say", "--voice"]) == 2  # a voice but nothing to say
+        capsys.readouterr()
+        assert cli.main(["voices"]) == 0
+        assert capsys.readouterr().out == "  en_GB-alan-medium\n* en_US-joe-medium\n"
+        assert cli.main(["say", "--voice", "en_US-nobody-medium", "hello"]) == 1
+        assert "not installed" in capsys.readouterr().err
     finally:
         listener.close()
-    assert got == [{"type": "listen", "action": "toggle"}, {"type": "listen", "action": "stop"},
-                   {"type": "speak", "text": "Good evening, sir.", "force": True}, {"type": "hush"}]  # fmt: skip
+    assert got[:4] == [{"type": "listen", "action": "toggle"}, {"type": "listen", "action": "stop"},
+                       {"type": "speak", "text": "Good evening, sir.", "force": True}, {"type": "hush"}]  # fmt: skip
+    assert got[4] == {"type": "speak", "text": "Try me.", "force": True, "voice": "en_US-joe-medium"}
