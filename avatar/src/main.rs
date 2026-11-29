@@ -30,6 +30,7 @@ mod protocol;
 mod sprite;
 mod text;
 mod tray;
+mod world;
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
