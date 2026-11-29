@@ -173,6 +173,74 @@ impl GlitchClock {
     }
 }
 
+// --- the teleport ---------------------------------------------------------------------------------
+
+/// One horizontal strip of his picture during a teleport: its rows, how far it is pushed sideways,
+/// and whether it is still there.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Band {
+    pub y: i32,
+    pub height: i32,
+    pub dx: i32,
+    pub shown: bool,
+}
+
+/// A coloured bar of the glitch, like the marks on his cheeks but bigger: its rectangle and which
+/// of his two colours it has (`RED` or `CYAN`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bar {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub colour: usize,
+}
+
+/// How his picture looks at one moment of a teleport.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Tear {
+    pub bands: Vec<Band>,
+    pub bars: Vec<Bar>,
+}
+
+/// How many steps a teleport's vanishing (or appearing) takes, and how long each lasts.
+pub const TELEPORT_STEPS: u32 = 9;
+pub const TELEPORT_STEP_MS: u64 = 34;
+
+/// His picture torn into strips for one step of a teleport. `gone` runs from 0.0 (all of him is
+/// there, barely disturbed) to 1.0 (nothing is left): the further along, the more strips are
+/// missing, the further the rest are pushed, and the more coloured bars cross him.
+pub fn tear(width: i32, height: i32, gone: f32, random: &mut dyn FnMut(u32) -> u32) -> Tear {
+    let gone = gone.clamp(0.0, 1.0);
+    if width <= 0 || height <= 0 {
+        return Tear::default();
+    }
+    let reach = (6.0 + 54.0 * gone) as u32; // how far a strip can be pushed
+    let mut bands = Vec::new();
+    let mut y = 0;
+    while y < height {
+        let band_height = (5 + random(22) as i32).min(height - y);
+        let shown = random(1000) as f32 >= gone * 1000.0;
+        let dx = random(2 * reach + 1) as i32 - reach as i32;
+        bands.push(Band { y, height: band_height, dx, shown });
+        y += band_height;
+    }
+    let count = (2.0 + 10.0 * (1.0 - (2.0 * gone - 1.0).abs())) as u32; // most in the middle of the teleport
+    let bars = (0..count)
+        .map(|_| {
+            let bar_width = 18 + random((width / 2).max(1) as u32) as i32;
+            Bar {
+                x: random((width - bar_width / 2).max(1) as u32) as i32 - bar_width / 4,
+                y: random(height as u32) as i32,
+                width: bar_width,
+                height: 2 + random(5) as i32,
+                colour: if random(2) == 0 { RED } else { CYAN },
+            }
+        })
+        .collect();
+    Tear { bands, bars }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -267,6 +335,50 @@ mod tests {
         let [red, _] = split(&mut frame, 2, 1, (-5, -5, 100, 100));
         assert!(red.is_some());
         assert_eq!(split(&mut [0u8; 3], 2, 1, (0, 0, 2, 1)), [None, None]);
+    }
+
+    fn dice(seed: u32) -> impl FnMut(u32) -> u32 {
+        let mut state = seed;
+        move |n: u32| {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            (state >> 8) % n.max(1)
+        }
+    }
+
+    #[test]
+    fn a_torn_picture_is_still_the_whole_picture_cut_into_strips() {
+        for step in 0..=10 {
+            let torn = tear(240, 384, step as f32 / 10.0, &mut dice(step + 1));
+            let mut y = 0;
+            for band in &torn.bands {
+                assert_eq!(band.y, y, "strips follow one another without gaps or overlaps");
+                assert!(band.height >= 1 && band.dx.abs() <= 60);
+                y += band.height;
+            }
+            assert_eq!(y, 384);
+            assert!(torn.bars.iter().all(|b| b.width > 0 && b.height > 0 && b.y >= 0 && b.y < 384 && (b.colour == RED || b.colour == CYAN)));
+        }
+    }
+
+    #[test]
+    fn the_further_the_teleport_the_less_of_him_is_left() {
+        let shown = |gone: f32| (0..40).map(|seed| tear(240, 384, gone, &mut dice(seed)).bands.iter().filter(|b| b.shown).map(|b| b.height).sum::<i32>()).sum::<i32>();
+        let (start, middle, end) = (shown(0.0), shown(0.5), shown(1.0));
+        assert_eq!(start, 40 * 384); // nothing missing yet
+        assert!(middle < start * 7 / 10 && middle > start * 3 / 10, "{middle}");
+        assert_eq!(end, 0); // gone
+        let push = |gone: f32| (0..40).flat_map(|seed| tear(240, 384, gone, &mut dice(seed)).bands).map(|b| b.dx.abs()).max().unwrap();
+        assert!(push(0.0) <= 6 && push(1.0) > 30);
+    }
+
+    #[test]
+    fn the_coloured_bars_peak_in_the_middle_and_odd_sizes_do_not_panic() {
+        let bars = |gone: f32| tear(240, 384, gone, &mut dice(7)).bars.len();
+        assert!(bars(0.5) > bars(0.0) && bars(0.5) > bars(1.0) && bars(0.0) >= 2);
+        assert_eq!(tear(0, 384, 0.5, &mut dice(1)), Tear::default());
+        assert_eq!(tear(240, -3, 0.5, &mut dice(1)), Tear::default());
+        assert!(!tear(1, 1, 0.5, &mut dice(1)).bands.is_empty());
+        assert_eq!(tear(240, 384, 7.0, &mut dice(3)).bands.iter().filter(|b| b.shown).count(), 0); // more than "all gone" is all gone
     }
 
     /// A scripted "random" source: returns the given numbers, each kept below `n`.

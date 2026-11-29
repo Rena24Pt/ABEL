@@ -23,7 +23,7 @@ use gtk4 as gtk;
 
 use crate::clips::Clip;
 use crate::face::BlinkClock;
-use crate::glitch::{GlitchClock, Twitch};
+use crate::glitch::{self, GlitchClock, Tear, Twitch};
 
 /// A glitch layer of one frame, ready to draw: its place in the frame and its texture.
 pub struct Mark {
@@ -69,6 +69,11 @@ mod imp {
         // A timer id is taken out of its cell before the timer ends, so a finished timer is never removed twice.
         pub frame_timer: RefCell<Option<glib::SourceId>>,
         pub glitch_timer: RefCell<Option<glib::SourceId>>,
+        /// During a teleport: how his picture is torn right now. None the rest of the time.
+        pub tear: RefCell<Option<Tear>>,
+        /// Between vanishing and appearing: nothing of him is drawn.
+        pub gone: Cell<bool>,
+        pub teleport_timer: RefCell<Option<glib::SourceId>>,
         pub eyes_closed: Cell<bool>,
         /// How far the lifted face is shifted (toward the pointer).
         pub look: Cell<(i32, i32)>,
@@ -85,7 +90,7 @@ mod imp {
 
     impl ObjectImpl for SpriteView {
         fn dispose(&self) {
-            for timer in [self.frame_timer.take(), self.glitch_timer.take(), self.blink_timer.take()].into_iter().flatten() {
+            for timer in [self.frame_timer.take(), self.glitch_timer.take(), self.blink_timer.take(), self.teleport_timer.take()].into_iter().flatten() {
                 timer.remove();
             }
         }
@@ -106,6 +111,24 @@ mod imp {
             let Some(frame) = frames.get(self.frame.get() as usize) else {
                 return;
             };
+            if self.gone.get() {
+                return;
+            }
+            if let Some(tear) = self.tear.borrow().as_ref() {
+                // A teleport: his body in strips pushed sideways, some already missing, with bars
+                // in his two glitch colours across him.
+                let (width, height) = (frame.body.width() as f32, frame.body.height() as f32);
+                for band in tear.bands.iter().filter(|b| b.shown) {
+                    snapshot.push_clip(&graphene::Rect::new(-64.0, band.y as f32, width + 128.0, band.height as f32));
+                    snapshot.append_texture(&frame.body, &graphene::Rect::new(band.dx as f32, 0.0, width, height));
+                    snapshot.pop();
+                }
+                for bar in &tear.bars {
+                    let colour = if bar.colour == glitch::RED { gdk::RGBA::new(0.886, 0.227, 0.282, 0.95) } else { gdk::RGBA::new(0.184, 0.722, 0.722, 0.95) };
+                    snapshot.append_color(&colour, &graphene::Rect::new(bar.x as f32, bar.y as f32, bar.width as f32, bar.height as f32));
+                }
+                return;
+            }
             let draw = |texture: &gdk::Texture, x: i32, y: i32| {
                 let bounds = graphene::Rect::new(x as f32, y as f32, texture.width() as f32, texture.height() as f32);
                 snapshot.append_texture(texture, &bounds);
@@ -144,9 +167,11 @@ impl SpriteView {
     /// repeats. Without it, a looping clip loops and a one-shot clip stops on its last frame.
     pub fn play(&self, clip: Clip, frames: Vec<Frame>, rest_ms: Option<(u32, u32)>) {
         let imp = self.imp();
-        for timer in [imp.frame_timer.take(), imp.glitch_timer.take(), imp.blink_timer.take()].into_iter().flatten() {
+        for timer in [imp.frame_timer.take(), imp.glitch_timer.take(), imp.blink_timer.take(), imp.teleport_timer.take()].into_iter().flatten() {
             timer.remove();
         }
+        imp.tear.replace(None);
+        imp.gone.set(false);
         let has_marks = frames.iter().any(|f| f.marks.iter().any(Option::is_some));
         let has_eyes = frames.iter().any(|f| f.blink.is_some() || f.face.is_some());
         imp.eyes_closed.set(false);
@@ -180,6 +205,49 @@ impl SpriteView {
             view.schedule_blink(lasts_ms);
         });
         self.imp().blink_timer.replace(Some(timer));
+    }
+
+    /// Vanish in a big glitch, then call `then` (he is gone, and stays gone until `appear`).
+    pub fn vanish(&self, then: impl FnOnce() + 'static) {
+        self.run_teleport(true, then);
+    }
+
+    /// Come back out of a glitch, then call `then`.
+    pub fn appear(&self, then: impl FnOnce() + 'static) {
+        self.run_teleport(false, then);
+    }
+
+    fn run_teleport(&self, vanishing: bool, then: impl FnOnce() + 'static) {
+        let imp = self.imp();
+        if let Some(timer) = imp.teleport_timer.take() {
+            timer.remove();
+        }
+        imp.gone.set(false);
+        let (width, height) = imp.clip.borrow().as_ref().map_or((0, 0), |c| (c.cell_width as i32, c.cell_height as i32));
+        let weak = self.downgrade();
+        let mut step = 0;
+        let mut then = Some(then);
+        let timer = glib::timeout_add_local(Duration::from_millis(glitch::TELEPORT_STEP_MS), move || {
+            let Some(view) = weak.upgrade() else { return glib::ControlFlow::Break };
+            let imp = view.imp();
+            step += 1;
+            if step > glitch::TELEPORT_STEPS {
+                imp.teleport_timer.take();
+                imp.tear.replace(None);
+                imp.gone.set(vanishing);
+                view.queue_draw();
+                if let Some(then) = then.take() {
+                    then();
+                }
+                return glib::ControlFlow::Break;
+            }
+            let along = step as f32 / glitch::TELEPORT_STEPS as f32;
+            let gone = if vanishing { along } else { 1.0 - along };
+            imp.tear.replace(Some(glitch::tear(width, height, gone, &mut random_below)));
+            view.queue_draw();
+            glib::ControlFlow::Continue
+        });
+        imp.teleport_timer.replace(Some(timer));
     }
 
     /// Shift the lifted face by this much (head mode: toward the pointer).

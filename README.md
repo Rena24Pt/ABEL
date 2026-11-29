@@ -336,6 +336,15 @@ him or brings him back, a middle click moves him to the next monitor, and a righ
 box, and the head can be dragged to the other monitor: it stops at the edge and hops over on release. Starting `kiri-avatar` again while it runs brings him
 back too. Hidden, he draws nothing.
 
+**Living on the desktop** (Hyprland): he travels by glitch teleport: he breaks into strips with bars in his
+red and cyan across him, vanishes, and reappears at the new place. When a window opens that he can stand on
+(one with room above it, typically a floating window), he goes and stands on its top edge, and follows it when
+it is moved. When a big tiled window opens on his monitor he goes to the other monitor's floor. When his
+window closes or is hidden he returns to the floor. "Not here" (`/away`, or the tray menu) sends him somewhere
+else, and he does not come back to that window. He stays put while the chat box is open, as a head, and when
+hidden. For this the avatar reads Hyprland's lists of windows and monitors and its event stream, read-only,
+and never keeps window titles.
+
 **Head mode:** a right click on him switches between the full body and only his head (the TV), a little
 bigger. Drag the head anywhere, onto another monitor too, and it stays there, also after a restart; his face looks toward
 the mouse pointer. `--head` starts in head mode. There is no extra art for it: the head is cut from the idle
@@ -356,7 +365,7 @@ form one seamless loop, and scales them to the sprite size. Its docstring says h
 | 2b | Daily assistant: local-only folders, model switching, git with confirmation, opening things, system information, notes and reminders | done |
 | 2c | Brain profiles: settings and permissions per model (local, cloud, self-hosted) | done |
 | 3 | Avatar: a transparent, click-through character on the desktop with a chat box (Rust, Wayland) | in progress (done: the connection on both sides, [`docs/ipc-protocol.md`](docs/ipc-protocol.md); the avatar window, head mode, the chat box with confirmations. Open: commands in the chat box, more animations) |
-| 4 | Behaviour: wandering, perching on windows, napping, asking for attention | planned |
+| 4 | Behaviour: wandering, perching on windows, napping, asking for attention | in progress (done: knowing the desktop, the glitch teleport, standing on windows, "not here". Open: wandering and attention on his own, naps) |
 | 5 | Memory and personality | planned |
 | 6 | Proactive messages and reminders | planned |
 | 7 | Rest mode while gaming (free the GPU, cloud on request) | planned |

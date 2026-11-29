@@ -81,6 +81,8 @@ pub enum Place {
 /// Something typed or done in the chat box that concerns the avatar itself.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Body {
+    /// "Not here": he goes somewhere else.
+    Away,
     Hide,
     NextMonitor,
     Head,
@@ -546,6 +548,7 @@ impl Chat {
         self.input_at.set(None);
         // His body's own commands are carried out here; they are not the core's business.
         let body = match text {
+            "/away" => Some(Body::Away),
             "/hide" => Some(Body::Hide),
             "/monitor" => Some(Body::NextMonitor),
             "/head" => Some(Body::Head),

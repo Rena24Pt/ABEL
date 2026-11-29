@@ -148,7 +148,7 @@ pub fn parse_event(line: &str) -> Option<Event> {
 }
 
 /// Which monitor holds most of this area.
-pub fn monitor_of<'a>(area: Area, monitors: &'a [Monitor]) -> Option<&'a Monitor> {
+pub fn monitor_of(area: Area, monitors: &[Monitor]) -> Option<&Monitor> {
     let centre = (area.0 + area.2 / 2, area.1 + area.3 / 2);
     monitors.iter().find(|m| centre.0 >= m.area.0 && centre.0 < m.area.0 + m.area.2 && centre.1 >= m.area.1 && centre.1 < m.area.1 + m.area.3)
 }

@@ -78,6 +78,8 @@ pub enum Click {
     Shape,
     /// From the menu: open or close the chat box.
     Chat,
+    /// From the menu: "not here", he goes somewhere else.
+    Away,
 }
 
 /// What the menu's wording depends on.
@@ -89,8 +91,9 @@ pub struct MenuState {
 }
 
 /// The menu's entries right now: (id, label). The labels are fixed texts chosen by the state.
-pub fn menu_entries(state: MenuState) -> [(i32, &'static str); 4] {
+pub fn menu_entries(state: MenuState) -> [(i32, &'static str); 5] {
     [
+        (5, "Not here (go somewhere else)"),
         (1, if state.hidden { "Show Mr. Kiri" } else { "Hide Mr. Kiri" }),
         (2, if state.head { "Full body" } else { "Head only" }),
         (3, "Move to the other monitor"),
@@ -105,6 +108,7 @@ pub fn menu_click(id: i32) -> Option<Click> {
         2 => Some(Click::Shape),
         3 => Some(Click::NextMonitor),
         4 => Some(Click::Chat),
+        5 => Some(Click::Away),
         _ => None,
     }
 }
@@ -260,9 +264,9 @@ mod tests {
     #[test]
     fn the_menu_names_what_a_choice_would_do_now() {
         let labels = |state| menu_entries(state).map(|(_, label)| label);
-        assert_eq!(labels(MenuState::default()), ["Hide Mr. Kiri", "Head only", "Move to the other monitor", "Open the chat box"]);
-        assert_eq!(labels(MenuState { hidden: true, head: true, chat_open: true }), ["Show Mr. Kiri", "Full body", "Move to the other monitor", "Close the chat box"]);
-        assert_eq!([1, 2, 3, 4, 9].map(menu_click), [Some(Click::Toggle), Some(Click::Shape), Some(Click::NextMonitor), Some(Click::Chat), None]);
+        assert_eq!(labels(MenuState::default()), ["Not here (go somewhere else)", "Hide Mr. Kiri", "Head only", "Move to the other monitor", "Open the chat box"]);
+        assert_eq!(labels(MenuState { hidden: true, head: true, chat_open: true })[1..], ["Show Mr. Kiri", "Full body", "Move to the other monitor", "Close the chat box"]);
+        assert_eq!([1, 2, 3, 4, 5, 9].map(menu_click), [Some(Click::Toggle), Some(Click::Shape), Some(Click::NextMonitor), Some(Click::Chat), Some(Click::Away), None]);
     }
 
     #[test]
@@ -272,13 +276,13 @@ mod tests {
         assert_eq!(layout.child_value(0).get::<u32>(), Some(7));
         let root = layout.child_value(1);
         assert_eq!(root.child_value(0).get::<i32>(), Some(0));
-        assert_eq!(root.child_value(2).n_children(), 4);
+        assert_eq!(root.child_value(2).n_children(), 5);
         let first = root.child_value(2).child_value(0).as_variant().expect("a boxed entry");
-        assert_eq!(first.child_value(0).get::<i32>(), Some(1));
+        assert_eq!(first.child_value(0).get::<i32>(), Some(5));
 
         let properties_type = glib::VariantTy::new("(a(ia{sv}))").unwrap();
         let all = glib::Variant::parse(Some(properties_type), &menu_properties(&[], MenuState::default())).expect("valid properties");
-        assert_eq!(all.child_value(0).n_children(), 4);
+        assert_eq!(all.child_value(0).n_children(), 5);
         let some = glib::Variant::parse(Some(properties_type), &menu_properties(&[2, 4, 77], MenuState::default())).unwrap();
         assert_eq!(some.child_value(0).n_children(), 2);
         assert!(gtk::gio::DBusNodeInfo::for_xml(MENU_XML).unwrap().lookup_interface(MENU_INTERFACE).is_some());

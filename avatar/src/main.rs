@@ -36,7 +36,7 @@ use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
 use gtk::{cairo, gdk, glib};
@@ -57,6 +57,16 @@ const IDLE_REST_MS: (u32, u32) = (7_000, 16_000);
 const HEAD_SCALE: f32 = 1.5;
 /// Head mode: the farthest his face shifts toward the pointer, in pixels.
 const LOOK_REACH: i32 = 5;
+/// A window that just opened is looked at this long after Hyprland announced it (ms): by then it
+/// has its place and size.
+const SETTLE_MS: u64 = 400;
+/// While he stands on a window, its place is checked this often (ms): dragging or resizing a window
+/// is not announced by Hyprland.
+const WATCH_MS: u64 = 700;
+/// He does not move by himself again within this long of his last move (ms).
+const COOLDOWN_MS: u128 = 1500;
+/// A window that moved less than this many pixels takes him along without a teleport.
+const CARRY_PIXELS: i32 = 120;
 /// Head mode: how often the pointer's position is asked for (ms). Ten times a second looks alive
 /// and costs next to nothing; nothing is drawn unless the face actually has to move.
 const POINTER_POLL_MS: u64 = 100;
@@ -273,6 +283,18 @@ struct Avatar {
     pointer_timer: RefCell<Option<glib::SourceId>>,
     /// While the head is dragged: where the pointer and the head were when the drag began.
     drag_from: Cell<Option<DragStart>>,
+    /// His full body's measurements, once its picture is loaded.
+    body: Cell<Option<world::Body>>,
+    /// Where his full body is: on a window, or on a monitor's floor. None when Hyprland cannot
+    /// be asked (then he simply stands in the bottom-right corner).
+    spot: RefCell<Option<world::Spot>>,
+    /// Windows he was sent away from ("not here"): he does not go back to them.
+    unwanted: RefCell<Vec<String>>,
+    /// In the middle of a teleport.
+    moving: Cell<bool>,
+    last_move: Cell<Option<Instant>>,
+    watch_timer: RefCell<Option<glib::SourceId>>,
+    check_queued: Cell<bool>,
 }
 
 impl Avatar {
@@ -312,6 +334,13 @@ impl Avatar {
             has_tray: Cell::new(false),
             pointer_timer: RefCell::new(None),
             drag_from: Cell::new(None),
+            body: Cell::new(None),
+            spot: RefCell::new(None),
+            unwanted: RefCell::new(Vec::new()),
+            moving: Cell::new(false),
+            last_move: Cell::new(None),
+            watch_timer: RefCell::new(None),
+            check_queued: Cell::new(false),
         });
         avatar.apply_monitor();
 
@@ -348,6 +377,16 @@ impl Avatar {
             });
         });
 
+        // What happens on the desktop: a window opens, a workspace changes (see `world.rs`).
+        if options.preview.is_none() {
+            let weak = Rc::downgrade(&avatar);
+            hypr::listen(move |event| {
+                if let Some(avatar) = weak.upgrade() {
+                    avatar.desktop_changed(event);
+                }
+            });
+        }
+
         // His icon in the bar's tray: a click hides him or brings him back.
         if options.preview.is_none() {
             let weak = Rc::downgrade(&avatar);
@@ -368,6 +407,7 @@ impl Avatar {
                 match click {
                     tray::Click::Toggle => avatar.set_hidden(avatar.window.is_visible()),
                     tray::Click::NextMonitor => avatar.next_monitor(),
+                    tray::Click::Away => avatar.send_away(),
                     tray::Click::Shape => avatar.body_command(if avatar.head_mode.get() { chat::Body::Whole } else { chat::Body::Head }),
                     tray::Click::Chat => {
                         if !avatar.window.is_visible() {
@@ -388,7 +428,7 @@ impl Avatar {
         // The window keeps the avatar alive: it is dropped when the window is destroyed.
         let keep = avatar.clone();
         avatar.window.connect_destroy(move |_| {
-            if let Some(timer) = keep.pointer_timer.take() {
+            for timer in [keep.pointer_timer.take(), keep.watch_timer.take()].into_iter().flatten() {
                 timer.remove();
             }
         });
@@ -412,6 +452,7 @@ impl Avatar {
             self.window.set_visible(false);
         } else {
             self.window.present();
+            self.queue_check(); // the desktop may have changed while he was away
         }
         self.remembered.borrow_mut().hidden = hidden;
         self.remember();
@@ -455,6 +496,13 @@ impl Avatar {
         let all = screens();
         let Some(next) = head::next_monitor(self.screen_index(&all), all.len()) else { return };
         self.drag_from.set(None);
+        if !self.head_mode.get() {
+            // The full body goes to that monitor's floor, with a teleport.
+            let floor = hypr::monitors().into_iter().find(|m| m.name == all[next].name).zip(self.body.get()).map(|(m, body)| world::floor(&m, body, MARGIN));
+            if let Some(floor) = floor {
+                return self.teleport(floor);
+            }
+        }
         self.move_to_screen(&all[next]);
         if self.head_mode.get() {
             self.place_head(self.head_position(), self.size.get()); // the same spot, kept on the new screen
@@ -463,9 +511,171 @@ impl Avatar {
         self.remember();
     }
 
+    // --- living on the desktop (the full body) ------------------------------------------------------
+
+    /// The floor of the monitor he is on (or, failing that, of any monitor).
+    fn home(&self) -> Option<world::Spot> {
+        let (monitors, body) = (hypr::monitors(), self.body.get()?);
+        let wanted = self.remembered.borrow().monitor.clone();
+        let monitor = monitors.iter().find(|m| Some(&m.name) == wanted.as_ref()).or(monitors.first())?;
+        Some(world::floor(monitor, body, MARGIN))
+    }
+
+    /// Put his full body at a spot: on its monitor, at its place. No effect, no questions.
+    fn place_body(self: &Rc<Self>, spot: &world::Spot) {
+        let on_window = spot.on.is_some();
+        self.spot.replace(Some(spot.clone()));
+        if self.head_mode.get() {
+            return; // the head is pinned by the user; the body's place is only kept for later
+        }
+        let elsewhere = self.remembered.borrow().monitor.as_deref() != Some(spot.monitor.as_str());
+        if let Some(screen) = screens().into_iter().find(|s| elsewhere && s.name == spot.monitor) {
+            self.move_to_screen(&screen);
+        }
+        // -1: bars and docks do not push him around, so his margins are his real place on the monitor.
+        self.window.set_exclusive_zone(-1);
+        self.anchor([(Edge::Bottom, false, 0), (Edge::Right, false, 0), (Edge::Top, true, spot.y.max(0)), (Edge::Left, true, spot.x.max(0))]);
+        self.place_chat();
+
+        // On a window: keep an eye on it. On the floor: nothing to watch, nothing runs.
+        if on_window && self.watch_timer.borrow().is_none() {
+            let weak = Rc::downgrade(self);
+            let timer = glib::timeout_add_local(Duration::from_millis(WATCH_MS), move || {
+                let Some(avatar) = weak.upgrade() else { return glib::ControlFlow::Break };
+                avatar.check_standing();
+                glib::ControlFlow::Continue
+            });
+            self.watch_timer.replace(Some(timer));
+        } else if !on_window && let Some(timer) = self.watch_timer.take() {
+            timer.remove();
+        }
+    }
+
+    /// Go to a spot the way he travels: vanish in a big glitch, reappear there.
+    fn teleport(self: &Rc<Self>, to: world::Spot) {
+        self.last_move.set(Some(Instant::now()));
+        if self.head_mode.get() || !self.window.is_visible() || self.moving.get() {
+            self.place_body(&to); // nobody is watching: just be there
+            self.remember();
+            return;
+        }
+        self.moving.set(true);
+        let avatar = self.clone();
+        self.view.vanish(move || {
+            avatar.place_body(&to);
+            avatar.remember();
+            // A moment for the compositor to move the window, so he does not appear at the old place first.
+            let again = avatar.clone();
+            glib::timeout_add_local_once(Duration::from_millis(130), move || {
+                let done = again.clone();
+                again.view.appear(move || done.moving.set(false));
+            });
+        });
+    }
+
+    /// May he move by himself right now? Not as a head, not when hidden, not in the middle of a
+    /// teleport, and not while the user has the chat box open: he stays put when spoken to.
+    fn may_wander(&self) -> bool {
+        self.options.preview.is_none()
+            && !self.head_mode.get()
+            && !self.moving.get()
+            && self.window.is_visible()
+            && !self.chat.as_ref().is_some_and(|chat| chat.is_open())
+    }
+
+    fn desktop_changed(self: &Rc<Self>, event: world::Event) {
+        match event {
+            world::Event::Opened(address) => {
+                let weak = Rc::downgrade(self);
+                glib::timeout_add_local_once(Duration::from_millis(SETTLE_MS), move || {
+                    if let Some(avatar) = weak.upgrade() {
+                        avatar.window_opened(&address);
+                    }
+                });
+            }
+            world::Event::Closed(_) | world::Event::Changed => self.queue_check(),
+        }
+    }
+
+    /// A window opened: go and stand on it, or make room for it (see `world::after_open`).
+    fn window_opened(self: &Rc<Self>, address: &str) {
+        let rested = self.last_move.get().is_none_or(|at| at.elapsed().as_millis() >= COOLDOWN_MS);
+        let (Some(body), Some(here)) = (self.body.get(), self.spot.borrow().clone()) else { return };
+        if !self.may_wander() || !rested {
+            return;
+        }
+        let (windows, monitors) = (hypr::windows(), hypr::monitors());
+        let Some(opened) = windows.iter().find(|w| w.address == address) else { return };
+        if let Some(to) = world::after_open(opened, &monitors, body, &here, &self.unwanted.borrow(), MARGIN).filter(|to| *to != here) {
+            self.teleport(to);
+        }
+    }
+
+    /// Look at the desktop again shortly (several events in a row count as one).
+    fn queue_check(self: &Rc<Self>) {
+        if self.check_queued.replace(true) {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local_once(Duration::from_millis(SETTLE_MS), move || {
+            if let Some(avatar) = weak.upgrade() {
+                avatar.check_queued.set(false);
+                avatar.check_standing();
+            }
+        });
+    }
+
+    /// Is his place still there? A window that moved a little carries him along; one that is gone,
+    /// hidden or too big now sends him back to the floor.
+    fn check_standing(self: &Rc<Self>) {
+        let (Some(body), Some(here)) = (self.body.get(), self.spot.borrow().clone()) else { return };
+        if self.options.preview.is_some() || self.moving.get() || self.head_mode.get() {
+            return;
+        }
+        let (windows, monitors) = (hypr::windows(), hypr::monitors());
+        if monitors.is_empty() {
+            return; // Hyprland did not answer: no reason to believe anything changed
+        }
+        match world::standing(&here, &windows, &monitors, body) {
+            world::Standing::Same => {}
+            world::Standing::Shifted(now) => {
+                let carried = now.monitor == here.monitor && (now.x - here.x).abs() + (now.y - here.y).abs() <= CARRY_PIXELS;
+                if carried { self.place_body(&now) } else { self.teleport(now) }
+            }
+            world::Standing::Lost => {
+                let floor = monitors.iter().find(|m| m.name == here.monitor).or(monitors.first()).map(|m| world::floor(m, body, MARGIN));
+                if let Some(floor) = floor {
+                    self.teleport(floor);
+                }
+            }
+        }
+    }
+
+    /// "Not here": he goes somewhere else, and remembers not to come back to this window.
+    fn send_away(self: &Rc<Self>) {
+        let (Some(body), Some(here)) = (self.body.get(), self.spot.borrow().clone()) else { return };
+        if self.head_mode.get() || self.options.preview.is_some() {
+            return;
+        }
+        if let Some(address) = here.on.clone() {
+            let mut unwanted = self.unwanted.borrow_mut();
+            if !unwanted.contains(&address) {
+                unwanted.push(address);
+            }
+            if unwanted.len() > 200 {
+                unwanted.remove(0);
+            }
+        }
+        let to = world::away(&here, &hypr::windows(), &hypr::monitors(), body, &self.unwanted.borrow(), MARGIN);
+        if let Some(to) = to {
+            self.teleport(to);
+        }
+    }
+
     /// Something typed in the chat box (or done to it) that concerns his body.
     fn body_command(self: &Rc<Self>, what: chat::Body) {
         let switched = match what {
+            chat::Body::Away => return self.send_away(),
             chat::Body::Hide => return self.set_hidden(true),
             chat::Body::NextMonitor => return self.next_monitor(),
             chat::Body::Resized(width, height) => {
@@ -490,7 +700,17 @@ impl Avatar {
         let Some(chat) = self.chat.as_ref() else { return };
         let (own_width, own_height) = self.size.get();
         if !self.head_mode.get() {
-            chat.place(chat::Place::Corner { right: MARGIN + own_width + 8, bottom: MARGIN });
+            // Beside his full body, its lower edge level with his: on his left when there is room, else on his right.
+            let Some((spot, (width, height))) = self.spot.borrow().clone().zip(self.monitor().map(|(_, _, w, h)| (w, h))) else {
+                chat.place(chat::Place::Corner { right: MARGIN + own_width + 8, bottom: MARGIN });
+                return;
+            };
+            let bottom = (height - (spot.y.max(0) + own_height)).max(0);
+            if spot.x >= chat.width() + 8 {
+                chat.place(chat::Place::Corner { right: width - spot.x + 8, bottom });
+            } else {
+                chat.place(chat::Place::Above { left: spot.x.max(0) + own_width + 8, bottom });
+            }
             return;
         }
         let (x, y) = self.head_position();
@@ -528,7 +748,7 @@ impl Avatar {
         }
     }
 
-    /// Full body, standing in the bottom-right corner.
+    /// Full body: where he last stood, or on the floor of his monitor.
     fn show_body(self: &Rc<Self>) -> Result<(), String> {
         let name = self.options.preview.as_deref().unwrap_or("idle");
         let strip = load_strip(&self.options.assets.join("sprites"), name)?;
@@ -538,14 +758,24 @@ impl Avatar {
             timer.remove();
         }
         self.head_mode.set(false);
-        self.size.set((strip.clip.cell_width as i32, strip.clip.cell_height as i32));
-        self.window.set_exclusive_zone(0); // he stands on top of a dock or bar at that edge, not behind it
-        self.anchor([(Edge::Top, false, 0), (Edge::Left, false, 0), (Edge::Bottom, true, MARGIN), (Edge::Right, true, MARGIN)]);
-        self.window.set_default_size(self.size.get().0, self.size.get().1);
+        let size = (strip.clip.cell_width as i32, strip.clip.cell_height as i32);
+        self.size.set(size);
+        self.body.set(Some(world::Body { size, figure: self.click_area.get().unwrap_or((0, 0, size.0, size.1)) }));
+        let spot = if self.options.preview.is_some() { None } else { self.spot.borrow().clone().or_else(|| self.home()) };
+        match spot {
+            Some(spot) => self.place_body(&spot),
+            None => {
+                // A preview, or Hyprland cannot be asked: simply the bottom-right corner.
+                self.window.set_exclusive_zone(0);
+                self.anchor([(Edge::Top, false, 0), (Edge::Left, false, 0), (Edge::Bottom, true, MARGIN), (Edge::Right, true, MARGIN)]);
+            }
+        }
+        self.window.set_default_size(size.0, size.1);
         // A previewed clip just loops; idle stands still between plays.
         self.view.play(strip.clip, frames, self.options.preview.is_none().then_some(IDLE_REST_MS));
         self.apply_click_area();
         self.place_chat();
+        self.queue_check(); // the place he remembers may be gone by now
         Ok(())
     }
 
