@@ -43,7 +43,8 @@ Commands:
   /brain   list the brains (models with their own settings and tools); /brain NAME switches;
            /brain add creates a new one: it asks a few questions and writes it after your yes
            /brain key NAME stores an API key (you type it hidden; it is never shown or logged)
-  /memory  what Mr. Kiri remembers about you; /memory forget N removes fact number N
+  /memory  what Mr. Kiri remembers about you and of earlier conversations;
+           /memory forget N removes fact N, /memory forget cN removes conversation note cN
   /load    load a local model: /load NAME; without a name it lists them
   /unload  free the model's memory; your next question (or /load) loads a model again
   /model   list the local models; /model NAME switches; /model unload frees the memory
@@ -289,16 +290,31 @@ def _memory_command(agent: Agent, line: str, out: TextIO) -> None:
         return
     words = line.split()[1:]
     if not words:
-        facts = memory.facts()
-        if not facts:
+        facts, notes = memory.facts(), memory.chat_notes()
+        if not facts and not notes:
             print('I remember nothing about you yet. Tell me something and say "remember that".', file=out)
             return
         for fact in facts:
             print(sanitize(f"{fact.id:>3}  {fact.text}  ({fact.created})"), file=out)
-        print("Remove one with /memory forget N.", file=out)
+        if notes:
+            print(("\n" if facts else "") + "Earlier conversations:", file=out)
+            for note in notes:
+                print(sanitize(f"{'c' + str(note.id):>4}  {note.text}  ({note.created})"), file=out)
+        print("Remove one with /memory forget N (a fact) or /memory forget cN (a conversation).", file=out)
         return
-    if len(words) != 2 or words[0] != "forget" or not words[1].isascii() or not words[1].isdigit() or len(words[1]) > 9:
-        print("Usage: /memory  or  /memory forget N", file=out)
+    number = words[1][1:] if len(words) == 2 and words[1][:1] == "c" else (words[1] if len(words) == 2 else "")
+    if len(words) != 2 or words[0] != "forget" or not number.isascii() or not number.isdigit() or len(number) > 9:
+        print("Usage: /memory  or  /memory forget N  or  /memory forget cN", file=out)
+        return
+    if words[1][:1] == "c":
+        try:
+            note = memory.forget_chat_note(int(number))
+        except MemoryError_ as exc:
+            agent.audit.log("memory_forget", chat=int(number), ok=False, error=exc.code)
+            print(sanitize(str(exc)), file=out)
+            return
+        agent.audit.log("memory_forget", chat=note.id, ok=True)
+        print(sanitize(f"Forgotten: {note.text}"), file=out)
         return
     try:
         fact = memory.forget(int(words[1]))

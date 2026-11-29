@@ -98,6 +98,22 @@ class LocalLLM:
                 "Check that the server is running and a model is loaded."
             ) from exc
 
+    def is_loaded(self) -> bool:
+        """Is a model in memory right now? For work that is worth doing only if it costs no loading
+        (a note about a finished conversation). A server that does not report states counts as
+        loaded when it lists a model; one that cannot be reached does not."""
+        try:
+            models = self._client.models.list().data
+        except openai.OpenAIError:
+            return False
+        states = []
+        for model in models:
+            status = getattr(model, "status", None)
+            states.append(status.get("value") if isinstance(status, dict) else status)
+        if any(state is not None for state in states):
+            return "loaded" in states
+        return bool(models)
+
     def use_model(self, name: str) -> None:
         """Name this model in every request from now on (after the user switched models)."""
         self.config = dataclasses.replace(self.config, model=name)

@@ -68,6 +68,7 @@ class Session:
         api_key = self._key(brain)  # first: a brain whose key is missing is refused before anything is asked
         if brain.location != "local":
             self._confirm_remote(agent, brain)
+        agent.end_conversation()  # noted by the brain that had the conversation, before it is replaced
         llm = self._llm(brain, api_key)
         agent.off_machine = brain.location != "local"
         agent.memory = self.memory if brain.location == "local" else None

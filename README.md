@@ -27,7 +27,7 @@ anything that changes something asks you first:
 | `top_apps` | which running apps use the most memory, CPU and video memory. Program names only, never their arguments |
 | `system_map` | look up how this PC is set up, from a folder of documents you maintain about it (optional) |
 | `add_note` | append a dated note to your notes file, **after you confirm** (optional) |
-| `remember`, `forget` | keep one short fact about you for every later conversation, or remove one, **after you confirm**. The facts live in a local SQLite file, are shown only to a brain on this PC, and never hold secrets; `/memory` lists them and `/memory forget N` removes one |
+| `remember`, `forget` | keep one short fact about you for every later conversation, or remove one, **after you confirm**. The facts live in a local SQLite file, are shown only to a brain on this PC, and never hold secrets; `/memory` lists them and `/memory forget N` removes one. When a conversation ends (`/reset`, an hour of silence, a brain switch, shutdown) the local model also writes a note of a sentence or two about it; the newest five are shown to it later (`/memory forget cN` removes one). No note for a conversation that read a local-only folder, or when no model is loaded |
 | `write_note`, `replace_in_note` | create a note, add to one, or change one piece of text in it, inside the folders you mark as editable, **after you confirm** (optional) |
 | `add_reminder`, `cancel_reminder` | a desktop notification at a time you say, **after you confirm**; it survives a reboot (`list_reminders` shows them) |
 | `escalate_to_cloud` | hand a task that is too big to a cloud model, after you confirm |
@@ -424,7 +424,7 @@ and not a JSON reply.
 | 2c | Brain profiles: settings and permissions per model (local, cloud, self-hosted) | done |
 | 3 | Avatar: a transparent, click-through character on the desktop with a chat box (Rust, Wayland) | in progress (done: the connection on both sides, [`docs/ipc-protocol.md`](docs/ipc-protocol.md); the avatar window, head mode, the chat box with confirmations. Open: commands in the chat box, more animations) |
 | 4 | Behaviour: wandering, perching on windows, napping, asking for attention | in progress (done: the glitch teleport, standing on windows, "not here", wandering, walking short stretches, naps, hiding in fullscreen. Open: coming over for attention, a sleeping animation) |
-| 5 | Memory and personality | in progress (done: facts about the user that survive a restart, saved and removed only with a yes, `/memory`; his persona, with an expression chosen for every answer) |
+| 5 | Memory and personality | done: facts about the user that survive a restart, saved and removed only with a yes; a short note about each earlier conversation; `/memory`; his persona, with an expression chosen for every answer |
 | 6 | Proactive messages and reminders | planned |
 | 7 | Rest mode while gaming (free the GPU, cloud on request) | planned |
 | 8 | Voice (local speech-to-text and text-to-speech) | planned |

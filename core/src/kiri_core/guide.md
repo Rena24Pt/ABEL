@@ -304,6 +304,13 @@ What Mr. Kiri remembers about you from one conversation to the next.
 - The facts live in `~/.local/state/kiri/memory.db` on this PC. They are shown to a brain on this PC with
   every question, so he knows them without being asked; a brain on another machine never gets them and
   cannot save any. `/reset` forgets the conversation, not the memory.
+- **Earlier conversations.** When a conversation ends (`/reset`, a new message after more than an hour of
+  silence, switching brains, or Mr. Kiri shutting down), the local model writes a note of a sentence or two
+  about what you wanted and what came of it. The newest five are shown to it in later conversations, so he
+  knows what you talked about last time. They appear in `/memory` as `c1`, `c2`, ...; `/memory forget c2`
+  removes one. He keeps the last 50. No note is written when no model is loaded at that moment, for a
+  conversation that read your local-only folders, or with a brain on another machine. A note is the model's
+  own wording, so it can be imprecise: it is a reminder of the topic, not a record.
 - This is separate from notes: a note is something you wanted written down in your notes file; a fact is
   something he should simply know about you.
 

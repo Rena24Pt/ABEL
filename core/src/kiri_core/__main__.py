@@ -124,6 +124,7 @@ def serve(agent: Agent, out: TextIO) -> int:
     finally:
         signal.signal(signal.SIGTERM, previous)
         server.close()  # removes the socket file
+        agent.end_conversation()  # what the last conversation was about, if a model is there to say
     return 0
 
 
