@@ -192,6 +192,7 @@ paths = ["~/Documents/Notes"]    # unless you share one yourself with /cloud --f
 system_map = "~/Documents/system-map"            # Markdown documents about this machine (system_map reads them)
 notes_file = "~/Documents/Notes/Mr. Kiri notes.md"   # the one file add_note appends to
 editable = ["~/Documents/Notes"]                 # where write_note and replace_in_note may write
+address = "sir"                                  # how he addresses you (optional)
 ```
 
 The system map is a folder you write yourself: an overview (`SKILL.md`), one document per area in
@@ -395,6 +396,23 @@ avatar asks Hyprland (`cursorpos`, read-only), ten times a second; head mode nee
 him out of every frame (including background enclosed between an arm and the body), finds the frames that
 form one seamless loop, and scales them to the sprite size. Its docstring says how to run it.
 
+## Persona
+
+Mr. Kiri speaks as a 1930s radio showman who is also an impeccable butler: charming, composed, a little smug,
+and proud of doing small jobs well. The text is [`core/src/kiri_core/persona.md`](core/src/kiri_core/persona.md),
+about 400 tokens, added after the working rules of every chat brain. It is manner only:
+
+- it says itself that it changes none of the rules; confirmation cards are written by the code, not the model;
+- he answers first and flourishes after, keeps paths, commands and numbers exact, says "I cannot" in so many
+  words, and drops the act for errors, risky actions or a user in distress;
+- how he addresses you ("sir" by default) is a local setting, `address` under `[assistant]` in `policy.toml`.
+
+**His face.** The model ends each answer with a line like `[face: smirk]`. The core takes it off the text,
+accepts only one of his fifteen expressions, and sends it to the avatar as a field of its own; the avatar checks
+the name against its own list again and shows that face for a few seconds. An answer with no usable tag simply
+has no face. The local model server does not enforce structured output, which is why this is a checked last line
+and not a JSON reply.
+
 ## Roadmap
 
 | Phase | What | Status |
@@ -406,7 +424,7 @@ form one seamless loop, and scales them to the sprite size. Its docstring says h
 | 2c | Brain profiles: settings and permissions per model (local, cloud, self-hosted) | done |
 | 3 | Avatar: a transparent, click-through character on the desktop with a chat box (Rust, Wayland) | in progress (done: the connection on both sides, [`docs/ipc-protocol.md`](docs/ipc-protocol.md); the avatar window, head mode, the chat box with confirmations. Open: commands in the chat box, more animations) |
 | 4 | Behaviour: wandering, perching on windows, napping, asking for attention | in progress (done: the glitch teleport, standing on windows, "not here", wandering, walking short stretches, naps, hiding in fullscreen. Open: coming over for attention, a sleeping animation) |
-| 5 | Memory and personality | in progress (done: facts about the user that survive a restart, saved and removed only with a yes, `/memory`) |
+| 5 | Memory and personality | in progress (done: facts about the user that survive a restart, saved and removed only with a yes, `/memory`; his persona, with an expression chosen for every answer) |
 | 6 | Proactive messages and reminders | planned |
 | 7 | Rest mode while gaming (free the GPU, cloud on request) | planned |
 | 8 | Voice (local speech-to-text and text-to-speech) | planned |

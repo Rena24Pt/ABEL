@@ -87,6 +87,8 @@ const ATTENTION_AFTER_MS: u64 = 40 * 60_000;
 const PINNED_FOR: Duration = Duration::from_secs(20 * 60);
 /// After being noticed (a bid answered), he looks pleased this long.
 const PLEASED_FOR: Duration = Duration::from_secs(5);
+/// He keeps the expression of an answer this long.
+const FACE_FOR: Duration = Duration::from_secs(8);
 /// An answer at least this long (characters) gets hand gestures.
 const LONG_ANSWER: usize = 240;
 /// The animations kept in memory for good: the two he rests in. The others are loaded when they
@@ -430,6 +432,8 @@ struct Avatar {
     drag_at: Cell<(i32, i32)>,
     /// In the user's hand right now (dragged far enough to count).
     held: Cell<bool>,
+    /// The expression that came with his last answer, and until when he keeps it.
+    said_with: Cell<Option<(&'static str, Instant)>>,
     /// Counts the one-shot animations started: one that was overtaken knows it and does nothing more.
     scene: Cell<u32>,
     /// A one-shot animation is playing; when it ends he settles by himself.
@@ -503,6 +507,7 @@ impl Avatar {
             pinned_until: Cell::new(None),
             drag_at: Cell::new((0, 0)),
             held: Cell::new(false),
+            said_with: Cell::new(None),
             scene: Cell::new(0),
             acting: Cell::new(false),
             wave_on_arrival: Cell::new(false),
@@ -1156,6 +1161,7 @@ impl Avatar {
         let name = match mood {
             _ if self.trouble_until.get().is_some_and(|until| until > now) => "annoyed",
             chat::Mood::Asking => "curious",
+            _ if self.said_with.get().is_some_and(|(_, until)| until > now) => self.said_with.get().map_or("smirk", |(face, _)| face),
             _ if self.pleased_until.get().is_some_and(|until| until > now) => "playful",
             _ if bidding => "curious", // looking over at the user
             _ if matches!(feeling, world::Feeling::Sulking(_)) && !busy => "bored",
@@ -1303,6 +1309,11 @@ impl Avatar {
                 return self.refresh_look();
             }
             chat::Body::Greeting => return self.greet(),
+            chat::Body::Face(face) => {
+                self.said_with.set(Some((face, Instant::now() + FACE_FOR)));
+                self.refresh_in(FACE_FOR);
+                return self.refresh_look();
+            }
             chat::Body::Answered(length) => {
                 if length >= LONG_ANSWER && self.can_act() {
                     self.act(vec![("talk_gesture", false)]); // a long answer: he talks with his hands

@@ -39,6 +39,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from kiri_core import persona
+from kiri_core.memory import Memory
 from kiri_core.agent import Agent, AgentReply, ChatModel, build_registry
 from kiri_core.audit import AuditLog
 from kiri_core.cloud import READ_ONLY, CloudConfig, CloudRequest, CloudResult, CloudService
@@ -377,6 +379,7 @@ def run_case(case: Case, llm: ChatModel, workdir: Path) -> Outcome:
         cloud = CloudService(policy, CloudConfig(), _NeverBackend(), audit)
         context = Context(cwd=(home / "Projects/demo-app").resolve())
         noop = root / "noop"
+        memory = Memory(root / "state" / "memory.db")
         registry = build_registry(
             policy,
             cloud=cloud,
@@ -385,8 +388,11 @@ def run_case(case: Case, llm: ChatModel, workdir: Path) -> Outcome:
             assistant=True,
             reminders=Reminders(state_dir=root / "state/reminders", unit_dir=root / "units", systemctl=noop, busctl=noop),
             undo_dir=root / "state/undo",
+            memory=memory,
         )
         agent = Agent(llm, registry, audit, confirmer=confirmer, cloud=cloud, context=context, policy=policy)
+        agent.memory = memory
+        agent.persona = persona.prompt()  # as in real use: the persona is part of every request
         start = time.monotonic()
         reply = agent.handle(case.request)
         seconds = time.monotonic() - start

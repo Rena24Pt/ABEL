@@ -52,6 +52,9 @@ pub enum FromCore {
         context_used: Option<u64>,
         #[serde(default)]
         context_size: Option<u64>,
+        /// The expression he chose for this answer (see `face_name`).
+        #[serde(default)]
+        face: Option<String>,
     },
     /// What one of Mr. Kiri's own commands had to say.
     CommandResult {
@@ -174,6 +177,18 @@ pub enum Typed {
     Nothing,
 }
 
+/// The expressions he has a drawing for (`assets/faces/NAME.png`).
+pub const FACES: [&str; 15] = [
+    "neutral", "smirk", "smirk_alt", "curious", "skeptical", "laugh", "laugh_hard", "laugh_wink", "smug_wink", "surprised", "annoyed",
+    "sad", "tired", "bored", "playful",
+];
+
+/// A face named by the core, if it is one of his: the name becomes a file name, so nothing else
+/// is ever accepted, whatever the core (or the model behind it) sent.
+pub fn face_name(name: &str) -> Option<&'static str> {
+    FACES.iter().copied().find(|known| *known == name)
+}
+
 /// Is this message a greeting ("hi", "hello there", "good morning Kiri")? He waves back.
 pub fn is_greeting(text: &str) -> bool {
     let lower = text.to_lowercase();
@@ -208,6 +223,22 @@ pub fn typed(input: &str) -> Typed {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_his_own_faces_are_accepted_by_name() {
+        assert_eq!(face_name("smug_wink"), Some("smug_wink"));
+        for bad in ["", "grin", "Smirk", "smirk.png", "../smirk", "smirk/../../x", "smirk\0", " smirk"] {
+            assert_eq!(face_name(bad), None, "{bad:?}");
+        }
+        let with = parse(r#"{"type": "assistant_message", "text": "x", "face": "laugh"}"#);
+        assert!(matches!(with, Some(FromCore::AssistantMessage { face: Some(ref f), .. }) if f == "laugh"));
+        let without = parse(r#"{"type": "assistant_message", "text": "x", "face": null}"#);
+        assert!(matches!(without, Some(FromCore::AssistantMessage { face: None, .. })));
+        // Every face he can be asked for has its drawing.
+        for name in FACES {
+            assert!(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/faces").join(format!("{name}.png")).exists(), "{name}");
+        }
+    }
 
     #[test]
     fn a_greeting_is_a_hello_and_little_else() {

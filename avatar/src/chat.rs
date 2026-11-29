@@ -99,6 +99,8 @@ pub enum Body {
     Greeting,
     /// An answer of this many characters arrived.
     Answered(usize),
+    /// The expression he chose for his answer (one of his faces).
+    Face(&'static str),
 }
 
 /// What he is doing, as far as the chat box knows.
@@ -763,7 +765,10 @@ impl Chat {
                     self.show_suggestions(protocol::merged(items, protocol::body_suggestions(&typed)));
                 }
             }
-            FromCore::AssistantMessage { text, source, actions, cost_usd, context_used, context_size } => {
+            FromCore::AssistantMessage { text, source, actions, cost_usd, context_used, context_size, face } => {
+                if let Some(face) = face.as_deref().and_then(protocol::face_name) {
+                    self.tell_body(Body::Face(face));
+                }
                 self.meter.set_text(protocol::context_short(context_used, context_size).as_deref().unwrap_or(""));
                 self.meter.set_tooltip_text(protocol::context_meter(context_used, context_size).as_deref());
                 self.tell_body(Body::Answered(text.chars().count()));

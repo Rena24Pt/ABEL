@@ -408,6 +408,7 @@ class IpcServer:
             "actions": [{"tool": a.tool, "outcome": a.outcome, "error_code": a.error_code} for a in reply.actions],
             "cost_usd": reply.cost_usd,
             "context_used": reply.context_tokens,
+            "face": reply.face,
             "context_size": self._model_context() if reply.context_tokens is not None else None,
         })  # fmt: skip
         link.send({"type": "state", "value": "idle"})

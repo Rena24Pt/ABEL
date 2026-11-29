@@ -149,6 +149,7 @@ class Policy:
     system_map: Path | None = None  # folder of documents about this machine, for the system_map tool only
     notes_file: Path | None = None  # the one file add_note appends to
     editable_paths: tuple[Path, ...] = ()  # folders where the note-editing tools may write (after asking)
+    address: str | None = None  # how Mr. Kiri addresses the user ("sir" when not set)
     max_results: int = DEFAULT_MAX_RESULTS
     max_read_bytes: int = DEFAULT_MAX_READ_BYTES
     subprocess_timeout_s: float = DEFAULT_SUBPROCESS_TIMEOUT_S
@@ -329,9 +330,9 @@ def _parse_config(
     assistant = data.get("assistant", {})
     if not all(isinstance(section, dict) for section in (deny, local_only, assistant)):
         raise fail("[deny], [local_only] and [assistant] must be tables")
-    unknown = set(assistant) - {"system_map", "notes_file", "editable"}
+    unknown = set(assistant) - {"system_map", "notes_file", "editable", "address"}
     if unknown:
-        raise fail(f"unknown key(s) {sorted(unknown)} in [assistant]; use 'system_map', 'notes_file' and 'editable'")
+        raise fail(f"unknown key(s) {sorted(unknown)} in [assistant]; use 'system_map', 'notes_file', 'editable' and 'address'")
 
     def place(key: str, value: object) -> Path:
         if not isinstance(value, str) or not (value.startswith("~/") or os.path.isabs(value)):
@@ -339,6 +340,13 @@ def _parse_config(
         return home / value[2:] if value.startswith("~/") else Path(value)
 
     places: dict = {key: place(key, assistant[key]) for key in ("system_map", "notes_file") if key in assistant}
+    if "address" in assistant:
+        from kiri_core.persona import check_address  # here: persona.py has no need of this module
+
+        try:
+            places["address"] = check_address(assistant["address"])
+        except ValueError as exc:
+            raise fail(f"assistant.address {exc}") from None
     if "editable" in assistant:
         if not isinstance(assistant["editable"], list):
             raise fail("assistant.editable must be a list of folders")

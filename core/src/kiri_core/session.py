@@ -19,6 +19,7 @@ from kiri_core.cloud import CloudService
 from kiri_core.context import Context
 from kiri_core.keys import read_key
 from kiri_core.llm import DEFAULT_TIMEOUT_S, LLMConfig, LocalLLM
+from kiri_core import persona
 from kiri_core.memory import Memory
 from kiri_core.models import ModelError, ModelManager
 from kiri_core.permissions import Policy
@@ -54,6 +55,7 @@ class Session:
                       models=self._models(brain), context=self.context, policy=self.policy)  # fmt: skip
         agent.brain, agent.session = brain, self
         agent.memory = self.memory
+        agent.persona = persona.prompt(self.policy.address)  # the same manner whichever brain speaks
         return agent
 
     def switch(self, agent: Agent, name: str) -> Brain:

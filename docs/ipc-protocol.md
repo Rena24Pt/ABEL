@@ -16,7 +16,7 @@ user typed or clicked. They talk over a Unix socket.
 |---|---|---|
 | `hello` | `protocol` (number), `state`, `commands` (list of `{name, usage, help}`) | first message after connecting |
 | `state` | `value`: `idle`, `thinking`, `confirm_request`, `offline` | what Mr. Kiri is doing; drives the animation |
-| `assistant_message` | `text`, `request_id`, `source` (`local`, `cloud`, ...), `actions`, `cost_usd` (number or null), `context_used` and `context_size` (tokens, or null) | the answer, and how full the model's context is after it |
+| `assistant_message` | `text`, `request_id`, `source` (`local`, `cloud`, ...), `actions`, `cost_usd` (number or null), `context_used` and `context_size` (tokens, or null), `face` (one of his expressions, or null) | the answer, how full the model's context is after it, and the expression he chose for it. The core only sends a face from its fixed list; the avatar checks the name against its own list again before it becomes a file name |
 | `command_result` | `text` | what one of Mr. Kiri's own commands had to say |
 | `completions` | `for` (the typed text it answers), `items` (list of `{text, note}`) | suggestions for what is being typed |
 | `confirm_request` | `id`, `action` (tool name), `level` (`change` or `cloud`), `summary`, `details` (list of `[label, value]`) | the user must say yes or no |

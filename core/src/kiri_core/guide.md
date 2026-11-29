@@ -325,6 +325,7 @@ paths = ["~/Documents/Notes"]
 [assistant]
 notes_file = "~/Documents/Notes/Mr. Kiri notes.md"   # where "note that ..." goes
 editable = ["~/Documents/Notes"]                     # where notes may be created and changed
+address = "sir"                                      # how he addresses you (optional; "sir" when left out)
 system_map = "~/Documents/system-map"                # documents about this PC, for "how is my PC set up?"
 ```
 
