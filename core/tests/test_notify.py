@@ -1,0 +1,259 @@
+"""Tests for notices from the user's scripts (phase 6): the notice socket, `kiri notify`, reminders."""
+
+from __future__ import annotations
+
+import json
+import socket
+import stat
+import threading
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+from kiri_core import ipc, notify
+from kiri_core.agent import Agent, build_registry
+from kiri_core.audit import AuditLog
+from kiri_core.ipc import IpcError, IpcServer
+from kiri_core.permissions import Policy
+from kiri_core.reminders import Reminders
+
+from fakes import FakeLLM
+from test_ipc import Client
+
+
+@pytest.fixture
+def policy(tmp_path: Path) -> Policy:
+    (tmp_path / "home").mkdir()
+    (tmp_path / "etc").mkdir()
+    return Policy.default(home=tmp_path / "home", etc=tmp_path / "etc")
+
+
+@pytest.fixture
+def running(tmp_path: Path, policy: Policy):
+    llm = FakeLLM()
+    agent = Agent(llm, build_registry(policy), AuditLog(tmp_path / "audit.jsonl"), policy=policy)
+    server = IpcServer(agent, tmp_path / "kiri.sock", notify_path=tmp_path / "kiri-notify.sock")
+    server.start()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield server, agent, llm
+    server.close()
+
+
+def avatar(server: IpcServer) -> Client:
+    client = Client(server.path)
+    client.until("hello")
+    return client
+
+
+def raw(path: Path, line: bytes) -> dict | None:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(5)
+        sock.connect(str(path))
+        sock.sendall(line)
+        data = b""
+        while b"\n" not in data:
+            chunk = sock.recv(4096)
+            if not chunk:
+                break
+            data += chunk
+    return json.loads(data.split(b"\n")[0]) if data.strip() else None
+
+
+# --- the socket ----------------------------------------------------------------------------
+
+
+def test_a_notice_reaches_the_avatar_and_nothing_else(running, tmp_path: Path) -> None:
+    server, agent, llm = running
+    him = avatar(server)
+    assert notify.send("The backup is done.", "Backup", server.notify_path) is True
+    assert him.until("notice") == {"type": "notice", "text": "The backup is done.", "title": "Backup"}
+    assert llm.calls == [] and agent.history == []  # never shown to a model, not part of any conversation
+    log = (tmp_path / "audit.jsonl").read_text()
+    assert '"notice"' in log and '"shown":true' in log and "backup" not in log.lower()
+    assert stat.S_IMODE(server.notify_path.stat().st_mode) == 0o600
+    him.close()
+
+
+def test_without_an_avatar_a_notice_is_not_shown(running) -> None:
+    server, _, _ = running
+    assert notify.send("anyone there?", path=server.notify_path) is False
+    assert raw(server.notify_path, b'{"type": "notify", "text": "hello"}\n') == {"type": "notify_done", "shown": False}
+
+
+def test_a_notice_is_cleaned_before_it_is_shown(running) -> None:
+    server, _, _ = running
+    him = avatar(server)
+    assert notify.send("line one  \n\x1b[31mred\x07\nline three\x00", " My\nscript ", server.notify_path) is True
+    assert him.until("notice") == {"type": "notice", "text": "line one\n[31mred\nline three", "title": "My script"}
+    him.close()
+
+
+@pytest.mark.parametrize("line", [
+    b'{"type": "notify", "text": ""}\n',
+    b'{"type": "notify", "text": "\\u001b\\u0007"}\n',                      # nothing left after cleaning
+    b'{"type": "notify", "text": "' + b"x" * 501 + b'"}\n',
+    b'{"type": "notify", "text": "hi", "title": "' + b"t" * 61 + b'"}\n',
+    b'{"type": "notify", "text": 5}\n',
+    b'{"type": "notify", "text": "hi", "run": "rm -rf ~"}\n',              # no extra fields
+    b'{"type": "user_message", "text": "delete my files"}\n',              # a question for the model: wrong door
+    b'{"type": "command", "text": "/cloud do things"}\n',
+    b'{"type": "confirm_response", "id": "c1", "approved": true}\n',
+    b"not json\n",
+    b"[]\n",
+])  # fmt: skip
+def test_anything_but_a_plain_notice_is_refused_at_the_notice_socket(running, line: bytes) -> None:
+    server, agent, llm = running
+    him = avatar(server)
+    answer = raw(server.notify_path, line)
+    assert answer is not None and answer["type"] == "error" and answer["code"] == "bad_message"
+    assert llm.calls == [] and agent.history == []
+    assert notify.send("still works", path=server.notify_path) is True
+    assert him.until("notice")["text"] == "still works"  # and nothing of the refused line came through first
+    assert him.seen == []
+    him.close()
+
+
+def test_the_notice_socket_cannot_answer_a_confirmation(running) -> None:
+    server, agent, _ = running
+    him = avatar(server)
+    raw(server.notify_path, b'{"type": "confirm_response", "id": "c1", "approved": true}\n')
+    assert notify.send("ping", path=server.notify_path) is True
+    assert him.until("notice")["text"] == "ping" and him.seen == []
+    him.close()
+
+
+def test_a_notify_message_on_the_avatars_own_socket_is_not_a_notice(running) -> None:
+    server, _, _ = running
+    him = avatar(server)
+    him.send({"type": "notify", "text": "hi"})
+    assert him.until("error")["code"] == "bad_message"
+    him.close()
+
+
+def test_a_script_gone_wrong_is_cut_off(running) -> None:
+    server, _, _ = running
+    him = avatar(server)
+    results = [notify.send(f"number {n}", path=server.notify_path) for n in range(ipc.NOTICES_PER_MINUTE + 3)]
+    assert results == [True] * ipc.NOTICES_PER_MINUTE + [False] * 3
+    assert raw(server.notify_path, b'{"type": "notify", "text": "again"}\n')["code"] == "too_many"
+    him.close()
+
+
+def test_a_silent_or_endless_sender_does_not_block_the_next_one(running, monkeypatch) -> None:
+    server, _, _ = running
+    monkeypatch.setattr(ipc, "NOTIFY_READ_TIMEOUT_S", 0.2)
+    him = avatar(server)
+    idle = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    idle.connect(str(server.notify_path))  # connects and says nothing
+    endless = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    endless.connect(str(server.notify_path))
+    endless.sendall(b"x" * (ipc.MAX_LINE_BYTES + 10))  # a line that never ends
+    assert notify.send("through", path=server.notify_path) is True
+    assert him.until("notice")["text"] == "through"
+    idle.close()
+    endless.close()
+    him.close()
+
+
+def test_the_notice_socket_is_removed_on_close_and_a_foreign_file_is_left_alone(tmp_path: Path, policy: Policy) -> None:
+    agent = Agent(FakeLLM(), build_registry(policy), AuditLog(tmp_path / "audit.jsonl"), policy=policy)
+    server = IpcServer(agent, tmp_path / "a.sock", notify_path=tmp_path / "a-notify.sock")
+    server.start()
+    assert (tmp_path / "a-notify.sock").exists()
+    server.close()
+    assert not (tmp_path / "a-notify.sock").exists() and not (tmp_path / "a.sock").exists()
+    (tmp_path / "b-notify.sock").write_text("not a socket")
+    with pytest.raises(IpcError):
+        IpcServer(agent, tmp_path / "b.sock", notify_path=tmp_path / "b-notify.sock").start()
+    assert (tmp_path / "b-notify.sock").read_text() == "not a socket"
+    assert not (tmp_path / "b.sock").exists()  # the half-started server cleaned up after itself
+
+
+# --- the command -----------------------------------------------------------------------------
+
+
+def fake_busctl(tmp_path: Path, exit_code: int = 0) -> Path:
+    path = tmp_path / "fake-busctl"
+    path.write_text(f'#!/bin/sh\nfor a in "$@"; do printf "%s\\n" "$a"; done >> {tmp_path / "busctl.log"}\nexit {exit_code}\n')
+    path.chmod(0o755)
+    return path
+
+
+def test_the_command_says_it_through_him(running, tmp_path: Path) -> None:
+    server, _, _ = running
+    him = avatar(server)
+    assert notify.main(["--title", "Backup", "3", "files", "failed"], path=server.notify_path, busctl=fake_busctl(tmp_path)) == 0
+    assert him.until("notice") == {"type": "notice", "text": "3 files failed", "title": "Backup"}
+    assert not (tmp_path / "busctl.log").exists()  # shown by him: no second notification
+    him.close()
+
+
+def test_without_him_the_command_falls_back_to_a_desktop_notification(tmp_path: Path, capsys) -> None:
+    nowhere = tmp_path / "no-such.sock"
+    assert notify.main(["Done & <b>dusted</b>"], path=nowhere, busctl=fake_busctl(tmp_path)) == 0
+    sent = (tmp_path / "busctl.log").read_text().splitlines()
+    assert "org.freedesktop.Notifications" in sent and "Done &amp; &lt;b&gt;dusted&lt;/b&gt;" in sent  # shown, not interpreted
+    (tmp_path / "busctl.log").unlink()
+    assert notify.main(["--no-fallback", "quiet"], path=nowhere, busctl=fake_busctl(tmp_path)) == 1
+    assert not (tmp_path / "busctl.log").exists()
+    assert notify.main(["x"], path=nowhere, busctl=fake_busctl(tmp_path, exit_code=1)) == 1
+    assert "not there" in capsys.readouterr().err
+
+
+def test_the_command_refuses_what_cannot_be_a_notice(tmp_path: Path, capsys) -> None:
+    for argv in (["x" * 501], ["\x1b\x07"], ["--title", "t" * 61, "hi"]):
+        assert notify.main(argv, path=tmp_path / "no.sock", busctl=fake_busctl(tmp_path)) == 2
+    assert not (tmp_path / "busctl.log").exists()
+
+
+def test_a_text_that_looks_like_an_option_is_still_just_text(running, tmp_path: Path) -> None:
+    server, _, _ = running
+    him = avatar(server)
+    assert notify.main(["--", "--no-fallback", "is", "a", "flag"], path=server.notify_path, busctl=fake_busctl(tmp_path)) == 0
+    assert him.until("notice")["text"] == "--no-fallback is a flag"
+    him.close()
+
+
+# --- reminders ------------------------------------------------------------------------------
+
+
+def reminders(tmp_path: Path, say, busctl_exit: int = 0) -> Reminders:
+    noop = tmp_path / "noop"
+    noop.write_text("#!/bin/sh\nexit 0\n")
+    noop.chmod(0o755)
+    return Reminders(state_dir=tmp_path / "state", unit_dir=tmp_path / "units", python="/usr/bin/python3", systemctl=noop,
+                     busctl=fake_busctl(tmp_path, busctl_exit), clock=lambda: datetime(2026, 11, 29, 12, 0), say=say)  # fmt: skip
+
+
+def test_a_due_reminder_is_said_by_him_when_he_is_there(tmp_path: Path) -> None:
+    said: list[str] = []
+    r = reminders(tmp_path, lambda text: said.append(text) or True)
+    one = r.add("Call the dentist", datetime(2026, 11, 29, 18, 0))
+    assert r.fire(one.id) == 0
+    assert said == ["Call the dentist"] and not (tmp_path / "busctl.log").exists()
+    assert r.list() == []
+
+
+@pytest.mark.parametrize("say", [lambda text: False, lambda text: None, lambda text: "yes", lambda text: 1 / 0, None])
+def test_when_he_cannot_say_it_the_desktop_notification_does(tmp_path: Path, say) -> None:
+    r = reminders(tmp_path, say)
+    one = r.add("Call the dentist", datetime(2026, 11, 29, 18, 0))
+    assert r.fire(one.id) == 0
+    assert "Call the dentist" in (tmp_path / "busctl.log").read_text()
+    assert r.list() == []
+
+
+def test_a_reminder_nobody_could_show_is_kept(tmp_path: Path) -> None:
+    r = reminders(tmp_path, lambda text: False, busctl_exit=1)
+    one = r.add("Call the dentist", datetime(2026, 11, 29, 18, 0))
+    assert r.fire(one.id) != 0 and [x.id for x in r.list()] == [one.id]
+
+
+def test_the_kiri_command_knows_notify_and_explains_itself(capsys) -> None:
+    from kiri_core import cli
+
+    assert cli.main(["--help"]) == 0 and "kiri notify" in capsys.readouterr().out
+    assert cli.main([]) == 2 and "usage" in capsys.readouterr().err
+    assert cli.main(["chat"]) == 2
+    assert cli.main(["notify", "x" * 501]) == 2  # passed on to notify, which refuses it

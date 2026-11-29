@@ -82,6 +82,12 @@ pub enum FromCore {
         message: String,
     },
     ResetDone,
+    /// Something one of the user's scripts (or a reminder) wants said: shown, never answered.
+    Notice {
+        text: String,
+        #[serde(default)]
+        title: Option<String>,
+    },
 }
 
 /// Read one line from the core. None for anything this avatar does not understand: it is skipped,
@@ -262,6 +268,11 @@ mod tests {
         assert!(matches!(with_context, Some(FromCore::AssistantMessage { context_used: Some(6700), context_size: Some(32768), .. })));
         assert_eq!(parse(r#"{"type": "state", "value": "thinking"}"#), Some(FromCore::State { value: "thinking".into() }));
         assert_eq!(parse(r#"{"type": "reset_done"}"#), Some(FromCore::ResetDone));
+        assert_eq!(
+            parse(r#"{"type": "notice", "text": "The backup is done.", "title": "Backup"}"#),
+            Some(FromCore::Notice { text: "The backup is done.".into(), title: Some("Backup".into()) })
+        );
+        assert_eq!(parse(r#"{"type": "notice", "text": "x", "title": null}"#), Some(FromCore::Notice { text: "x".into(), title: None }));
         assert_eq!(
             parse(r#"{"type": "error", "code": "llm_unavailable", "message": "Down.", "request_id": "r1"}"#),
             Some(FromCore::Error { code: "llm_unavailable".into(), message: "Down.".into() })

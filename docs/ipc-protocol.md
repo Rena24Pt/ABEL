@@ -22,6 +22,7 @@ user typed or clicked. They talk over a Unix socket.
 | `confirm_request` | `id`, `action` (tool name), `level` (`change` or `cloud`), `summary`, `details` (list of `[label, value]`) | the user must say yes or no |
 | `error` | `code`, `message`, sometimes `request_id` | a request failed, or a message was not accepted |
 | `reset_done` | | the conversation was forgotten |
+| `notice` | `text`, `title` (or null) | something one of the user's scripts, or a due reminder, wants said (see "Notices"). The avatar shows it; there is nothing to answer |
 
 `actions` lists the tool calls that really ran, from the core's own record:
 `[{"tool": "read_file", "outcome": "ok" | "error" | "skipped", "error_code": null | "..."}]`.
@@ -84,6 +85,21 @@ While the user types a command, the avatar may send `complete` with the text so 
 commands that start that way, or with what can follow a command: model names with their state after `/load `
 and `/model `, topics after `/guide `, brains after `/brain `. Text that does not start with `/` gets no
 suggestions, and the avatar does not send it: what the user is writing to Mr. Kiri goes nowhere until Enter.
+
+## Notices
+
+A second socket, `$XDG_RUNTIME_DIR/kiri-notify.sock` (mode 600, same owner check), takes short messages from
+the user's own scripts. It is what `kiri notify "..."` and a due reminder use.
+
+- One connection carries one line: `{"type": "notify", "text": "...", "title": "..."}` (`text` 1 to 500
+  characters, `title` optional, at most 60). The core answers with one line, `{"type": "notify_done",
+  "shown": true|false}`, or an `error`, and the connection ends.
+- `shown` is true when an avatar was connected and the notice was passed to it as a `notice` message.
+- The text is cleaned (plain text, line breaks kept) and passed on. It is **never shown to a model, never
+  becomes part of a conversation, and cannot start a tool or answer a confirmation**: this socket accepts no
+  other message type, and a `notify` message on the avatar's own socket is refused.
+- More than six notices in a minute are dropped (`too_many`). A sender that says nothing is cut off after
+  two seconds. The audit log records that a notice came and whether it was shown, not its text.
 
 ## Not in this version yet
 

@@ -53,6 +53,8 @@ window.kiri-chat { background: none; }
 .kiri-tools { font-family: monospace; font-size: 10px; }
 .kiri-error { color: #ff6b74; }
 .kiri-command { font-family: monospace; font-size: 11px; color: #cfcfd6; }
+.kiri-notice { background: #16161a; border: 1px solid #3b3b42; border-left: 2px solid #e23a48; border-radius: 3px; padding: 6px 9px; }
+.kiri-notice .key { color: #ff3b47; font-size: 10px; font-family: monospace; letter-spacing: 1px; }
 .kiri-confirm { background: #16161a; border: 1px solid #2fb8b8; border-radius: 3px; padding: 8px 9px; }
 .kiri-confirm.cloud { border-color: #e23a48; }
 .kiri-confirm .title { font-weight: bold; }
@@ -101,6 +103,8 @@ pub enum Body {
     Answered(usize),
     /// The expression he chose for his answer (one of his faces).
     Face(&'static str),
+    /// A notice from a script or a reminder arrived: he comes over to say it.
+    Notice,
 }
 
 /// What he is doing, as far as the chat box knows.
@@ -795,6 +799,24 @@ impl Chat {
             FromCore::Error { message, .. } => {
                 self.add(&self.text_label(&message, "kiri-error"));
                 self.tell_body(Body::Mood(Mood::Trouble));
+            }
+            FromCore::Notice { text, title } => {
+                // Shown as it came (plain text, no markup), under its heading. The body is told
+                // first, so that he comes over before the box opens beside him.
+                self.tell_body(Body::Notice);
+                let heading = gtk::Label::new(Some(&title.unwrap_or_else(|| "Notice".to_string()).to_uppercase()));
+                heading.set_xalign(0.0);
+                heading.add_css_class("key");
+                let card = gtk::Box::new(gtk::Orientation::Vertical, 2);
+                card.add_css_class("kiri-notice");
+                card.append(&heading);
+                card.append(&self.text_label(&text, "kiri-notice-text"));
+                self.add(&card);
+                if !self.is_open() {
+                    self.window.present(); // shown, but the keyboard stays where the user is typing
+                    self.tell_body(Body::Shown(true));
+                }
+                self.scroll_down();
             }
             FromCore::ResetDone => {
                 while let Some(child) = self.log.first_child() {

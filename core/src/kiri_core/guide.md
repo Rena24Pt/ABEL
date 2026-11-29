@@ -285,11 +285,23 @@ Notes and reminders.
 - "Create a note about UDP in my vault" and "in my TCP note, change two-way to three-way" create or change
   notes inside the folders you marked as editable. A note is never overwritten; a change must match the
   old text exactly once; a copy of the old note is kept in `~/.local/state/kiri/undo/`.
-- "Remind me at 18:00 to call the dentist" or "remind me in 20 minutes" sets a reminder. You get a desktop
-  notification at that time. Reminders survive a restart: one you missed while the PC was off appears
-  when you log in again. "Which reminders do I have?" lists them; "cancel the dentist reminder" removes one.
+- "Remind me at 18:00 to call the dentist" or "remind me in 20 minutes" sets a reminder. At that time Mr. Kiri
+  comes over, waves and shows it in his chat box; when he is not running you get a desktop notification
+  instead. Reminders survive a restart: one you missed while the PC was off appears when you log in again. "Which reminders do I have?" lists them; "cancel the dentist reminder" removes one.
 
 Where the notes file and the editable folders are is set in `policy.toml` (see `/guide settings`).
+
+**Your own scripts can speak through him.** In a shell, a script or a cron job:
+
+```
+kiri notify "The backup is done."
+kiri notify --title "Backup" "3 files could not be copied."
+```
+
+He comes to the monitor you are using, waves, and shows the text in his chat box. The text is only shown: it
+is never read by a model and cannot start anything. Without him running, the same command sends an ordinary
+desktop notification (`--no-fallback` turns that off). At most six notices a minute are shown, 500 characters
+each. With do-not-disturb on (`/quiet`) the notice still appears in the chat box, but he stays where he is.
 
 ## Memory
 

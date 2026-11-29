@@ -1330,6 +1330,23 @@ impl Avatar {
                 return self.refresh_look();
             }
             chat::Body::Greeting => return self.greet(),
+            chat::Body::Notice => {
+                // Something to tell the user: he shows himself, wakes, lights his tie, and (unless
+                // told not to disturb) comes to the monitor in use and waves.
+                if !self.window.is_visible() && !self.tucked.get() {
+                    self.set_hidden(false);
+                }
+                self.wake();
+                self.contact();
+                self.stay_busy();
+                self.said_with.set(Some(("curious", Instant::now() + FACE_FOR)));
+                self.refresh_in(FACE_FOR);
+                if !self.remembered.borrow().quiet {
+                    self.come_to_the_user();
+                    if self.moving.get() { self.wave_on_arrival.set(true) } else { self.greet() }
+                }
+                return self.refresh_look();
+            }
             chat::Body::Face(face) => {
                 self.said_with.set(Some((face, Instant::now() + FACE_FOR)));
                 self.refresh_in(FACE_FOR);

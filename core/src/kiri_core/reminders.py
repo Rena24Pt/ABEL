@@ -13,8 +13,9 @@ The unit files are a fixed template plus the id and two paths (escaped for syste
 reminder's text never goes into a unit file**: it stays in the JSON file as data, so nothing
 the model writes can become part of a systemd unit. When a reminder fires it sends a desktop
 notification (over D-Bus with ``busctl``, which every systemd system has), then removes its
-own units and file. If the notification cannot be shown, the reminder is kept and listed as
-overdue.
+own units and file. When Mr. Kiri is running, the reminder is said by him instead (the avatar
+comes over and shows it); the desktop notification is what happens when he is not there. If
+neither can be shown, the reminder is kept and listed as overdue.
 """
 
 from __future__ import annotations
@@ -64,6 +65,7 @@ class Reminders:
         systemctl: Path | str | None = None,
         busctl: Path | str | None = None,
         clock: Callable[[], datetime] | None = None,
+        say: Callable[[str], bool] | None = None,
     ) -> None:
         config_home = os.environ.get("XDG_CONFIG_HOME", "")
         self.state_dir = Path(state_dir) if state_dir else default_audit_path().parent / "reminders"
@@ -74,6 +76,9 @@ class Reminders:
         self._systemctl = systemctl
         self._busctl = busctl
         self.clock = clock or datetime.now
+        # How a due reminder is said through Mr. Kiri himself (True: he showed it). None: only the
+        # desktop notification. ``fire`` sets the real one; the tools never need it.
+        self._say = say
 
     # --- public --------------------------------------------------------------------
 
@@ -132,7 +137,15 @@ class Reminders:
         reminder = self._load(reminder_id)
         if reminder is None:
             return 1
-        if not self._notify(reminder.text):
+        # Through Mr. Kiri when he is there (he comes over and shows it); a desktop notification
+        # when he is not. If neither works the reminder is kept and shows up as overdue.
+        said = False
+        if self._say is not None:
+            try:
+                said = self._say(reminder.text) is True
+            except Exception:  # noqa: BLE001  (whatever goes wrong there, the notification is still tried)
+                said = False
+        if not said and not self._notify(reminder.text):
             return 1  # kept: it shows up as overdue
         self._run_systemctl("disable", "--now", f"kiri-reminder-{reminder.id}.timer")
         self._remove(reminder.id)
@@ -196,7 +209,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--state", type=Path, default=None)
     parser.add_argument("--units", type=Path, default=None)
     args = parser.parse_args(argv)
-    code = Reminders(state_dir=args.state, unit_dir=args.units).fire(args.id)
+    from kiri_core import notify  # here: only a firing reminder talks to the running core
+
+    say = lambda text: notify.send(text, "Reminder")  # noqa: E731
+    code = Reminders(state_dir=args.state, unit_dir=args.units, say=say).fire(args.id)
     try:
         AuditLog().log("reminder_fired", reminder_id=args.id, ok=code == 0)
     except AuditError:

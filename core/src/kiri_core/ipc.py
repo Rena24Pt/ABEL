@@ -41,6 +41,13 @@ MAX_LINE_BYTES = 64 * 1024
 MAX_TEXT_CHARS = 4000  # the same limit as the dev terminal
 DEFAULT_CONFIRM_TIMEOUT_S = 300.0
 SOCKET_NAME = "kiri.sock"
+# A second socket for short messages from the user's own scripts ("the backup is done"), which the
+# avatar shows. It takes one line per connection and nothing else: no question to a model, no tool.
+NOTIFY_SOCKET_NAME = "kiri-notify.sock"
+MAX_NOTICE_CHARS = 500
+MAX_NOTICE_TITLE_CHARS = 60
+NOTICES_PER_MINUTE = 6  # more than that is a script gone wrong
+NOTIFY_READ_TIMEOUT_S = 2.0
 
 
 class IpcError(Exception):
@@ -53,6 +60,16 @@ def default_socket_path() -> Path:
         # No fallback to a shared folder such as /tmp: another user could put a socket there first.
         raise IpcError("XDG_RUNTIME_DIR is not set, so there is no private place for the socket.")
     return Path(runtime) / SOCKET_NAME
+
+
+def default_notify_path() -> Path:
+    return default_socket_path().with_name(NOTIFY_SOCKET_NAME)
+
+
+def clean_notice(text: str) -> str:
+    """A notice as it is shown: plain text, line breaks kept, nothing that controls a terminal."""
+    kept = "".join(c for c in text if c == "\n" or (ord(c) >= 0x20 and ord(c) != 0x7F and not 0x80 <= ord(c) <= 0x9F))
+    return "\n".join(line.rstrip() for line in kept.splitlines()).strip()
 
 
 # --- messages from the avatar ------------------------------------------------------------
@@ -91,8 +108,16 @@ class _Complete(_Strict):
     text: str = Field(max_length=MAX_TYPED_CHARS)
 
 
+class _Notify(_Strict):
+    """A short message from one of the user's scripts, for the avatar to show. Never sent to a model."""
+
+    type: Literal["notify"]
+    text: str = Field(min_length=1, max_length=MAX_NOTICE_CHARS)
+    title: str | None = Field(default=None, max_length=MAX_NOTICE_TITLE_CHARS)
+
+
 _INCOMING = {"user_message": _UserMessage, "confirm_response": _ConfirmResponse, "reset": _Reset,
-             "command": _Command, "complete": _Complete}  # fmt: skip
+             "command": _Command, "complete": _Complete, "notify": _Notify}  # fmt: skip
 
 
 def _parse(line: bytes) -> _Strict | None:
@@ -208,9 +233,15 @@ class IpcServer:
         *,
         confirm_timeout_s: float = DEFAULT_CONFIRM_TIMEOUT_S,
         allowed_uid: int | None = None,
+        notify_path: Path | None = None,
     ) -> None:
         self.agent = agent
         self.path = Path(path)
+        self.notify_path = Path(notify_path) if notify_path is not None else None
+        self._notify_listener: socket.socket | None = None
+        self._avatar: _Link | None = None  # the connected avatar, for notices
+        self._notice_times: list[float] = []
+        self._notice_lock = threading.Lock()
         self.confirm_timeout_s = confirm_timeout_s
         self.allowed_uid = os.geteuid() if allowed_uid is None else allowed_uid
         self._listener: socket.socket | None = None
@@ -221,40 +252,106 @@ class IpcServer:
 
     def start(self) -> None:
         """Create the socket. Raises ``IpcError`` when the path is taken or is not ours to replace."""
-        self._clear_stale()
+        self._listener = self._bind(self.path)
+        if self.notify_path is not None:
+            try:
+                self._notify_listener = self._bind(self.notify_path)
+            except IpcError:
+                self.close()
+                raise
+            threading.Thread(target=self._serve_notices, daemon=True).start()
+        self.agent.confirmer = DenyAll()  # until an avatar connects there is nobody to ask
+
+    def _bind(self, path: Path) -> socket.socket:
+        self._clear_stale(path)
         listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         old_umask = os.umask(0o177)  # the socket file is born with mode 600
         try:
-            listener.bind(str(self.path))
+            listener.bind(str(path))
         except OSError as exc:
             listener.close()
-            raise IpcError(f"Cannot create the socket {self.path}: {exc}") from exc
+            raise IpcError(f"Cannot create the socket {path}: {exc}") from exc
         finally:
             os.umask(old_umask)
         listener.listen(4)
-        self._listener = listener
-        self.agent.confirmer = DenyAll()  # until an avatar connects there is nobody to ask
+        return listener
 
-    def _clear_stale(self) -> None:
+    @staticmethod
+    def _clear_stale(path: Path) -> None:
         try:
-            info = os.lstat(self.path)
+            info = os.lstat(path)
         except FileNotFoundError:
             return
         if not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.geteuid():
-            raise IpcError(f"{self.path} exists and is not a socket of yours; it was left alone.")
+            raise IpcError(f"{path} exists and is not a socket of yours; it was left alone.")
         probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         probe.settimeout(1)
         try:
-            probe.connect(str(self.path))
+            probe.connect(str(path))
         except (ConnectionRefusedError, FileNotFoundError):
             pass  # nobody listens: a leftover from a core that did not exit cleanly
         except OSError as exc:
-            raise IpcError(f"Cannot tell whether {self.path} is in use: {exc}") from exc
+            raise IpcError(f"Cannot tell whether {path} is in use: {exc}") from exc
         else:
-            raise IpcError(f"Mr. Kiri is already running (something is listening on {self.path}).")
+            raise IpcError(f"Mr. Kiri is already running (something is listening on {path}).")
         finally:
             probe.close()
-        os.unlink(self.path)
+        os.unlink(path)
+
+    # --- notices from the user's scripts -----------------------------------------------------
+
+    def _serve_notices(self) -> None:
+        listener = self._notify_listener
+        while not self._closed and listener is not None:
+            try:
+                conn, _ = listener.accept()
+            except OSError:
+                break  # closed
+            threading.Thread(target=self._handle_notice, args=(conn,), daemon=True).start()
+
+    def _handle_notice(self, conn: socket.socket) -> None:
+        """One connection, one line, one answer. The text goes to the avatar's screen and nowhere
+        else: it is never shown to a model and can start nothing."""
+        with conn:
+            try:
+                _, uid, _ = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))
+            except OSError:
+                return
+            if uid != self.allowed_uid:
+                return  # another user: not a word
+            link = _Link(conn)
+            try:
+                line = link.read_line(NOTIFY_READ_TIMEOUT_S)
+            except (TimeoutError, _TooLong):
+                link.send(_error("bad_message", "Send one line: a notify message."))
+                return
+            message = _parse(line) if line is not None else None
+            text = clean_notice(message.text) if isinstance(message, _Notify) else ""
+            if not text:
+                link.send(_error("bad_message", "That is not a notice I can show."))
+                return
+            title = clean_notice(message.title or "").replace("\n", " ") or None
+            now = time.monotonic()
+            with self._notice_lock:
+                self._notice_times = [t for t in self._notice_times if now - t < 60.0]
+                too_many = len(self._notice_times) >= NOTICES_PER_MINUTE
+                if not too_many:
+                    self._notice_times.append(now)
+            if too_many:
+                link.send(_error("too_many", f"More than {NOTICES_PER_MINUTE} notices in a minute: this one was dropped."))
+                return
+            avatar, shown = self._avatar, False
+            if avatar is not None:
+                try:
+                    avatar.send({"type": "notice", "text": text, "title": title})
+                    shown = True
+                except OSError:
+                    shown = False
+            try:
+                self.agent.audit.log("notice", chars=len(text), shown=shown)
+            except Exception:  # noqa: BLE001  (a notice is not worth failing over the log)
+                pass
+            link.send({"type": "notify_done", "shown": shown})
 
     def serve_forever(self) -> None:
         assert self._listener is not None, "start() first"
@@ -269,19 +366,20 @@ class IpcServer:
         if self._closed:
             return
         self._closed = True
-        for sock in (self._listener, self._current):
+        for sock in (self._listener, self._notify_listener, self._current):
             if sock is not None:
                 try:
                     sock.shutdown(socket.SHUT_RDWR)
                 except OSError:
                     pass
                 sock.close()
-        if self._listener is not None:
-            try:
-                if stat.S_ISSOCK(os.lstat(self.path).st_mode):
-                    os.unlink(self.path)
-            except OSError:
-                pass
+        for listener, path in ((self._listener, self.path), (self._notify_listener, self.notify_path)):
+            if listener is not None and path is not None:
+                try:
+                    if stat.S_ISSOCK(os.lstat(path).st_mode):
+                        os.unlink(path)
+                except OSError:
+                    pass
 
     # --- one avatar ------------------------------------------------------------------------
 
@@ -299,12 +397,14 @@ class IpcServer:
                 return
             try:
                 self._current = conn
+                self._avatar = link
                 self.agent.audit.log("ipc_connect")
                 self.agent.confirmer = _IpcConfirmer(link, self.confirm_timeout_s)
                 self._converse(link)
             finally:
                 self.agent.confirmer = DenyAll()
                 self._current = None
+                self._avatar = None
                 try:
                     self.agent.audit.log("ipc_disconnect")
                 except Exception:  # an unwritable audit log must not keep the lock held
@@ -325,7 +425,7 @@ class IpcServer:
             if line is None:
                 return
             message = _parse(line)
-            if message is None:
+            if message is None or isinstance(message, _Notify):  # notices have a socket of their own
                 link.send(_error("bad_message", "That message is not valid."))
             elif isinstance(message, _ConfirmResponse):
                 link.send(_error("nothing_to_confirm", "There is no open confirmation."))

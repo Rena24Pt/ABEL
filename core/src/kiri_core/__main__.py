@@ -48,7 +48,7 @@ from kiri_core.commands import (  # noqa: F401  (HELP and the parser are part of
 )
 from kiri_core.confirm import TerminalConfirmer
 from kiri_core.context import Context
-from kiri_core.ipc import IpcError, IpcServer, default_socket_path
+from kiri_core.ipc import IpcError, IpcServer, default_notify_path, default_socket_path
 from kiri_core.keys import check_name, has_key, keys_path, save_key
 from kiri_core.llm import LLMConfig, LocalLLM
 from kiri_core.memory import Memory
@@ -106,7 +106,7 @@ def main(
 def serve(agent: Agent, out: TextIO) -> int:
     """--serve: no terminal; wait for the avatar on the Unix socket until Ctrl-C."""
     try:
-        server = IpcServer(agent, default_socket_path())
+        server = IpcServer(agent, default_socket_path(), notify_path=default_notify_path())
         server.start()
     except IpcError as exc:
         print(f"[error] {sanitize(str(exc))}", file=out)
