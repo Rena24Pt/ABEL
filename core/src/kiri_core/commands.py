@@ -23,10 +23,10 @@ from kiri_core.models import ModelError
 from kiri_core.text import sanitize
 
 CLOUD_USAGE = (
-    "Usage: /cloud [--brain NAME] [--mode read-only|workspace] [--model NAME] [--budget AMOUNT] "
+    "Usage: /cloud [--brain NAME] [--mode read-only|workspace|full] [--model NAME] [--budget AMOUNT] "
     "[--folder PATH]... [--new] <task>"
 )
-_CLOUD_MODES = {"read-only": "read_only", "read_only": "read_only", "workspace": "workspace"}
+_CLOUD_MODES = {"read-only": "read_only", "read_only": "read_only", "workspace": "workspace", "full": "full"}
 
 HELP = f"""\
 Commands:
@@ -36,7 +36,9 @@ Commands:
   /cloud   send a task straight to the cloud brain; you confirm before anything is sent
            {CLOUD_USAGE}
            --mode: read-only (default) reads the folders you share; workspace lets it write, run
-                   code and use the web inside a sandbox, in your workspace folder only
+                   code and use the web inside a sandbox, in your workspace folder only; full
+                   lets a brain you trust work in your current folder (/cd), where you approve
+                   every step that changes or runs something
            --folder: a folder it may read (repeatable, read-only mode)
            --new: start a new cloud conversation
   /cd      show the current folder; /cd PATH sets it ("this repo", "here")
@@ -127,7 +129,7 @@ def _brain_add(agent: Agent, name: str, input_fn: Callable[[str], str], out: Tex
                 settings["tools"] = groups
         else:
             model = ask("Model (for example sonnet or opus; Enter: the default one): ")
-            modes = [m.replace("-", "_") for m in _words(ask(f"Modes, from: {', '.join(CLOUD_MODES)} (Enter: both): "))]
+            modes = [m.replace("-", "_") for m in _words(ask(f"Modes, from: {', '.join(CLOUD_MODES)} (Enter: read_only and workspace): "))]
             if modes:
                 settings["modes"] = modes
             budget = ask("Budget for one request, in your currency (Enter: the general one): ")

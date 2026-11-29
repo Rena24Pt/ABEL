@@ -228,7 +228,7 @@ def test_resume_needs_a_real_session_id(policy, tmp_path) -> None:
 def test_unknown_modes_are_refused(policy, tmp_path) -> None:
     fake = Fake(tmp_path)
     with pytest.raises(ToolError) as info:
-        backend(policy, tmp_path, fake).run(CloudRequest(task="x", mode="full"))
+        backend(policy, tmp_path, fake).run(CloudRequest(task="x", mode="everything"))
     assert info.value.code == "invalid_arguments"
     assert not fake.log.exists()
 

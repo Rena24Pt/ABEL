@@ -272,7 +272,7 @@ Options for `/cloud`, all before the task text:
 | Option | Meaning |
 |---|---|
 | `--brain NAME` | which cloud brain to use (default: `defaults.cloud` in `brains.toml`) |
-| `--mode read-only` or `--mode workspace` | see below (default: read-only) |
+| `--mode read-only`, `--mode workspace` or `--mode full` | see below (default: read-only) |
 | `--model NAME` | another model for this one request |
 | `--budget AMOUNT` | a spending cap for this one request, in your currency |
 | `--folder PATH` | a folder it may read; repeat it for more folders (read-only mode) |
@@ -284,6 +284,16 @@ The two modes:
 - **workspace**: it can write files, run code and use the web, inside a sandbox. Its commands see and write
   only your workspace folder (`~/KiriWorkspace` by default); the rest of your home folder does not exist
   for them. Copy what it needs into the workspace first. Only you can choose this mode.
+- **full mode**: a brain you trust works in your real folder, the one you are in (`/cd FOLDER` first). Only you
+  can start it, and only with a brain whose profile lists it (`modes = ["read_only", "full"]`).
+  - Every step that changes or runs something comes to you as a card with the exact command or file. Yes or
+    no; no answer is a no; there is no "yes to everything". Commands that only read (`ls`, `cat`,
+    `git status`) run without a card.
+  - Refused without asking, whatever you would say: root (`sudo`), system settings, disks and power, forced
+    pushes, anything under the privacy rules, and writing outside that folder.
+  - Its commands also run inside a sandbox: they cannot read the private places, cannot write outside the
+    folder, and reach only the allowed domains.
+  - A run ends after 30 approvals or 15 minutes, besides the money budget.
 
 Money: every request has a cap, and there is a cap per day. The amounts shown are estimates. Once the
 day's cap is reached, new cloud requests are refused until tomorrow.

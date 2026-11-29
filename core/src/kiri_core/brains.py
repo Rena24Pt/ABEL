@@ -59,7 +59,10 @@ from kiri_core.permissions import PolicyError
 
 TOOL_GROUPS = ("files", "git", "open", "system", "notes", "reminders", "memory", "cloud")
 KINDS = ("tools", "claude-code")
-CLOUD_MODES = ("read_only", "workspace")
+CLOUD_MODES = ("read_only", "workspace", "full")
+# What a cloud agent may be used for when its profile does not say: full mode (it works in a real
+# folder of the user's) is never a default, it has to be written into the profile.
+DEFAULT_CLOUD_MODES = ("read_only", "workspace")
 DEFAULT_URL = "http://localhost:1234/v1"
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 _MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:\[\]/-]{0,95}$")
@@ -92,7 +95,7 @@ class Brain:
     model: str | None = None
     timeout_s: float | None = None
     tools: tuple[str, ...] = TOOL_GROUPS  # tool groups a "tools" brain is offered
-    modes: tuple[str, ...] = CLOUD_MODES  # what a "claude-code" brain may be used for
+    modes: tuple[str, ...] = DEFAULT_CLOUD_MODES  # what a "claude-code" brain may be used for
     budget_per_request: float | None = None  # in the user's currency; None: the cloud default
     key: str | None = None  # the name of this brain's API key in keys.toml (never the key itself)
     # What a "tools" brain costs, in US dollars per million tokens (how providers list prices).
@@ -223,7 +226,7 @@ def _parse(data: dict, path: Path) -> Brains:
             values["tools"] = _choices(table, "tools", TOOL_GROUPS, name, fail)
         else:
             values["location"] = "remote"  # a cloud agent is never on this machine
-            values["modes"] = _choices(table, "modes", CLOUD_MODES, name, fail)
+            values["modes"] = _choices(table, "modes", CLOUD_MODES, name, fail, DEFAULT_CLOUD_MODES)
         if values["location"] == "local" and _TRUST_KEYS & set(table) - {"folders"}:
             raise fail(f"brains.{name} is on this machine: ask and local_only are for brains that are not")
         if "ask" in table:
@@ -258,9 +261,9 @@ def _parse(data: dict, path: Path) -> Brains:
     return Brains(brains, chat=chat, cloud=cloud, rest=rest, path=path)
 
 
-def _choices(table: dict, key: str, allowed: tuple[str, ...], name: str, fail) -> tuple[str, ...]:
+def _choices(table: dict, key: str, allowed: tuple[str, ...], name: str, fail, default: tuple[str, ...] | None = None) -> tuple[str, ...]:
     if key not in table:
-        return allowed
+        return allowed if default is None else default
     chosen = table[key]
     if not isinstance(chosen, list) or not chosen or not all(c in allowed for c in chosen):
         raise fail(f"brains.{name}.{key} must be a list from {list(allowed)}")
@@ -301,7 +304,7 @@ def _settings_of(brain: Brain) -> dict[str, Any]:
             settings["location"] = "remote"
         if brain.tools != TOOL_GROUPS:
             settings["tools"] = list(brain.tools)
-    elif brain.modes != CLOUD_MODES:
+    elif brain.modes != DEFAULT_CLOUD_MODES:
         settings["modes"] = list(brain.modes)
     for key in ("model", "key", "usd_per_mtok_in", "usd_per_mtok_out", "budget_per_request", "timeout_s"):
         if getattr(brain, key) is not None:

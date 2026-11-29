@@ -12,6 +12,8 @@ must not be sent is refused before anyone is asked.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from pydantic import BaseModel, ConfigDict, Field
 
 from kiri_core.cloud import CloudRequest, CloudResult, CloudService
@@ -72,6 +74,7 @@ class CloudCommandParams(BaseModel):
     new_session: bool = False
     brain: str | None = Field(default=None, max_length=32)
     note: str | None = Field(default=None, max_length=6000)  # how to answer (the persona); set by the core, not typed
+    workdir: str | None = Field(default=None, max_length=4096)  # full mode: the user's current folder
 
 
 class CloudCommand(Tool):
@@ -105,6 +108,7 @@ class CloudCommand(Tool):
             by_user=True,  # the user typed this: they may share a local-only folder themselves
             brain=params.brain,
             note=params.note,
+            workdir=Path(params.workdir) if params.workdir else None,
         )
 
 

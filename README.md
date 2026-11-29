@@ -456,7 +456,7 @@ and not a JSON reply.
 | 6 | Proactive messages and reminders | done: `kiri notify "..."` lets your scripts speak through him (he comes over, waves and shows it; shown only, never read by a model), and due reminders are said by him, with a desktop notification as the fallback |
 | 7 | Rest mode while gaming (free the GPU, a stand-in brain answers) | done: a brain you name as the rest brain answers meanwhile, asked or not as its own trust setting says; a fullscreen window with a busy GPU sends him to rest (the model is unloaded); a question meanwhile is offered to the cloud agent after a yes; `/rest on`, `/rest off` |
 | 8 | Voice (local speech-to-text and text-to-speech) | done: push-to-talk on a key, an optional wake phrase ("Mr. Kiri, ..."), answers to spoken questions said aloud; whisper.cpp and Piper, both on the CPU |
-| 9 | Cloud full mode, each risky step approved through the avatar | planned |
+| 9 | Cloud full mode, each risky step approved through the avatar | done: `/cloud --mode full` lets a brain whose profile lists it work in your current folder; every step that changes or runs something is a card; root, system settings, forced pushes and writes outside the folder are refused by rule, and a sandbox keeps the private places unreadable and writes inside the folder |
 | 10 | The avatar as the body of running coding-agent sessions | planned |
 | Later | A control panel: one window, opened and closed with a key, with everything he remembers (facts and conversation notes), settings for him, the model server and the cloud brains, a bigger chat, and information about the project | planned for the end of the roadmap |
 | Later | Mr. Kiri as an always-on agent on a home server, with cloud models only, reachable from other devices | idea |

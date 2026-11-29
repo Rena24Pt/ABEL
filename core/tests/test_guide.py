@@ -52,9 +52,9 @@ def test_every_tool_group_mode_and_settings_file_is_explained() -> None:
     for group in TOOL_GROUPS:
         assert f"`{group}`" in brains, group
     text = guide.full_text()
-    for mode in ("read-only", "workspace"):
+    for mode in ("read-only", "workspace", "full mode"):
         assert mode in text
-    assert len(CLOUD_MODES) == 2  # a new mode needs a line in the guide
+    assert len(CLOUD_MODES) == 3  # a new mode needs a line in the guide
     for name in ("policy.toml", "cloud.toml", "brains.toml"):
         assert name in text
 

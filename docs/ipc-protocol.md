@@ -86,6 +86,14 @@ commands that start that way, or with what can follow a command: model names wit
 and `/model `, topics after `/guide `, brains after `/brain `. Text that does not start with `/` gets no
 suggestions, and the avatar does not send it: what the user is writing to Mr. Kiri goes nowhere until Enter.
 
+## Full mode steps
+
+During a full-mode cloud run (`/cloud --mode full ...`) the core sends one `confirm_request` per step the cloud
+agent wants to take, with `action` `cloud_step` and `level` `cloud`: the details hold the exact `Command` and
+its folder, or the `File` and the change. They arrive while the `/cloud` command is still running, one at a
+time, and are answered with `confirm_response` like any other. Steps that the core's own rules refuse are never
+sent. No answer within the confirmation timeout is a no.
+
 ## Rest mode
 
 The `state` value `resting` means he is resting while the user plays: the local model is unloaded and stays so. It

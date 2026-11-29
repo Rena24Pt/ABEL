@@ -91,7 +91,7 @@ def test_a_brain_on_another_machine_must_be_declared_remote(tmp_path) -> None:
         '[brains."Bad Name"]\nkind = "tools"\nurl = "http://127.0.0.1:1/v1"\n',
         '[defaults]\nchat = "ghost"\n[brains.main]\nkind = "tools"\nurl = "http://127.0.0.1:1/v1"\n',
         '[defaults]\nchat = "c"\n[brains.c]\nkind = "claude-code"\n',  # the chat brain must be a tools brain
-        '[brains.c]\nkind = "claude-code"\nmodes = ["full"]\n',
+        '[brains.c]\nkind = "claude-code"\nmodes = ["everything"]\n',
         '[brains.main]\nkind = "tools"\nurl = "http://127.0.0.1:1/v1"\ntimeout_s = 0\n',
         '[extra]\nx = 1\n',
         "[brains]\n",  # a file with no brain at all

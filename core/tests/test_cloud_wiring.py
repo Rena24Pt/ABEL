@@ -116,7 +116,7 @@ def test_prepare_takes_per_request_choices(policy, audit) -> None:
         ({"task": "x", "folders": ["~/.ssh"]}, "denied_path"),
         ({"task": "x", "folders": ["~"]}, "folder_too_broad"),
         ({"task": "x", "mode": "workspace"}, "mode_unavailable"),
-        ({"task": "x", "mode": "full"}, "invalid_arguments"),
+        ({"task": "x", "mode": "everything"}, "invalid_arguments"),
         ({"task": "x", "model": "--bare"}, "invalid_arguments"),
         ({"task": "x", "budget_usd": 0}, "invalid_arguments"),
         ({"task": "x", "budget_usd": 5.0}, "budget_exceeded"),  # above the daily cap of 2.00

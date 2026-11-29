@@ -285,6 +285,8 @@ class Agent:
         self._user_tools = ToolRegistry()
         if cloud is not None:
             self._user_tools.register(CloudCommand(cloud))
+            # Full mode: each step of a run is put to whoever is answering confirmations right now.
+            cloud.approver = lambda request: self.confirmer.confirm(request) if self.confirmer is not None else False
         self._actions: list[ToolAction] = []
         # Set once a tool result came from a local-only folder; cleared by reset(). While it is set the
         # model cannot escalate: the notes are in this conversation (tool results, earlier answers) and
@@ -328,7 +330,8 @@ class Agent:
             if self.cloud is None:
                 return self._fail(request_id, "cloud_unavailable", "The cloud brain is not set up.", 0, 0)
             arguments: dict[str, Any] = {"task": task, "folders": list(folders), "new_session": new_session}
-            for key, value in (("mode", mode), ("model", model), ("budget_usd", budget_usd), ("brain", brain), ("note", note)):
+            here = str(self.context.cwd) if mode == "full" and self.context is not None and self.context.cwd is not None else None
+            for key, value in (("mode", mode), ("model", model), ("budget_usd", budget_usd), ("brain", brain), ("note", note), ("workdir", here)):
                 if value is not None:
                     arguments[key] = float(value) if key == "budget_usd" else value
             shown = json.dumps(arguments, ensure_ascii=False)

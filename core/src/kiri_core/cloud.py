@@ -39,12 +39,14 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
 
+from kiri_core import approver, fullmode
 from kiri_core.audit import AuditLog, default_audit_path
 from kiri_core.brains import Brain, Brains
 from kiri_core.outgoing import check_folders, check_task
@@ -53,7 +55,9 @@ from kiri_core.tools.base import ToolError
 
 READ_ONLY = "read_only"
 WORKSPACE = "workspace"
-MODES = (READ_ONLY, WORKSPACE)
+FULL = "full"  # in a real folder of the user's, every risky step approved by them (see fullmode.py)
+MODES = (READ_ONLY, WORKSPACE, FULL)
+FULL_TIMEOUT_S = 900.0  # a full-mode run ends after this long, whatever it was doing
 
 READ_ONLY_TOOLS = "Read,Grep,Glob"
 WORKSPACE_TOOLS = "Read,Grep,Glob,Write,Edit,Bash,WebSearch,WebFetch"
@@ -141,6 +145,11 @@ class CloudRequest:
     # says so (ask = "never", or "session" after a first yes). Never true for the model's own proposals.
     preapproved: bool = False
     note: str | None = None  # added to the cloud agent's instructions (how to answer; never the task)
+    workdir: Path | None = None  # full mode: the folder it works in (already checked)
+    local_only: bool = False  # this brain's profile opens local-only folders to it
+    # Full mode: how a step is put to the user, and how it is written down. Set when the run starts.
+    ask: Any = field(default=None, compare=False, repr=False)
+    log: Any = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -212,6 +221,23 @@ class ClaudeCodeBackend:
         binary = self._find_binary()
         if binary is None:
             return CloudResult("Claude Code is not installed (could not find 'claude').", False, "unavailable")
+        gate = None
+        if request.mode == FULL:
+            # The gate answers Claude Code's permission prompts for this run; its address and token
+            # reach the helper through a private config file.
+            gate = fullmode.Gate(request.workdir, self.policy, request.ask, request.log, local_only=request.local_only)
+            try:
+                argv = self._arguments(request, gate.mcp_config(sys.executable))
+            except Exception:
+                gate.close()
+                raise
+        try:
+            return self._run(binary, argv, request)
+        finally:
+            if gate is not None:
+                gate.close()
+
+    def _run(self, binary: str, argv: list[str], request: CloudRequest) -> CloudResult:
         cwd = self._working_folder(request)
         env = {
             "HOME": str(self.policy.home),
@@ -243,7 +269,7 @@ class ClaudeCodeBackend:
 
     # --- building the call ---------------------------------------------------------
 
-    def _arguments(self, request: CloudRequest) -> list[str]:
+    def _arguments(self, request: CloudRequest, mcp_config: Path | None = None) -> list[str]:
         if request.mode not in MODES:
             raise ToolError("invalid_arguments", f"Unknown cloud mode {request.mode!r}.")
         model = request.model if request.model is not None else self.config.default_model
@@ -257,6 +283,8 @@ class ClaudeCodeBackend:
         for path in request.shielded:  # local-only folders inside what was shared
             deny += [f"Read(/{path})", f"Read(/{path}/**)"]
         settings: dict[str, Any] = {"permissions": {"deny": list(dict.fromkeys(deny))}}
+        if request.mode == FULL:
+            return self._full_arguments(request, settings, model, mcp_config)
         argv = [
             "-p",
             "--output-format", "json",
@@ -285,6 +313,47 @@ class ClaudeCodeBackend:
             argv += ["--resume", request.resume]
         for folder in request.folders:  # read-only mode; absolute paths, so they cannot look like options
             argv += ["--add-dir", str(folder)]
+        return argv
+
+    def _full_arguments(self, request: CloudRequest, settings: dict[str, Any], model: str | None, mcp_config: Path | None) -> list[str]:
+        """Full mode: restricted (none of the user's own Claude Code setup is loaded), every permission
+        prompt handed to Mr. Kiri's helper, and Claude Code's sandbox around its commands: the private
+        places cannot be read and nothing outside the working folder can be written, whatever is
+        approved. (Safe mode cannot be used here: it switches the helper off; checked 2026-11-30.)"""
+        if request.workdir is None:
+            raise ToolError("bad_workdir", "Full mode needs a folder to work in.")
+        if not sandbox_ready():
+            raise ToolError("sandbox_unavailable", "Full mode needs the sandbox tools (bubblewrap and socat), and they are not installed.")
+        local_only = [] if request.local_only else list(self.policy.local_only_paths)
+        closed = list(self.policy.deny_paths) + local_only
+        for path in local_only:  # the denylist is in the rules already (deny_rules)
+            if not _RULE_UNSAFE & set(str(path)):
+                settings["permissions"]["deny"] += [f"Read(/{path})", f"Read(/{path}/**)"]
+        settings["permissions"]["deny"] = list(dict.fromkeys(settings["permissions"]["deny"]))
+        settings["sandbox"] = {
+            "enabled": True,
+            "failIfUnavailable": True,  # never fall back to running unsandboxed
+            "allowUnsandboxedCommands": False,
+            "filesystem": {"denyRead": [str(p) for p in dict.fromkeys(closed) if p.exists()]},
+            "network": {"allowedDomains": list(self.config.allowed_domains)},
+        }
+        argv = [
+            "-p",
+            "--output-format", "json",
+            "--restricted",
+            "--strict-mcp-config",
+            "--mcp-config", str(mcp_config) if mcp_config is not None else "(set when the run starts)",
+            "--permission-prompt-tool", approver.TOOL_NAME,
+            "--permission-mode", "default",  # nothing is approved by itself: every prompt goes to the helper
+            "--tools", fullmode.FULL_TOOLS,
+            "--max-budget-usd", f"{float(request.budget_usd):g}",
+            "--append-system-prompt", fullmode.FULL_NOTE,
+            "--settings", json.dumps(settings),
+        ]  # fmt: skip
+        if model is not None:
+            argv += ["--model", model]
+        if request.resume is not None:
+            argv += ["--resume", request.resume]
         return argv
 
     def _sandbox_settings(self, request: CloudRequest) -> dict[str, Any]:
@@ -335,7 +404,10 @@ class ClaudeCodeBackend:
                 )
 
     def _working_folder(self, request: CloudRequest) -> Path:
-        """Read-only runs get a private empty folder; workspace runs happen in the workspace."""
+        """Read-only runs get a private empty folder; workspace runs happen in the workspace; full
+        mode works in the folder the user chose."""
+        if request.mode == FULL:
+            return request.workdir
         if request.mode == WORKSPACE:
             folder = self._workspace()
             if not folder.exists():
@@ -376,6 +448,9 @@ class CloudService:
         # two modes run in different folders.
         self._sessions: dict[str, str] = {}
         self._asked: set[str] = set()  # cloud brains the user said yes to since Mr. Kiri started
+        # Full mode: how one step of a run is put to the user (a confirmer's ``confirm``). Set by
+        # whoever owns the conversation; None: nobody can be asked, so every step is refused.
+        self.approver: Any = None
 
     def prepare(
         self,
@@ -389,6 +464,7 @@ class CloudService:
         by_user: bool = False,
         brain: str | None = None,
         note: str | None = None,
+        workdir: Path | None = None,
     ) -> CloudRequest:
         """``by_user``: the user typed this request (``/cloud``), so they may share local-only folders.
 
@@ -405,6 +481,16 @@ class CloudService:
             raise ToolError("mode_unavailable", f"The cloud mode {mode!r} is not available yet.")
         if profile is not None and mode not in profile.modes:
             raise ToolError("mode_not_allowed", f"The brain {profile.name} is not allowed to work in {mode} mode.")
+        work = None
+        if mode == FULL:
+            if not by_user:
+                raise ToolError("mode_not_allowed", "Full mode is started by the user only (/cloud --mode full).")
+            if folders:
+                raise ToolError("invalid_arguments", "Full mode works in your current folder only. Share other folders in read-only mode.")
+            try:
+                work = fullmode.check_workdir(workdir, self.policy, local_only=profile is not None and profile.local_only)
+            except ValueError as exc:
+                raise ToolError("bad_workdir", str(exc)) from None
         if mode == WORKSPACE and folders:
             raise ToolError(
                 "invalid_arguments",
@@ -455,7 +541,9 @@ class CloudService:
             budget_usd=float(budget),
             shielded=shielded,
             brain=profile.name if profile is not None else None,
-            timeout_s=profile.timeout_s if profile is not None else None,
+            timeout_s=(profile.timeout_s if profile is not None else None) or (FULL_TIMEOUT_S if mode == FULL else None),
+            workdir=work,
+            local_only=profile is not None and profile.local_only,
             # Only the user's own requests can go unasked, and only as far as that brain's profile says.
             preapproved=by_user and profile is not None
             and (profile.ask == "never" or (profile.ask == "session" and profile.name in self._asked)),
@@ -476,7 +564,18 @@ class CloudService:
             details.append(("Brain", request.brain))
         if reason:
             details.append(("Why", reason))
-        if request.mode == WORKSPACE:
+        if request.mode == FULL:
+            details += [
+                ("Mode", "full (it works in your real folder; you approve every step that changes or runs something)"),
+                ("Works in", f"{self._short(request.workdir)} (it can write only there)"),
+                ("It can see", "your files, except the places under the privacy rules"
+                               + ("" if request.local_only else " and your local-only folders")),
+                ("Never", "root, system settings, forced pushes, writing outside that folder: refused without asking"),
+                ("Not shown to you", "commands that only read (ls, cat, git status) run without a card"),
+                ("Limits", f"{fullmode.MAX_APPROVALS} approvals and {(request.timeout_s or FULL_TIMEOUT_S) / 60:.0f} minutes for this run"),
+                ("Network", "its commands can reach only: " + ", ".join(self.config.allowed_domains)),
+            ]  # fmt: skip
+        elif request.mode == WORKSPACE:
             workspace = self._short(self.config.workspace) if self.config.workspace else "the workspace folder"
             details += [
                 ("Mode", "workspace (it can write files, run code and use the web, inside a sandbox)"),
@@ -502,6 +601,12 @@ class CloudService:
         return "Send this task to the cloud?", details
 
     def execute(self, request: CloudRequest, request_id: str | None = None) -> CloudResult:
+        if request.mode == FULL:
+            # Every step of the run goes through the user (``approver``) and into the audit log.
+            def log(event: str, **fields: Any) -> None:
+                self.audit.log(event, request_id=request_id, brain=request.brain, **fields)
+
+            request = dataclasses.replace(request, ask=self.approver, log=log)
         result = self.backend.run(request)
         self.audit.log(
             "cloud_run",
