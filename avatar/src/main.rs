@@ -923,7 +923,11 @@ impl Avatar {
     /// May he move by himself right now? Not as a head, not when hidden, not in the middle of a
     /// teleport, and not while the user has the chat box open: he stays put when spoken to.
     fn may_wander(&self) -> bool {
-        self.may_follow() && !self.remembered.borrow().quiet && !self.pinned_until.get().is_some_and(|until| until > Instant::now())
+        // Resting (a game is running) he keeps still: nothing of him should move at the edge of the user's eye.
+        self.may_follow()
+            && self.mood.get() != chat::Mood::Resting
+            && !self.remembered.borrow().quiet
+            && !self.pinned_until.get().is_some_and(|until| until > Instant::now())
     }
 
     /// May he go to a window the user just opened or made floating? That is the user's doing, not
@@ -1187,10 +1191,11 @@ impl Avatar {
             _ if bidding => "curious", // looking over at the user
             _ if matches!(feeling, world::Feeling::Sulking(_)) && !busy => "bored",
             chat::Mood::NoSignal => "tired",
+            chat::Mood::Resting => "bored", // off duty while the user plays
             _ => "smirk",
         };
         self.view.set_thinking(mood == chat::Mood::Thinking);
-        self.view.set_tie((busy || bidding) && mood != chat::Mood::NoSignal);
+        self.view.set_tie((busy || bidding) && !matches!(mood, chat::Mood::NoSignal | chat::Mood::Resting));
         self.view.set_expression(self.expression(name).or_else(|| self.expression("neutral")));
     }
 

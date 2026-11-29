@@ -46,6 +46,7 @@ Everything that starts with `/` is a command for Mr. Kiri himself; it is never s
 | `/unload` | free the model's memory (for a game, for example). It stays free until you ask him something or use `/load` |
 | `/model`, `/model NAME`, `/model unload` | list the models on the current brain's server, switch, or free the GPU memory |
 | `/memory`, `/memory forget N` | what he remembers about you, each fact with its number; remove fact number N (see `/guide memory`) |
+| `/rest`, `/rest on`, `/rest off` | is he resting? Rest now (the model leaves the GPU), or wake him. He rests by himself while a game runs: see `/guide rest` |
 | `/cloud [options] TASK` | send a task straight to a cloud agent (see `/guide cloud`) |
 | `/reset` | forget the conversation, including the cloud one |
 | `/quit` | leave (Ctrl-D works too) |
@@ -302,6 +303,21 @@ He comes to the monitor you are using, waves, and shows the text in his chat box
 is never read by a model and cannot start anything. Without him running, the same command sends an ordinary
 desktop notification (`--no-fallback` turns that off). At most six notices a minute are shown, 500 characters
 each. With do-not-disturb on (`/quiet`) the notice still appears in the chat box, but he stays where he is.
+
+## Rest
+
+Rest mode: while you play, Mr. Kiri gives the graphics card back.
+
+- **By himself.** When a window is fullscreen and the GPU is busy for about 20 seconds, he takes it that a game
+  is running: the local model is unloaded (its video memory is what the game needs) and he rests. A film in
+  fullscreen does not do this: the GPU stays calm. About 30 seconds after nothing is fullscreen any more he is
+  back; the model returns with your next question.
+- **Asking him something meanwhile.** The model stays unloaded. Your question is offered to the cloud agent
+  instead, with the usual card that shows what would be sent and asks for a yes. Say no, or have no cloud agent
+  set up, and he tells you he is resting.
+- **You decide.** `/rest on` rests now and until `/rest off`. `/rest off` wakes him; if he was wrong about a
+  game, he then leaves that fullscreen window alone until it is gone. `/rest` says which it is.
+- `/load NAME` still loads a model whenever you say so, resting or not.
 
 ## Memory
 

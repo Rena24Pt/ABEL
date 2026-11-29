@@ -242,6 +242,7 @@ class IpcServer:
         self._avatar: _Link | None = None  # the connected avatar, for notices
         self._notice_times: list[float] = []
         self._notice_lock = threading.Lock()
+        agent.rest.on_change = self._rest_changed
         self.confirm_timeout_s = confirm_timeout_s
         self.allowed_uid = os.geteuid() if allowed_uid is None else allowed_uid
         self._listener: socket.socket | None = None
@@ -413,7 +414,7 @@ class IpcServer:
 
     def _converse(self, link: _Link) -> None:
         link.send({
-            "type": "hello", "protocol": PROTOCOL, "state": "idle",
+            "type": "hello", "protocol": PROTOCOL, "state": self._at_ease(),
             "commands": [{"name": name, "usage": usage, "help": what} for name, usage, what in commands.COMMANDS],
         })  # fmt: skip
         while not self._closed:
@@ -462,7 +463,7 @@ class IpcServer:
                 reply = self.agent.handle_cloud(task, **options)
             except Exception:
                 link.send(_error("internal_error", "Something went wrong inside Mr. Kiri."))
-                link.send({"type": "state", "value": "idle"})
+                link.send({"type": "state", "value": self._at_ease()})
                 return
             self._send_reply(link, reply)
             return
@@ -472,7 +473,7 @@ class IpcServer:
         except Exception:
             text = "That command failed unexpectedly."
         link.send({"type": "command_result", "text": text})
-        link.send({"type": "state", "value": "idle"})
+        link.send({"type": "state", "value": self._at_ease()})
 
     def _model_context(self) -> int | None:
         """The loaded model's context size in tokens, asked from the model server now and then."""
@@ -488,13 +489,67 @@ class IpcServer:
         self._context_size = (time.monotonic(), size)
         return size
 
+    # --- rest mode ------------------------------------------------------------------------------
+
+    def _at_ease(self) -> str:
+        """The state he is in when nothing is being asked of him."""
+        return "resting" if self.agent.rest.active else "idle"
+
+    def _rest_changed(self, active: bool) -> None:
+        """He starts or stops resting. Resting, the local model leaves the GPU; the avatar is told."""
+        unloaded = False
+        if active and self.agent.models is not None and not self.agent.off_machine:
+            try:
+                ready = getattr(self.agent.llm, "is_loaded", None)
+                if ready is None or ready():
+                    self.agent.models.unload()
+                    unloaded = True
+            except Exception:  # noqa: BLE001  (a server that cannot unload: he rests all the same)
+                unloaded = False
+        try:
+            self.agent.audit.log("rest", active=active, forced=self.agent.rest.forced, model_unloaded=unloaded)
+        except Exception:  # noqa: BLE001
+            pass
+        avatar = self._avatar
+        if avatar is not None:
+            try:
+                avatar.send({"type": "state", "value": "resting" if active else "idle"})
+            except OSError:
+                pass
+
+    def _answer_resting(self, link: _Link, text: str) -> None:
+        """A question while he rests: the local model stays unloaded. It goes to the cloud brain, which
+        asks for a yes and shows what would be sent, as always; without one, he says he is resting."""
+        if self.agent.cloud is None:
+            link.send({
+                "type": "assistant_message", "source": "local", "actions": [], "cost_usd": None, "request_id": "",
+                "context_used": None, "context_size": None, "face": "tired",
+                "text": "I am resting while your game runs, so the model is not loaded, and there is no cloud "
+                        "brain set up to answer instead. /rest off wakes me.",
+            })  # fmt: skip
+            link.send({"type": "state", "value": self._at_ease()})
+            return
+        link.send({"type": "state", "value": "thinking"})
+        try:
+            reply = self.agent.handle_cloud(text)
+        except Exception:
+            link.send(_error("internal_error", "Something went wrong inside Mr. Kiri."))
+            link.send({"type": "state", "value": self._at_ease()})
+            return
+        if reply.error_code == "declined":
+            reply = AgentReply("Then it waits: I am resting while your game runs. /rest off wakes me and loads the model again.",
+                               reply.request_id, None, actions=reply.actions, face="tired")  # fmt: skip
+        self._send_reply(link, reply)
+
     def _answer(self, link: _Link, text: str) -> None:
+        if self.agent.rest.active:
+            return self._answer_resting(link, text)
         link.send({"type": "state", "value": "thinking"})
         try:
             reply = self.agent.handle(text)
         except Exception:  # a bug in the core: say so, stay up
             link.send(_error("internal_error", "Something went wrong inside Mr. Kiri."))
-            link.send({"type": "state", "value": "idle"})
+            link.send({"type": "state", "value": self._at_ease()})
             return
         self._send_reply(link, reply)
 
@@ -511,4 +566,4 @@ class IpcServer:
             "face": reply.face,
             "context_size": self._model_context() if reply.context_tokens is not None else None,
         })  # fmt: skip
-        link.send({"type": "state", "value": "idle"})
+        link.send({"type": "state", "value": self._at_ease()})

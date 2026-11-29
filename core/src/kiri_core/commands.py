@@ -45,6 +45,8 @@ Commands:
            /brain key NAME stores an API key (you type it hidden; it is never shown or logged)
   /memory  what Mr. Kiri remembers about you and of earlier conversations;
            /memory forget N removes fact N, /memory forget cN removes conversation note cN
+  /rest    is he resting (he does by himself while a game runs)? /rest on rests now,
+           /rest off wakes him
   /load    load a local model: /load NAME; without a name it lists them
   /unload  free the model's memory; your next question (or /load) loads a model again
   /model   list the local models; /model NAME switches; /model unload frees the memory
@@ -281,6 +283,19 @@ def _model_command(agent: Agent, line: str, out: TextIO) -> None:
         print(sanitize(str(exc)), file=out)
 
 
+def _rest_command(agent: Agent, line: str, out: TextIO) -> None:
+    """``/rest`` says whether he rests; ``/rest on`` rests now; ``/rest off`` wakes him."""
+    words = line.split()[1:]
+    if words == ["on"]:
+        agent.rest.rest()
+    elif words == ["off"]:
+        agent.rest.wake()
+    elif words:
+        print("Usage: /rest  or  /rest on  or  /rest off", file=out)
+        return
+    print(agent.rest.describe(), file=out)
+
+
 def _memory_command(agent: Agent, line: str, out: TextIO) -> None:
     """``/memory`` lists what is remembered; ``/memory forget N`` removes one fact (the user's own
     command, so it is done without a further question, and logged)."""
@@ -383,6 +398,7 @@ COMMANDS: tuple[tuple[str, str, str], ...] = (
     ("/model", "/model [NAME|unload]", "list, switch or unload local models"),
     ("/brain", "/brain [NAME]", "list the brains, or switch the one you talk to"),
     ("/cd", "/cd [PATH]", "show or set the current folder"),
+    ("/rest", "/rest [on|off]", "rest (free the GPU for a game) or wake up"),
     ("/memory", "/memory [forget N]", "what he remembers about you; remove a fact"),
     ("/cloud", "/cloud [options] TASK", "send a task to the cloud agent"),
 )
@@ -420,6 +436,8 @@ def run_text_command(agent: Agent, line: str) -> str:
         _brain_command(agent, line, out)
     elif word == "/memory":
         _memory_command(agent, line, out)
+    elif word == "/rest":
+        _rest_command(agent, line, out)
     else:
         return f"Unknown command {sanitize(word)!r}. Type / to see the commands."
     return out.getvalue().rstrip("\n")

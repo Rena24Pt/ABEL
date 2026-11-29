@@ -45,6 +45,7 @@ from kiri_core.tools.files import ListDir, ReadFile
 from kiri_core.tools.git import GitCommit, GitDiff, GitLog, GitPush, GitRunner, GitStatus
 from kiri_core import persona as persona_text
 from kiri_core.memory import Memory
+from kiri_core.rest import RestMode
 from kiri_core.tools.memory import Forget, Remember
 from kiri_core.tools.notes import AddNote, ReplaceInNote, WriteNote
 from kiri_core.tools.opening import ListApps, OpenApp, Opener, OpenPath, OpenUrl
@@ -267,6 +268,7 @@ class Agent:
         self.memory: Memory | None = None
         # How he speaks (see persona.py): text added to the end of the instructions, or None.
         self.persona: str | None = None
+        self.rest = RestMode()  # resting while the user plays (see rest.py); the interface listens to it
         self._noted = 0  # how many turns of the history are already in a note
         self._last_turn_at: float | None = None
         self.monotonic: Callable[[], float] = time.monotonic

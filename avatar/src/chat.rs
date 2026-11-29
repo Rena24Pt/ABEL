@@ -119,6 +119,8 @@ pub enum Mood {
     Trouble,
     /// No core, or no model answering.
     NoSignal,
+    /// Resting while the user plays: the model is off the GPU.
+    Resting,
 }
 
 /// (the pointer on the desktop, the box's size) when a resize began.
@@ -130,6 +132,7 @@ enum Tag {
     Standby,
     OnAir,
     NoSignal,
+    Resting,
 }
 
 pub struct Chat {
@@ -509,6 +512,7 @@ impl Chat {
             Tag::Standby => ("STANDBY", None),
             Tag::OnAir => ("ON AIR", Some("on-air")),
             Tag::NoSignal => ("NO SIGNAL", Some("no-signal")),
+            Tag::Resting => ("BE RIGHT BACK", Some("no-signal")),
         };
         self.tag.set_text(text);
         for known in ["on-air", "no-signal"] {
@@ -757,6 +761,10 @@ impl Chat {
                     self.tell_body(Body::Mood(Mood::Asking));
                 }
                 "offline" => self.set_tag(Tag::NoSignal, "the model is not answering. Is one loaded? /load lists them."),
+                "resting" => {
+                    self.set_tag(Tag::Resting, "resting while your game runs. /rest off wakes me.");
+                    self.tell_body(Body::Mood(Mood::Resting));
+                }
                 _ => {
                     self.set_tag(Tag::Standby, "");
                     self.tell_body(Body::Mood(Mood::Idle));

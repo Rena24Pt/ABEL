@@ -86,6 +86,14 @@ commands that start that way, or with what can follow a command: model names wit
 and `/model `, topics after `/guide `, brains after `/brain `. Text that does not start with `/` gets no
 suggestions, and the avatar does not send it: what the user is writing to Mr. Kiri goes nowhere until Enter.
 
+## Rest mode
+
+The `state` value `resting` means he is resting while the user plays: the local model is unloaded and stays so. It
+is sent when rest begins, in `hello` when an avatar connects meanwhile, and wherever `idle` would otherwise be
+sent. A `user_message` in this state is not answered by the local model: with a cloud agent set up it becomes a
+`confirm_request` of level `cloud` (as `/cloud TEXT` would), otherwise an `assistant_message` saying that he is
+resting. `idle` is sent when rest ends.
+
 ## Notices
 
 A second socket, `$XDG_RUNTIME_DIR/kiri-notify.sock` (mode 600, same owner check), takes short messages from

@@ -26,11 +26,12 @@ import json
 import shlex
 import signal
 import sys
+import threading
 import time
 from collections.abc import Callable
 from typing import TextIO
 
-from kiri_core import guide
+from kiri_core import guide, rest
 from kiri_core.agent import Agent, AgentReply, ToolAction, build_registry
 from kiri_core.audit import AuditLog
 from kiri_core.brains import CLOUD_MODES, TOOL_GROUPS, BrainError, Brains, is_this_machine, prepare_brain, write_brains
@@ -41,6 +42,7 @@ from kiri_core.commands import (  # noqa: F401  (HELP and the parser are part of
     _brain_command,
     _cd_command,
     _memory_command,
+    _rest_command,
     _guide_command,
     _model_command,
     normalise,
@@ -117,11 +119,14 @@ def serve(agent: Agent, out: TextIO) -> int:
         raise KeyboardInterrupt
 
     previous = signal.signal(signal.SIGTERM, stop)
+    watching = threading.Event()
+    threading.Thread(target=rest.watch, args=(agent.rest, watching), daemon=True).start()  # is a game running?
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        watching.set()
         signal.signal(signal.SIGTERM, previous)
         server.close()  # removes the socket file
         agent.end_conversation()  # what the last conversation was about, if a model is there to say
@@ -157,6 +162,8 @@ def _repl(
                 print("Conversation forgotten.", file=out)
             elif line == "/cd" or line.startswith("/cd "):
                 _cd_command(agent, line, out)
+            elif line == "/rest" or line.startswith("/rest "):
+                _rest_command(agent, line, out)
             elif line == "/memory" or line.startswith("/memory "):
                 _memory_command(agent, line, out)
             elif line == "/guide" or line.startswith("/guide "):

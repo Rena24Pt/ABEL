@@ -426,7 +426,7 @@ and not a JSON reply.
 | 4 | Behaviour: wandering, perching on windows, napping, asking for attention | in progress (done: the glitch teleport, standing on windows, "not here", wandering, walking short stretches, naps, hiding in fullscreen. Open: coming over for attention, a sleeping animation) |
 | 5 | Memory and personality | done: facts about the user that survive a restart, saved and removed only with a yes; a short note about each earlier conversation; `/memory`; his persona, with an expression chosen for every answer |
 | 6 | Proactive messages and reminders | done: `kiri notify "..."` lets your scripts speak through him (he comes over, waves and shows it; shown only, never read by a model), and due reminders are said by him, with a desktop notification as the fallback |
-| 7 | Rest mode while gaming (free the GPU, cloud on request) | planned |
+| 7 | Rest mode while gaming (free the GPU, cloud on request) | done: a fullscreen window with a busy GPU sends him to rest (the model is unloaded); a question meanwhile is offered to the cloud agent after a yes; `/rest on`, `/rest off` |
 | 8 | Voice (local speech-to-text and text-to-speech) | planned |
 | 9 | Cloud full mode, each risky step approved through the avatar | planned |
 | 10 | The avatar as the body of running coding-agent sessions | planned |
