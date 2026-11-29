@@ -792,11 +792,7 @@ impl Avatar {
     /// How far below his standing place his picture is put when he sits: the seat of the sitting
     /// pictures comes level with where his feet would stand, and his legs hang over the edge.
     fn seat_drop(&self) -> i32 {
-        let (Some(body), Ok(sit)) = (self.body.get(), self.art("sit")) else { return 0 };
-        if (sit.clip.cell_width as i32, sit.clip.cell_height as i32) != body.size {
-            return 0;
-        }
-        sit.clip.seat_line().map_or(0, |seat| (body.feet() - seat).max(0))
+        self.body.get().and_then(|body| Some((body.feet() - body.sits?.0).max(0))).unwrap_or(0)
     }
 
     /// On a window's edge he sits (when there are pictures of him sitting).
@@ -1388,7 +1384,10 @@ impl Avatar {
         self.head_mode.set(false);
         let size = (clip.cell_width as i32, clip.cell_height as i32);
         self.size.set(size);
-        self.body.set(Some(world::Body { size, figure: self.click_area.get().unwrap_or((0, 0, size.0, size.1)) }));
+        // With pictures of him sitting (at this size, with a seat line), he sits on windows.
+        let sits = self.art("sit").ok().filter(|sit| (sit.clip.cell_width as i32, sit.clip.cell_height as i32) == size);
+        let sits = sits.and_then(|sit| Some((sit.clip.seat_line()?, sit.figure?.1)));
+        self.body.set(Some(world::Body { size, figure: self.click_area.get().unwrap_or((0, 0, size.0, size.1)), sits }));
         let spot = if self.options.preview.is_some() { None } else { self.spot.borrow().clone().or_else(|| self.home()) };
         match spot {
             Some(spot) => self.place_body(&spot),

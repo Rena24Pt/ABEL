@@ -183,6 +183,9 @@ pub struct Body {
     pub size: (i32, i32),
     /// The visible figure inside the picture: x, y, width, height.
     pub figure: Area,
+    /// When he has pictures of himself sitting: the row of the picture his seat is on, and the top
+    /// row of his sitting figure. On a window he then sits, and needs less room above it.
+    pub sits: Option<(i32, i32)>,
 }
 
 impl Body {
@@ -216,7 +219,11 @@ pub fn perch(window: &Window, monitors: &[Monitor], body: Body) -> Option<Spot> 
     let (wx, wy, ww, _) = window.area;
     // His feet on the window's top edge: the figure's lowest row sits at the window's first row.
     let y = wy - body.feet();
-    let head = y + body.figure.1;
+    // Sitting, his seat is on the edge and his head is lower than when he stands.
+    let head = match body.sits {
+        Some((seat, top)) => wy - seat + top,
+        None => y + body.figure.1,
+    };
     if head < monitor.area.1 + monitor.reserved.1 {
         return None; // his head would be behind the bar, or off the top of the screen
     }
@@ -227,6 +234,8 @@ pub fn perch(window: &Window, monitors: &[Monitor], body: Body) -> Option<Spot> 
     if ww < body.figure.2 {
         return None; // narrower than he is
     }
+    // A window hanging off the side of the monitor: he stays on the part that can be seen.
+    let x = x.clamp(monitor.area.0, (monitor.area.0 + monitor.area.2 - body.size.0).max(monitor.area.0));
     Some(Spot {
         monitor: monitor.name.clone(),
         x: x - monitor.area.0,
@@ -242,7 +251,8 @@ pub fn perch_at(window: &Window, monitors: &[Monitor], body: Body, wanted_x: i32
     let spot = perch(window, monitors, body)?;
     let monitor = monitor_of(window.area, monitors)?;
     let (left, right) = (window.area.0 - monitor.area.0 - body.figure.0, window.area.0 - monitor.area.0 + window.area.2 - body.figure.0 - body.figure.2);
-    Some(Spot { x: wanted_x.clamp(left.min(right), right.max(left)), ..spot })
+    let widest = (monitor.area.2 - body.size.0).max(0);
+    Some(Spot { x: wanted_x.clamp(left.min(right), right.max(left)).clamp(0, widest), ..spot })
 }
 
 /// Where he ends up when the user lets go of him with his picture's top-left corner at (`x`, `y`)
@@ -251,13 +261,16 @@ pub fn perch_at(window: &Window, monitors: &[Monitor], body: Body, wanted_x: i32
 pub fn drop_spot(x: i32, y: i32, monitor: &Monitor, windows: &[Window], monitors: &[Monitor], body: Body, margin: i32) -> Spot {
     const NEAR: i32 = 70;
     let feet = y + body.feet();
+    // Held over a window he may be aimed with his feet at its edge or, when he sits, with his seat:
+    // an edge anywhere from a little above his seat to a little below his feet catches him.
+    let highest = y + body.sits.map_or(body.feet(), |(seat, _)| seat) - NEAR;
     let (left, right) = (x + body.figure.0, x + body.figure.0 + body.figure.2);
     let under = windows
         .iter()
         .filter(|w| monitor_of(w.area, monitors).is_some_and(|m| m.name == monitor.name))
         .filter(|w| {
             let (wx, wy) = (w.area.0 - monitor.area.0, w.area.1 - monitor.area.1);
-            (feet - wy).abs() <= NEAR && right > wx && left < wx + w.area.2
+            wy >= highest && wy <= feet + NEAR && right > wx && left < wx + w.area.2
         })
         .filter_map(|w| perch_at(w, monitors, body, x))
         .next();
@@ -490,7 +503,8 @@ pub fn away(here: &Spot, windows: &[Window], monitors: &[Monitor], body: Body, u
 mod tests {
     use super::*;
 
-    const BODY: Body = Body { size: (240, 384), figure: (62, 8, 110, 355) }; // his idle picture
+    const BODY: Body = Body { size: (240, 384), figure: (62, 8, 110, 355), sits: None }; // his idle picture
+    const SITTER: Body = Body { sits: Some((217, 26)), ..BODY }; // with pictures of him sitting
     const MARGIN: i32 = 24;
 
     fn monitors() -> Vec<Monitor> {
@@ -591,6 +605,32 @@ mod tests {
         let mut full = window("f", (0, 0, 1920, 1080), true, 2);
         full.fullscreen = true;
         assert_eq!(perch(&full, &all, BODY), None);
+    }
+
+    #[test]
+    fn sitting_he_needs_less_room_above_a_window_and_is_caught_by_his_seat_too() {
+        let all = monitors();
+        // A window with its top 321 px down: no room to stand on it, room to sit on it.
+        let high = window("f", (100, 321, 900, 700), true, 2);
+        assert_eq!(perch(&high, &all, BODY), None);
+        let spot = perch(&high, &all, SITTER).unwrap();
+        assert_eq!(spot.y, 321 - 363); // the rules keep counting from his feet; the avatar lowers the picture
+        // His sitting head would be behind the bar (24 px): 24 + 217 - 26 = 215 is the first row with room.
+        assert_eq!(perch(&window("f", (100, 214, 900, 700), true, 2), &all, SITTER), None);
+        assert!(perch(&window("f", (100, 215, 900, 700), true, 2), &all, SITTER).is_some());
+        assert_eq!(perch(&tiled("t1", 2), &all, SITTER), None); // a window that fills the screen: still no
+        // A window hanging off the right side of the monitor: he sits on the part that is on it.
+        let off = window("o", (83, 321, 1920, 1080), true, 2);
+        assert_eq!(perch(&off, &all, SITTER).unwrap().x, 1920 - 240);
+        assert_eq!(perch_at(&off, &all, SITTER, 5000).unwrap().x, 1920 - 240);
+        // Let go with his seat on the edge (his feet 146 px below it), or with his feet on it: caught.
+        let low = window("g", (400, 500, 900, 500), true, 2);
+        assert_eq!(drop_spot(450, 500 - 217, &all[0], &[low.clone()], &all, SITTER, MARGIN).on.as_deref(), Some("g"));
+        assert_eq!(drop_spot(450, 500 - 363, &all[0], &[low.clone()], &all, SITTER, MARGIN).on.as_deref(), Some("g"));
+        assert_eq!(drop_spot(450, 500 - 217 + 71, &all[0], &[low.clone()], &all, SITTER, MARGIN).on, None); // edge well above his seat
+        assert_eq!(drop_spot(450, 500 - 363 - 71, &all[0], &[low.clone()], &all, SITTER, MARGIN).on, None); // edge well below his feet
+        // Without sitting pictures the seat does not count.
+        assert_eq!(drop_spot(450, 500 - 217, &all[0], &[low], &all, BODY, MARGIN).on, None);
     }
 
     #[test]
