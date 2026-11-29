@@ -31,13 +31,14 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from kiri_core import commands, persona
+from kiri_core import menus as command_menus
 from kiri_core.brains import AGENT_KINDS
 from kiri_core.agent import Agent, AgentReply
 from kiri_core.confirm import DenyAll
 from kiri_core.sessions import Sessions
 from kiri_core.tools.base import ConfirmRequest
 
-PROTOCOL = 2
+PROTOCOL = 3
 MAX_TYPED_CHARS = 200  # how much typed text a suggestion request may carry
 CONTEXT_SIZE_TTL_S = 30.0
 MAX_LINE_BYTES = 64 * 1024
@@ -108,6 +109,9 @@ class _Command(_Strict):
 
     type: Literal["command"]
     text: str = Field(min_length=1, max_length=MAX_TEXT_CHARS)
+    # The chat box can show choices: a command that still needs one is answered with a `menu`
+    # instead of being run (see menus.py).
+    menus: bool = False
 
 
 class _Complete(_Strict):
@@ -484,11 +488,19 @@ class IpcServer:
                     items = []
                 link.send({"type": "completions", "for": message.text, "items": items})
             elif isinstance(message, _Command):
-                self._command(link, message.text.strip())
+                self._command(link, message.text.strip(), menus=message.menus)
             else:
                 self._answer(link, message.text, spoken=message.spoken)
 
-    def _command(self, link: _Link, line: str) -> None:
+    def _command(self, link: _Link, line: str, menus: bool = False) -> None:
+        if menus:
+            try:
+                menu = command_menus.menu(self.agent, line)
+            except Exception:  # a menu is a convenience: without one the command simply runs
+                menu = None
+            if menu is not None:
+                link.send(command_menus.as_message(menu, line))
+                return
         if line == "/reset":
             self.agent.reset()
             link.send({"type": "reset_done"})

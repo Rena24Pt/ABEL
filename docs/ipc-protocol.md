@@ -1,6 +1,6 @@
 # IPC protocol: avatar ↔ core
 
-Version 2. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
+Version 3. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
 user typed or clicked. They talk over a Unix socket.
 
 - **Socket:** `$XDG_RUNTIME_DIR/kiri.sock`, created by the core with mode 600. Start the core with
@@ -19,6 +19,7 @@ user typed or clicked. They talk over a Unix socket.
 | `assistant_message` | `text`, `request_id`, `source` (`local`, `cloud`, ...), `actions`, `cost_usd` (number or null), `context_used` and `context_size` (tokens, or null), `face` (one of his expressions, or null) | the answer, how full the model's context is after it, and the expression he chose for it. With `typing_ms` (a number, or null) the avatar types the text out one character every that many milliseconds, in step with the blips the voice service plays for it; null: shown at once. The core only sends a face from its fixed list; the avatar checks the name against its own list again before it becomes a file name |
 | `command_result` | `text` | what one of Mr. Kiri's own commands had to say |
 | `completions` | `for` (the typed text it answers), `items` (list of `{text, note}`) | suggestions for what is being typed |
+| `menu` | `for` (the command it answers), `title`, `note`, `items` (list of `{label, detail}` plus exactly one of `run`, `more`, `fill`) | the choices a command still needs (see "Menus") |
 | `confirm_request` | `id`, `action` (tool name), `level` (`change` or `cloud`), `summary`, `details` (list of `[label, value]`) | the user must say yes or no |
 | `error` | `code`, `message`, sometimes `request_id` | a request failed, or a message was not accepted |
 | `reset_done` | | the conversation was forgotten |
@@ -37,11 +38,35 @@ reached.
 | `user_message` | `text` (1 to 4000 characters) | what the user typed |
 | `confirm_response` | `id`, `approved` | the answer to the open `confirm_request` |
 | `reset` | | forget the conversation |
-| `command` | `text` (1 to 4000 characters, starts with `/`) | one of Mr. Kiri's own commands; the core runs it and never shows it to a model |
+| `command` | `text` (1 to 4000 characters, starts with `/`), `menus` (true or false; may be left out: false) | one of Mr. Kiri's own commands; the core runs it and never shows it to a model. With `menus` true, a command that still needs a choice is answered with `menu` and not run |
 | `complete` | `text` (at most 200 characters) | what is typed so far; answered with `completions` |
 
 Messages are validated strictly: an unknown type, a missing or extra field or a wrong value type gets
 `error` with code `bad_message`, and nothing else happens.
+
+## Menus
+
+Since version 3. The avatar sends a command with `"menus": true` when it can show choices. If the command
+still needs one (`/model` without a name, `/cloud` without a brain, a bare `/`), the core answers with one
+`menu` message and runs nothing:
+
+```json
+{"type": "command", "text": "/model", "menus": true}
+{"type": "menu", "for": "/model", "title": "MODEL", "note": "",
+ "items": [{"label": "small-q4", "detail": "loaded, 32K context", "run": "/model small-q4"},
+           {"label": "unload", "detail": "free the model's memory", "run": "/model unload"}]}
+```
+
+Each item has exactly one of:
+
+- `run`: a complete command. The avatar sends it as a `command` **without** `menus`, so it runs.
+- `more`: a longer partial command. The avatar sends it with `menus` true and gets the next menu.
+- `fill`: text for the entry line; the user types the rest (a task, a path) and sends it themselves.
+
+A command that is complete, unknown, or whose menu cannot be built is simply run, as without the flag. The
+core alone knows the choices; the avatar draws what it is sent. A picked item is an ordinary command line: it
+goes through the same handler, checks, confirmations and log as a typed one. A menu has at most 12 items;
+when more exist, `note` says how to reach them.
 
 ## Confirmations
 

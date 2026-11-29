@@ -336,3 +336,70 @@ def test_recent_folders_are_kept_newest_first_without_repeats_and_survive_a_rest
     kept.write_bytes(b"\xff\xfe\x00")
     assert Context(recent_file=kept).recent_folders(policy) == []
     assert Context().recent_folders(policy) == [] and Context(recent_file=tmp_path / "none" / "file").recent_folders(policy) == []
+
+
+# --- over the socket: a command may be answered with a menu ----------------------------------------------
+
+
+import threading  # noqa: E402
+
+from kiri_core.ipc import PROTOCOL, IpcServer  # noqa: E402
+
+from test_chat_commands import Client  # noqa: E402
+
+
+@pytest.fixture
+def served(agent, tmp_path):
+    server = IpcServer(agent, tmp_path / "kiri.sock")
+    server.start()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield Client(tmp_path / "kiri.sock"), agent
+    server.close()
+
+
+def test_a_command_that_needs_a_choice_is_answered_with_a_menu_and_nothing_runs(served) -> None:
+    him, agent = served
+    him.send({"type": "command", "text": "/rest", "menus": True})
+    answer = him.read()
+    assert answer["type"] == "menu" and answer["for"] == "/rest" and answer["title"] == "REST"
+    assert [i["run"] for i in answer["items"]] == ["/rest on", "/rest off"]
+    him.send({"type": "command", "text": "/help"})  # the very next message is this one's answer: the menu sent nothing more
+    assert him.read() == {"type": "state", "value": "thinking"} and him.read()["type"] == "command_result"
+    assert agent.rest.active is False
+
+
+def test_without_the_flag_and_for_a_complete_command_nothing_changes(served) -> None:
+    him, agent = served
+    him.send({"type": "command", "text": "/rest"})
+    assert [him.read()["type"] for _ in range(3)] == ["state", "command_result", "state"]
+    him.send({"type": "command", "text": "/rest", "menus": False})
+    assert [him.read()["type"] for _ in range(3)] == ["state", "command_result", "state"]
+    him.send({"type": "command", "text": "/rest on", "menus": True})  # complete: it runs
+    kinds = []
+    while kinds[-2:] != ["command_result", "state"]:
+        kinds.append(him.read()["type"])
+    assert "menu" not in kinds and agent.rest.active is True
+
+
+def test_a_menu_that_fails_to_build_falls_back_to_running_the_command(served, monkeypatch) -> None:
+    him, _ = served
+    monkeypatch.setattr(menus, "menu", lambda *a: 1 / 0)
+    him.send({"type": "command", "text": "/rest", "menus": True})
+    assert [him.read()["type"] for _ in range(3)] == ["state", "command_result", "state"]
+    assert "/load" in him.command("/help")  # and the server keeps serving
+
+
+def test_hello_says_version_3_and_a_menus_value_that_is_not_a_boolean_is_refused(served) -> None:
+    him, _ = served
+    assert him.hello["protocol"] == PROTOCOL == 3
+    for bad in ["yes", 1, None, [True]]:
+        him.send({"type": "command", "text": "/rest", "menus": bad})
+        assert him.until("error")["code"] == "bad_message"
+
+
+def test_reset_and_cloud_lines_still_take_their_own_paths_with_the_flag(served) -> None:
+    him, _ = served
+    him.send({"type": "command", "text": "/reset", "menus": True})
+    assert him.read() == {"type": "reset_done"}
+    him.send({"type": "command", "text": "/cloud", "menus": True})  # no cloud here: no menu, the usage line as always
+    assert him.read()["type"] == "command_result"
