@@ -304,6 +304,30 @@ is never read by a model and cannot start anything. Without him running, the sam
 desktop notification (`--no-fallback` turns that off). At most six notices a minute are shown, 500 characters
 each. With do-not-disturb on (`/quiet`) the notice still appears in the chat box, but he stays where he is.
 
+## Voice
+
+Talking to Mr. Kiri and hearing him answer. Everything runs on this PC.
+
+- **Push-to-talk.** Press the key bound to `kiri listen`, say what you want, and stop talking: he takes it
+  from there. Press again to end it early. What he heard appears in the chat box with a microphone mark and is
+  handled exactly like a typed message (same confirmations). A spoken sentence is never run as a `/command`.
+- **He answers aloud** when you asked aloud. `kiri hush` stops him at once; `kiri say "text"` makes him say
+  something.
+- **Wake phrase (optional).** With `wake_word = true` he listens all the time for a sentence that begins with
+  "Mr. Kiri" ("Mr. Kiri, how much disk space is free?"; or just "Mr. Kiri", and then your request). Other talk
+  is recognised on this PC and dropped at once. It is off unless you turn it on.
+- **Settings** are in `voice.toml` next to the other settings files (all optional):
+
+```toml
+voice = "en_GB-alan-medium"   # a Piper voice installed in the voice data folder
+wake_word = false             # true: listen all the time for "Mr. Kiri ..."
+speak = "spoken"              # which answers he says aloud: "spoken", "all" or "none"
+microphone = ""               # a PipeWire source name; empty: the default microphone
+```
+
+  After a change, restart the voice service.
+- If he hears nothing, check that the microphone is not muted (many have a button) and is the default input.
+
 ## Rest
 
 Rest mode: while you play, Mr. Kiri gives the graphics card back.

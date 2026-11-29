@@ -94,6 +94,17 @@ sent. A `user_message` in this state is not answered by the local model: with a 
 `confirm_request` of level `cloud` (as `/cloud TEXT` would), otherwise an `assistant_message` saying that he is
 resting. `idle` is sent when rest ends.
 
+## Voice
+
+The voice service reports over the notice socket with `{"type": "voice", "event": ..., "text": ...}`; the core
+passes it to the avatar: `listening` and `speaking` become the `state` values of the same name, `quiet` and
+`spoken` the resting state (`idle` or `resting`), and `heard` (with the recognised text, at most 1000 characters)
+becomes `{"type": "heard", "text": "..."}`. The avatar shows that text as the user's and sends it back as a
+`user_message` with `"spoken": true`, so a spoken request takes exactly the path of a typed one; it is never
+run as a command. After answering, the core hands the answer to the voice service's own socket
+(`kiri-voice.sock`: `{"type": "speak", "text": ..., "spoken": true|false}`), which decides by its settings
+whether to say it. `Not in this version yet` no longer lists the `listening` and `speaking` states.
+
 ## Notices
 
 A second socket, `$XDG_RUNTIME_DIR/kiri-notify.sock` (mode 600, same owner check), takes short messages from
@@ -111,4 +122,4 @@ the user's own scripts. It is what `kiri notify "..."` and a due reminder use.
 
 ## Not in this version yet
 
-Cancelling a running request, `/brain add` and `/brain key`, and the `listening` / `speaking` states (voice).
+Cancelling a running request, `/brain add` and `/brain key`.

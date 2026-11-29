@@ -1,0 +1,123 @@
+"""Tests for finding speech in microphone samples, the wake phrase, and text made speakable."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from kiri_voice.hearing import FRAME, MAX_SPOKEN_CHARS, RATE, Listener, after_wake, level, speakable
+
+
+def frames(seconds: float, loud: float, seed: int = 0) -> list[np.ndarray]:
+    rng = np.random.default_rng(seed)
+    count = int(seconds * RATE / FRAME)
+    return [(rng.standard_normal(FRAME) * loud).astype(np.float32) for _ in range(count)]
+
+
+def run(listener: Listener, *parts: list[np.ndarray]) -> tuple[str | None, float]:
+    fed = 0
+    for part in parts:
+        for frame in part:
+            fed += 1
+            result = listener.feed(frame)
+            if result is not None:
+                return result, fed * FRAME / RATE
+    return None, fed * FRAME / RATE
+
+
+def test_level_is_the_loudness_of_a_frame() -> None:
+    assert level(np.zeros(FRAME, dtype=np.float32)) == 0.0
+    assert level(np.full(FRAME, 0.5, dtype=np.float32)) == pytest.approx(0.5)
+    assert level(np.zeros(0, dtype=np.float32)) == 0.0
+
+
+def test_an_utterance_ends_after_a_pause() -> None:
+    listener = Listener(end_silence_s=1.0)
+    result, at = run(listener, frames(0.5, 0.002), frames(2.0, 0.2), frames(3.0, 0.002))
+    assert result == "done" and 3.4 < at < 3.7  # half a second of room, two of speech, one of pause
+    audio = listener.audio()
+    assert audio.dtype == np.float32 and 2.9 * RATE < len(audio) < 3.5 * RATE  # the speech with its edges, not the wait
+
+
+def test_a_short_pause_inside_a_sentence_does_not_end_it() -> None:
+    listener = Listener(end_silence_s=1.0)
+    result, at = run(listener, frames(1.0, 0.2), frames(0.6, 0.002), frames(1.0, 0.2), frames(2.0, 0.002))
+    assert result == "done" and at > 3.5
+
+
+def test_silence_alone_is_given_up_on() -> None:
+    result, at = run(Listener(give_up_s=3.0), frames(10.0, 0.002))
+    assert result == "nothing" and 2.9 < at < 3.2
+    result, _ = run(Listener(give_up_s=None), frames(10.0, 0.002))
+    assert result is None  # wake mode: it waits for as long as it takes
+
+
+def test_a_click_is_not_an_utterance() -> None:
+    result, _ = run(Listener(end_silence_s=0.5), frames(0.3, 0.002), frames(0.1, 0.5), frames(2.0, 0.002))
+    assert result == "nothing"
+
+
+def test_talking_on_and_on_is_cut_off() -> None:
+    result, at = run(Listener(max_s=5.0), frames(20.0, 0.2))
+    assert result == "done" and 4.9 < at < 5.4
+
+
+def test_speech_is_judged_against_the_room() -> None:
+    noisy = Listener(end_silence_s=0.8, max_s=4.0)
+    result, at = run(noisy, frames(10.0, 0.03))  # a fan: at first it sounds like someone who never pauses
+    assert result == "done" and 3.9 < at < 4.3
+    noisy.reset()
+    assert run(noisy, frames(6.0, 0.03))[0] == "nothing"  # now it is the room: no utterance starts
+    noisy.reset()
+    result, _ = run(noisy, frames(1.0, 0.03), frames(1.5, 0.4), frames(2.0, 0.03))
+    assert result == "done"  # and a voice well over the fan is still heard, and still ends
+
+
+def test_reset_starts_over() -> None:
+    listener = Listener(end_silence_s=0.5)
+    run(listener, frames(1.0, 0.2), frames(1.0, 0.002))
+    listener.reset()
+    assert len(listener.audio()) == 0
+    assert run(listener, frames(1.0, 0.2), frames(1.0, 0.002))[0] == "done"
+
+
+# --- the wake phrase ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("heard", "rest"), [
+    ("Mr. Kiri, how much disk space is free?", "how much disk space is free?"),
+    ("Mister Kiri what time is it", "what time is it"),
+    ("Hey, Mr Kiri! Open my notes.", "Open my notes."),
+    ("mr. kitty, are you there", "are you there"),          # how the recogniser may spell the name
+    (" Mister Curie: remind me at six", "remind me at six"),
+    ("Mr. Kiri.", ""),                                      # only the name: he listens for what comes next
+    ("OK Mister Kerry", ""),
+])  # fmt: skip
+def test_the_wake_phrase_is_found_at_the_start(heard: str, rest: str) -> None:
+    assert after_wake(heard) == rest
+
+
+@pytest.mark.parametrize("heard", [
+    "", "how much disk space is free?", "Kiri, what time is it",   # the bare name is not enough
+    "I told mister Kiri yesterday", "Mr. Smith, hello", "mysterious kitty", "Mister", "Mr.Kirill is here",
+    "the kitty is on the mister",
+])  # fmt: skip
+def test_other_talk_does_not_wake_him(heard: str) -> None:
+    assert after_wake(heard) is None
+
+
+# --- speakable text ------------------------------------------------------------------------------
+
+
+def test_markup_code_and_links_are_not_read_out() -> None:
+    said = speakable("**Splendid**, sir: the `root` disk has 584 GB free.\n- see https://example.org/a/b?c=d\n```\nls -la\n```")
+    assert said == "Splendid, sir: the root disk has 584 GB free. see a link (code, shown in the chat)"
+    assert "path, shown in the chat" in speakable("It is at ~/.config/hypr/hyprland.lua and ~/.config/hypr/macshell.lua, sir.")
+    assert speakable("Use read slash write mode") == "Use read slash write mode"
+    assert speakable("and/or") == "and slash or"
+
+
+def test_a_long_answer_is_cut_at_a_sentence() -> None:
+    said = speakable("This is a sentence. " * 100)
+    assert len(said) <= MAX_SPOKEN_CHARS + 30 and said.endswith("sentence. The rest is in the chat.")
+    assert speakable("") == "" and speakable("   \n ") == ""

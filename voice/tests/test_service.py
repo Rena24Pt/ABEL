@@ -1,0 +1,320 @@
+"""Tests for the voice service's coordination, with stand-ins for microphone, models and speaker."""
+
+from __future__ import annotations
+
+import threading
+import time
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from kiri_voice.engines import Config, ConfigError, clean_heard
+from kiri_voice.hearing import FRAME
+from kiri_voice.service import IDLE_UNLOAD_S, Voice
+
+
+def frames(seconds: float, loud: float) -> list[np.ndarray]:
+    rng = np.random.default_rng(1)
+    return [(rng.standard_normal(FRAME) * loud).astype(np.float32) for _ in range(int(seconds * 50))]
+
+
+class Mic:
+    def __init__(self, parts: list[np.ndarray], gate: threading.Event | None = None) -> None:
+        self.parts, self.closed, self.gate = list(parts), False, gate
+
+    def read(self):
+        if self.gate is not None:
+            self.gate.wait(2)
+        return self.parts.pop(0) if self.parts else None
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class Ears:
+    def __init__(self, *says: str) -> None:
+        self.says, self.heard, self.unloaded = list(says), [], 0
+
+    def hear(self, audio) -> str:
+        self.heard.append(len(audio))
+        return self.says.pop(0) if self.says else ""
+
+    def unload(self) -> None:
+        self.unloaded += 1
+
+
+class Mouth:
+    def __init__(self, fail: bool = False) -> None:
+        self.said, self.fail, self.unloaded = [], fail, 0
+
+    def say_to_file(self, text: str, path: Path) -> None:
+        if self.fail:
+            raise FileNotFoundError("no voice")
+        self.said.append(text)
+        path.write_bytes(b"RIFF")
+
+    def unload(self) -> None:
+        self.unloaded += 1
+
+
+class Speaker:
+    def __init__(self) -> None:
+        self.played, self.stopped, self.hold = [], 0, None
+
+    def play(self, path: Path) -> None:
+        self.played.append(path.exists())
+        if self.hold is not None:
+            self.hold.wait(2)
+
+    def stop(self) -> None:
+        self.stopped += 1
+        if self.hold is not None:
+            self.hold.set()
+
+
+def make(tmp_path: Path, *, mics=(), ears=None, mouth=None, speaker=None, **kw):
+    events: list[tuple[str, str | None]] = []
+    queue = list(mics)
+    files = iter(range(1000))
+    voice = Voice(ears=ears or Ears(), mouth=mouth or Mouth(), microphone=lambda: queue.pop(0), speaker=speaker or Speaker(),
+                  report=lambda event, text: events.append((event, text)), sound_file=lambda: tmp_path / f"s{next(files)}.wav", **kw)  # fmt: skip
+    return voice, events
+
+
+def wait_for(condition, seconds: float = 3.0) -> None:
+    deadline = time.monotonic() + seconds
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.005)
+    assert condition()
+
+
+SPEECH = frames(0.3, 0.002) + frames(1.5, 0.2) + frames(2.0, 0.002)
+
+
+# --- listening on request --------------------------------------------------------------------
+
+
+def test_what_is_said_after_the_key_goes_to_the_core_as_text(tmp_path: Path) -> None:
+    mic = Mic(SPEECH)
+    voice, events = make(tmp_path, mics=[mic], ears=Ears("How much disk space is free?"))
+    assert voice.listen() == "listening"
+    wait_for(lambda: len(events) == 2)
+    assert events == [("listening", None), ("heard", "How much disk space is free?")]
+    assert mic.closed and voice.status() == "idle"
+
+
+def test_nothing_said_means_nothing_sent(tmp_path: Path) -> None:
+    ears = Ears("should not be asked")
+    voice, events = make(tmp_path, mics=[Mic(frames(8.0, 0.002))], ears=ears)
+    voice.listen()
+    wait_for(lambda: len(events) == 2)
+    assert events == [("listening", None), ("quiet", None)]
+    assert ears.heard == []  # silence is not even given to the recogniser
+
+
+def test_a_second_press_stops_the_listening_and_uses_what_was_said(tmp_path: Path) -> None:
+    gate = threading.Event()
+    voice, events = make(tmp_path, mics=[Mic(frames(60.0, 0.2), gate)], ears=Ears("open my notes"))
+    voice.listen()
+    wait_for(lambda: events == [("listening", None)])
+    assert voice.listen("start") == "listening" and voice.status() == "listening"  # already listening: nothing new starts
+    assert voice.listen() == "stopping"
+    gate.set()
+    wait_for(lambda: len(events) == 2)
+    assert events[1] == ("heard", "open my notes")
+
+
+def test_a_missing_microphone_or_a_failing_model_is_just_silence(tmp_path: Path) -> None:
+    def no_mic():
+        raise FileNotFoundError("pw-record")
+
+    events: list = []
+    voice = Voice(ears=Ears(), mouth=Mouth(), microphone=no_mic, speaker=Speaker(), report=lambda e, t: events.append((e, t)),
+                  sound_file=lambda: tmp_path / "s.wav")  # fmt: skip
+    voice.listen()
+    wait_for(lambda: len(events) == 2)
+    assert events[-1] == ("quiet", None) and voice.status() == "idle"
+
+    class Deaf(Ears):
+        def hear(self, audio):
+            raise RuntimeError("model file is broken")
+
+    voice, events = make(tmp_path, mics=[Mic(SPEECH)], ears=Deaf())
+    voice.listen()
+    wait_for(lambda: len(events) == 2)
+    assert events[-1] == ("quiet", None)
+
+
+def test_a_very_long_transcript_is_cut(tmp_path: Path) -> None:
+    voice, events = make(tmp_path, mics=[Mic(SPEECH)], ears=Ears("word " * 1000))
+    voice.listen()
+    wait_for(lambda: len(events) == 2)
+    assert len(events[1][1]) == 1000
+
+
+def test_a_core_that_is_not_there_does_not_stop_the_voice(tmp_path: Path) -> None:
+    def gone(event, text):
+        raise ConnectionRefusedError
+
+    voice = Voice(ears=Ears("hello"), mouth=Mouth(), microphone=lambda: Mic(SPEECH), speaker=Speaker(), report=gone,
+                  sound_file=lambda: tmp_path / "s.wav")  # fmt: skip
+    voice.listen()
+    wait_for(lambda: voice.status() == "idle")
+    assert voice.say("Hello.", force=True) is True
+
+
+# --- speaking ----------------------------------------------------------------------------------
+
+
+def test_an_answer_to_a_spoken_question_is_said_and_a_typed_one_is_not(tmp_path: Path) -> None:
+    mouth, speaker = Mouth(), Speaker()
+    voice, events = make(tmp_path, mouth=mouth, speaker=speaker)
+    assert voice.say("**Splendid**, sir: 584 GB free.", spoken_question=True) is True
+    assert mouth.said == ["Splendid, sir: 584 GB free."] and speaker.played == [True]
+    assert events == [("speaking", None), ("spoken", None)]
+    assert not list(tmp_path.glob("*.wav"))  # the sound file is gone again
+    assert voice.say("typed question's answer") is False and len(mouth.said) == 1
+
+
+@pytest.mark.parametrize(("policy", "spoken", "said"), [("all", False, True), ("none", True, False), ("spoken", False, False)])
+def test_the_setting_decides_which_answers_are_said(tmp_path: Path, policy: str, spoken: bool, said: bool) -> None:
+    voice, _ = make(tmp_path, speak=policy)
+    assert voice.say("An answer.", spoken_question=spoken) is said
+    assert voice.say("Said because asked for by name.", force=True) is True
+
+
+def test_nothing_speakable_or_no_voice_installed_is_silence(tmp_path: Path) -> None:
+    voice, events = make(tmp_path)
+    assert voice.say("```\ncode only\n```" * 0 + "  ", force=True) is False and events == []
+    voice, events = make(tmp_path, mouth=Mouth(fail=True))
+    assert voice.say("Hello.", force=True) is False
+    assert events == [("spoken", None)] and voice.status() == "idle"
+
+
+def test_he_does_not_talk_over_himself_or_listen_while_talking(tmp_path: Path) -> None:
+    speaker = Speaker()
+    speaker.hold = threading.Event()
+    voice, events = make(tmp_path, speaker=speaker, mics=[Mic(SPEECH)])
+    thread = threading.Thread(target=voice.say, args=("A long answer.",), kwargs={"force": True})
+    thread.start()
+    wait_for(lambda: ("speaking", None) in events)
+    assert voice.status() == "speaking"
+    assert voice.say("Another.", force=True) is False
+    assert voice.listen() == "speaking"  # the key does nothing while he talks...
+    voice.hush()  # ...but he can be told to stop
+    thread.join(2)
+    assert speaker.stopped == 1 and voice.status() == "idle"
+
+
+# --- the wake phrase -----------------------------------------------------------------------------
+
+
+def run_wake(tmp_path: Path, heard: list[str], utterances: int):
+    parts: list[np.ndarray] = []
+    for _ in range(utterances):
+        parts += frames(0.3, 0.002) + frames(1.0, 0.2) + frames(1.2, 0.002)
+    ears = Ears(*heard)
+    follow_up = Mic(SPEECH)
+    voice, events = make(tmp_path, mics=[Mic(parts), follow_up, Mic([])], ears=ears, wake_word=True)
+    original = Mic.read
+
+    def read_then_close(self):
+        frame = original(self)
+        if frame is None and self is not follow_up:
+            voice.close()
+        return frame
+
+    Mic.read = read_then_close
+    try:
+        thread = threading.Thread(target=voice.wake_loop)
+        thread.start()
+        thread.join(5)
+    finally:
+        Mic.read = original
+    return voice, events, ears
+
+
+def test_only_talk_that_starts_with_his_name_reaches_the_core(tmp_path: Path) -> None:
+    voice, events, ears = run_wake(tmp_path, ["I think we should order pizza tonight", "Mr. Kiri, what time is it?", "pass the salt"], 3)
+    assert events == [("heard", "what time is it?")]  # the other two sentences went nowhere
+    assert len(ears.heard) == 3
+
+
+def test_his_name_alone_makes_him_listen_for_the_request(tmp_path: Path) -> None:
+    voice, events, ears = run_wake(tmp_path, ["Mister Kiri.", "open my downloads folder"], 1)
+    time.sleep(0.2)
+    assert ("listening", None) in events and events[-1] == ("heard", "open my downloads folder")
+
+
+# --- housekeeping --------------------------------------------------------------------------------
+
+
+def test_idle_models_are_dropped_but_the_wake_ear_stays(tmp_path: Path) -> None:
+    now = [0.0]
+    ears, mouth = Ears(), Mouth()
+    voice, _ = make(tmp_path, ears=ears, mouth=mouth, clock=lambda: now[0])
+    assert voice.tidy() is False
+    now[0] = IDLE_UNLOAD_S + 1
+    assert voice.tidy() is True and (ears.unloaded, mouth.unloaded) == (1, 1)
+    ears, mouth = Ears(), Mouth()
+    voice, _ = make(tmp_path, ears=ears, mouth=mouth, clock=lambda: now[0], wake_word=True)
+    now[0] += IDLE_UNLOAD_S + 1
+    assert voice.tidy() is True and (ears.unloaded, mouth.unloaded) == (0, 1)
+
+
+def test_the_recognisers_remarks_are_not_words() -> None:
+    assert clean_heard(" [BLANK_AUDIO] ") == ""
+    assert clean_heard("(wind blowing) Open my notes [music]") == "Open my notes"
+    assert clean_heard("  What   time\nis it? ") == "What time is it?"
+
+
+# --- settings ------------------------------------------------------------------------------------
+
+
+def test_settings_have_safe_defaults_and_are_checked(tmp_path: Path) -> None:
+    assert Config.load(tmp_path / "none.toml") == Config()
+    assert Config().wake_word is False and Config().speak == "spoken"
+    path = tmp_path / "voice.toml"
+    path.write_text('voice = "en_US-ryan-medium"\nwake_word = true\nspeak = "all"\nmicrophone = "alsa_input.usb-Mic_00.mono-fallback"\n')
+    assert Config.load(path) == Config(voice="en_US-ryan-medium", wake_word=True, speak="all", microphone="alsa_input.usb-Mic_00.mono-fallback")
+    for bad in ['voice = "../../etc/passwd"', 'voice = "alan"', 'voice = 5', 'wake_word = "yes"', 'speak = "loudly"',
+                'microphone = "x; rm -rf ~"', 'microphone = "--target=evil"' + " " , 'model = "large-v3"', 'extra = 1', "not toml ["]:  # fmt: skip
+        path.write_text(bad + "\n")
+        with pytest.raises(ConfigError):
+            Config.load(path)
+
+
+# --- requests over the socket ------------------------------------------------------------------
+
+
+def test_requests_are_a_fixed_small_set(tmp_path: Path) -> None:
+    from kiri_voice.__main__ import answer
+
+    mouth = Mouth()
+    voice, events = make(tmp_path, mouth=mouth, mics=[Mic(SPEECH)], ears=Ears("hello there"))
+    assert answer(voice, b'{"type": "status"}') == {"ok": True, "state": "idle"}
+    assert answer(voice, b'{"type": "speak", "text": "Hello, sir.", "force": true}')["ok"] is True
+    wait_for(lambda: mouth.said == ["Hello, sir."])
+    wait_for(lambda: voice.status() == "idle")
+    assert answer(voice, b'{"type": "listen"}') == {"ok": True, "state": "listening"}
+    wait_for(lambda: ("heard", "hello there") in events)
+    assert answer(voice, b'{"type": "hush"}')["ok"] is True
+    for bad in [b"", b"not json", b"[]", b'"speak"', b'{"type": "run", "command": "rm -rf ~"}', b'{"type": "speak"}',
+                b'{"type": "speak", "text": 5}', b'{"type": "speak", "text": "x", "file": "/etc/passwd"}',
+                b'{"type": "listen", "action": "forever"}', b'{"type": "listen", "source": "x"}', b'{"type": "status", "x": 1}', b"\xff\xfe"]:  # fmt: skip
+        assert answer(voice, bad) == {"ok": False, "error": "not a request"}, bad
+    assert mouth.said == ["Hello, sir."]
+
+
+def test_speaking_a_typed_answer_follows_the_setting(tmp_path: Path) -> None:
+    from kiri_voice.__main__ import answer
+
+    mouth = Mouth()
+    voice, _ = make(tmp_path, mouth=mouth)
+    answer(voice, b'{"type": "speak", "text": "Typed.", "spoken": false}')
+    answer(voice, b'{"type": "speak", "text": "Asked aloud.", "spoken": true}')
+    wait_for(lambda: mouth.said == ["Asked aloud."])
+    answer(voice, b'{"type": "speak", "text": "x", "spoken": "true"}')  # only a real true counts
+    time.sleep(0.1)
+    assert mouth.said == ["Asked aloud."]

@@ -11,3 +11,12 @@ material kept outside the repository; it is listed because the faces and sprites
 | `assets/concept/mr-kiri-v1-profile.png`, `mr-kiri-v1-three-quarter.png` | Kling AI (profile prompt) | 2026-11-24 | Same | None |
 | `assets/faces/*.png` | Kling AI (Prompt 3, expression sheet 1) | 2026-11-24 | Same | Isolated; glitch, scanlines and bezel removed; transparent background; upscaled 4× |
 | `assets/sprites/idle.png` | Leonardo AI, Hailuo 03 (image-to-video from `mr-kiri-v1-kling.png`) | 2026-11-24 | Free plan; public use allowed (confirmed by the owner) | Background removed; 16 frames 240×384 resampled; 2026-11-28: leftover background enclosed between the left arm and the body made transparent in all frames (edge pixels blended); the same for the small pockets around the left hand from frames 1–144 |
+
+## Voice models (not in this repository)
+
+Downloaded to `~/.local/share/kiri/voice/` on the machine that runs the voice; nothing of them is committed here.
+
+| Model | From | Licence | Use |
+|---|---|---|---|
+| Piper voice `en_GB-alan-medium` | `rhasspy/piper-voices` on Hugging Face; its model card names the dataset `mimic3-voices` `en_UK/apope_low` (a volunteer's recordings made for open-source speech synthesis) | "see dataset URL" in the model card: to be checked before any recording of his voice is published | his speaking voice (default; other installed Piper voices can be set in `voice.toml`) |
+| whisper.cpp `ggml-base.en` | downloaded by `pywhispercpp` from the whisper.cpp model repository | MIT (OpenAI Whisper weights) | speech recognition |

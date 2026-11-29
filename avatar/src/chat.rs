@@ -121,6 +121,10 @@ pub enum Mood {
     NoSignal,
     /// Resting while the user plays: the model is off the GPU.
     Resting,
+    /// The microphone is open: he is listening to the user.
+    Listening,
+    /// He is saying his answer aloud.
+    Talking,
 }
 
 /// (the pointer on the desktop, the box's size) when a resize began.
@@ -607,12 +611,12 @@ impl Chat {
                     self.note("Mr. Kiri's core is not running, so nobody is there to answer.");
                     return;
                 }
-                if let ToCore::UserMessage { text } = &message
+                if let ToCore::UserMessage { text, .. } = &message
                     && protocol::is_greeting(text)
                 {
                     self.tell_body(Body::Greeting);
                 }
-                if let ToCore::UserMessage { text } | ToCore::Command { text } = &message {
+                if let ToCore::UserMessage { text, .. } | ToCore::Command { text } = &message {
                     let bubble = self.text_label(text, "kiri-user");
                     bubble.set_halign(gtk::Align::End);
                     self.add(&bubble);
@@ -761,6 +765,14 @@ impl Chat {
                     self.tell_body(Body::Mood(Mood::Asking));
                 }
                 "offline" => self.set_tag(Tag::NoSignal, "the model is not answering. Is one loaded? /load lists them."),
+                "listening" => {
+                    self.set_tag(Tag::OnAir, "listening...");
+                    self.tell_body(Body::Mood(Mood::Listening));
+                }
+                "speaking" => {
+                    self.set_tag(Tag::OnAir, "");
+                    self.tell_body(Body::Mood(Mood::Talking));
+                }
                 "resting" => {
                     self.set_tag(Tag::Resting, "resting while your game runs. /rest off wakes me.");
                     self.tell_body(Body::Mood(Mood::Resting));
@@ -807,6 +819,25 @@ impl Chat {
             FromCore::Error { message, .. } => {
                 self.add(&self.text_label(&message, "kiri-error"));
                 self.tell_body(Body::Mood(Mood::Trouble));
+            }
+            FromCore::Heard { text } => {
+                // What the user said aloud: shown and sent like a typed message, but never run as a
+                // command (a misheard "slash reset" must not do anything).
+                let text = text.trim();
+                if text.is_empty() || text.chars().count() > protocol::MAX_TEXT_CHARS || self.connection.borrow().is_none() {
+                    return;
+                }
+                if !self.is_open() {
+                    self.window.present();
+                    self.tell_body(Body::Shown(true));
+                }
+                if protocol::is_greeting(text) {
+                    self.tell_body(Body::Greeting);
+                }
+                let bubble = self.text_label(&format!("\u{1F399} {text}"), "kiri-user");
+                bubble.set_halign(gtk::Align::End);
+                self.add(&bubble);
+                self.send(&ToCore::UserMessage { text: text.to_string(), spoken: true });
             }
             FromCore::Notice { text, title } => {
                 // Shown as it came (plain text, no markup), under its heading. The body is told

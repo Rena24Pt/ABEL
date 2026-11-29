@@ -257,3 +257,130 @@ def test_the_kiri_command_knows_notify_and_explains_itself(capsys) -> None:
     assert cli.main([]) == 2 and "usage" in capsys.readouterr().err
     assert cli.main(["chat"]) == 2
     assert cli.main(["notify", "x" * 501]) == 2  # passed on to notify, which refuses it
+
+
+# --- the voice service's reports ---------------------------------------------------------------
+
+
+def voice_line(event: str, text: str | None = None) -> bytes:
+    return json.dumps({"type": "voice", "event": event, "text": text}).encode() + b"\n"
+
+
+def test_what_the_voice_heard_reaches_the_avatar_as_heard_text(running) -> None:
+    server, agent, llm = running
+    him = avatar(server)
+    assert raw(server.notify_path, voice_line("listening")) == {"type": "voice_done", "shown": True}
+    assert him.until("state")["value"] == "listening"
+    assert raw(server.notify_path, voice_line("heard", "  How much disk\nspace is \x1b[31mfree? "))["shown"] is True
+    assert him.until("heard") == {"type": "heard", "text": "How much disk space is [31mfree?"}
+    raw(server.notify_path, voice_line("speaking"))
+    assert him.until("state")["value"] == "speaking"
+    raw(server.notify_path, voice_line("spoken"))
+    assert him.until("state")["value"] == "idle"
+    assert llm.calls == [] and agent.history == []  # hearing something asks nobody anything: the avatar sends it
+    him.close()
+
+
+@pytest.mark.parametrize("line", [
+    b'{"type": "voice", "event": "heard"}\n',                                   # heard, but nothing
+    b'{"type": "voice", "event": "heard", "text": "   "}\n',
+    b'{"type": "voice", "event": "shout", "text": "x"}\n',
+    b'{"type": "voice", "event": "heard", "text": "' + b"x" * 1001 + b'"}\n',
+    b'{"type": "voice", "event": "heard", "text": "x", "approved": true}\n',
+])  # fmt: skip
+def test_a_voice_report_that_is_not_one_is_refused(running, line: bytes) -> None:
+    server, _, _ = running
+    him = avatar(server)
+    assert raw(server.notify_path, line)["type"] == "error"
+    assert notify.send("still fine", path=server.notify_path) is True
+    assert him.until("notice")["text"] == "still fine" and him.seen == []
+    him.close()
+
+
+def test_without_an_avatar_a_voice_report_goes_nowhere(running) -> None:
+    server, _, _ = running
+    assert raw(server.notify_path, voice_line("heard", "hello")) == {"type": "voice_done", "shown": False}
+
+
+def test_a_spoken_question_has_its_answer_sent_to_the_voice_and_a_typed_one_is_marked_typed(tmp_path: Path, policy: Policy) -> None:
+    from fakes import text as says
+
+    got: list[dict] = []
+    voice_sock = tmp_path / "kiri-voice.sock"
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    listener.bind(str(voice_sock))
+    listener.listen(2)
+
+    def voice_service() -> None:
+        for _ in range(2):
+            conn, _ = listener.accept()
+            with conn:
+                got.append(json.loads(conn.recv(65536).split(b"\n")[0]))
+                conn.sendall(b'{"ok": true}\n')
+
+    threading.Thread(target=voice_service, daemon=True).start()
+    agent = Agent(FakeLLM(says("584 GB, sir.\n[face: smirk]"), says("Typed answer.")), build_registry(policy),
+                  AuditLog(tmp_path / "audit.jsonl"), policy=policy)  # fmt: skip
+    server = IpcServer(agent, tmp_path / "kiri.sock", notify_path=tmp_path / "kiri-notify.sock", voice_path=voice_sock)
+    server.start()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        him = avatar(server)
+        him.send({"type": "user_message", "text": "How much disk space is free?", "spoken": True})
+        assert him.until("assistant_message")["text"] == "584 GB, sir."
+        him.send({"type": "user_message", "text": "and typed?"})
+        him.until("assistant_message")
+        him.send({"type": "user_message", "text": "x", "spoken": "yes"})  # only a real boolean
+        assert him.until("error")["code"] == "bad_message"
+        for _ in range(100):
+            if len(got) == 2:
+                break
+            threading.Event().wait(0.02)
+        assert got == [{"type": "speak", "text": "584 GB, sir.", "spoken": True}, {"type": "speak", "text": "Typed answer.", "spoken": False}]
+        him.close()
+    finally:
+        server.close()
+        listener.close()
+
+
+def test_no_voice_service_is_no_problem(running) -> None:
+    server, agent, llm = running
+    from fakes import text as says
+
+    llm.script.append(says("Fine."))
+    server.voice_path = server.path.with_name("no-such-voice.sock")
+    him = avatar(server)
+    him.send({"type": "user_message", "text": "hello", "spoken": True})
+    assert him.until("assistant_message")["text"] == "Fine."
+    him.close()
+
+
+def test_the_kiri_command_talks_to_the_voice_service(tmp_path: Path, monkeypatch, capsys) -> None:
+    from kiri_core import cli
+
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    assert cli.main(["listen"]) == 1 and "voice is not running" in capsys.readouterr().err
+    got: list[dict] = []
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    listener.bind(str(tmp_path / "kiri-voice.sock"))
+    listener.listen(4)
+
+    def voice_service() -> None:
+        while True:
+            try:
+                conn, _ = listener.accept()
+            except OSError:
+                return
+            with conn:
+                got.append(json.loads(conn.recv(65536).split(b"\n")[0]))
+                conn.sendall(b'{"ok": true, "state": "idle"}\n')
+
+    threading.Thread(target=voice_service, daemon=True).start()
+    try:
+        assert cli.main(["listen"]) == 0 and cli.main(["listen", "stop"]) == 0
+        assert cli.main(["say", "Good", "evening,", "sir."]) == 0 and cli.main(["hush"]) == 0
+        assert cli.main(["listen", "forever"]) == 2 and cli.main(["say"]) == 2 and cli.main(["hush", "now"]) == 2
+    finally:
+        listener.close()
+    assert got == [{"type": "listen", "action": "toggle"}, {"type": "listen", "action": "stop"},
+                   {"type": "speak", "text": "Good evening, sir.", "force": True}, {"type": "hush"}]  # fmt: skip

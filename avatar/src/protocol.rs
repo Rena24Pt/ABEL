@@ -82,6 +82,10 @@ pub enum FromCore {
         message: String,
     },
     ResetDone,
+    /// What the voice service heard the user say: it goes into the chat as if it had been typed.
+    Heard {
+        text: String,
+    },
     /// Something one of the user's scripts (or a reminder) wants said: shown, never answered.
     Notice {
         text: String,
@@ -100,7 +104,12 @@ pub fn parse(line: &str) -> Option<FromCore> {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ToCore {
-    UserMessage { text: String },
+    UserMessage {
+        text: String,
+        /// Said aloud and heard by the voice service, not typed: the answer may be spoken too.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        spoken: bool,
+    },
     ConfirmResponse { id: String, approved: bool },
     Reset,
     /// One of Mr. Kiri's own commands ("/load ..."). The core runs it; it never goes to a model.
@@ -223,7 +232,7 @@ pub fn typed(input: &str) -> Typed {
         // A command is sent as a command: the core runs it itself and never shows it to a model.
         return Typed::Send(ToCore::Command { text: text.to_string() });
     }
-    Typed::Send(ToCore::UserMessage { text: text.to_string() })
+    Typed::Send(ToCore::UserMessage { text: text.to_string(), spoken: false })
 }
 
 #[cfg(test)]
@@ -273,6 +282,7 @@ mod tests {
             Some(FromCore::Notice { text: "The backup is done.".into(), title: Some("Backup".into()) })
         );
         assert_eq!(parse(r#"{"type": "notice", "text": "x", "title": null}"#), Some(FromCore::Notice { text: "x".into(), title: None }));
+        assert_eq!(parse(r#"{"type": "heard", "text": "what time is it"}"#), Some(FromCore::Heard { text: "what time is it".into() }));
         assert_eq!(
             parse(r#"{"type": "error", "code": "llm_unavailable", "message": "Down.", "request_id": "r1"}"#),
             Some(FromCore::Error { code: "llm_unavailable".into(), message: "Down.".into() })
@@ -307,7 +317,10 @@ mod tests {
 
     #[test]
     fn messages_to_the_core_are_single_lines_in_the_protocols_shape() {
-        let said = ToCore::UserMessage { text: "two\nlines \"quoted\"".into() }.line();
+        let aloud = ToCore::UserMessage { text: "hello".into(), spoken: true }.line();
+        assert_eq!(aloud, "{\"type\":\"user_message\",\"text\":\"hello\",\"spoken\":true}\n");
+        let said = ToCore::UserMessage { text: "two\nlines \"quoted\"".into(), spoken: false }.line();
+        assert!(!said.contains("spoken")); // typed: the field is simply not there
         assert_eq!(said, "{\"type\":\"user_message\",\"text\":\"two\\nlines \\\"quoted\\\"\"}\n");
         assert_eq!(said.matches('\n').count(), 1);
         assert_eq!(ToCore::ConfirmResponse { id: "c1".into(), approved: true }.line(), "{\"type\":\"confirm_response\",\"id\":\"c1\",\"approved\":true}\n");
@@ -355,7 +368,7 @@ mod tests {
 
     #[test]
     fn typed_text_becomes_a_message_and_commands_are_sent_as_commands() {
-        assert_eq!(typed("  where is my config?  "), Typed::Send(ToCore::UserMessage { text: "where is my config?".into() }));
+        assert_eq!(typed("  where is my config?  "), Typed::Send(ToCore::UserMessage { text: "where is my config?".into(), spoken: false }));
         assert_eq!(typed("   "), Typed::Nothing);
         assert_eq!(typed("/reset"), Typed::Send(ToCore::Reset));
         // Commands go to the core as commands, never as something for the model to read.

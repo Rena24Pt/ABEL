@@ -396,6 +396,25 @@ avatar asks Hyprland (`cursorpos`, read-only), ten times a second; head mode nee
 him out of every frame (including background enclosed between an arm and the body), finds the frames that
 form one seamless loop, and scales them to the sprite size. Its docstring says how to run it.
 
+## Voice
+
+The voice is a third small program, [`voice/`](voice/) (Python, its own environment). It decides nothing: what it
+hears goes into Mr. Kiri's chat box as text, exactly as if it had been typed, and what he answers it says aloud.
+
+- **Listening when asked:** `kiri listen` (bind it to a key) opens the microphone until you stop talking; the
+  same again ends it early. Speech is recognised by whisper.cpp (`base.en`, on the CPU, about half a second for
+  a sentence).
+- **A wake phrase, if you want one:** with `wake_word = true` in `~/.config/kiri/voice.toml` the microphone is
+  listened to all the time, on this machine only, and a sentence that begins with "Mr. Kiri" is taken as a
+  request. Everything else is recognised and thrown away at once: it is not kept, logged or sent anywhere. Off
+  by default.
+- **Speaking:** Piper, on the CPU. By default he says the answers to what you asked aloud (`speak = "spoken"`;
+  `"all"` or `"none"` change that). `kiri say "..."` makes him say something; `kiri hush` stops him.
+- **What is heard is not trusted more than what is typed:** it goes through the same agent, tools and
+  confirmation cards, and a spoken sentence is never run as a `/command`.
+- **Light when idle:** the models load when first needed and are dropped after three idle minutes (about 35 MB
+  idle). The model files live in `~/.local/share/kiri/voice/` and are not part of this repository.
+
 ## Persona
 
 Mr. Kiri speaks as a 1930s radio showman who is also an impeccable butler: charming, composed, a little smug,
@@ -427,7 +446,7 @@ and not a JSON reply.
 | 5 | Memory and personality | done: facts about the user that survive a restart, saved and removed only with a yes; a short note about each earlier conversation; `/memory`; his persona, with an expression chosen for every answer |
 | 6 | Proactive messages and reminders | done: `kiri notify "..."` lets your scripts speak through him (he comes over, waves and shows it; shown only, never read by a model), and due reminders are said by him, with a desktop notification as the fallback |
 | 7 | Rest mode while gaming (free the GPU, cloud on request) | done: a fullscreen window with a busy GPU sends him to rest (the model is unloaded); a question meanwhile is offered to the cloud agent after a yes; `/rest on`, `/rest off` |
-| 8 | Voice (local speech-to-text and text-to-speech) | planned |
+| 8 | Voice (local speech-to-text and text-to-speech) | done: push-to-talk on a key, an optional wake phrase ("Mr. Kiri, ..."), answers to spoken questions said aloud; whisper.cpp and Piper, both on the CPU |
 | 9 | Cloud full mode, each risky step approved through the avatar | planned |
 | 10 | The avatar as the body of running coding-agent sessions | planned |
 | Later | A control panel: one window, opened and closed with a key, with everything he remembers (facts and conversation notes), settings for him, the model server and the cloud brains, a bigger chat, and information about the project | planned for the end of the roadmap |

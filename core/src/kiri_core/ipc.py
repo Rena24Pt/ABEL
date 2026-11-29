@@ -48,6 +48,9 @@ MAX_NOTICE_CHARS = 500
 MAX_NOTICE_TITLE_CHARS = 60
 NOTICES_PER_MINUTE = 6  # more than that is a script gone wrong
 NOTIFY_READ_TIMEOUT_S = 2.0
+VOICE_SOCKET_NAME = "kiri-voice.sock"  # the voice service's own socket: answers go there to be said aloud
+MAX_HEARD_CHARS = 1000
+VOICE_EVENTS_PER_MINUTE = 60
 
 
 class IpcError(Exception):
@@ -82,6 +85,7 @@ class _Strict(BaseModel):
 class _UserMessage(_Strict):
     type: Literal["user_message"]
     text: str = Field(min_length=1, max_length=MAX_TEXT_CHARS)
+    spoken: bool = False  # said aloud (heard by the voice service): the answer may be said aloud too
 
 
 class _ConfirmResponse(_Strict):
@@ -116,8 +120,17 @@ class _Notify(_Strict):
     title: str | None = Field(default=None, max_length=MAX_NOTICE_TITLE_CHARS)
 
 
+class _Voice(_Strict):
+    """What the voice service reports: it started or stopped listening or speaking, or it heard
+    something. Like a notice, it comes over the notice socket and is passed to the avatar."""
+
+    type: Literal["voice"]
+    event: Literal["listening", "quiet", "heard", "speaking", "spoken"]
+    text: str | None = Field(default=None, max_length=MAX_HEARD_CHARS)
+
+
 _INCOMING = {"user_message": _UserMessage, "confirm_response": _ConfirmResponse, "reset": _Reset,
-             "command": _Command, "complete": _Complete, "notify": _Notify}  # fmt: skip
+             "command": _Command, "complete": _Complete, "notify": _Notify, "voice": _Voice}  # fmt: skip
 
 
 def _parse(line: bytes) -> _Strict | None:
@@ -234,12 +247,15 @@ class IpcServer:
         confirm_timeout_s: float = DEFAULT_CONFIRM_TIMEOUT_S,
         allowed_uid: int | None = None,
         notify_path: Path | None = None,
+        voice_path: Path | None = None,
     ) -> None:
         self.agent = agent
         self.path = Path(path)
         self.notify_path = Path(notify_path) if notify_path is not None else None
         self._notify_listener: socket.socket | None = None
         self._avatar: _Link | None = None  # the connected avatar, for notices
+        self.voice_path = Path(voice_path) if voice_path is not None else None
+        self._voice_times: list[float] = []
         self._notice_times: list[float] = []
         self._notice_lock = threading.Lock()
         agent.rest.on_change = self._rest_changed
@@ -327,6 +343,9 @@ class IpcServer:
                 link.send(_error("bad_message", "Send one line: a notify message."))
                 return
             message = _parse(line) if line is not None else None
+            if isinstance(message, _Voice):
+                link.send(self._voice_event(message))
+                return
             text = clean_notice(message.text) if isinstance(message, _Notify) else ""
             if not text:
                 link.send(_error("bad_message", "That is not a notice I can show."))
@@ -426,7 +445,7 @@ class IpcServer:
             if line is None:
                 return
             message = _parse(line)
-            if message is None or isinstance(message, _Notify):  # notices have a socket of their own
+            if message is None or isinstance(message, (_Notify, _Voice)):  # those have a socket of their own
                 link.send(_error("bad_message", "That message is not valid."))
             elif isinstance(message, _ConfirmResponse):
                 link.send(_error("nothing_to_confirm", "There is no open confirmation."))
@@ -442,7 +461,7 @@ class IpcServer:
             elif isinstance(message, _Command):
                 self._command(link, message.text.strip())
             else:
-                self._answer(link, message.text)
+                self._answer(link, message.text, spoken=message.spoken)
 
     def _command(self, link: _Link, line: str) -> None:
         if line == "/reset":
@@ -488,6 +507,55 @@ class IpcServer:
             size = None
         self._context_size = (time.monotonic(), size)
         return size
+
+    # --- voice ----------------------------------------------------------------------------------
+
+    def _voice_event(self, message: _Voice) -> dict[str, Any]:
+        """The voice service says what it is doing. The avatar shows it; what was heard goes into the
+        chat box as the user's own words (the avatar sends it back as an ordinary message, so it is
+        confirmed, logged and answered exactly like a typed one)."""
+        now = time.monotonic()
+        with self._notice_lock:
+            self._voice_times = [t for t in self._voice_times if now - t < 60.0]
+            if len(self._voice_times) >= VOICE_EVENTS_PER_MINUTE:
+                return _error("too_many", "Too many voice events in a minute: this one was dropped.")
+            self._voice_times.append(now)
+        avatar = self._avatar
+        if avatar is None:
+            return {"type": "voice_done", "shown": False}
+        heard = clean_notice(message.text or "").replace("\n", " ") if message.event == "heard" else ""
+        if message.event == "heard" and not heard:
+            return _error("bad_message", "Nothing was heard.")
+        out = {
+            "listening": {"type": "state", "value": "listening"},
+            "speaking": {"type": "state", "value": "speaking"},
+            "quiet": {"type": "state", "value": self._at_ease()},
+            "spoken": {"type": "state", "value": self._at_ease()},
+            "heard": {"type": "heard", "text": heard},
+        }[message.event]
+        try:
+            avatar.send(out)
+        except OSError:
+            return {"type": "voice_done", "shown": False}
+        return {"type": "voice_done", "shown": True}
+
+    def _speak(self, text: str, spoken: bool) -> None:
+        """Hand an answer to the voice service, which decides by its own settings whether to say it.
+        Not waited for, and no voice service is no error."""
+        if self.voice_path is None:
+            return
+
+        def send() -> None:
+            try:
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                    sock.settimeout(2)
+                    sock.connect(str(self.voice_path))
+                    sock.sendall(json.dumps({"type": "speak", "text": text[:8000], "spoken": spoken}).encode("utf-8") + b"\n")
+                    sock.recv(1024)
+            except OSError:
+                pass
+
+        threading.Thread(target=send, daemon=True).start()
 
     # --- rest mode ------------------------------------------------------------------------------
 
@@ -541,7 +609,7 @@ class IpcServer:
                                reply.request_id, None, actions=reply.actions, face="tired")  # fmt: skip
         self._send_reply(link, reply)
 
-    def _answer(self, link: _Link, text: str) -> None:
+    def _answer(self, link: _Link, text: str, spoken: bool = False) -> None:
         if self.agent.rest.active:
             return self._answer_resting(link, text)
         link.send({"type": "state", "value": "thinking"})
@@ -552,6 +620,8 @@ class IpcServer:
             link.send({"type": "state", "value": self._at_ease()})
             return
         self._send_reply(link, reply)
+        if not reply.error_code:
+            self._speak(reply.text, spoken)
 
     def _send_reply(self, link: _Link, reply: AgentReply) -> None:
         if reply.error_code:

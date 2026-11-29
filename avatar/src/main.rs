@@ -1180,7 +1180,7 @@ impl Avatar {
         let now = Instant::now();
         let mood = self.mood.get();
         let chat_open = self.chat.as_ref().is_some_and(|chat| chat.is_open());
-        let busy = chat_open || matches!(mood, chat::Mood::Thinking | chat::Mood::Asking) || self.active_until.get().is_some_and(|until| until > now);
+        let busy = chat_open || matches!(mood, chat::Mood::Thinking | chat::Mood::Asking | chat::Mood::Listening | chat::Mood::Talking) || self.active_until.get().is_some_and(|until| until > now);
         let feeling = self.attention.borrow().feeling;
         let bidding = matches!(feeling, world::Feeling::Bidding(_));
         let name = match mood {
@@ -1192,6 +1192,7 @@ impl Avatar {
             _ if matches!(feeling, world::Feeling::Sulking(_)) && !busy => "bored",
             chat::Mood::NoSignal => "tired",
             chat::Mood::Resting => "bored", // off duty while the user plays
+            chat::Mood::Listening => "curious",
             _ => "smirk",
         };
         self.view.set_thinking(mood == chat::Mood::Thinking);
@@ -1331,6 +1332,9 @@ impl Avatar {
                 }
                 if !thinks && was == chat::Mood::Thinking && !self.acting.get() && self.can_act() {
                     return self.settle(); // the hand comes down
+                }
+                if mood == chat::Mood::Talking && was != chat::Mood::Talking && self.can_act() && !self.acting.get() {
+                    return self.act(vec![("talk_gesture", false)]); // saying it aloud: he talks with his hands
                 }
                 return self.refresh_look();
             }

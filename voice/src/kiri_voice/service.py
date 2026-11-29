@@ -1,0 +1,180 @@
+"""The voice service: listens when asked (or for the wake phrase), and says answers aloud.
+
+It decides nothing. What it hears goes to Mr. Kiri's core as text (and from there into the chat
+box, exactly as if it had been typed); what the core gives it to say, it says. One thing happens
+at a time: while he speaks the microphone is not listened to, so he never hears himself.
+
+``report(event, text)`` tells the core what is going on: ``listening``, ``quiet``, ``heard``
+(with the text), ``speaking``, ``spoken``.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections.abc import Callable
+
+from kiri_voice.hearing import Listener, after_wake, speakable
+
+IDLE_UNLOAD_S = 180.0  # models are dropped after this long without use
+WAKE_FOLLOW_UP_S = 6.0  # after "Mr. Kiri" alone: how long he waits for the request
+MAX_HEARD_CHARS = 1000
+
+
+class Voice:
+    def __init__(self, *, ears, mouth, microphone: Callable[[], object], speaker, report: Callable[[str, str | None], None],
+                 sound_file: Callable[[], object], speak: str = "spoken", wake_word: bool = False,
+                 clock: Callable[[], float] = time.monotonic) -> None:  # fmt: skip
+        self.ears, self.mouth, self.speaker = ears, mouth, speaker
+        self._microphone, self._sound_file, self._report = microphone, sound_file, report
+        self.speak_policy, self.wake_word, self.clock = speak, wake_word, clock
+        self._lock = threading.Lock()
+        self._listening: threading.Event | None = None  # set to stop the capture that is running
+        self._speaking = False
+        self._closed = False
+        self._last_use = clock()
+
+    # --- listening on request ------------------------------------------------------------------
+
+    def listen(self, action: str = "toggle") -> str:
+        """Start or stop listening (push-to-talk). Returns what it is doing now."""
+        with self._lock:
+            running = self._listening
+            if running is not None:
+                if action in ("stop", "toggle"):
+                    running.set()  # the capture ends and what was said so far is used
+                return "listening" if action == "start" else "stopping"
+            if action == "stop" or self._speaking:
+                return "speaking" if self._speaking else "idle"
+            stop = threading.Event()
+            self._listening = stop
+        threading.Thread(target=self._capture_once, args=(stop,), daemon=True).start()
+        return "listening"
+
+    def _capture_once(self, stop: threading.Event, give_up_s: float = 6.0) -> None:
+        text = ""
+        try:
+            self._tell("listening")
+            listener = Listener(give_up_s=give_up_s)
+            microphone = self._microphone()
+            result = None
+            try:
+                while not stop.is_set():
+                    frame = microphone.read()
+                    result = listener.feed(frame) if frame is not None else "nothing"
+                    if result is not None:
+                        break
+            finally:
+                microphone.close()
+            # Nothing was said: the recogniser is not even loaded for it.
+            text = self.ears.hear(listener.audio())[:MAX_HEARD_CHARS] if result != "nothing" else ""
+        except Exception:  # noqa: BLE001  (no microphone, no model: nothing was heard)
+            text = ""
+        finally:
+            with self._lock:
+                self._listening = None
+            self._last_use = self.clock()
+        self._tell("heard", text) if text else self._tell("quiet")
+
+    # --- the wake phrase -------------------------------------------------------------------------
+
+    def wake_loop(self) -> None:
+        """Listen all the time for "Mr. Kiri ..." (run in a thread of its own; ends with ``close``)."""
+        while not self._closed:
+            try:
+                microphone = self._microphone()
+            except Exception:  # noqa: BLE001
+                time.sleep(5)
+                continue
+            listener = Listener(give_up_s=None, end_silence_s=0.8, max_s=15.0)
+            try:
+                while not self._closed:
+                    frame = microphone.read()
+                    if frame is None:
+                        break
+                    if self._speaking or self._listening is not None:
+                        listener.reset()  # his own voice, or a capture that was asked for: not for this ear
+                        continue
+                    if listener.feed(frame) is None:
+                        continue
+                    audio = listener.audio()
+                    listener.reset()
+                    try:
+                        rest = after_wake(self.ears.hear(audio))
+                    except Exception:  # noqa: BLE001
+                        rest = None
+                    if rest is None:
+                        continue  # other people's talk: heard by nobody, kept nowhere
+                    self._last_use = self.clock()
+                    if rest:
+                        self._tell("heard", rest[:MAX_HEARD_CHARS])
+                    else:
+                        self.listen("start")  # only his name: now he listens for what you want
+            finally:
+                microphone.close()
+            if not self._closed:
+                time.sleep(1)  # the microphone went away: try again
+
+    # --- speaking ----------------------------------------------------------------------------------
+
+    def say(self, text: str, *, spoken_question: bool = False, force: bool = False) -> bool:
+        """Say an answer aloud, if the settings say this one is to be said. True when it was."""
+        wanted = force or self.speak_policy == "all" or (self.speak_policy == "spoken" and spoken_question)
+        words = speakable(text)
+        if not wanted or not words:
+            return False
+        with self._lock:
+            if self._speaking:
+                return False
+            self._speaking = True
+        path = None
+        try:
+            path = self._sound_file()
+            self.mouth.say_to_file(words, path)
+            self._tell("speaking")
+            self.speaker.play(path)
+            return True
+        except Exception:  # noqa: BLE001  (no voice installed, no loudspeaker: he stays silent)
+            return False
+        finally:
+            with self._lock:
+                self._speaking = False
+            self._last_use = self.clock()
+            self._tell("spoken")
+            try:
+                if path is not None:
+                    path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    def hush(self) -> None:
+        """Stop talking and stop listening, now."""
+        self.speaker.stop()
+        with self._lock:
+            running = self._listening
+        if running is not None:
+            running.set()
+
+    # --- housekeeping ------------------------------------------------------------------------------
+
+    def tidy(self) -> bool:
+        """Drop the models when nothing was heard or said for a while. True when they were dropped."""
+        if self._speaking or self._listening is not None or self.clock() - self._last_use < IDLE_UNLOAD_S:
+            return False
+        self.mouth.unload()
+        if not self.wake_word:  # the wake phrase needs the ears all the time
+            self.ears.unload()
+        return True
+
+    def status(self) -> str:
+        return "speaking" if self._speaking else ("listening" if self._listening is not None else "idle")
+
+    def close(self) -> None:
+        self._closed = True
+        self.hush()
+
+    def _tell(self, event: str, text: str | None = None) -> None:
+        try:
+            self._report(event, text)
+        except Exception:  # noqa: BLE001  (the core is not there: the voice works on, unheard)
+            pass
