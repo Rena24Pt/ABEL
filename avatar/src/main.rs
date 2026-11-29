@@ -7,6 +7,8 @@
 //! - Head mode: only his head (the TV), a little bigger. Drag it anywhere and it stays there; his
 //!   face looks toward the mouse pointer. A right click on him switches between the two.
 //! - A left click opens and closes the chat box (`chat.rs`), which talks to the core.
+//! - His icon in the bar's tray hides him and brings him back (`tray.rs`); a middle click there, or
+//!   `/monitor` in the chat box, moves him to the next monitor.
 //!
 //! ```text
 //! cargo run --release                      # looks for ./assets or ../assets
@@ -27,6 +29,7 @@ mod hypr;
 mod protocol;
 mod sprite;
 mod text;
+mod tray;
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -84,13 +87,22 @@ fn main() -> ExitCode {
 
     let failed = Rc::new(Cell::new(false));
     let app = gtk::Application::builder().application_id(APP_ID).build();
+    let running: Rc<RefCell<Option<Rc<Avatar>>>> = Rc::new(RefCell::new(None));
     app.connect_activate({
         let failed = failed.clone();
         move |app| {
-            if let Err(message) = Avatar::start(app, &options) {
-                eprintln!("kiri-avatar: {message}");
-                failed.set(true);
-                app.quit();
+            // Started a second time while he is already running: that just brings him back if hidden.
+            if let Some(running) = running.borrow().as_ref() {
+                running.set_hidden(false);
+                return;
+            }
+            match Avatar::start(app, &options) {
+                Ok(avatar) => drop(running.replace(Some(avatar))),
+                Err(message) => {
+                    eprintln!("kiri-avatar: {message}");
+                    failed.set(true);
+                    app.quit();
+                }
             }
         }
     });
@@ -220,8 +232,27 @@ fn head_frame(strip: &Strip) -> Result<(Clip, Frame), String> {
 
 // --- the avatar ------------------------------------------------------------------------------
 
-/// (the pointer on the desktop, the head on its monitor) at the start of a drag.
+/// (the pointer, the head's top-left corner) on the whole desktop at the start of a drag.
 type DragStart = ((i32, i32), (i32, i32));
+
+/// A monitor: GDK's object for it, its connector name ("DP-2"), and its corner and size on the desktop.
+struct Screen {
+    monitor: gdk::Monitor,
+    name: String,
+    area: (i32, i32, i32, i32),
+}
+
+fn screens() -> Vec<Screen> {
+    let Some(display) = gdk::Display::default() else { return Vec::new() };
+    let list = display.monitors();
+    (0..list.n_items())
+        .filter_map(|i| list.item(i).and_downcast::<gdk::Monitor>())
+        .map(|monitor| {
+            let g = monitor.geometry();
+            Screen { name: monitor.connector().map(|c| c.to_string()).unwrap_or_default(), area: (g.x(), g.y(), g.width(), g.height()), monitor }
+        })
+        .collect()
+}
 
 struct Avatar {
     options: Rc<Options>,
@@ -231,15 +262,20 @@ struct Avatar {
     chat: Option<Rc<chat::Chat>>,
     /// The part of the window that takes the mouse; everything else lets clicks through.
     click_area: Cell<Option<Rect>>,
-    remembered: Cell<Remembered>,
+    /// How big he is right now (full body or head), known the moment the mode changes: the widget
+    /// itself only learns its new size at the next layout.
+    size: Cell<(i32, i32)>,
+    remembered: RefCell<Remembered>,
     head_mode: Cell<bool>,
+    /// The tray icon is there, so hiding him is safe: there is a way to bring him back.
+    has_tray: Cell<bool>,
     pointer_timer: RefCell<Option<glib::SourceId>>,
     /// While the head is dragged: where the pointer and the head were when the drag began.
     drag_from: Cell<Option<DragStart>>,
 }
 
 impl Avatar {
-    fn start(app: &gtk::Application, options: &Rc<Options>) -> Result<(), String> {
+    fn start(app: &gtk::Application, options: &Rc<Options>) -> Result<Rc<Avatar>, String> {
         if !gtk4_layer_shell::is_supported() {
             return Err("this compositor has no layer-shell support (Hyprland, Sway and others have it)".into());
         }
@@ -254,25 +290,30 @@ impl Avatar {
         window.init_layer_shell();
         window.set_namespace(Some("kiri-avatar"));
         window.set_layer(Layer::Overlay);
-        window.set_keyboard_mode(KeyboardMode::None); // he never takes the keyboard until a chat box asks for it
+        window.set_keyboard_mode(KeyboardMode::None); // he never takes the keyboard; only the chat box does
 
         let remembered = memory_file().and_then(|path| std::fs::read_to_string(path).ok()).map(|json| Remembered::parse(&json)).unwrap_or_default();
         let view = SpriteView::new();
         window.set_child(Some(&view));
-        let chat = options.preview.is_none().then(|| chat::Chat::new(app, options.say.clone(), options.type_first.clone()));
+        let chat_size = (remembered.chat_width, remembered.chat_height);
+        let chat = options.preview.is_none().then(|| chat::Chat::new(app, options.say.clone(), options.type_first.clone(), chat_size));
+        let wants_head = options.preview.is_none() && (options.head || remembered.head_mode);
+        let starts_hidden = remembered.hidden && options.preview.is_none() && !options.chat && options.say.is_none();
         let avatar = Rc::new(Avatar {
             options: options.clone(),
             window,
             view,
             chat,
             click_area: Cell::new(None),
-            remembered: Cell::new(remembered),
+            size: Cell::new((0, 0)),
+            remembered: RefCell::new(remembered),
             head_mode: Cell::new(false),
+            has_tray: Cell::new(false),
             pointer_timer: RefCell::new(None),
             drag_from: Cell::new(None),
         });
+        avatar.apply_monitor();
 
-        let wants_head = options.preview.is_none() && (options.head || remembered.head_mode);
         if wants_head {
             // A clip without a head region cannot do head mode: fall back to the full body.
             if let Err(message) = avatar.show_head() {
@@ -283,6 +324,14 @@ impl Avatar {
             avatar.show_body()?;
         }
         avatar.connect_mouse();
+        if let Some(chat) = avatar.chat.as_ref() {
+            let weak = Rc::downgrade(&avatar);
+            chat.on_body(move |what| {
+                if let Some(avatar) = weak.upgrade() {
+                    avatar.body_command(what);
+                }
+            });
+        }
 
         // The input region is the part of the window that receives the mouse. Everything outside it is
         // click-through: the windows underneath get those clicks as if he were not there.
@@ -297,7 +346,23 @@ impl Avatar {
                 }
             });
         });
-        avatar.window.present();
+
+        // His icon in the bar's tray: a click hides him or brings him back.
+        if options.preview.is_none() {
+            let weak = Rc::downgrade(&avatar);
+            let icons = tray_icons(&options.assets.join("sprites"));
+            avatar.has_tray.set(tray::install(app, icons, move |click| {
+                let Some(avatar) = weak.upgrade() else { return };
+                match click {
+                    tray::Click::Toggle => avatar.set_hidden(avatar.window.is_visible()),
+                    tray::Click::NextMonitor => avatar.next_monitor(),
+                }
+            }));
+        }
+        // Hidden last time: stay hidden, but only when the tray icon is there to bring him back.
+        if !(starts_hidden && avatar.has_tray.get()) {
+            avatar.window.present();
+        }
         if options.chat {
             avatar.toggle_chat();
         }
@@ -308,23 +373,114 @@ impl Avatar {
                 timer.remove();
             }
         });
-        Ok(())
+        Ok(avatar)
     }
+
+    // --- hiding, monitors ------------------------------------------------------------------------
+
+    /// Hide him (the chat box too) or bring him back. Nothing of him is drawn while he is hidden.
+    fn set_hidden(self: &Rc<Self>, hidden: bool) {
+        if hidden && !self.has_tray.get() {
+            if let Some(chat) = self.chat.as_ref() {
+                chat.close(); // no tray to come back from: the most he does is close the chat box
+            }
+            return;
+        }
+        if hidden {
+            if let Some(chat) = self.chat.as_ref() {
+                chat.close();
+            }
+            self.window.set_visible(false);
+        } else {
+            self.window.present();
+        }
+        self.remembered.borrow_mut().hidden = hidden;
+        self.remember();
+    }
+
+    /// Which of the monitors he is on, if that can be told.
+    fn screen_index(&self, all: &[Screen]) -> Option<usize> {
+        let wanted = self.remembered.borrow().monitor.clone();
+        if let Some(found) = wanted.and_then(|name| all.iter().position(|s| s.name == name)) {
+            return Some(found);
+        }
+        let surface = self.window.surface()?;
+        let here = gdk::Display::default()?.monitor_at_surface(&surface)?;
+        all.iter().position(|s| s.monitor == here)
+    }
+
+    /// The monitor he is on: its corner on the whole desktop and its size.
+    fn monitor(&self) -> Option<(i32, i32, i32, i32)> {
+        let all = screens();
+        self.screen_index(&all).map(|i| all[i].area)
+    }
+
+    /// Put his window (and the chat box) on the remembered monitor, if it is connected.
+    fn apply_monitor(&self) {
+        let all = screens();
+        let wanted = self.remembered.borrow().monitor.clone();
+        let Some(screen) = wanted.and_then(|name| all.iter().find(|s| s.name == name)) else { return };
+        self.window.set_monitor(Some(&screen.monitor));
+        if let Some(chat) = self.chat.as_ref() {
+            chat.window().set_monitor(Some(&screen.monitor));
+        }
+    }
+
+    fn move_to_screen(&self, screen: &Screen) {
+        self.remembered.borrow_mut().monitor = Some(screen.name.clone());
+        self.apply_monitor();
+    }
+
+    /// Move him to the next monitor (with one monitor, nothing changes).
+    fn next_monitor(self: &Rc<Self>) {
+        let all = screens();
+        let Some(next) = head::next_monitor(self.screen_index(&all), all.len()) else { return };
+        self.drag_from.set(None);
+        self.move_to_screen(&all[next]);
+        if self.head_mode.get() {
+            self.place_head(self.head_position(), self.size.get()); // the same spot, kept on the new screen
+        }
+        self.place_chat();
+        self.remember();
+    }
+
+    /// Something typed in the chat box (or done to it) that concerns his body.
+    fn body_command(self: &Rc<Self>, what: chat::Body) {
+        let switched = match what {
+            chat::Body::Hide => return self.set_hidden(true),
+            chat::Body::NextMonitor => return self.next_monitor(),
+            chat::Body::Resized(width, height) => {
+                let mut remembered = self.remembered.borrow_mut();
+                (remembered.chat_width, remembered.chat_height) = (width, height);
+                Ok(())
+            }
+            chat::Body::Head if !self.head_mode.get() => self.show_head(),
+            chat::Body::Whole if self.head_mode.get() => self.show_body(),
+            chat::Body::Head | chat::Body::Whole => Ok(()),
+        };
+        match switched {
+            Ok(()) => self.remember(),
+            Err(message) => eprintln!("kiri-avatar: {message}"),
+        }
+    }
+
+    // --- the chat box ------------------------------------------------------------------------------
 
     /// Put the chat box next to him: beside the full body, under (or above) the head.
     fn place_chat(&self) {
         let Some(chat) = self.chat.as_ref() else { return };
+        let (own_width, own_height) = self.size.get();
         if !self.head_mode.get() {
-            chat.place(chat::Place::Corner { right: MARGIN + self.view.width().max(240) + 8, bottom: MARGIN });
+            chat.place(chat::Place::Corner { right: MARGIN + own_width + 8, bottom: MARGIN });
             return;
         }
         let (x, y) = self.head_position();
         let (width, height) = self.monitor().map_or((1920, 1080), |(_, _, w, h)| (w, h));
-        let left = x.min(width - chat::WIDTH - 24).max(0);
+        let left = x.min(width - chat.width() - 24).max(0);
         if y > height / 2 {
             chat.place(chat::Place::Above { left, bottom: height - y + 8 });
         } else {
-            chat.place(chat::Place::Below { left, top: y + self.view.height() + 8 });
+            chat.place(chat::Place::Below { left, top: y + own_height + 8 });
         }
     }
 
@@ -334,6 +490,8 @@ impl Avatar {
             chat.toggle();
         }
     }
+
+    // --- his two shapes ------------------------------------------------------------------------------
 
     fn apply_click_area(&self) {
         let Some(surface) = self.window.surface() else { return };
@@ -361,9 +519,10 @@ impl Avatar {
             timer.remove();
         }
         self.head_mode.set(false);
+        self.size.set((strip.clip.cell_width as i32, strip.clip.cell_height as i32));
         self.window.set_exclusive_zone(0); // he stands on top of a dock or bar at that edge, not behind it
         self.anchor([(Edge::Top, false, 0), (Edge::Left, false, 0), (Edge::Bottom, true, MARGIN), (Edge::Right, true, MARGIN)]);
-        self.window.set_default_size(strip.clip.cell_width as i32, strip.clip.cell_height as i32);
+        self.window.set_default_size(self.size.get().0, self.size.get().1);
         // A previewed clip just loops; idle stands still between plays.
         self.view.play(strip.clip, frames, self.options.preview.is_none().then_some(IDLE_REST_MS));
         self.apply_click_area();
@@ -378,13 +537,13 @@ impl Avatar {
         let size = (clip.cell_width as i32, clip.cell_height as i32);
         self.click_area.set(Some((0, 0, size.0, size.1)));
         self.head_mode.set(true);
+        self.size.set(size);
         // -1: bars and docks do not push him around, so his margins are his real place on the monitor.
         self.window.set_exclusive_zone(-1);
-        let position = self.place_head(self.head_position(), size);
+        self.place_head(self.head_position(), size);
         self.window.set_default_size(size.0, size.1);
         self.view.play(clip, vec![frame], None);
         self.apply_click_area();
-        let _ = position;
         self.place_chat();
 
         if self.pointer_timer.borrow().is_none() {
@@ -400,15 +559,8 @@ impl Avatar {
     }
 
     fn head_position(&self) -> (i32, i32) {
-        let remembered = self.remembered.get();
+        let remembered = self.remembered.borrow();
         (remembered.head_x, remembered.head_y)
-    }
-
-    /// The monitor he is on: its corner on the whole desktop and its size.
-    fn monitor(&self) -> Option<(i32, i32, i32, i32)> {
-        let surface = self.window.surface()?;
-        let geometry = gdk::Display::default()?.monitor_at_surface(&surface)?.geometry();
-        Some((geometry.x(), geometry.y(), geometry.width(), geometry.height()))
     }
 
     /// Put the head's top-left corner at `position` on its monitor (kept fully on screen).
@@ -418,9 +570,8 @@ impl Avatar {
             None => (position.0.max(0), position.1.max(0)), // not on screen yet: checked again on the first drag
         };
         self.anchor([(Edge::Bottom, false, 0), (Edge::Right, false, 0), (Edge::Top, true, position.1), (Edge::Left, true, position.0)]);
-        let mut remembered = self.remembered.get();
+        let mut remembered = self.remembered.borrow_mut();
         (remembered.head_x, remembered.head_y) = position;
-        self.remembered.set(remembered);
         position
     }
 
@@ -429,21 +580,23 @@ impl Avatar {
             return;
         }
         let (Some(pointer), Some((monitor_x, monitor_y, _, _))) = (hypr::cursor(), self.monitor()) else { return };
-        let (x, y) = self.head_position();
-        let centre = (monitor_x + x + self.view.width() / 2, monitor_y + y + self.view.height() / 2);
+        let ((x, y), (width, height)) = (self.head_position(), self.size.get());
+        let centre = (monitor_x + x + width / 2, monitor_y + y + height / 2);
         self.view.set_look(head::look((pointer.0 - centre.0) as f64, (pointer.1 - centre.1) as f64, LOOK_REACH));
     }
 
     fn remember(&self) {
-        let mut remembered = self.remembered.get();
-        remembered.head_mode = self.head_mode.get();
-        self.remembered.set(remembered);
+        let json = {
+            let mut remembered = self.remembered.borrow_mut();
+            remembered.head_mode = self.head_mode.get();
+            remembered.to_json()
+        };
         let Some(path) = memory_file() else { return };
         // His own small state file; if it cannot be written he simply starts in the default place next time.
         if let Some(folder) = path.parent() {
             let _ = std::fs::create_dir_all(folder);
         }
-        let _ = std::fs::write(path, remembered.to_json());
+        let _ = std::fs::write(path, json);
     }
 
     fn connect_mouse(self: &Rc<Self>) {
@@ -453,26 +606,23 @@ impl Avatar {
         let weak = Rc::downgrade(self);
         switch.connect_pressed(move |_, _, _, _| {
             let Some(avatar) = weak.upgrade() else { return };
-            if avatar.options.preview.is_some() {
-                return;
-            }
-            let result = if avatar.head_mode.get() { avatar.show_body() } else { avatar.show_head() };
-            match result {
-                Ok(()) => avatar.remember(),
-                Err(message) => eprintln!("kiri-avatar: {message}"),
+            if avatar.options.preview.is_none() {
+                avatar.body_command(if avatar.head_mode.get() { chat::Body::Whole } else { chat::Body::Head });
             }
         });
         self.view.add_controller(switch);
 
         // Dragging the head. The window moves under the pointer while it is dragged, so distances
-        // reported relative to the window are useless; the pointer's place on the desktop is asked instead.
+        // reported relative to the window are useless; the pointer's place on the desktop is asked
+        // instead. Dragged onto another monitor, he moves over to it.
         let drag = gtk::GestureDrag::new();
         drag.set_button(gdk::BUTTON_PRIMARY);
         let weak = Rc::downgrade(self);
         drag.connect_drag_begin(move |_, _, _| {
             let Some(avatar) = weak.upgrade() else { return };
             if avatar.head_mode.get() {
-                avatar.drag_from.set(hypr::cursor().map(|pointer| (pointer, avatar.head_position())));
+                let ((x, y), origin) = (avatar.head_position(), avatar.monitor().map_or((0, 0), |(mx, my, _, _)| (mx, my)));
+                avatar.drag_from.set(hypr::cursor().map(|pointer| (pointer, (origin.0 + x, origin.1 + y))));
                 avatar.view.set_look((0, 0));
             }
         });
@@ -480,20 +630,58 @@ impl Avatar {
         drag.connect_drag_update(move |_, _, _| {
             let Some(avatar) = weak.upgrade() else { return };
             let (Some((from_pointer, from_head)), Some(pointer)) = (avatar.drag_from.get(), hypr::cursor()) else { return };
-            let wanted = (from_head.0 + pointer.0 - from_pointer.0, from_head.1 + pointer.1 - from_pointer.1);
-            avatar.place_head(wanted, (avatar.view.width(), avatar.view.height()));
+            let all = screens();
+            let areas: Vec<_> = all.iter().map(|s| s.area).collect();
+            let current = avatar.screen_index(&all);
+            let under_pointer = head::monitor_at(pointer, &areas);
+            if let Some(target) = under_pointer.filter(|&i| Some(i) != current) {
+                avatar.move_to_screen(&all[target]); // the pointer crossed onto another monitor: he follows
+            }
+            let Some((origin_x, origin_y, _, _)) = under_pointer.or(current).map(|i| areas[i]) else { return };
+            let wanted = (from_head.0 + pointer.0 - from_pointer.0 - origin_x, from_head.1 + pointer.1 - from_pointer.1 - origin_y);
+            avatar.place_head(wanted, avatar.size.get());
             avatar.place_chat(); // an open chat box comes along
         });
+        let finish = |avatar: &Rc<Avatar>, click: bool| {
+            let Some((_, from_head)) = avatar.drag_from.take() else {
+                if click {
+                    avatar.toggle_chat(); // the full body cannot be dragged: a click opens or closes the chat box
+                }
+                return;
+            };
+            let origin = avatar.monitor().map_or((0, 0), |(mx, my, _, _)| (mx, my));
+            let (x, y) = avatar.head_position();
+            if (origin.0 + x, origin.1 + y) != from_head {
+                avatar.remember(); // pinned: this is where he is next time too
+            } else if click {
+                avatar.toggle_chat();
+            }
+        };
         let weak = Rc::downgrade(self);
         drag.connect_drag_end(move |_, dx, dy| {
-            let Some(avatar) = weak.upgrade() else { return };
-            let moved = avatar.drag_from.take().is_some_and(|(_, from_head)| from_head != avatar.head_position());
-            if moved {
-                avatar.remember(); // pinned: this is where he is next time too
-            } else if dx.abs() < 4.0 && dy.abs() < 4.0 {
-                avatar.toggle_chat(); // a click, not a drag: open or close the chat box
+            if let Some(avatar) = weak.upgrade() {
+                finish(&avatar, dx.abs() < 4.0 && dy.abs() < 4.0);
+            }
+        });
+        // Moving to another monitor mid-drag takes the window from under the pointer: the drag is
+        // cancelled, not ended. He stays where he got to.
+        let weak = Rc::downgrade(self);
+        drag.connect_cancel(move |_, _| {
+            if let Some(avatar) = weak.upgrade() {
+                finish(&avatar, false);
             }
         });
         self.view.add_controller(drag);
     }
+}
+
+/// His head as tray icons (two sizes, for ordinary and dense screens). Empty when it cannot be made.
+fn tray_icons(sprites: &Path) -> Vec<tray::Icon> {
+    let Ok(strip) = load_strip(sprites, "idle") else { return Vec::new() };
+    let clip = &strip.clip;
+    let Some(frame) = clips::frame_pixels(&strip.pixels, strip.stride, clip, 0) else { return Vec::new() };
+    let whole = (0, 0, clip.cell_width as i32, clip.cell_height as i32);
+    let region = clip.head_region.map_or(whole, |[x, y, w, h]| (x, y, w, h));
+    let Some(head) = head::crop(&frame, clip.cell_width as usize, region) else { return Vec::new() };
+    [24usize, 48].into_iter().map(|size| (size as i32, size as i32, head::tray_icon(&head, region.2 as usize, region.3 as usize, size))).collect()
 }

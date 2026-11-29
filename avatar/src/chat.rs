@@ -1,6 +1,10 @@
 //! The chat box: a small window next to Mr. Kiri where the user types and reads, and where the
 //! core's questions ("may I do this?") are answered.
 //!
+//! It is styled after him: a dark TV panel with faint scanlines, a small tag that reads STANDBY,
+//! ON AIR (lit red while he works) or NO SIGNAL, and his red and cyan glitch as the mark beside
+//! his answers. Nothing in it animates: it is drawn again only when its content changes.
+//!
 //! It also owns the connection to the core (a Unix socket, see `protocol.rs`). Everything runs on
 //! GTK's own event loop: reading a line from the socket is asynchronous, so there are no threads
 //! and nothing polls while the conversation is quiet. When the core is not running, the box says
@@ -19,32 +23,48 @@ use gtk::{gdk, gio, glib};
 use gtk4 as gtk;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
+use crate::head;
+use crate::hypr;
 use crate::protocol::{self, FromCore, Suggestion, ToCore, Typed};
 
-pub const WIDTH: i32 = 380;
-const MAX_LOG_HEIGHT: i32 = 340;
 const MAX_ENTRIES: usize = 60;
+const MAX_REMEMBERED_INPUTS: usize = 30;
 const RETRY_SECONDS: u32 = 3;
 
 const CSS: &str = "
 window.kiri-chat { background: none; }
-.kiri-panel { background: rgba(22, 22, 26, 0.97); border: 1px solid rgba(235, 235, 235, 0.22); border-radius: 12px; padding: 10px; }
+.kiri-panel {
+  background-color: #101013;
+  background-image: repeating-linear-gradient(to bottom, rgba(255,255,255,0.028) 0px, rgba(255,255,255,0.028) 1px, rgba(255,255,255,0) 1px, rgba(255,255,255,0) 3px);
+  border: 2px solid #2c2c31; border-radius: 7px; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.05);
+  padding: 7px 10px 10px 10px;
+}
 .kiri-panel label { color: #ececec; }
-.kiri-status { color: #9a9aa2; font-size: 11px; }
-.kiri-user { background: rgba(255, 255, 255, 0.10); border-radius: 9px; padding: 6px 9px; }
-.kiri-answer { padding: 2px 2px; }
-.kiri-note, .kiri-tools { color: #9a9aa2; font-size: 11px; }
+.kiri-tag { font-family: monospace; font-size: 10px; font-weight: bold; letter-spacing: 2px; padding: 1px 7px; border-radius: 2px; background: #1b1b1f; color: #74747d; }
+.kiri-tag.on-air { background: #210c0f; color: #ff3b47; text-shadow: 0 0 6px rgba(255,59,71,0.75); }
+.kiri-tag.no-signal { color: #2fb8b8; }
+.kiri-meter, .kiri-detail, .kiri-note, .kiri-tools { color: #8f8f98; font-size: 11px; }
+.kiri-meter { font-family: monospace; font-size: 10px; letter-spacing: 1px; }
+.kiri-grip { color: #5d5d66; font-size: 12px; padding: 0 3px; }
+.kiri-grip:hover { color: #2fb8b8; }
+.kiri-rule { background: #2c2c31; min-height: 1px; }
+.kiri-user { background: rgba(255,255,255,0.07); border: 1px solid #3b3b42; border-radius: 3px; padding: 5px 9px; }
+.kiri-answer { border-left: 2px solid #e23a48; box-shadow: -3px 2px 0 0 #2fb8b8; margin-left: 4px; padding: 1px 0 1px 9px; }
+.kiri-tools { font-family: monospace; font-size: 10px; }
 .kiri-error { color: #ff6b74; }
-.kiri-confirm { border: 1px solid #2fb8b8; border-radius: 9px; padding: 8px; }
+.kiri-command { font-family: monospace; font-size: 11px; color: #cfcfd6; }
+.kiri-confirm { background: #16161a; border: 1px solid #2fb8b8; border-radius: 3px; padding: 8px 9px; }
 .kiri-confirm.cloud { border-color: #e23a48; }
 .kiri-confirm .title { font-weight: bold; }
-.kiri-confirm .key { color: #9a9aa2; font-size: 11px; }
-.kiri-command { font-family: monospace; font-size: 11px; color: #cfcfd6; }
-.kiri-suggest { border-top: 1px solid rgba(235, 235, 235, 0.14); padding-top: 4px; }
-.kiri-suggest button { background: none; border: none; box-shadow: none; padding: 2px 6px; border-radius: 6px; min-height: 0; }
-.kiri-suggest button.chosen, .kiri-suggest button:hover { background: rgba(47, 184, 184, 0.22); }
-.kiri-suggest .what { color: #9a9aa2; font-size: 11px; }
-.kiri-panel entry { background: rgba(255, 255, 255, 0.07); color: #ececec; border-radius: 8px; border: 1px solid rgba(235, 235, 235, 0.18); }
+.kiri-confirm .key { color: #8f8f98; font-size: 10px; font-family: monospace; letter-spacing: 1px; }
+.kiri-confirm button { background: #1f1f24; color: #ececec; border: 1px solid #3b3b42; border-radius: 3px; box-shadow: none; padding: 3px 12px; min-height: 0; }
+.kiri-confirm button.yes { border-color: #2fb8b8; }
+.kiri-confirm button:hover { background: #2a2a31; }
+.kiri-suggest button { background: none; border: none; box-shadow: none; padding: 2px 6px; border-radius: 3px; min-height: 0; }
+.kiri-suggest button.chosen, .kiri-suggest button:hover { background: rgba(47,184,184,0.20); }
+.kiri-suggest .what { color: #8f8f98; font-size: 11px; }
+.kiri-panel entry { background: #18181c; color: #ececec; border: 1px solid #34343a; border-radius: 3px; box-shadow: none; min-height: 28px; }
+.kiri-panel entry:focus-within { border-color: #2fb8b8; }
 ";
 
 /// Where the chat box goes on the monitor.
@@ -58,9 +78,36 @@ pub enum Place {
     Above { left: i32, bottom: i32 },
 }
 
+/// Something typed or done in the chat box that concerns the avatar itself.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Body {
+    Hide,
+    NextMonitor,
+    Head,
+    Whole,
+    /// The box was resized to this width and list height.
+    Resized(i32, i32),
+}
+
+/// (the pointer on the desktop, the box's size) when a resize began.
+type ResizeStart = ((i32, i32), (i32, i32));
+type BodyHandler = Box<dyn Fn(Body)>;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Tag {
+    Standby,
+    OnAir,
+    NoSignal,
+}
+
 pub struct Chat {
     window: gtk::Window,
-    status: gtk::Label,
+    panel: gtk::Box,
+    tag: gtk::Label,
+    /// A sentence under the header when there is something to explain ("the core is not running").
+    detail: gtk::Label,
+    /// "CTX 22%": how full the model's memory of the conversation is.
+    meter: gtk::Label,
     log: gtk::Box,
     scroller: gtk::ScrolledWindow,
     question: gtk::Box,
@@ -68,11 +115,19 @@ pub struct Chat {
     suggest: gtk::Box,
     suggestions: RefCell<Vec<Suggestion>>,
     chosen: Cell<usize>,
-    /// "context 6.7k of 32k": how full the model's memory of the conversation is.
-    meter: gtk::Label,
     /// Stay at the newest entry. Off while the user has scrolled up to read.
     follow: Rc<Cell<bool>>,
     entry: gtk::Entry,
+    /// The three corners the box can be resized from; the one away from its anchored corner shows.
+    grips: [gtk::Label; 3],
+    place: Cell<Place>,
+    /// Width of the box and height of its message list.
+    size: Cell<(i32, i32)>,
+    resize_from: Cell<Option<ResizeStart>>,
+    /// What was typed before, newest last; the up arrow brings it back.
+    inputs: RefCell<Vec<String>>,
+    input_at: Cell<Option<usize>>,
+    body: RefCell<Option<BodyHandler>>,
     connection: RefCell<Option<gio::SocketConnection>>,
     /// The id of the confirmation the core is waiting for, if any.
     pending: RefCell<Option<String>>,
@@ -88,27 +143,21 @@ fn socket_path() -> Option<PathBuf> {
     Some(runtime.join("kiri.sock"))
 }
 
-fn text_label(text: &str, class: &str) -> gtk::Label {
-    // `Label::new` shows the text as it is: markup stays off, so nothing in it is interpreted.
-    let label = gtk::Label::new(Some(text));
-    label.set_wrap(true);
-    label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
-    label.set_xalign(0.0);
-    label.set_selectable(true);
-    label.set_max_width_chars(46);
-    label.add_css_class(class);
-    label
+/// About how many characters fit on a line of a box this wide.
+fn chars_for(width: i32) -> i32 {
+    ((width - 44) as f32 / 7.4) as i32
 }
 
 impl Chat {
-    pub fn new(app: &gtk::Application, say_first: Option<String>, type_first: Option<String>) -> Rc<Chat> {
+    pub fn new(app: &gtk::Application, say_first: Option<String>, type_first: Option<String>, size: (i32, i32)) -> Rc<Chat> {
+        let size = head::chat_size(size.0, size.1);
         let css = gtk::CssProvider::new();
         css.load_from_string(CSS);
         if let Some(display) = gdk::Display::default() {
             gtk::style_context_add_provider_for_display(&display, &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
         }
 
-        let window = gtk::Window::builder().application(app).decorated(false).resizable(false).default_width(WIDTH).build();
+        let window = gtk::Window::builder().application(app).decorated(false).resizable(false).build();
         window.add_css_class("kiri-chat");
         window.init_layer_shell();
         window.set_namespace(Some("kiri-chat"));
@@ -118,25 +167,48 @@ impl Chat {
         window.set_keyboard_mode(KeyboardMode::OnDemand);
         window.set_exclusive_zone(-1);
 
-        let status = gtk::Label::new(None);
-        status.set_xalign(0.0);
-        status.set_wrap(true);
-        status.set_max_width_chars(46);
-        status.add_css_class("kiri-status");
+        let grip = |tip: &str| {
+            let grip = gtk::Label::new(Some("◢"));
+            grip.add_css_class("kiri-grip");
+            grip.set_tooltip_text(Some(tip));
+            grip.set_cursor_from_name(Some("nwse-resize"));
+            grip.set_visible(false);
+            grip
+        };
+        let grips = [grip("Drag to resize"), grip("Drag to resize"), grip("Drag to resize")];
+        grips[0].set_text("◤");
+        grips[1].set_text("◥");
+        grips[1].set_cursor_from_name(Some("nesw-resize"));
+
+        let tag = gtk::Label::new(Some("STANDBY"));
+        tag.add_css_class("kiri-tag");
+        let meter = gtk::Label::new(None);
+        meter.add_css_class("kiri-meter");
+        meter.set_hexpand(true);
+        meter.set_xalign(1.0);
+        let header = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        header.append(&grips[0]);
+        header.append(&tag);
+        header.append(&meter);
+        header.append(&grips[1]);
+        let rule = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        rule.add_css_class("kiri-rule");
+        let detail = gtk::Label::new(None);
+        detail.set_xalign(0.0);
+        detail.set_wrap(true);
+        detail.add_css_class("kiri-detail");
+        detail.set_visible(false);
+
         let log = gtk::Box::new(gtk::Orientation::Vertical, 8);
         let scroller = gtk::ScrolledWindow::new();
         scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
         scroller.set_propagate_natural_height(true);
-        scroller.set_max_content_height(MAX_LOG_HEIGHT);
         scroller.set_child(Some(&log));
+        scroller.set_visible(false); // an empty list would still take room: it appears with the first entry
         let question = gtk::Box::new(gtk::Orientation::Vertical, 6);
         let suggest = gtk::Box::new(gtk::Orientation::Vertical, 1);
         suggest.add_css_class("kiri-suggest");
         suggest.set_visible(false);
-        let meter = gtk::Label::new(None);
-        meter.set_xalign(1.0);
-        meter.add_css_class("kiri-status");
-        meter.set_visible(false);
 
         // Keep the newest entry in view. The list's length changes a moment after an entry is added
         // (once it has been measured), so the scrolling happens when the length changes, not when
@@ -167,39 +239,55 @@ impl Chat {
             let follow = follow.clone();
             move |adjustment| follow.set(adjustment.value() >= adjustment.upper() - adjustment.page_size() - 2.0)
         });
-        let entry = gtk::Entry::new();
-        entry.set_placeholder_text(Some("Ask Mr. Kiri…"));
-        entry.set_max_length(protocol::MAX_TEXT_CHARS as i32);
 
-        let panel = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        let entry = gtk::Entry::new();
+        entry.set_placeholder_text(Some("Ask Mr. Kiri…   / for commands"));
+        entry.set_max_length(protocol::MAX_TEXT_CHARS as i32);
+        entry.set_hexpand(true);
+        let footer = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        footer.append(&entry);
+        footer.append(&grips[2]);
+
+        let panel = gtk::Box::new(gtk::Orientation::Vertical, 7);
         panel.add_css_class("kiri-panel");
-        panel.set_size_request(WIDTH, -1);
-        panel.append(&status);
+        panel.append(&header);
+        panel.append(&rule);
+        panel.append(&detail);
         panel.append(&scroller);
         panel.append(&question);
-        panel.append(&meter);
         panel.append(&suggest);
-        panel.append(&entry);
+        panel.append(&footer);
         window.set_child(Some(&panel));
 
         let chat = Rc::new(Chat {
             window,
-            status,
+            panel,
+            tag,
+            detail,
+            meter,
             log,
             scroller,
             question,
             suggest,
             suggestions: RefCell::new(Vec::new()),
             chosen: Cell::new(0),
-            meter,
             follow,
             entry,
+            grips,
+            place: Cell::new(Place::Corner { right: 0, bottom: 0 }),
+            size: Cell::new(size),
+            resize_from: Cell::new(None),
+            inputs: RefCell::new(Vec::new()),
+            input_at: Cell::new(None),
+            body: RefCell::new(None),
             connection: RefCell::new(None),
             pending: RefCell::new(None),
             retrying: Cell::new(false),
             say_first: RefCell::new(say_first),
             type_first: RefCell::new(type_first),
         });
+        chat.apply_size();
+        chat.show_grip();
 
         let weak = Rc::downgrade(&chat);
         chat.entry.connect_activate(move |entry| {
@@ -209,13 +297,15 @@ impl Chat {
                 chat.typed(&text);
             }
         });
-        // While a command is typed, ask the core what it could become.
+        // While a command is typed, offer what it could become: the avatar's own commands at once,
+        // the core's when it answers.
         let weak = Rc::downgrade(&chat);
         chat.entry.connect_changed(move |entry| {
             let Some(chat) = weak.upgrade() else { return };
-            match protocol::suggestions_for(&entry.text()) {
-                Some(request) if chat.connection.borrow().is_some() => chat.send(&request),
-                _ => chat.show_suggestions(Vec::new()),
+            let text = entry.text();
+            chat.show_suggestions(protocol::body_suggestions(&text));
+            if let Some(request) = protocol::suggestions_for(&text).filter(|_| chat.connection.borrow().is_some()) {
+                chat.send(&request);
             }
         });
         let keys = gtk::EventControllerKey::new();
@@ -229,18 +319,42 @@ impl Chat {
                 gdk::Key::Tab | gdk::Key::ISO_Left_Tab if offered > 0 => chat.take_suggestion(chat.chosen.get()),
                 gdk::Key::Down if offered > 0 => chat.choose((chat.chosen.get() + 1) % offered),
                 gdk::Key::Up if offered > 0 => chat.choose((chat.chosen.get() + offered - 1) % offered),
+                gdk::Key::Up => chat.recall(true),
+                gdk::Key::Down => chat.recall(false),
                 _ => return glib::Propagation::Proceed,
             }
             glib::Propagation::Stop
         });
         chat.window.add_controller(keys);
+        for (index, grip) in chat.grips.iter().enumerate() {
+            chat.connect_grip(grip, index);
+        }
 
-        chat.set_status("looking for Mr. Kiri's core…");
+        chat.set_tag(Tag::NoSignal, "looking for Mr. Kiri's core…");
         chat.connect();
         chat
     }
 
-    // --- showing and hiding ------------------------------------------------------------------
+    /// Who to tell about things that concern the avatar itself (`/hide`, a new size, ...).
+    pub fn on_body(&self, handler: impl Fn(Body) + 'static) {
+        self.body.replace(Some(Box::new(handler)));
+    }
+
+    fn tell_body(&self, what: Body) {
+        if let Some(handler) = self.body.borrow().as_ref() {
+            handler(what);
+        }
+    }
+
+    // --- showing, placing and sizing -----------------------------------------------------------
+
+    pub fn window(&self) -> &gtk::Window {
+        &self.window
+    }
+
+    pub fn width(&self) -> i32 {
+        self.size.get().0
+    }
 
     pub fn is_open(&self) -> bool {
         self.window.is_visible()
@@ -272,17 +386,107 @@ impl Chat {
             Place::Below { left, top } => (set(Edge::Left, Some(left)), set(Edge::Top, Some(top)), set(Edge::Right, None), set(Edge::Bottom, None)),
             Place::Above { left, bottom } => (set(Edge::Left, Some(left)), set(Edge::Bottom, Some(bottom)), set(Edge::Right, None), set(Edge::Top, None)),
         };
+        self.place.set(place);
+        self.show_grip();
+    }
+
+    /// The grip sits in the corner that is free to move: opposite the one the box is anchored by.
+    fn show_grip(&self) {
+        let free = match self.place.get() {
+            Place::Corner { .. } => 0, // anchored bottom-right: grows up and to the left
+            Place::Above { .. } => 1,  // anchored bottom-left: grows up and to the right
+            Place::Below { .. } => 2,  // anchored top-left: grows down and to the right
+        };
+        for (index, grip) in self.grips.iter().enumerate() {
+            grip.set_visible(index == free);
+        }
+    }
+
+    fn apply_size(&self) {
+        let (width, height) = self.size.get();
+        self.panel.set_size_request(width, -1);
+        self.scroller.set_max_content_height(height);
+        self.window.set_default_size(width, -1);
+        let chars = chars_for(width);
+        self.detail.set_max_width_chars(chars);
+        let mut child = self.log.first_child();
+        while let Some(widget) = child {
+            if let Some(label) = widget.downcast_ref::<gtk::Label>() {
+                label.set_max_width_chars(chars);
+            }
+            child = widget.next_sibling();
+        }
+        self.window.queue_resize();
+    }
+
+    fn connect_grip(self: &Rc<Self>, grip: &gtk::Label, corner: usize) {
+        // The box moves under the pointer while it is resized, so the pointer's place on the desktop
+        // is asked from the compositor (as for dragging the head).
+        let drag = gtk::GestureDrag::new();
+        let weak = Rc::downgrade(self);
+        drag.connect_drag_begin(move |_, _, _| {
+            if let Some(chat) = weak.upgrade() {
+                chat.resize_from.set(hypr::cursor().map(|pointer| (pointer, chat.size.get())));
+            }
+        });
+        let weak = Rc::downgrade(self);
+        drag.connect_drag_update(move |_, _, _| {
+            let Some(chat) = weak.upgrade() else { return };
+            let (Some((from, (width, height))), Some(pointer)) = (chat.resize_from.get(), hypr::cursor()) else { return };
+            let (dx, dy) = (pointer.0 - from.0, pointer.1 - from.1);
+            // Pulling the grip away from the anchored corner makes the box bigger.
+            let wanted = match corner {
+                0 => (width - dx, height - dy),
+                1 => (width + dx, height - dy),
+                _ => (width + dx, height + dy),
+            };
+            let size = head::chat_size(wanted.0, wanted.1);
+            if chat.size.replace(size) != size {
+                chat.apply_size();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        drag.connect_drag_end(move |_, _, _| {
+            let Some(chat) = weak.upgrade() else { return };
+            if chat.resize_from.take().is_some() {
+                let (width, height) = chat.size.get();
+                chat.tell_body(Body::Resized(width, height)); // remembered for next time
+            }
+        });
+        grip.add_controller(drag);
     }
 
     // --- the conversation ----------------------------------------------------------------------
 
-    fn set_status(&self, text: &str) {
-        self.status.set_text(text);
-        self.status.set_visible(!text.is_empty());
+    fn text_label(&self, text: &str, class: &str) -> gtk::Label {
+        // `Label::new` shows the text as it is: markup stays off, so nothing in it is interpreted.
+        let label = gtk::Label::new(Some(text));
+        label.set_wrap(true);
+        label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+        label.set_xalign(0.0);
+        label.set_selectable(true);
+        label.set_max_width_chars(chars_for(self.size.get().0));
+        label.add_css_class(class);
+        label
+    }
+
+    fn set_tag(&self, tag: Tag, detail: &str) {
+        let (text, class) = match tag {
+            Tag::Standby => ("STANDBY", None),
+            Tag::OnAir => ("ON AIR", Some("on-air")),
+            Tag::NoSignal => ("NO SIGNAL", Some("no-signal")),
+        };
+        self.tag.set_text(text);
+        for known in ["on-air", "no-signal"] {
+            if Some(known) == class { self.tag.add_css_class(known) } else { self.tag.remove_css_class(known) }
+        }
+        self.detail.set_text(detail);
+        self.detail.set_visible(!detail.is_empty());
     }
 
     fn add(&self, widget: &impl IsA<gtk::Widget>) {
         let reading_up = !self.follow.get();
+        self.scroller.set_visible(true);
         self.log.append(widget);
         let mut count = 0;
         let mut child = self.log.first_child();
@@ -305,6 +509,77 @@ impl Chat {
         self.follow.set(true);
         let adjustment = self.scroller.vadjustment();
         adjustment.set_value(adjustment.upper() - adjustment.page_size());
+    }
+
+    fn note(&self, text: &str) {
+        self.add(&self.text_label(text, "kiri-note"));
+    }
+
+    /// The up and down arrows walk through what was typed before.
+    fn recall(&self, older: bool) {
+        let inputs = self.inputs.borrow();
+        if inputs.is_empty() {
+            return;
+        }
+        let at = match (self.input_at.get(), older) {
+            (None, true) => Some(inputs.len() - 1),
+            (None, false) => None,
+            (Some(i), true) => Some(i.saturating_sub(1)),
+            (Some(i), false) => (i + 1 < inputs.len()).then_some(i + 1),
+        };
+        self.input_at.set(at);
+        self.entry.set_text(at.map_or("", |i| inputs[i].as_str()));
+        self.entry.set_position(-1);
+    }
+
+    fn typed(&self, input: &str) {
+        let text = input.trim();
+        if !text.is_empty() {
+            let mut inputs = self.inputs.borrow_mut();
+            if inputs.last().map(String::as_str) != Some(text) {
+                inputs.push(text.to_string());
+            }
+            if inputs.len() > MAX_REMEMBERED_INPUTS {
+                inputs.remove(0);
+            }
+        }
+        self.input_at.set(None);
+        // His body's own commands are carried out here; they are not the core's business.
+        let body = match text {
+            "/hide" => Some(Body::Hide),
+            "/monitor" => Some(Body::NextMonitor),
+            "/head" => Some(Body::Head),
+            "/body" => Some(Body::Whole),
+            _ => None,
+        };
+        if let Some(body) = body {
+            self.tell_body(body);
+            return;
+        }
+        match protocol::typed(input) {
+            Typed::Nothing => {}
+            Typed::Notice(text) => self.note(text),
+            Typed::Send(message) => {
+                if self.connection.borrow().is_none() {
+                    self.note("Mr. Kiri's core is not running, so nobody is there to answer.");
+                    return;
+                }
+                if let ToCore::UserMessage { text } | ToCore::Command { text } = &message {
+                    let bubble = self.text_label(text, "kiri-user");
+                    bubble.set_halign(gtk::Align::End);
+                    self.add(&bubble);
+                }
+                self.send(&message);
+            }
+        }
+    }
+
+    fn send(&self, message: &ToCore) {
+        let connection = self.connection.borrow();
+        let Some(connection) = connection.as_ref() else { return };
+        // A short line into a local socket: written at once. If it fails, the reading side notices
+        // the broken connection and the box goes back to looking for the core.
+        let _ = connection.output_stream().write_all(message.line().as_bytes(), gio::Cancellable::NONE);
     }
 
     // --- suggestions ---------------------------------------------------------------------------
@@ -360,36 +635,7 @@ impl Chat {
         self.entry.grab_focus_without_selecting();
     }
 
-    fn note(&self, text: &str) {
-        self.add(&text_label(text, "kiri-note"));
-    }
-
-    fn typed(&self, input: &str) {
-        match protocol::typed(input) {
-            Typed::Nothing => {}
-            Typed::Notice(text) => self.note(text),
-            Typed::Send(message) => {
-                if self.connection.borrow().is_none() {
-                    self.note("Mr. Kiri's core is not running, so nobody is there to answer.");
-                    return;
-                }
-                if let ToCore::UserMessage { text } | ToCore::Command { text } = &message {
-                    let bubble = text_label(text, "kiri-user");
-                    bubble.set_halign(gtk::Align::End);
-                    self.add(&bubble);
-                }
-                self.send(&message);
-            }
-        }
-    }
-
-    fn send(&self, message: &ToCore) {
-        let connection = self.connection.borrow();
-        let Some(connection) = connection.as_ref() else { return };
-        // A short line into a local socket: written at once. If it fails, the reading side notices
-        // the broken connection and the box goes back to looking for the core.
-        let _ = connection.output_stream().write_all(message.line().as_bytes(), gio::Cancellable::NONE);
-    }
+    // --- confirmations ---------------------------------------------------------------------------
 
     /// Answer the open question from the core, if there is one, and take the question away.
     fn answer(&self, approved: bool) {
@@ -412,15 +658,18 @@ impl Chat {
         if level == "cloud" {
             card.add_css_class("cloud"); // this one sends something off the machine
         }
-        card.append(&text_label(summary, "title"));
+        card.append(&self.text_label(summary, "title"));
         for (key, value) in details {
-            card.append(&text_label(key, "key"));
-            card.append(&text_label(value, "value"));
+            card.append(&self.text_label(&key.to_uppercase(), "key"));
+            card.append(&self.text_label(value, "value"));
         }
         let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         buttons.set_halign(gtk::Align::End);
         for (label, approved) in [("No (Esc)", false), ("Yes", true)] {
             let button = gtk::Button::with_label(label);
+            if approved {
+                button.add_css_class("yes");
+            }
             let weak = Rc::downgrade(self);
             button.connect_clicked(move |_| {
                 if let Some(chat) = weak.upgrade() {
@@ -436,13 +685,15 @@ impl Chat {
         self.open(); // he needs an answer: the box comes up by itself, the keyboard stays where the user clicks
     }
 
+    // --- what the core says ------------------------------------------------------------------------
+
     fn handle(self: &Rc<Self>, message: FromCore) {
         match message {
             FromCore::Hello { protocol } if protocol != protocol::VERSION => {
-                self.set_status("Mr. Kiri's core speaks another version of the protocol; update both.");
+                self.set_tag(Tag::NoSignal, "Mr. Kiri's core speaks another version of the protocol: restart both.");
             }
             FromCore::Hello { .. } => {
-                self.set_status("");
+                self.set_tag(Tag::Standby, "");
                 if let Some(text) = self.say_first.take() {
                     self.typed(&text);
                 }
@@ -451,29 +702,29 @@ impl Chat {
                     self.entry.set_position(-1);
                 }
             }
-            FromCore::State { value } => self.set_status(match value.as_str() {
-                "thinking" => "thinking…",
-                "confirm_request" => "waiting for your answer",
-                "offline" => "NO SIGNAL: the model server is not answering",
-                _ => "",
-            }),
-            FromCore::CommandResult { text } => self.add(&text_label(&text, "kiri-command")),
+            FromCore::State { value } => match value.as_str() {
+                "thinking" => self.set_tag(Tag::OnAir, ""),
+                "confirm_request" => self.set_tag(Tag::OnAir, "waiting for your answer"),
+                "offline" => self.set_tag(Tag::NoSignal, "the model is not answering. Is one loaded? /load lists them."),
+                _ => self.set_tag(Tag::Standby, ""),
+            },
+            FromCore::CommandResult { text } => self.add(&self.text_label(&text, "kiri-command")),
             FromCore::Completions { typed, items } => {
                 if typed == self.entry.text().as_str() {
-                    self.show_suggestions(items); // an answer for something typed earlier is out of date
+                    // An answer for something typed earlier is out of date and is dropped.
+                    self.show_suggestions(protocol::merged(items, protocol::body_suggestions(&typed)));
                 }
             }
             FromCore::AssistantMessage { text, source, actions, cost_usd, context_used, context_size } => {
-                let meter = protocol::context_meter(context_used, context_size);
-                self.meter.set_text(meter.as_deref().unwrap_or(""));
-                self.meter.set_visible(meter.is_some());
+                self.meter.set_text(protocol::context_short(context_used, context_size).as_deref().unwrap_or(""));
+                self.meter.set_tooltip_text(protocol::context_meter(context_used, context_size).as_deref());
                 if !actions.is_empty() {
                     let ran: Vec<String> = actions.iter().map(|a| format!("· {} → {}", a.tool, a.error_code.as_deref().unwrap_or(&a.outcome))).collect();
-                    self.add(&text_label(&ran.join("\n"), "kiri-tools"));
+                    self.add(&self.text_label(&ran.join("\n"), "kiri-tools"));
                 }
                 // The answer is escaped first; the only markup in it is the bold and monospace
                 // that `text::markup` adds itself. If Pango still refuses it, plain text is shown.
-                let answer = text_label(&text, "kiri-answer");
+                let answer = self.text_label(&text, "kiri-answer");
                 let marked = crate::text::markup(&text);
                 if gtk::pango::parse_markup(&marked, '\0').is_ok() {
                     answer.set_markup(&marked);
@@ -487,12 +738,12 @@ impl Chat {
                 }
             }
             FromCore::ConfirmRequest { id, level, summary, details, .. } => self.ask(id, &level, &summary, &details),
-            FromCore::Error { message, .. } => self.add(&text_label(&message, "kiri-error")),
+            FromCore::Error { message, .. } => self.add(&self.text_label(&message, "kiri-error")),
             FromCore::ResetDone => {
                 while let Some(child) = self.log.first_child() {
                     self.log.remove(&child);
                 }
-                self.meter.set_visible(false);
+                self.meter.set_text("");
                 self.note("Conversation forgotten.");
             }
         }
@@ -502,7 +753,7 @@ impl Chat {
 
     fn connect(self: &Rc<Self>) {
         let Some(path) = socket_path().filter(|p| p.exists()) else {
-            self.lost("Mr. Kiri's core is not running (start it with: python -m kiri_core --serve)");
+            self.lost("Mr. Kiri's core is not running.");
             return;
         };
         let weak = Rc::downgrade(self);
@@ -514,7 +765,7 @@ impl Chat {
                     chat.connection.replace(Some(connection));
                     chat.read_next(lines);
                 }
-                Err(_) => chat.lost("Mr. Kiri's core is not answering"),
+                Err(_) => chat.lost("Mr. Kiri's core is not answering."),
             }
         });
     }
@@ -531,7 +782,7 @@ impl Chat {
                     }
                     chat.read_next(stream);
                 }
-                _ => chat.lost("Mr. Kiri's core went away"),
+                _ => chat.lost("Mr. Kiri's core went away."),
             }
         });
     }
@@ -542,7 +793,7 @@ impl Chat {
         if self.pending.take().is_some() {
             self.clear_question(); // the core is gone: for it, the question was answered with no
         }
-        self.set_status(why);
+        self.set_tag(Tag::NoSignal, why);
         if self.retrying.replace(true) {
             return;
         }

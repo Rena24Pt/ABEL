@@ -116,6 +116,42 @@ pub fn suggestions_for(entry: &str) -> Option<ToCore> {
     (entry.starts_with('/') && entry.chars().count() <= MAX_TYPED_CHARS).then(|| ToCore::Complete { text: entry.to_string() })
 }
 
+/// Commands the avatar carries out itself, because they are about his body, not his brain:
+/// (what is typed, what it does). They never leave the avatar.
+pub const BODY_COMMANDS: [(&str, &str); 4] = [
+    ("/hide", "hide him; his tray icon brings him back"),
+    ("/monitor", "move him to the next monitor"),
+    ("/head", "show only his head"),
+    ("/body", "show his full body"),
+];
+
+/// The avatar's own commands that what is typed so far could become.
+pub fn body_suggestions(entry: &str) -> Vec<Suggestion> {
+    if !entry.starts_with('/') || entry.contains(' ') {
+        return Vec::new();
+    }
+    BODY_COMMANDS.iter().filter(|(name, _)| name.starts_with(entry)).map(|(name, what)| Suggestion { text: name.to_string(), note: what.to_string() }).collect()
+}
+
+/// The core's suggestions followed by the avatar's own, without repeats.
+pub fn merged(core: Vec<Suggestion>, own: Vec<Suggestion>) -> Vec<Suggestion> {
+    let mut all = core;
+    for item in own {
+        if !all.iter().any(|have| have.text == item.text) {
+            all.push(item);
+        }
+    }
+    all
+}
+
+/// "context 22%" for the header; None when the core did not say. The full numbers go in the tooltip.
+pub fn context_short(used: Option<u64>, size: Option<u64>) -> Option<String> {
+    match (used?, size) {
+        (used, Some(size)) if size > 0 => Some(format!("CTX {}%", used * 100 / size)),
+        (used, _) => Some(format!("CTX {:.1}k", used as f64 / 1000.0)),
+    }
+}
+
 /// "6.7k of 32k" for the context meter; None when the core did not say.
 pub fn context_meter(used: Option<u64>, size: Option<u64>) -> Option<String> {
     let short = |n: u64| if n >= 1000 { format!("{:.1}k", n as f64 / 1000.0) } else { n.to_string() };
@@ -228,6 +264,26 @@ mod tests {
         assert_eq!(context_meter(Some(6700), None).as_deref(), Some("context 6.7k"));
         assert_eq!(context_meter(Some(10), Some(0)).as_deref(), Some("context 10"));
         assert_eq!(context_meter(None, Some(32768)), None);
+    }
+
+    #[test]
+    fn the_avatars_own_commands_are_offered_alongside_the_cores() {
+        let names = |items: Vec<Suggestion>| items.into_iter().map(|s| s.text).collect::<Vec<_>>();
+        assert_eq!(names(body_suggestions("/")), ["/hide", "/monitor", "/head", "/body"]);
+        assert_eq!(names(body_suggestions("/h")), ["/hide", "/head"]);
+        assert_eq!(names(body_suggestions("/mon")), ["/monitor"]);
+        assert!(body_suggestions("/hide now").is_empty() && body_suggestions("hide").is_empty() && body_suggestions("").is_empty());
+        let core = vec![Suggestion { text: "/help".into(), note: "x".into() }, Suggestion { text: "/hide".into(), note: "from the core".into() }];
+        let all = merged(core, body_suggestions("/h"));
+        assert_eq!(names(all.clone()), ["/help", "/hide", "/head"]);
+        assert_eq!(all[1].note, "from the core"); // the core's entry wins a tie
+    }
+
+    #[test]
+    fn the_short_context_reading_for_the_header() {
+        assert_eq!(context_short(Some(6700), Some(32768)).as_deref(), Some("CTX 20%"));
+        assert_eq!(context_short(Some(6700), None).as_deref(), Some("CTX 6.7k"));
+        assert_eq!(context_short(None, Some(1)), None);
     }
 
     #[test]

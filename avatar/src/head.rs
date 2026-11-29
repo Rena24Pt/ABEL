@@ -83,8 +83,61 @@ pub fn keep_on_screen(position: (i32, i32), size: (i32, i32), screen: (i32, i32)
     (position.0.clamp(0, (screen.0 - size.0).max(0)), position.1.clamp(0, (screen.1 - size.1).max(0)))
 }
 
+/// The chat box's size limits: its width, and the height of its list of messages.
+pub const CHAT_WIDTH: (i32, i32) = (300, 720);
+pub const CHAT_HEIGHT: (i32, i32) = (140, 800);
+
+/// A chat box size kept inside the limits.
+pub fn chat_size(width: i32, height: i32) -> (i32, i32) {
+    (width.clamp(CHAT_WIDTH.0, CHAT_WIDTH.1), height.clamp(CHAT_HEIGHT.0, CHAT_HEIGHT.1))
+}
+
+/// Which monitor comes after `current` when there are `count` of them (wrapping around).
+pub fn next_monitor(current: Option<usize>, count: usize) -> Option<usize> {
+    (count > 0).then(|| current.map_or(0, |i| (i + 1) % count))
+}
+
+/// Which of the monitors (each: corner x, y, width, height on the desktop) holds this point.
+pub fn monitor_at(point: (i32, i32), monitors: &[(i32, i32, i32, i32)]) -> Option<usize> {
+    monitors.iter().position(|&(x, y, w, h)| point.0 >= x && point.0 < x + w && point.1 >= y && point.1 < y + h)
+}
+
+/// A square tray icon made from a picture (premultiplied BGRA, tight rows): the picture shrunk to
+/// fit, centred, on a transparent background. The result is what the tray protocol wants: one
+/// pixel after another as alpha, red, green, blue, with the colour not scaled by the alpha.
+pub fn tray_icon(pixels: &[u8], width: usize, height: usize, size: usize) -> Vec<u8> {
+    let mut icon = vec![0u8; size * size * 4];
+    if width == 0 || height == 0 || size == 0 || pixels.len() < width * height * 4 {
+        return icon;
+    }
+    let scale = (size as f32 / width as f32).min(size as f32 / height as f32);
+    let (new_w, new_h) = (((width as f32 * scale) as usize).clamp(1, size), ((height as f32 * scale) as usize).clamp(1, size));
+    let (left, top) = ((size - new_w) / 2, (size - new_h) / 2);
+    for y in 0..new_h {
+        // Every output pixel is the average of the block of input pixels it covers.
+        let (y0, y1) = (y * height / new_h, ((y + 1) * height / new_h).max(y * height / new_h + 1).min(height));
+        for x in 0..new_w {
+            let (x0, x1) = (x * width / new_w, ((x + 1) * width / new_w).max(x * width / new_w + 1).min(width));
+            let mut sum = [0u32; 4];
+            for yy in y0..y1 {
+                for xx in x0..x1 {
+                    for (c, total) in sum.iter_mut().enumerate() {
+                        *total += pixels[(yy * width + xx) * 4 + c] as u32;
+                    }
+                }
+            }
+            let count = ((y1 - y0) * (x1 - x0)) as u32;
+            let [b, g, r, a] = sum.map(|total| total / count);
+            let plain = |c: u32| (c * 255).checked_div(a).unwrap_or(0).min(255) as u8;
+            let at = ((top + y) * size + left + x) * 4;
+            icon[at..at + 4].copy_from_slice(&[a as u8, plain(r), plain(g), plain(b)]);
+        }
+    }
+    icon
+}
+
 /// What the avatar remembers between runs.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Remembered {
     /// Only the head is shown.
@@ -92,24 +145,39 @@ pub struct Remembered {
     /// Where the head is pinned: its top-left corner on the monitor.
     pub head_x: i32,
     pub head_y: i32,
+    /// He is hidden (only his tray icon shows).
+    pub hidden: bool,
+    /// The monitor he is on, by its connector name (for example "DP-2"). None: wherever the compositor puts him.
+    pub monitor: Option<String>,
+    /// The chat box: its width and the height of its message list.
+    pub chat_width: i32,
+    pub chat_height: i32,
 }
 
 impl Default for Remembered {
     fn default() -> Self {
-        Remembered { head_mode: false, head_x: 40, head_y: 40 }
+        Remembered { head_mode: false, head_x: 40, head_y: 40, hidden: false, monitor: None, chat_width: 380, chat_height: 340 }
     }
 }
 
 impl Remembered {
     /// Read what was saved. Anything unreadable or odd means "nothing remembered", never an error.
     pub fn parse(json: &str) -> Remembered {
-        let found: Remembered = serde_json::from_str(json).unwrap_or_default();
+        let mut found: Remembered = serde_json::from_str(json).unwrap_or_default();
         let sane = |v: i32| (-100_000..=100_000).contains(&v);
-        if sane(found.head_x) && sane(found.head_y) { found } else { Remembered::default() }
+        if !sane(found.head_x) || !sane(found.head_y) {
+            return Remembered::default();
+        }
+        (found.chat_width, found.chat_height) = chat_size(found.chat_width, found.chat_height);
+        // A connector name is short and plain; anything else is not one.
+        if found.monitor.as_ref().is_some_and(|m| m.is_empty() || m.len() > 32 || !m.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')) {
+            found.monitor = None;
+        }
+        found
     }
 
-    pub fn to_json(self) -> String {
-        serde_json::to_string(&self).unwrap_or_default()
+    pub fn to_json(&self) -> String {
+        serde_json::to_string(self).unwrap_or_default()
     }
 }
 
@@ -191,9 +259,61 @@ mod tests {
     }
 
     #[test]
+    fn the_chat_box_size_stays_inside_its_limits() {
+        assert_eq!(chat_size(380, 340), (380, 340));
+        assert_eq!(chat_size(10, 10), (300, 140));
+        assert_eq!(chat_size(5000, 5000), (720, 800));
+        assert_eq!(chat_size(-50, i32::MAX), (300, 800));
+    }
+
+    #[test]
+    fn monitors_are_found_by_point_and_taken_in_turn() {
+        let two = [(0, 0, 1920, 1080), (1920, 0, 1920, 1080)];
+        assert_eq!(monitor_at((10, 10), &two), Some(0));
+        assert_eq!(monitor_at((1920, 500), &two), Some(1)); // the first pixel of the second one
+        assert_eq!(monitor_at((1919, 1079), &two), Some(0));
+        assert_eq!(monitor_at((5000, 10), &two), None);
+        assert_eq!(monitor_at((10, -1), &two), None);
+        assert_eq!((next_monitor(Some(0), 2), next_monitor(Some(1), 2), next_monitor(None, 2)), (Some(1), Some(0), Some(0)));
+        assert_eq!((next_monitor(Some(0), 1), next_monitor(Some(3), 0)), (Some(0), None));
+    }
+
+    #[test]
+    fn the_tray_icon_is_the_picture_shrunk_centred_and_in_the_trays_pixel_order() {
+        // A 4x2 picture: left half opaque red, right half half-transparent blue (premultiplied BGRA).
+        let red = [0, 0, 255, 255];
+        let blue = [128, 0, 0, 128];
+        let pixels: Vec<u8> = [red, red, blue, blue, red, red, blue, blue].concat();
+        let icon = tray_icon(&pixels, 4, 2, 4);
+        assert_eq!(icon.len(), 4 * 4 * 4);
+        let px = |x: usize, y: usize| icon[(y * 4 + x) * 4..(y * 4 + x) * 4 + 4].to_vec();
+        assert_eq!(px(0, 0), [0, 0, 0, 0]); // above the picture: transparent (4x2 sits in the middle rows)
+        assert_eq!(px(0, 1), [255, 255, 0, 0]); // alpha, red, green, blue
+        assert_eq!(px(3, 2), [128, 0, 0, 255]); // half transparent, its colour at full strength
+        assert_eq!(px(3, 3), [0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn the_tray_icon_never_panics_on_odd_input() {
+        assert_eq!(tray_icon(&[], 0, 0, 8), vec![0; 256]);
+        assert_eq!(tray_icon(&[1, 2, 3], 4, 4, 8), vec![0; 256]);
+        assert_eq!(tray_icon(&[9, 9, 9, 255], 1, 1, 0), Vec::<u8>::new());
+        let tall: Vec<u8> = [10, 20, 30, 255].repeat(300);
+        assert_eq!(tray_icon(&tall, 3, 100, 16).len(), 16 * 16 * 4);
+        assert_eq!(tray_icon(&[10, 20, 30, 255], 1, 1, 32).iter().filter(|&&b| b == 255).count() > 0, true); // a tiny picture is still shown
+    }
+
+    #[test]
     fn what_is_remembered_survives_saving_and_bad_files_mean_defaults() {
-        let state = Remembered { head_mode: true, head_x: 300, head_y: 120 };
+        let state = Remembered { head_mode: true, head_x: 300, head_y: 120, hidden: true, monitor: Some("HDMI-A-2".into()), chat_width: 500, chat_height: 420 };
         assert_eq!(Remembered::parse(&state.to_json()), state);
+        // A file from before these settings existed still reads, with the defaults for the new ones.
+        assert_eq!(Remembered::parse(r#"{"head_mode": true, "head_x": 5, "head_y": 6}"#), Remembered { head_mode: true, head_x: 5, head_y: 6, ..Remembered::default() });
+        assert_eq!(Remembered::parse(r#"{"chat_width": 5, "chat_height": 99999}"#).chat_width, 300);
+        assert_eq!(Remembered::parse(r#"{"chat_width": 5, "chat_height": 99999}"#).chat_height, 800);
+        for odd in [r#"{"monitor": ""}"#, r#"{"monitor": "../../x"}"#, r#"{"monitor": "a b"}"#] {
+            assert_eq!(Remembered::parse(odd).monitor, None, "{odd}");
+        }
         assert_eq!(Remembered::parse(r#"{"head_x": 7}"#), Remembered { head_x: 7, ..Remembered::default() });
         for bad in ["", "not json", "[1]", r#"{"head_x": "left"}"#, r#"{"head_x": 99999999, "head_y": 0}"#] {
             assert_eq!(Remembered::parse(bad), Remembered::default(), "{bad}");

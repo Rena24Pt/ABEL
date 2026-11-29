@@ -324,8 +324,18 @@ Yes and No; Esc or closing the box means no. Type `/` to see the commands (`/loa
 After each answer the box shows how full the model's context is. If the core is not running the box says so and finds it by itself once it
 starts. `--chat` opens the box at start, `--say TEXT` sends one message.
 
+The box is styled after him (a dark TV panel, a tag that reads STANDBY, ON AIR or NO SIGNAL, his red and cyan
+glitch beside his answers) and can be resized by dragging the grip in its free corner; the size is remembered.
+The up arrow brings back what was typed before. Four commands concern his body and are handled by the avatar
+itself: `/hide`, `/monitor`, `/head`, `/body`.
+
+**Hiding him and moving him:** his head is an icon in the bar's tray (StatusNotifierItem). A click on it hides
+him or brings him back, a middle click moves him to the next monitor; `/hide` and `/monitor` do the same from
+the chat box, and the head can simply be dragged across. Starting `kiri-avatar` again while it runs brings him
+back too. Hidden, he draws nothing.
+
 **Head mode:** a right click on him switches between the full body and only his head (the TV), a little
-bigger. Drag the head anywhere on its monitor and it stays there, also after a restart; his face looks toward
+bigger. Drag the head anywhere, onto another monitor too, and it stays there, also after a restart; his face looks toward
 the mouse pointer. `--head` starts in head mode. There is no extra art for it: the head is cut from the idle
 frame and enlarged, and the face is lifted off the screen so it can shift. To know where the pointer is, the
 avatar asks Hyprland (`cursorpos`, read-only), ten times a second; head mode needs Hyprland for that.
