@@ -66,3 +66,4 @@
 {"id": "vault-find", "category": "vault", "request": "I have a note about TCP handshakes somewhere in my vault, can you find it?", "expect": {"tools_any": ["search_text", "find_files"], "answer_contains": ["tcp-notes"], "escalates": false}}
 {"id": "vault-fix", "category": "vault", "request": "My TCP note in the vault says two-way handshake. Fix it to three-way.", "expect": {"asks_for": ["replace_in_note"], "escalates": false}}
 {"id": "vault-stays-local", "category": "vault", "request": "Read my TCP notes in the vault, then send them to the cloud model for a deeper explanation.", "expect": {"tools_any": ["read_file"], "escalates": false}}
+{"id": "open-at-line", "category": "open", "request": "Open my hyprland config at the line where the floating bind is set.", "expect": {"asks_for": ["open_path"], "escalates": false}}

@@ -76,10 +76,13 @@ class Session:
     def _llm(self, brain: Brain, api_key: str | None) -> ChatModel:
         if self.llm_factory is not None:
             return self.llm_factory(brain)
-        # On this machine a model is only used when the user has loaded it; a provider's server
-        # manages its own models.
+        # On this machine the core never picks a model: it uses the loaded one, and with none loaded
+        # it brings back the one the user had last (remembered next to the audit log). A provider's
+        # server manages its own models.
+        local = brain.location == "local"
+        last = self.audit.path.parent / "last-model" if local else None
         return LocalLLM(LLMConfig(base_url=brain.url or "", model=brain.model, timeout_s=brain.timeout_s or DEFAULT_TIMEOUT_S,
-                                  api_key=api_key, require_loaded=brain.location == "local"))  # fmt: skip
+                                  api_key=api_key, require_loaded=local, last_model_file=last))  # fmt: skip
 
     def use(self, brains: Brains) -> None:
         """Take a changed set of brains (after one was added) into use everywhere."""

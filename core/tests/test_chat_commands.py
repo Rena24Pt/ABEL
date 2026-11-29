@@ -330,6 +330,54 @@ def test_a_question_does_not_load_a_model_that_was_unloaded() -> None:
         server.shutdown()
 
 
+def test_with_no_model_loaded_the_one_used_last_is_brought_back(tmp_path) -> None:
+    from kiri_core.llm import LLMUnavailableError
+
+    last = tmp_path / "state" / "last-model"
+    server, handler = models_server({"small-q4": "unloaded", "big-q3": "loaded"})
+    try:
+        # A model answers: its name is remembered.
+        assert llm_for(server, require_loaded=True, last_model_file=last).chat([{"role": "user", "content": "hi"}]).content == "from big-q3"
+        assert last.read_text() == "big-q3\n"
+    finally:
+        server.shutdown()
+    server, handler = models_server({"small-q4": "unloaded", "big-q3": "unloaded"})
+    try:
+        # Later nothing is loaded: the question names the remembered model, so the server loads it.
+        assert llm_for(server, require_loaded=True, last_model_file=last).chat([{"role": "user", "content": "hi"}]).content == "from big-q3"
+        # A brain that names its model brings that one back.
+        assert llm_for(server, require_loaded=True, last_model_file=last, model="small-q4").chat([{"role": "user", "content": "hi"}]).content == "from small-q4"
+        # Nothing remembered, a remembered model that is gone, or a file that is not a name: as before, say so.
+        for content in [None, "removed-model\n", "", "big-q3 --flag\n", "x" * 5000, b"\xff\xfe"]:
+            other = tmp_path / "other"
+            if isinstance(content, bytes):
+                other.write_bytes(content)
+            elif content is not None:
+                other.write_text(content)
+            before = handler.posts
+            with pytest.raises(LLMUnavailableError, match="/load"):
+                llm_for(server, require_loaded=True, last_model_file=other).chat([{"role": "user", "content": "hi"}])
+            assert handler.posts == before
+        with pytest.raises(LLMUnavailableError, match="/load"):
+            llm_for(server, require_loaded=True, last_model_file=last, model="removed-model").chat([{"role": "user", "content": "hi"}])
+    finally:
+        server.shutdown()
+
+
+def test_loading_a_model_by_hand_is_remembered_and_a_folder_that_cannot_be_written_is_no_error(tmp_path) -> None:
+    server, _ = models_server({"small-q4": "loaded"})
+    try:
+        last = tmp_path / "last-model"
+        llm = llm_for(server, require_loaded=True, last_model_file=last)
+        llm.use_model("small-q4")  # what /load does
+        assert last.read_text() == "small-q4\n"
+        blocked = tmp_path / "a-file"
+        blocked.write_text("x")
+        assert llm_for(server, require_loaded=True, last_model_file=blocked / "last-model").chat([{"role": "user", "content": "hi"}]).content == "from small-q4"
+    finally:
+        server.shutdown()
+
+
 def test_the_loaded_model_answers_and_a_named_one_must_be_the_loaded_one() -> None:
     from kiri_core.llm import LLMUnavailableError
 
@@ -372,6 +420,9 @@ def test_local_brains_get_the_rule_and_remote_ones_do_not(tmp_path) -> None:
                 brains=Brains.load(config_path=path, env={}))  # fmt: skip
     assert s._llm(s.brains.all["main"], None).config.require_loaded is True
     assert s._llm(s.brains.all["far"], None).config.require_loaded is False
+    # Only this machine's brain brings a model back by itself; the name is kept beside the audit log.
+    assert s._llm(s.brains.all["main"], None).config.last_model_file == s.audit.path.parent / "last-model"
+    assert s._llm(s.brains.all["far"], None).config.last_model_file is None
 
 
 # --- the terminal knows the new names too -------------------------------------------------------
@@ -392,4 +443,4 @@ def test_load_and_unload_in_the_terminal(tmp_path) -> None:
     main([], agent_factory=lambda: agent, input_fn=lambda prompt="": queue.pop(0) if queue else (_ for _ in ()).throw(EOFError), stdout=out, stderr=out)
     assert models.calls == [("switch", "big-q3"), ("unload",)]
     assert "small-q4" in out.getvalue() and "/load" in HELP and "/unload" in HELP
-    assert "loads it again" not in out.getvalue()  # it no longer does
+    assert "next question loads it again" in out.getvalue()  # since 2026-11-30 the last model comes back by itself

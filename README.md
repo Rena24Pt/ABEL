@@ -21,7 +21,7 @@ anything that changes something asks you first:
 | `list_dir` | list a folder |
 | `git_status`, `git_diff`, `git_log` | look at a repository: branch, changes, latest commits |
 | `git_commit`, `git_push` | commit the files you mean and push the current branch, **after you confirm** |
-| `open_path`, `open_url`, `open_app` | open a file, folder, link or installed app on your screen, **after you confirm** (`list_apps` shows what is installed) |
+| `open_path`, `open_url`, `open_app` | open a file, folder, link or installed app on your screen, **after you confirm** (`list_apps` shows what is installed). A text file can be opened at a line when its default editor takes one (Neovim, Vim, nano, micro, gedit, Kate, KWrite, VS Code) |
 | `system_status` | memory, disk space, load, uptime and GPU memory right now |
 | `disk_usage` | what takes up the space in a folder, biggest first; can leave names out ("not counting Steam"). Sizes only, private entries skipped |
 | `top_apps` | which running apps use the most memory, CPU and video memory. Program names only, never their arguments |
@@ -161,8 +161,9 @@ uv run python -m kiri_core "where is my hyprland config?"     # one question
 The full user guide is [`core/src/kiri_core/guide.md`](core/src/kiri_core/guide.md); the same text is shown
 inside the terminal by `/guide` and `/guide TOPIC`.
 
-A local model is only used once it is loaded: `/load NAME` loads one, `/unload` frees its memory, and a question
-never loads a model by itself.
+`/load NAME` loads a local model and `/unload` frees its memory. Mr. Kiri never picks a model himself: a question
+asked while none is loaded brings back the one you used last (its name is kept beside the audit log), and with
+nothing to go by he says so.
 
 In the dev terminal: `/help`, `/guide`, `/cd` (the current folder), `/cloud`, `/brain` (list and switch brains), `/model` (list the local models, `/model NAME` to switch,
 `/model unload` to free the VRAM), `/reset` (forget the conversation), `/quit` or Ctrl-D. Ctrl-C
@@ -321,7 +322,7 @@ and animates them. The region must cover the head in every frame and stay clear 
 | `think_start`, `think` | hand to his chin while the brain works, with the loading wheel on his screen |
 | `talk_gesture` | with a long answer |
 | `grab_start`, `grab`, `grab_end` | picked up with the mouse, carried, set down |
-| `sit_down`, `sit` | on a window's top edge he sits, his legs over it (`seatPivotY` says where his seat is); he stands up again (the same pictures backwards) before he leaves |
+| `sit_down`, `sit` | on a window's top edge he sits, wholly above it so the window stays free; he stands up again (the same pictures backwards) before he leaves |
 | `walk` | short level stretches on the floor; mirrored by code to walk left |
 
 Only the two he rests in (`idle`, `sit`) stay in memory; the others are loaded when they play and let go after.

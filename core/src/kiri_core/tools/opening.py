@@ -3,7 +3,10 @@
 - ``open_path`` opens a file or folder with its default application (``xdg-open``). The path
   passes the permission engine; launcher files (``.desktop``) and anything that is not a
   regular file or folder are refused, because "opening" those means running a command. The
-  confirmation names the program that will open it.
+  confirmation names the program that will open it. With a ``line``, a text file opens at that
+  line when its default application is an editor known to take one: the command is then the
+  application's own ``Exec`` line with the line number (an integer) and the file added, shown
+  in the confirmation; any other program opens the file as usual.
 - ``open_url`` opens an ``http``/``https`` link in the default browser. No other schemes
   (``file:``, ``javascript:``, app-specific ones), no credentials in the address (they are
   used to disguise the real site), and the site name is shown in plain ASCII so look-alike
@@ -21,6 +24,7 @@ a window) and nothing else from Mr. Kiri's own environment.
 from __future__ import annotations
 
 import os
+import shlex
 import shutil
 import stat
 import subprocess
@@ -36,6 +40,15 @@ from kiri_core.tools.base import PermissionLevel, Tool, ToolError, ToolResult
 
 SAFE_PATH = "/usr/local/bin:/usr/bin:/bin"
 MAX_URL_CHARS = 2000
+MAX_LINE = 10_000_000
+# Editors that can be told a line, by program name: "plus" takes ``+N FILE``, "line" takes
+# ``--line N FILE``, "goto" takes ``--goto FILE:N``.
+_EDITORS = {
+    "nvim": "plus", "vim": "plus", "vi": "plus", "nano": "plus", "micro": "plus", "gedit": "plus",
+    "kate": "line", "kwrite": "line",
+    "code": "goto", "codium": "goto",
+}  # fmt: skip
+_FILE_CODES = {"%f", "%F", "%u", "%U"}
 _START_WAIT_S = 3.0  # long enough to see an immediate failure; the opened program keeps running
 _SESSION_ENV = (
     "WAYLAND_DISPLAY", "DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "XDG_CURRENT_DESKTOP",
@@ -122,6 +135,15 @@ class Opener:
         entry = next((a for a in self.apps() if a.id == default.removesuffix(".desktop")), None)
         return f"{default} (for {kind})", bool(entry and entry.terminal)
 
+    def default_app(self, target: str) -> App | None:
+        """The installed application that opens this file by default, if it can be told."""
+        binary = str(self.xdg_mime) if self.xdg_mime else shutil.which("xdg-mime", path=SAFE_PATH)
+        if not binary:
+            return None
+        kind = self._query([binary, "query", "filetype", target])
+        default = self._query([binary, "query", "default", kind]) if kind else ""
+        return next((a for a in self.apps() if a.id == default.removesuffix(".desktop")), None) if default else None
+
     def _query(self, argv: list[str]) -> str:
         try:
             done = subprocess.run(argv, env={"HOME": str(self.policy.home), "PATH": SAFE_PATH, "LANG": "C.UTF-8"},
@@ -193,6 +215,41 @@ def _read_entry(path: Path) -> App | None:
     return App(path.stem, keys["Name"], keys["Exec"], path, keys.get("Terminal", "").lower() == "true")
 
 
+def editor_command(app: App, file: str, line: int) -> list[str] | None:
+    """The command that opens ``file`` at ``line`` with ``app``, or None when that application is
+    not an editor known to take a line (or needs a terminal of its own, or its ``Exec`` line is
+    not understood). The command is the entry's ``Exec`` line, with the line number and the file
+    where the entry's file placeholder is. Nothing here comes from the model but an integer and
+    an already checked absolute path.
+    """
+    if app.terminal or not os.path.isabs(file):
+        return None
+    try:
+        tokens = shlex.split(app.exec_line)
+    except ValueError:
+        return None
+    style = next((_EDITORS[os.path.basename(t)] for t in tokens if os.path.basename(t) in _EDITORS), None)
+    if style is None:
+        return None
+    where = {"plus": [f"+{line}", file], "line": ["--line", str(line), file], "goto": ["--goto", f"{file}:{line}"]}[style]
+    argv: list[str] = []
+    placed = False
+    for token in tokens:
+        if token in _FILE_CODES:
+            if not placed:
+                argv.extend(where)
+                placed = True
+        elif len(token) == 2 and token[0] == "%" and token[1].isalpha():
+            continue  # other field codes (icon, name, ...) mean nothing here
+        elif "%" in token.replace("%%", ""):
+            return None  # a placeholder inside a longer argument: not a shape handled here
+        else:
+            argv.append(token.replace("%%", "%"))
+    if not placed:
+        argv.extend(where)
+    return argv
+
+
 # --- tools ---------------------------------------------------------------------------
 
 
@@ -200,12 +257,16 @@ class OpenPathParams(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     path: str = Field(min_length=1, max_length=MAX_PATH_CHARS,
                       description="The file or folder to open, e.g. '~/Documents/notes.md' or '~/Projects/demo'.")  # fmt: skip
+    line: int | None = Field(default=None, ge=1, le=MAX_LINE,
+                             description="For a text file: the line to open it at, e.g. the line number search_text reported.")  # fmt: skip
 
 
 class OpenPath(Tool):
     """Open a file or a folder on the user's screen with its default application. The user is shown
     what will open and with which program, and asked for a yes first, so call this straight away
-    when asked to open something. Find the exact path first if you are not sure of it.
+    when asked to open something. Find the exact path first if you are not sure of it. When the
+    user wants to see or change a particular place in a text file (a setting, a key bind), find its
+    line with search_text first and pass it as `line`, so the file opens right there.
     """
 
     name = "open_path"
@@ -219,14 +280,38 @@ class OpenPath(Tool):
         real, kind = self._check(params.path)
         program, needs_terminal = self.opener.handler(str(real))
         details = [("Path", self.opener.short(real)), ("Kind", kind), ("Opens with", program)]
+        if params.line is not None:
+            command = self._at_line(real, kind, params.line)
+            details.append(("Line", str(params.line)))
+            if command is None:
+                details.append(("Note", "that program cannot be told a line: the file opens as usual"))
+            else:
+                details.append(("Command", shlex.join(command)))
         if needs_terminal:
             details.append(("Warning", "that program runs in a terminal, so it may not appear on screen"))
         return f"Open this {kind}?", details
 
     def run(self, params: OpenPathParams) -> ToolResult:
         real, kind = self._check(params.path)
+        command = self._at_line(real, kind, params.line) if params.line is not None else None
+        if command is not None:
+            self.opener.start(command)
+            result = {"opened": str(real), "kind": kind, "line": params.line}
+            return ToolResult(data=result, audit=result)
         self.opener.open(str(real))  # an absolute path: it cannot be read as an option
-        return ToolResult(data={"opened": str(real), "kind": kind}, audit={"opened": str(real), "kind": kind})
+        result = {"opened": str(real), "kind": kind}
+        if params.line is not None:
+            # Say so, so that the user is told which line to go to instead.
+            return ToolResult(data={**result, "line_not_used": params.line,
+                                    "note": "The program that opens this file cannot be told a line: tell the user the line number."},
+                              audit={**result, "line_not_used": params.line})  # fmt: skip
+        return ToolResult(data=result, audit=result)
+
+    def _at_line(self, real: Path, kind: str, line: int) -> list[str] | None:
+        if kind != "file":
+            raise ToolError("bad_request", "A line only makes sense for a file, not for a folder.")
+        app = self.opener.default_app(str(real))
+        return editor_command(app, str(real), line) if app is not None else None
 
     def _check(self, path: str) -> tuple[Path, str]:
         try:

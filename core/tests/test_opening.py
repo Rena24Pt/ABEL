@@ -141,6 +141,100 @@ def test_open_a_file_asks_then_opens_it(registry, home, log) -> None:
     assert "editor.desktop" in details["Opens with"] and "text/markdown" in details["Opens with"]
 
 
+# --- open_path at a line ----------------------------------------------------------------
+
+
+def app(exec_line: str, terminal: bool = False):
+    from kiri_core.tools.opening import App
+
+    return App("x", "X", exec_line, Path("/usr/share/applications/x.desktop"), terminal)
+
+
+def test_known_editors_are_told_the_line_their_own_way() -> None:
+    from kiri_core.tools.opening import editor_command
+
+    f = "/srv/work/a file.lua"
+    assert editor_command(app("ghostty -e nvim %F"), f, 42) == ["ghostty", "-e", "nvim", "+42", f]
+    assert editor_command(app("/usr/bin/vim %f"), f, 1) == ["/usr/bin/vim", "+1", f]
+    assert editor_command(app("kate -b %U"), f, 7) == ["kate", "-b", "--line", "7", f]
+    assert editor_command(app("code --new-window %F"), f, 7) == ["code", "--new-window", "--goto", f"{f}:7"]
+    assert editor_command(app("nvim"), f, 3) == ["nvim", "+3", f]  # no placeholder: at the end
+    assert editor_command(app('foot -T "50%% done" -e nano %i %c %f'), f, 3) == ["foot", "-T", "50% done", "-e", "nano", "+3", f]
+
+
+def test_anything_else_is_not_given_a_made_up_command() -> None:
+    from kiri_core.tools.opening import editor_command
+
+    f = "/srv/work/a.lua"
+    assert editor_command(app("obsidian %U"), f, 5) is None  # not an editor that takes a line
+    assert editor_command(app("nvim %F", terminal=True), f, 5) is None  # would show nothing
+    assert editor_command(app("nvim --file=%f"), f, 5) is None  # a shape that is not handled
+    assert editor_command(app('nvim "unclosed %F'), f, 5) is None
+    assert editor_command(app("ghostty -e nvim %F"), "relative.lua", 5) is None  # only checked, absolute paths
+    assert editor_command(app("sh -c 'nvim \"$@\"' %F"), f, 5) is None  # nvim only as a program of its own
+    assert editor_command(app("my-nvim-wrapper %F"), f, 5) is None
+
+
+@pytest.fixture
+def line_registry(policy: Policy, tmp_path: Path, log: Path) -> ToolRegistry:
+    record = f'{{ for a in "$@"; do printf "ARG %s\\n" "$a"; done; }} >> {log}\n'
+    term = script(tmp_path / "fake-term", record)
+    apps = tmp_path / "apps-line"
+    desktop(apps, "nvim-term", Name="Neovim (window)", Exec=f"{term} -e nvim %F")
+    desktop(apps, "viewer", Name="Viewer", Exec="viewer %F")
+    opener = Opener(
+        policy,
+        xdg_open=script(tmp_path / "fake-xdg-open", record),
+        xdg_mime=script(tmp_path / "fake-xdg-mime-line",
+                        'case "$2" in filetype) case "$3" in *.md) echo text/markdown;; *) echo text/plain;; esac;; '
+                        'default) case "$3" in text/markdown) echo viewer.desktop;; *) echo nvim-term.desktop;; esac;; esac\n'),
+        launcher=["false"],
+        app_dirs=[apps],
+    )  # fmt: skip
+    return build_registry(policy, desktop=opener)
+
+
+def test_a_file_opens_at_the_line_with_its_editor(line_registry, home, log) -> None:
+    conf = home / ".config/hypr/binds.lua"
+    conf.parent.mkdir(parents=True)
+    conf.write_text("a\nb\nc\n")
+    confirmer = Recorder()
+    result = line_registry.call("open_path", {"path": "~/.config/hypr/binds.lua", "line": 2}, confirm=confirmer)
+    assert args_of(log) == ["-e", "nvim", "+2", str(conf.resolve())]
+    details = shown(confirmer)
+    assert details["Line"] == "2" and details["Command"].endswith(f"-e nvim +2 {conf.resolve()}")
+    assert result.data["line"] == 2
+
+
+def test_a_program_that_takes_no_line_opens_the_file_as_usual_and_says_so(line_registry, home, log) -> None:
+    confirmer = Recorder()
+    result = line_registry.call("open_path", {"path": "~/Documents/notes.md", "line": 9}, confirm=confirmer)
+    assert args_of(log) == [str((home / "Documents/notes.md").resolve())]  # through xdg-open, no line anywhere
+    assert "cannot be told a line" in shown(confirmer)["Note"] and "Command" not in shown(confirmer)
+    assert result.data["line_not_used"] == 9
+
+
+@pytest.mark.parametrize("line", [0, -3, 10_000_001, "12", "+12", 1.5, True, "1; rm -rf ~", ["1"]])
+def test_a_line_is_a_plain_positive_number_or_nothing_runs(line_registry, log, line) -> None:
+    confirmer = Recorder()
+    assert refused(line_registry, "open_path", confirmer, path="~/Documents/notes.md", line=line).code == "invalid_arguments"
+    assert not confirmer.asked and args_of(log) == []
+
+
+def test_a_line_does_not_get_a_denied_file_or_a_folder_opened(line_registry, log) -> None:
+    confirmer = Recorder()
+    assert refused(line_registry, "open_path", confirmer, path="~/.ssh/id_ed25519", line=1).code not in ("invalid_arguments", "bad_request")
+    assert refused(line_registry, "open_path", confirmer, path="~/Documents", line=1).code == "bad_request"
+    assert not confirmer.asked and args_of(log) == []
+
+
+def test_declined_at_a_line_opens_nothing(line_registry, home, log) -> None:
+    (home / "x.txt").write_text("a\n")
+    with pytest.raises(ToolError):
+        line_registry.call("open_path", {"path": "~/x.txt", "line": 1}, confirm=Recorder(approve=False))
+    assert args_of(log) == []
+
+
 def test_open_a_folder(registry, home, log) -> None:
     confirmer = Recorder()
     registry.call("open_path", {"path": "~/Documents"}, confirm=confirmer)

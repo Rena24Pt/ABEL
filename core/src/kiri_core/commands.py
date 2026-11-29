@@ -43,7 +43,7 @@ Commands:
            /brain add creates a new one: it asks a few questions and writes it after your yes
            /brain key NAME stores an API key (you type it hidden; it is never shown or logged)
   /load    load a local model: /load NAME; without a name it lists them
-  /unload  free the model's memory; nothing loads it again until you use /load
+  /unload  free the model's memory; your next question (or /load) loads a model again
   /model   list the local models; /model NAME switches; /model unload frees the memory
   /quit    leave (Ctrl-D works too)
 Anything else is sent to Mr. Kiri. Ctrl-C cancels the current question."""
@@ -260,7 +260,7 @@ def _model_command(agent: Agent, line: str, out: TextIO) -> None:
         elif argument == "unload":
             agent.models.unload()
             agent.audit.log("model_unload", ok=True)
-            print("Model unloaded: its memory is free. Load one again with /load NAME.", file=out)
+            print("Model unloaded: its memory is free. Your next question loads it again; /load NAME loads another.", file=out)
         else:
             print(sanitize(f"Loading {argument}... (this can take a while)"), file=out)
             start = time.monotonic()

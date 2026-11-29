@@ -15,6 +15,7 @@ import dataclasses
 import os
 import uuid
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import openai
@@ -22,6 +23,7 @@ from openai import OpenAI
 
 DEFAULT_BASE_URL = "http://localhost:1234/v1"
 DEFAULT_TIMEOUT_S = 60.0
+MAX_MODEL_NAME_CHARS = 200
 
 
 class LLMError(RuntimeError):
@@ -42,6 +44,10 @@ class LLMConfig:
     # a request names it; with this set, an unloaded model means "say so", not "load it": loading is
     # the user's decision (it takes most of the GPU's memory).
     require_loaded: bool = False
+    # Where the name of the model that answered last is kept. With it, a question asked while no
+    # model is loaded names that model again, and the server loads it: the user's own last choice,
+    # never a model picked by the core. Without it, "no model loaded" stays an error.
+    last_model_file: Path | None = None
 
     @classmethod
     def from_env(cls) -> "LLMConfig":
@@ -72,6 +78,7 @@ class ChatReply:
 class LocalLLM:
     def __init__(self, config: LLMConfig | None = None) -> None:
         self.config = config or LLMConfig.from_env()
+        self._remembered: str | None = None
         # Local servers ignore the API key, but the client requires a value.
         # Redirects are not followed: the conversation (and the key) go to the configured address only.
         self._client = OpenAI(
@@ -94,6 +101,7 @@ class LocalLLM:
     def use_model(self, name: str) -> None:
         """Name this model in every request from now on (after the user switched models)."""
         self.config = dataclasses.replace(self.config, model=name)
+        self._remember(name)
 
     def _model(self) -> str:
         if self.config.model and not self.config.require_loaded:
@@ -117,12 +125,40 @@ class LocalLLM:
         reports_states = any(state is not None for state in states.values())
         if self.config.require_loaded and reports_states:
             if not loaded:
-                raise LLMUnavailableError("No model is loaded. Load one with /load NAME (/load lists them).")
+                last = self._last_model(list(states))
+                if last is None:
+                    raise LLMUnavailableError("No model is loaded. Load one with /load NAME (/load lists them).")
+                return last  # naming it makes the server load it: the model the user had last
             if self.config.model and self.config.model not in loaded:
                 raise LLMUnavailableError(f"The model {self.config.model} is not loaded. Load it with /load {self.config.model}.")
+        name = self.config.model or (loaded[0] if loaded else models[0].id)
+        self._remember(name)
+        return name
+
+    def _last_model(self, installed: list[str]) -> str | None:
+        """The model to bring back when none is loaded: the one this brain names, else the one that
+        answered last. Only a model the server still has; None when there is nothing to go by."""
+        if self.config.last_model_file is None:
+            return None
         if self.config.model:
-            return self.config.model
-        return loaded[0] if loaded else models[0].id
+            return self.config.model if self.config.model in installed else None
+        try:
+            with open(self.config.last_model_file, encoding="utf-8") as f:
+                remembered = f.read(MAX_MODEL_NAME_CHARS + 1).strip()
+        except (OSError, UnicodeDecodeError):
+            return None
+        return remembered if remembered in installed else None
+
+    def _remember(self, name: str) -> None:
+        path = self.config.last_model_file
+        if path is None or name == self._remembered or len(name) > MAX_MODEL_NAME_CHARS:
+            return
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            path.write_text(name + "\n", encoding="utf-8")
+        except OSError:
+            return  # not being able to remember is no reason not to answer
+        self._remembered = name
 
     def ask(self, prompt: str, system: str | None = None) -> str:
         messages = []
