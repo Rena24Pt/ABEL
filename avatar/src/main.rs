@@ -1384,9 +1384,11 @@ impl Avatar {
         self.head_mode.set(false);
         let size = (clip.cell_width as i32, clip.cell_height as i32);
         self.size.set(size);
-        // With pictures of him sitting (at this size, with a seat line), he sits on windows.
+        // With pictures of him sitting (at this size), he sits on windows: wholly above the window,
+        // his lowest shoe on its top edge. (The clip's seat line would put his seat on the edge and
+        // his legs over the window's content; the owner wants the window left free.)
         let sits = self.art("sit").ok().filter(|sit| (sit.clip.cell_width as i32, sit.clip.cell_height as i32) == size);
-        let sits = sits.and_then(|sit| Some((sit.clip.seat_line()?, sit.figure?.1)));
+        let sits = sits.and_then(|sit| sit.figure).map(|(_, top, _, height)| (top + height, top));
         self.body.set(Some(world::Body { size, figure: self.click_area.get().unwrap_or((0, 0, size.0, size.1)), sits }));
         let spot = if self.options.preview.is_some() { None } else { self.spot.borrow().clone().or_else(|| self.home()) };
         match spot {

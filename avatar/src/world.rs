@@ -183,8 +183,9 @@ pub struct Body {
     pub size: (i32, i32),
     /// The visible figure inside the picture: x, y, width, height.
     pub figure: Area,
-    /// When he has pictures of himself sitting: the row of the picture his seat is on, and the top
-    /// row of his sitting figure. On a window he then sits, and needs less room above it.
+    /// When he has pictures of himself sitting: the row of the sitting picture that rests on a
+    /// window's edge, and the top row of his sitting figure. On a window he then sits, and needs
+    /// less room above it.
     pub sits: Option<(i32, i32)>,
 }
 
@@ -224,7 +225,9 @@ pub fn perch(window: &Window, monitors: &[Monitor], body: Body) -> Option<Spot> 
         Some((seat, top)) => wy - seat + top,
         None => y + body.figure.1,
     };
-    if head < monitor.area.1 + monitor.reserved.1 {
+    // Sitting, his head may be in front of a bar (he is drawn above it), but not off the screen.
+    let ceiling = monitor.area.1 + if body.sits.is_some() { 0 } else { monitor.reserved.1 };
+    if head < ceiling {
         return None; // his head would be behind the bar, or off the top of the screen
     }
     // Towards the right end of the edge, like sitting on a corner, and never hanging off either side.
@@ -615,9 +618,9 @@ mod tests {
         assert_eq!(perch(&high, &all, BODY), None);
         let spot = perch(&high, &all, SITTER).unwrap();
         assert_eq!(spot.y, 321 - 363); // the rules keep counting from his feet; the avatar lowers the picture
-        // His sitting head would be behind the bar (24 px): 24 + 217 - 26 = 215 is the first row with room.
-        assert_eq!(perch(&window("f", (100, 214, 900, 700), true, 2), &all, SITTER), None);
-        assert!(perch(&window("f", (100, 215, 900, 700), true, 2), &all, SITTER).is_some());
+        // His sitting head may overlap the bar but not leave the screen: 217 - 26 = 191 is the first row with room.
+        assert_eq!(perch(&window("f", (100, 190, 900, 700), true, 2), &all, SITTER), None);
+        assert!(perch(&window("f", (100, 191, 900, 700), true, 2), &all, SITTER).is_some());
         assert_eq!(perch(&tiled("t1", 2), &all, SITTER), None); // a window that fills the screen: still no
         // A window hanging off the right side of the monitor: he sits on the part that is on it.
         let off = window("o", (83, 321, 1920, 1080), true, 2);
