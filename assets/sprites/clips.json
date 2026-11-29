@@ -202,6 +202,23 @@
     75,
     63
    ]
+  },
+  {
+   "name": "head",
+   "count": 1,
+   "fps": 1,
+   "cellWidth": 200,
+   "cellHeight": 110,
+   "columns": 1,
+   "rows": 1,
+   "loop": false,
+   "blank": true,
+   "headRegion": [
+    30,
+    2,
+    140,
+    106
+   ]
   }
  ]
 }

@@ -321,6 +321,19 @@ fn head_frame(strip: &Strip) -> Result<(Clip, Frame, Option<Rect>), String> {
     Ok((one, Frame { body: texture_of(pixels, w as i32, h as i32), marks: marks.map(|m| m.map(mark_of)), blink: None, face, screen: None, tie: None }, screen))
 }
 
+/// Head mode's picture when his head has a clip of its own (`head`, drawn blank): its first frame
+/// as it is, the screen found in it, and the part of it that takes the mouse (the head itself;
+/// the room beside it is for the glitch marks).
+fn own_head(strip: &Strip) -> Option<(Clip, Frame, Option<Rect>, Rect)> {
+    let clip = &strip.clip;
+    let (w, h) = (clip.cell_width as i32, clip.cell_height as i32);
+    let pixels = clips::frame_pixels(&strip.pixels, strip.stride, clip, 0)?;
+    let screen = face::screen_box(&pixels, w as usize, h as usize, (0, 0, w, h))?;
+    let area = clips::opaque_bounds(&strip.pixels, strip.stride, clip, ALPHA_THRESHOLD).unwrap_or((0, 0, w, h));
+    let one = Clip { count: 1, columns: 1, rows: 1, looped: false, ..clip.clone() };
+    Some((one, Frame { body: texture_of(pixels, w, h), marks: [None, None], blink: None, face: None, screen: Some(screen), tie: None }, Some(screen), area))
+}
+
 // --- the avatar ------------------------------------------------------------------------------
 
 /// One animation, ready to play: loaded and cut up once, then kept (copying it copies no pixels).
@@ -1418,15 +1431,25 @@ impl Avatar {
 
     /// Only his head, where the user pinned it, looking at the pointer.
     fn show_head(self: &Rc<Self>) -> Result<(), String> {
-        let strip = load_strip(&self.options.assets.join("sprites"), "idle")?;
-        let (clip, frame, screen) = head_frame(&strip)?;
+        // His head has a picture of its own (seen from the front, screen empty); without one it is
+        // cut out of the standing picture and enlarged.
+        let sprites = self.options.assets.join("sprites");
+        let own = load_strip(&sprites, "head").ok().filter(|strip| strip.clip.blank).and_then(|strip| own_head(&strip));
+        let (clip, frame, screen, area) = match own {
+            Some(found) => found,
+            None => {
+                let (clip, frame, screen) = head_frame(&load_strip(&sprites, "idle")?)?;
+                let size = (0, 0, clip.cell_width as i32, clip.cell_height as i32);
+                (clip, frame, screen, size)
+            }
+        };
         self.cut();
         self.held.set(false);
         self.screen.set(screen);
         self.screen_size.set(frame.screen.map(|(_, _, w, h)| (w, h)));
         self.asleep.set(false);
         let size = (clip.cell_width as i32, clip.cell_height as i32);
-        self.click_area.set(Some((0, 0, size.0, size.1)));
+        self.click_area.set(Some(area));
         self.head_mode.set(true);
         self.size.set(size);
         // -1: bars and docks do not push him around, so his margins are his real place on the monitor.
@@ -1633,7 +1656,7 @@ impl Avatar {
 
 /// His head as tray icons (two sizes, for ordinary and dense screens). Empty when it cannot be made.
 fn tray_icons(sprites: &Path) -> Vec<tray::Icon> {
-    let Ok(strip) = load_strip(sprites, "idle") else { return Vec::new() };
+    let Ok(strip) = load_strip(sprites, "head").or_else(|_| load_strip(sprites, "idle")) else { return Vec::new() };
     let clip = &strip.clip;
     let Some(frame) = clips::frame_pixels(&strip.pixels, strip.stride, clip, 0) else { return Vec::new() };
     let whole = (0, 0, clip.cell_width as i32, clip.cell_height as i32);
