@@ -129,6 +129,8 @@ pub enum Event {
     /// A window opened (its address).
     Opened(String),
     Closed(String),
+    /// A window was made floating (its address): a new place to sit, like one that just opened.
+    Floated(String),
     /// Something else changed the layout: a workspace switch, a window moved, floated or went
     /// fullscreen, a monitor came or went. He looks at the desktop again.
     Changed,
@@ -145,6 +147,8 @@ pub fn parse_event(line: &str) -> Option<Event> {
     match name {
         "openwindow" => address().map(Event::Opened),
         "closewindow" => address().map(Event::Closed),
+        // `changefloatingmode>>ADDRESS,1`: floating now. Back to tiled (0) is a change of layout.
+        "changefloatingmode" if data.rsplit(',').next() == Some("1") => address().map(Event::Floated).or(Some(Event::Changed)),
         "workspace" | "workspacev2" | "focusedmon" | "focusedmonv2" | "movewindow" | "movewindowv2" | "changefloatingmode" | "fullscreen"
         | "monitoradded" | "monitoraddedv2" | "monitorremoved" | "monitorremovedv2" | "activespecial" | "activespecialv2" | "moveworkspace"
         | "moveworkspacev2" => Some(Event::Changed),
@@ -195,6 +199,17 @@ impl Body {
     }
 }
 
+/// Where his picture's top edge goes for a spot: on a window he sits, so the picture is lowered
+/// until his seat is on the edge his feet would stand on. His standing place on a window may be
+/// above the top of the screen (there is only room to sit), so the lowering comes before the limit.
+pub fn picture_top(spot: &Spot, body: Body) -> i32 {
+    let drop = match (spot.on.as_ref(), body.sits) {
+        (Some(_), Some((seat, _))) => (body.feet() - seat).max(0),
+        _ => 0,
+    };
+    (spot.y + drop).max(0)
+}
+
 /// A place for him: the monitor, and his picture's top-left corner on it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Spot {
@@ -220,9 +235,10 @@ pub fn perch(window: &Window, monitors: &[Monitor], body: Body) -> Option<Spot> 
     let (wx, wy, ww, _) = window.area;
     // His feet on the window's top edge: the figure's lowest row sits at the window's first row.
     let y = wy - body.feet();
-    // Sitting, his seat is on the edge and his head is lower than when he stands.
+    // Sitting, his seat is on the edge and his head is lower than when he stands; his whole
+    // picture must still be on the screen (its empty top rows may be in front of a bar).
     let head = match body.sits {
-        Some((seat, top)) => wy - seat + top,
+        Some((seat, _)) => wy - seat,
         None => y + body.figure.1,
     };
     // Sitting, his head may be in front of a bar (he is drawn above it), but not off the screen.
@@ -560,8 +576,9 @@ mod tests {
     #[test]
     fn events_that_matter_are_recognised() {
         assert_eq!(parse_event("openwindow>>55d0c0a1b2c0,2,kitty,my secret title\n"), Some(Event::Opened("55d0c0a1b2c0".into())));
+        assert_eq!(parse_event("changefloatingmode>>55d0c0a1b2c0,1\n"), Some(Event::Floated("55d0c0a1b2c0".into())));
         assert_eq!(parse_event("closewindow>>55d0c0a1b2c0"), Some(Event::Closed("55d0c0a1b2c0".into())));
-        for line in ["workspacev2>>3,3", "movewindowv2>>55d0,3,3", "changefloatingmode>>55d0,1", "fullscreen>>1", "monitorremoved>>DP-2", "focusedmonv2>>DP-2,2"] {
+        for line in ["workspacev2>>3,3", "movewindowv2>>55d0,3,3", "changefloatingmode>>55d0,0", "changefloatingmode>>not-an-address,1", "fullscreen>>1", "monitorremoved>>DP-2", "focusedmonv2>>DP-2,2"] {
             assert_eq!(parse_event(line), Some(Event::Changed), "{line}");
         }
         for line in ["activewindow>>kitty,some title", "activewindowv2>>55d0", "windowtitle>>55d0", "openwindow>>", "openwindow>>not-hex,2,x,y", "garbage", ""] {
@@ -618,9 +635,9 @@ mod tests {
         assert_eq!(perch(&high, &all, BODY), None);
         let spot = perch(&high, &all, SITTER).unwrap();
         assert_eq!(spot.y, 321 - 363); // the rules keep counting from his feet; the avatar lowers the picture
-        // His sitting head may overlap the bar but not leave the screen: 217 - 26 = 191 is the first row with room.
-        assert_eq!(perch(&window("f", (100, 190, 900, 700), true, 2), &all, SITTER), None);
-        assert!(perch(&window("f", (100, 191, 900, 700), true, 2), &all, SITTER).is_some());
+        // His picture must stay on the screen (it may overlap the bar): 217 is the first row with room.
+        assert_eq!(perch(&window("f", (100, 216, 900, 700), true, 2), &all, SITTER), None);
+        assert!(perch(&window("f", (100, 217, 900, 700), true, 2), &all, SITTER).is_some());
         assert_eq!(perch(&tiled("t1", 2), &all, SITTER), None); // a window that fills the screen: still no
         // A window hanging off the right side of the monitor: he sits on the part that is on it.
         let off = window("o", (83, 321, 1920, 1080), true, 2);
@@ -634,6 +651,19 @@ mod tests {
         assert_eq!(drop_spot(450, 500 - 363 - 71, &all[0], &[low.clone()], &all, SITTER, MARGIN).on, None); // edge well below his feet
         // Without sitting pictures the seat does not count.
         assert_eq!(drop_spot(450, 500 - 217, &all[0], &[low], &all, BODY, MARGIN).on, None);
+    }
+
+    #[test]
+    fn his_seat_is_on_the_windows_edge_also_where_there_is_no_room_to_stand() {
+        let all = monitors();
+        for top in [321, 500, 217] {
+            let spot = perch(&window("f", (100, top, 900, 500), true, 2), &all, SITTER).unwrap();
+            assert_eq!(picture_top(&spot, SITTER) + 217, top, "window top {top}"); // row 217 of the picture is his seat
+        }
+        // On the floor, and without sitting pictures, the picture is where the spot says.
+        assert_eq!(picture_top(&floor_of("DP-2"), SITTER), floor_of("DP-2").y);
+        let spot = perch(&window("f", (100, 500, 900, 500), true, 2), &all, BODY).unwrap();
+        assert_eq!(picture_top(&spot, BODY), spot.y);
     }
 
     #[test]

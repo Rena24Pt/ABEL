@@ -322,7 +322,7 @@ and animates them. The region must cover the head in every frame and stay clear 
 | `think_start`, `think` | hand to his chin while the brain works, with the loading wheel on his screen |
 | `talk_gesture` | with a long answer |
 | `grab_start`, `grab`, `grab_end` | picked up with the mouse, carried, set down |
-| `sit_down`, `sit` | on a window's top edge he sits, wholly above it so the window stays free; he stands up again (the same pictures backwards) before he leaves |
+| `sit_down`, `sit` | on a window's top edge he sits, his seat on the edge and his legs over it (`seatPivotY` says where his seat is); he goes there by himself when a window opens floating or is made floating, and back to the floor when it closes or is tiled again; he stands up again (the same pictures backwards) before he leaves |
 | `walk` | short level stretches on the floor; mirrored by code to walk left |
 
 Only the two he rests in (`idle`, `sit`) stay in memory; the others are loaded when they play and let go after.

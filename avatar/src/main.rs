@@ -802,7 +802,7 @@ impl Avatar {
 
     /// His picture's top edge on the monitor for a spot.
     fn top_of(&self, spot: &world::Spot) -> i32 {
-        spot.y.max(0) + if spot.on.is_some() { self.seat_drop() } else { 0 }
+        self.body.get().map_or(spot.y.max(0), |body| world::picture_top(spot, body))
     }
 
     /// An animation for his full body as it is now (same picture size), with the mouse area set to
@@ -899,20 +899,24 @@ impl Avatar {
     /// May he move by himself right now? Not as a head, not when hidden, not in the middle of a
     /// teleport, and not while the user has the chat box open: he stays put when spoken to.
     fn may_wander(&self) -> bool {
+        self.may_follow() && !self.remembered.borrow().quiet && !self.pinned_until.get().is_some_and(|until| until > Instant::now())
+    }
+
+    /// May he go to a window the user just opened or made floating? That is the user's doing, not
+    /// a whim of his, so it also happens when he was put somewhere by hand or told to be quiet.
+    fn may_follow(&self) -> bool {
         self.options.preview.is_none()
             && !self.head_mode.get()
             && !self.moving.get()
             && !self.asleep.get()
-            && !self.remembered.borrow().quiet
             && self.drag_from.get().is_none()
-            && !self.pinned_until.get().is_some_and(|until| until > Instant::now())
             && self.window.is_visible()
             && !self.chat.as_ref().is_some_and(|chat| chat.is_open())
     }
 
     fn desktop_changed(self: &Rc<Self>, event: world::Event) {
         match event {
-            world::Event::Opened(address) => {
+            world::Event::Opened(address) | world::Event::Floated(address) => {
                 let weak = Rc::downgrade(self);
                 glib::timeout_add_local_once(Duration::from_millis(SETTLE_MS), move || {
                     if let Some(avatar) = weak.upgrade() {
@@ -928,7 +932,7 @@ impl Avatar {
     fn window_opened(self: &Rc<Self>, address: &str) {
         let rested = self.last_move.get().is_none_or(|at| at.elapsed().as_millis() >= COOLDOWN_MS);
         let (Some(body), Some(here)) = (self.body.get(), self.spot.borrow().clone()) else { return };
-        if !self.may_wander() || !rested {
+        if !self.may_follow() || !rested {
             return;
         }
         let (windows, monitors) = (hypr::windows(), hypr::monitors());
@@ -1384,11 +1388,10 @@ impl Avatar {
         self.head_mode.set(false);
         let size = (clip.cell_width as i32, clip.cell_height as i32);
         self.size.set(size);
-        // With pictures of him sitting (at this size), he sits on windows: wholly above the window,
-        // his lowest shoe on its top edge. (The clip's seat line would put his seat on the edge and
-        // his legs over the window's content; the owner wants the window left free.)
+        // With pictures of him sitting (at this size, with a seat line), he sits on windows: his seat
+        // on the window's top edge, his legs hanging over it.
         let sits = self.art("sit").ok().filter(|sit| (sit.clip.cell_width as i32, sit.clip.cell_height as i32) == size);
-        let sits = sits.and_then(|sit| sit.figure).map(|(_, top, _, height)| (top + height, top));
+        let sits = sits.and_then(|sit| Some((sit.clip.seat_line()?, sit.figure?.1)));
         self.body.set(Some(world::Body { size, figure: self.click_area.get().unwrap_or((0, 0, size.0, size.1)), sits }));
         let spot = if self.options.preview.is_some() { None } else { self.spot.borrow().clone().or_else(|| self.home()) };
         match spot {
