@@ -16,7 +16,7 @@ from typing import Any, TextIO
 
 from kiri_core import guide
 from kiri_core.agent import Agent
-from kiri_core.brains import CLOUD_MODES, TOOL_GROUPS, BrainError, is_this_machine, prepare_brain, write_brains
+from kiri_core.brains import CLOUD_MODES, CODEX_MODES, TOOL_GROUPS, BrainError, is_this_machine, prepare_brain, write_brains
 from kiri_core.keys import check_name, has_key, is_sealed, save_key
 from kiri_core.memory import MemoryError_
 from kiri_core.models import ModelError
@@ -103,8 +103,9 @@ def _brain_add(agent: Agent, name: str, input_fn: Callable[[str], str], out: Tex
         prepare_brain(session.brains, name, {"kind": "claude-code"})  # the name alone: valid and free?
         print("What kind of brain is it?", file=out)
         print("  1  a model server you talk to (OpenAI-compatible: PolyStrata, LM Studio, llama.cpp, Ollama)", file=out)
-        print("  2  a cloud agent you send tasks to (Claude Code)", file=out)
-        kind = {"": "tools", "1": "tools", "2": "claude-code"}.get(ask("Kind [1]: "))
+        print("  2  a cloud agent you send tasks to: Claude Code", file=out)
+        print("  3  a cloud agent you send tasks to: Codex (uses your ChatGPT login; read-only and workspace modes)", file=out)
+        kind = {"": "tools", "1": "tools", "2": "claude-code", "3": "codex"}.get(ask("Kind [1]: "))
         if kind is None:
             raise _Cancelled("That is not one of the kinds.")
         settings: dict = {"kind": kind}
@@ -129,10 +130,11 @@ def _brain_add(agent: Agent, name: str, input_fn: Callable[[str], str], out: Tex
                 settings["tools"] = groups
         else:
             model = ask("Model (for example sonnet or opus; Enter: the default one): ")
-            modes = [m.replace("-", "_") for m in _words(ask(f"Modes, from: {', '.join(CLOUD_MODES)} (Enter: read_only and workspace): "))]
+            offered = CODEX_MODES if kind == "codex" else CLOUD_MODES
+            modes = [m.replace("-", "_") for m in _words(ask(f"Modes, from: {', '.join(offered)} (Enter: read_only and workspace): "))]
             if modes:
                 settings["modes"] = modes
-            budget = ask("Budget for one request, in your currency (Enter: the general one): ")
+            budget = "" if kind == "codex" else ask("Budget for one request, in your currency (Enter: the general one): ")
             if budget:
                 settings["budget_per_request"] = _number(budget, "the budget")
         if model:

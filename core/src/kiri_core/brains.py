@@ -58,11 +58,13 @@ from urllib.parse import urlsplit
 from kiri_core.permissions import PolicyError
 
 TOOL_GROUPS = ("files", "git", "open", "system", "notes", "reminders", "memory", "cloud")
-KINDS = ("tools", "claude-code")
+KINDS = ("tools", "claude-code", "codex")
+AGENT_KINDS = ("claude-code", "codex")  # cloud agents: tasks are sent to them (/cloud); they are not chatted with
 CLOUD_MODES = ("read_only", "workspace", "full")
 # What a cloud agent may be used for when its profile does not say: full mode (it works in a real
 # folder of the user's) is never a default, it has to be written into the profile.
 DEFAULT_CLOUD_MODES = ("read_only", "workspace")
+CODEX_MODES = ("read_only", "workspace")  # Codex cannot hand its permission prompts to Mr. Kiri: no full mode
 DEFAULT_URL = "http://localhost:1234/v1"
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 _MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:\[\]/-]{0,95}$")
@@ -75,6 +77,7 @@ _KEYS = {
     "tools": {"kind", "url", "model", "timeout_s", "tools", "location", "key", "budget_per_request",
               "usd_per_mtok_in", "usd_per_mtok_out"} | _TRUST_KEYS,
     "claude-code": {"kind", "model", "modes", "budget_per_request", "timeout_s"} | _TRUST_KEYS,
+    "codex": {"kind", "model", "modes", "timeout_s"} | _TRUST_KEYS,  # no budget: it reports tokens, not money
 }
 
 
@@ -89,7 +92,7 @@ class BrainError(PolicyError):
 @dataclass(frozen=True)
 class Brain:
     name: str
-    kind: str  # "tools" or "claude-code"
+    kind: str  # "tools", "claude-code" or "codex"
     location: str = "local"  # "local": this machine. "remote": what it is sent leaves the machine
     url: str | None = None
     model: str | None = None
@@ -226,7 +229,8 @@ def _parse(data: dict, path: Path) -> Brains:
             values["tools"] = _choices(table, "tools", TOOL_GROUPS, name, fail)
         else:
             values["location"] = "remote"  # a cloud agent is never on this machine
-            values["modes"] = _choices(table, "modes", CLOUD_MODES, name, fail, DEFAULT_CLOUD_MODES)
+            allowed = CODEX_MODES if kind == "codex" else CLOUD_MODES
+            values["modes"] = _choices(table, "modes", allowed, name, fail, DEFAULT_CLOUD_MODES)
         if values["location"] == "local" and _TRUST_KEYS & set(table) - {"folders"}:
             raise fail(f"brains.{name} is on this machine: ask and local_only are for brains that are not")
         if "ask" in table:
@@ -248,13 +252,13 @@ def _parse(data: dict, path: Path) -> Brains:
         brains[name] = Brain(**values)
 
     chat_brains = [b.name for b in brains.values() if b.kind == "tools"]
-    cloud_brains = [b.name for b in brains.values() if b.kind == "claude-code"]
+    cloud_brains = [b.name for b in brains.values() if b.kind in AGENT_KINDS]
     chat = defaults.get("chat", chat_brains[0] if chat_brains else None)
     cloud = defaults.get("cloud", cloud_brains[0] if cloud_brains else None)
     if chat not in chat_brains:
         raise fail("defaults.chat must name a brain of kind 'tools' (there must be at least one)")
     if cloud is not None and cloud not in cloud_brains:
-        raise fail("defaults.cloud must name a brain of kind 'claude-code'")
+        raise fail("defaults.cloud must name a cloud agent (kind 'claude-code' or 'codex')")
     rest = defaults.get("rest")
     if rest is not None and (rest not in brains or brains[rest].location == "local"):
         raise fail("defaults.rest must name a brain that is not on this machine (the local model is what rests)")

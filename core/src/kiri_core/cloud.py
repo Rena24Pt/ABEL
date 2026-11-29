@@ -48,7 +48,7 @@ from typing import Any, Protocol
 
 from kiri_core import approver, fullmode
 from kiri_core.audit import AuditLog, default_audit_path
-from kiri_core.brains import Brain, Brains
+from kiri_core.brains import AGENT_KINDS, Brain, Brains
 from kiri_core.outgoing import check_folders, check_task
 from kiri_core.permissions import PathDenied, Policy, PolicyError
 from kiri_core.tools.base import ToolError
@@ -163,6 +163,8 @@ class CloudResult:
     duration_ms: int | None = None
     denials: int = 0  # tool uses the cloud agent tried and was refused
     model: str | None = None
+    tokens_in: int | None = None  # for an agent that reports tokens, not money
+    tokens_out: int | None = None
 
 
 class CloudBackend(Protocol):
@@ -170,6 +172,19 @@ class CloudBackend(Protocol):
     modes: tuple[str, ...]  # the modes this backend can run
 
     def run(self, request: CloudRequest) -> CloudResult: ...
+
+
+def workspace_folder(policy: Policy, config: CloudConfig) -> Path:
+    """The workspace folder's real path: inside the home folder, not the home folder, not denied."""
+    if config.workspace is None:
+        raise ToolError("bad_workspace", "No workspace folder is configured.")
+    try:
+        real = policy.check_read(config.workspace)
+    except PathDenied:
+        raise ToolError("bad_workspace", "The configured workspace folder is not an allowed place.") from None
+    if real == policy.home or not real.is_relative_to(policy.home):
+        raise ToolError("bad_workspace", "The workspace must be a folder inside your home folder.")
+    return real
 
 
 def sandbox_ready() -> bool:
@@ -382,16 +397,7 @@ class ClaudeCodeBackend:
         }
 
     def _workspace(self) -> Path:
-        """The workspace folder's real path: inside the home folder, not the home folder, not denied."""
-        if self.config.workspace is None:
-            raise ToolError("bad_workspace", "No workspace folder is configured.")
-        try:
-            real = self.policy.check_read(self.config.workspace)
-        except PathDenied:
-            raise ToolError("bad_workspace", "The configured workspace folder is not an allowed place.") from None
-        if real == self.policy.home or not real.is_relative_to(self.policy.home):
-            raise ToolError("bad_workspace", "The workspace must be a folder inside your home folder.")
-        return real
+        return workspace_folder(self.policy, self.config)
 
     def _unprotectable(self, folders: tuple[Path, ...], shielded: tuple[Path, ...] = ()) -> None:
         """Refuse when a denied or shielded path inside an approved folder cannot be expressed as a deny rule."""
@@ -437,12 +443,15 @@ class CloudService:
     """
 
     def __init__(
-        self, policy: Policy, config: CloudConfig, backend: CloudBackend, audit: AuditLog, brains: Brains | None = None
-    ) -> None:
+        self, policy: Policy, config: CloudConfig, backend: CloudBackend, audit: AuditLog, brains: Brains | None = None,
+        others: tuple[CloudBackend, ...] = (),
+    ) -> None:  # fmt: skip
         self.brains = brains  # cloud brain profiles (model, modes, budget per brain); None: one unnamed cloud brain
         self.policy = policy
         self.config = config
-        self.backend = backend
+        self.backend = backend  # Claude Code brains, and requests without a profile
+        # The other kinds of cloud agent ("codex"), by the kind a brain's profile names.
+        self.backends: dict[str, CloudBackend] = {b.name: b for b in others}
         self.audit = audit
         # One cloud conversation per mode: Claude Code stores sessions per working folder, and the
         # two modes run in different folders.
@@ -477,8 +486,9 @@ class CloudService:
         mode = mode or READ_ONLY
         if mode not in MODES:
             raise ToolError("invalid_arguments", f"Unknown cloud mode {mode!r}.")
-        if mode not in self.backend.modes:
-            raise ToolError("mode_unavailable", f"The cloud mode {mode!r} is not available yet.")
+        backend = self._backend(profile)
+        if mode not in backend.modes:
+            raise ToolError("mode_unavailable", f"The cloud mode {mode!r} is not available for this brain.")
         if profile is not None and mode not in profile.modes:
             raise ToolError("mode_not_allowed", f"The brain {profile.name} is not allowed to work in {mode} mode.")
         work = None
@@ -516,7 +526,8 @@ class CloudService:
             )
         )
         if model is None:
-            model = (profile.model if profile is not None else None) or self.config.default_model
+            # cloud.toml's default model is a Claude model name: it is not handed to another kind of agent.
+            model = (profile.model if profile is not None else None) or (self.config.default_model if backend is self.backend else None)
         if model is not None and not _MODEL_RE.fullmatch(model):
             raise ToolError("invalid_arguments", "That is not a valid model name.")
         budget = budget_usd
@@ -527,7 +538,7 @@ class CloudService:
         if isinstance(budget, bool) or not isinstance(budget, (int, float)) or budget <= 0:
             raise ToolError("invalid_arguments", "The budget must be a positive amount.")
         spent, cap, money = self.spent_today(), self.config.budget_per_day_usd, self.config.money
-        if spent + budget > cap:
+        if getattr(backend, "priced", True) and spent + budget > cap:
             raise ToolError(
                 "budget_exceeded",
                 f"That would go over today's cloud budget: {money(spent)} of {money(cap)} is used, "
@@ -551,7 +562,7 @@ class CloudService:
         )  # fmt: skip
         if not new_session:
             request = dataclasses.replace(request, resume=self._sessions.get(self._session_key(request)))
-        check = getattr(self.backend, "check", None)  # backend-specific checks, before the user is asked
+        check = getattr(backend, "check", None)  # backend-specific checks, before the user is asked
         if check is not None:
             check(request)
         return request
@@ -559,6 +570,8 @@ class CloudService:
     def describe(self, request: CloudRequest, reason: str | None = None) -> tuple[str, list[tuple[str, str]]]:
         folders = ", ".join(self._short(f) for f in request.folders) or "no folders (only the task text)"
         spent, cap, money = self.spent_today(), self.config.budget_per_day_usd, self.config.money
+        backend = self._backend_of(request)
+        codex = backend.name == "codex"
         details = [("Task", request.task)]
         if request.brain:
             details.append(("Brain", request.brain))
@@ -578,21 +591,25 @@ class CloudService:
         elif request.mode == WORKSPACE:
             workspace = self._short(self.config.workspace) if self.config.workspace else "the workspace folder"
             details += [
-                ("Mode", "workspace (it can write files, run code and use the web, inside a sandbox)"),
+                ("Mode", "workspace (it can write files and run code, inside a sandbox)" if codex
+                         else "workspace (it can write files, run code and use the web, inside a sandbox)"),
                 ("Works in", f"{workspace} (the rest of your home folder is hidden from its commands)"),
-                ("Network", "web search and fetch; its commands can reach only: "
-                            + ", ".join(self.config.allowed_domains)),
+                ("Network", "none: no web search, and its commands cannot reach the network" if codex
+                            else "web search and fetch; its commands can reach only: " + ", ".join(self.config.allowed_domains)),
             ]  # fmt: skip
         else:
             details += [
-                ("Mode", "read-only (it can read the folders below and change nothing)"),
+                ("Mode", "read-only (it can read the folders below and change nothing; no network, no web)" if codex
+                         else "read-only (it can read the folders below and change nothing)"),
                 ("May read", folders),
             ]
             if request.shielded:
                 kept = ", ".join(self._short(p) for p in request.shielded)
                 details.append(("Not shared", f"{kept} (local-only, stays on this machine)"))
         details += [
-            ("Model", request.model or "the cloud agent's default"),
+            ("Model", request.model or ("Codex's own default" if codex else "the cloud agent's default")),
+            ("Cost", "your ChatGPT plan's Codex allowance (it reports no price, so nothing is counted in the budget)")
+            if not getattr(backend, "priced", True) else
             ("Budget", f"up to {money(request.budget_usd)} for this request "
                        f"(today: {money(spent)} of {money(cap)} used; estimates)"),
             ("Conversation", "continues the earlier cloud conversation" if request.resume else "new"),
@@ -607,13 +624,14 @@ class CloudService:
                 self.audit.log(event, request_id=request_id, brain=request.brain, **fields)
 
             request = dataclasses.replace(request, ask=self.approver, log=log)
-        result = self.backend.run(request)
+        backend = self._backend_of(request)
+        result = backend.run(request)
         self.audit.log(
             "cloud_run",
             request_id=request_id,
             brain=request.brain,
             asked=not request.preapproved,
-            backend=self.backend.name,
+            backend=backend.name,
             mode=request.mode,
             model=result.model or request.model,
             folders=[str(f) for f in request.folders],
@@ -626,6 +644,8 @@ class CloudService:
             turns=result.turns,
             duration_ms=result.duration_ms,
             denials=result.denials,
+            tokens_in=result.tokens_in,
+            tokens_out=result.tokens_out,
             answer_chars=len(result.text),
         )
         if result.ok and result.session_id:
@@ -662,11 +682,24 @@ class CloudService:
             return None
         profile = self.brains.all.get(name)
         if profile is None:
-            cloud = ", ".join(b.name for b in self.brains.all.values() if b.kind == "claude-code") or "none"
+            cloud = ", ".join(b.name for b in self.brains.all.values() if b.kind in AGENT_KINDS) or "none"
             raise ToolError("not_found", f"There is no brain called {name!r}. Cloud brains: {cloud}.")
-        if profile.kind != "claude-code":
+        if profile.kind not in AGENT_KINDS:
             raise ToolError("not_a_cloud_brain", f"{name} is not a cloud agent: talk to it with /brain {name}.")
         return profile
+
+    def _backend(self, profile: Brain | None) -> CloudBackend:
+        """The program behind this brain: its kind picks it. No profile: the default one."""
+        if profile is None or profile.kind == "claude-code":
+            return self.backend
+        backend = self.backends.get(profile.kind)
+        if backend is None:
+            raise ToolError("unavailable", f"The brain {profile.name} is a {profile.kind} agent, and that is not set up here.")
+        return backend
+
+    def _backend_of(self, request: CloudRequest) -> CloudBackend:
+        profile = self.brains.all.get(request.brain) if self.brains is not None and request.brain else None
+        return self._backend(profile)
 
     @staticmethod
     def _session_key(request: CloudRequest) -> str:

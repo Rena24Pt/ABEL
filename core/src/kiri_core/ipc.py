@@ -31,6 +31,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from kiri_core import commands, persona
+from kiri_core.brains import AGENT_KINDS
 from kiri_core.agent import Agent, AgentReply
 from kiri_core.confirm import DenyAll
 from kiri_core.sessions import Sessions
@@ -696,7 +697,7 @@ class IpcServer:
         """A question while he rests: the local model stays unloaded. It goes to the cloud brain, which
         asks for a yes and shows what would be sent, as always; without one, he says he is resting."""
         stand_in = self._rest_brain()
-        if stand_in is not None and stand_in.kind == "claude-code" and self.agent.cloud is not None:
+        if stand_in is not None and stand_in.kind in AGENT_KINDS and self.agent.cloud is not None:
             # The rest brain is a cloud agent: it answers in his manner, asked or not as its profile says.
             link.send({"type": "state", "value": "thinking"})
             try:

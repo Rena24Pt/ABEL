@@ -85,6 +85,14 @@ There are two kinds:
   You talk to it directly, and it works through Mr. Kiri's typed tools.
 - `kind = "claude-code"`: a cloud agent (Claude Code). You do not chat with it; you send it a task with
   `/cloud`, or the local model proposes one. See `/guide cloud`.
+- `kind = "codex"`: a second cloud agent, OpenAI's Codex, on your ChatGPT login. Used the same way:
+  `/cloud --brain codex TASK`. It has read-only and workspace modes, no full mode. What differs:
+  - it sees **only** the folders you share (the rest of the disk is closed to it, not just the private
+    places), and private files inside a shared folder are closed one by one before it starts;
+  - its commands have no network and it has no web search, in either mode;
+  - it reports tokens, not money, so its runs are not counted in the budget;
+  - none of your own Codex setup is loaded: no config, AGENTS.md, hooks, plugins, skills or memories;
+  - a very large folder, or one holding hundreds of private files, is refused: share a more specific one.
 
 ### Creating a brain
 
