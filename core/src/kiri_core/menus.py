@@ -14,11 +14,14 @@ simply runs, and says what it always said.
 
 from __future__ import annotations
 
+import shlex
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from kiri_core import commands, guide
+from kiri_core.brains import AGENT_KINDS
 from kiri_core.models import ModelError
+from kiri_core.tools import ToolError
 from kiri_core.text import sanitize
 
 if TYPE_CHECKING:
@@ -55,7 +58,7 @@ class Menu:
     note: str = ""
 
 
-def _menu(title: str, items: list[Item], note: str = "", last: Item | None = None) -> Menu | None:
+def _menu(title: str, items: list[Item], note: str = "", last: Item | None = None, more: str = "type the name instead") -> Menu | None:
     """A menu of at most MAX_ITEMS rows; ``last`` is a fixed row that is always kept. No rows: no menu."""
     room = MAX_ITEMS - (1 if last is not None else 0)
     left_out = max(0, len(items) - room)
@@ -63,7 +66,7 @@ def _menu(title: str, items: list[Item], note: str = "", last: Item | None = Non
     if not rows:
         return None
     if left_out:
-        note = f"{left_out} more: type the name instead"
+        note = f"{left_out} more: {more}"
     return Menu(title, tuple(rows), _clean(note, 200))
 
 
@@ -88,11 +91,15 @@ def menu(agent: Agent, line: str) -> Menu | None:
     builder = _BARE.get(word)
     if builder is not None and not rest:
         return builder(agent, word)
+    if word == "/cloud":
+        return _cloud(agent, line)
+    if word == "/memory":
+        return _memory(agent, rest.split())
     return None
 
 
 def _root() -> Menu | None:
-    rows = [Item(name, what, more=name) if name in _BARE else Item(name, what, run=name) for name, _, what in commands.COMMANDS]
+    rows = [Item(name, what, more=name) if name in _WITH_MENU else Item(name, what, run=name) for name, _, what in commands.COMMANDS]
     return _menu("COMMANDS", rows)
 
 
@@ -136,5 +143,83 @@ def _guide(agent: Agent, word: str) -> Menu | None:
     return _menu("GUIDE", rows)
 
 
+_MODE_ROWS = {
+    "read_only": ("read-only", "it reads what you share and changes nothing"),
+    "workspace": ("workspace", "it writes and runs code in the workspace folder only"),
+    "full": ("full", "it works in your current folder; you approve each step"),
+}
+
+
+def _cloud(agent: Agent, line: str) -> Menu | None:
+    """``/cloud`` step by step: which brain, which mode, what it may read. Then the user types the task.
+    Anything already complete, or not valid, has no menu: the command runs and answers as always."""
+    parsed = commands.cloud_options(line)
+    if parsed is None or agent.cloud is None or agent.session is None:
+        return None
+    options, task = parsed
+    if task or options["folders"] or {"model", "budget", "new_session"} & set(options):
+        return None
+    brains = agent.session.brains
+    agents = [b for b in brains.all.values() if b.kind in AGENT_KINDS]
+    name = options.get("brain")
+    if name is None:
+        if len(agents) > 1:
+            rows = [Item(b.name, ", ".join(x for x in ("the default" if b.name == brains.cloud else "", b.kind, b.model or "") if x),
+                         more=f"/cloud --brain {b.name}") for b in agents]  # fmt: skip
+            return _menu("CLOUD · BRAIN", rows)
+        if not agents:
+            return None
+        name = agents[0].name
+    try:
+        modes = agent.cloud.modes_of(name)
+    except ToolError:
+        return None
+    so_far = f"/cloud --brain {name}"
+    mode = options.get("mode")
+    if mode is None:
+        rows = []
+        for m in modes:
+            label, detail = _MODE_ROWS[m]
+            rows.append(Item(label, detail, more=f"{so_far} --mode {m}") if m == "read_only" else Item(label, detail, fill=f"{so_far} --mode {m} "))
+        return _menu("CLOUD · MODE", rows)
+    if mode != "read_only" or mode not in modes:
+        return None
+    so_far += " --mode read_only"
+    rows = [Item("no folder", "only the task text is sent", fill=f"{so_far} ")]
+    here = agent.context.cwd if agent.context is not None else None
+    if here is not None:
+        rows.append(Item("this folder", agent._short(here), fill=f"{so_far} --folder {shlex.quote(str(here))} "))
+    return _menu("CLOUD · MAY READ", rows)
+
+
+def _memory(agent: Agent, words: list[str]) -> Menu | None:
+    memory = agent.session.memory if agent.session is not None else agent.memory
+    if memory is None:
+        return None
+    entries = [(str(f.id), f.text, f.created) for f in memory.facts()] + [(f"c{n.id}", n.text, n.created) for n in memory.chat_notes()]
+    if not words:
+        rows = [Item(f"{key}: {text}", created, more=f"/memory forget {key}") for key, text, created in entries]
+        if not rows:
+            return None
+        return _menu("MEMORY", rows, last=Item("show all", "the whole list as text", run="/memory"), more='choose "show all"')
+    if len(words) == 2 and words[0] == "forget":
+        for key, text, _ in entries:
+            if key == words[1]:
+                rows = [Item("forget it", "it is removed for good", run=f"/memory forget {key} yes"), Item("keep it", "back to the list", more="/memory")]
+                return _menu("FORGET THIS?", rows, note=text)
+    return None
+
+
+def _cd(agent: Agent, word: str) -> Menu | None:
+    if agent.context is None or agent.policy is None:
+        return None
+    rows = [Item(agent._short(path), "", run=f"/cd {path}") for path in agent.context.recent_folders(agent.policy)]
+    rows = rows[: MAX_ITEMS - 2] + [Item("home", "your home folder", run="/cd ~"), Item("type a path", "", fill="/cd ")]
+    now = agent._short(agent.context.cwd) if agent.context.cwd is not None else "no current folder"
+    return _menu("FOLDER", rows, note=f"now: {now}")
+
+
 # Commands that open a menu when entered with nothing after them.
-_BARE = {"/model": _models, "/load": _models, "/brain": _brains, "/rest": _rest, "/guide": _guide}
+_BARE = {"/model": _models, "/load": _models, "/brain": _brains, "/rest": _rest, "/guide": _guide, "/cd": _cd}
+# Every command that has a menu (the list of all commands leads to it instead of running the command).
+_WITH_MENU = {*_BARE, "/cloud", "/memory"}

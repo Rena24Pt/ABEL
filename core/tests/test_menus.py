@@ -173,3 +173,166 @@ def test_a_menu_as_a_message(agent) -> None:
                                  {"label": "wake up", "detail": message["items"][1]["detail"], "run": "/rest off"}]}  # fmt: skip
     root = menus.as_message(menus.menu(agent, "/"), "/")
     assert all(len([k for k in ("run", "more", "fill") if k in i]) == 1 for i in root["items"])
+
+
+# --- the stepped menus: /cloud, /memory, /cd ------------------------------------------------------------
+
+
+import shlex  # noqa: E402
+
+from kiri_core.context import MAX_RECENT_FOLDERS, Context  # noqa: E402
+from kiri_core.memory import Memory  # noqa: E402
+
+
+class Program:
+    def __init__(self, name: str, modes: tuple[str, ...]) -> None:
+        self.name, self.modes = name, modes
+
+
+@pytest.fixture
+def cloudy(with_brains, tmp_path: Path) -> Agent:
+    """Brains: claude (read_only, workspace, full) and codex (read_only, workspace); a current folder with a space."""
+    with_brains.cloud.backend.modes = ("read_only", "workspace", "full")
+    with_brains.cloud.backends["codex"] = Program("codex", ("read_only", "workspace"))
+    here = tmp_path / "home" / "Mr. Kiri"
+    here.mkdir()
+    with_brains.context.change(with_brains.policy, str(here))
+    return with_brains
+
+
+def test_cloud_asks_for_the_brain_then_the_mode_then_the_folder(cloudy, tmp_path) -> None:
+    first = menus.menu(cloudy, "/cloud")
+    assert first.title == "CLOUD · BRAIN" and [i.more for i in first.items] == ["/cloud --brain claude", "/cloud --brain codex"]
+    assert "default" in first.items[0].detail  # the brain /cloud uses when none is named
+    modes = menus.menu(cloudy, "/cloud --brain codex")
+    assert modes.title == "CLOUD · MODE" and [i.label for i in modes.items] == ["read-only", "workspace"]  # no full mode for codex
+    assert modes.items[0].more == "/cloud --brain codex --mode read_only" and modes.items[1].fill == "/cloud --brain codex --mode workspace "
+    assert [i.label for i in menus.menu(cloudy, "/cloud --brain claude").items] == ["read-only", "workspace", "full"]
+    folders = menus.menu(cloudy, "/cloud --brain codex --mode read_only")
+    assert folders.title == "CLOUD · MAY READ"
+    assert folders.items[0] == menus.Item("no folder", "only the task text is sent", fill="/cloud --brain codex --mode read_only ")
+    here = tmp_path / "home" / "Mr. Kiri"
+    assert folders.items[1].label == "this folder" and "Mr. Kiri" in folders.items[1].detail
+    assert folders.items[1].fill == f"/cloud --brain codex --mode read_only --folder {shlex.quote(str(here))} " and "'" in folders.items[1].fill
+    assert len(folders.items) == 2
+
+
+def test_the_filled_cloud_line_parses_back_to_the_same_choices(cloudy, tmp_path) -> None:
+    fill = menus.menu(cloudy, "/cloud --brain codex --mode read_only").items[1].fill
+    assert commands.parse_cloud_command(fill + "what is in here?") == {
+        "folders": [str(tmp_path / "home" / "Mr. Kiri")], "brain": "codex", "mode": "read_only", "task": "what is in here?"}  # fmt: skip
+    assert commands.parse_cloud_command("/cloud --mode read-only --new look at this") == {"folders": [], "mode": "read_only", "new_session": True, "task": "look at this"}
+
+
+def test_cloud_with_a_task_or_a_bad_option_has_no_menu(cloudy) -> None:
+    for line in ["/cloud explain this", "/cloud --brain codex explain", "/cloud --brain nosuch", "/cloud --brain local", "/cloud --mode sideways",
+                 "/cloud --brain codex --mode full", "/cloud --brain codex --mode workspace", "/cloud --brain codex --mode read_only --folder /srv/work",
+                 "/cloud --brain codex --model x", "/cloud --brain codex --budget 1", "/cloud --brain codex --new", "/cloud --brain"]:  # fmt: skip
+        assert menus.menu(cloudy, line) is None, line  # the command runs and answers as it always did
+
+
+def test_no_current_folder_means_no_this_folder_row(cloudy) -> None:
+    cloudy.context.cwd = None
+    assert [i.label for i in menus.menu(cloudy, "/cloud --brain codex --mode read_only").items] == ["no folder"]
+
+
+def test_one_cloud_brain_skips_the_first_step(tmp_path) -> None:
+    (tmp_path / "home").mkdir()
+    policy = Policy.default(home=tmp_path / "home", etc=tmp_path / "etc")
+    one = '[brains.local]\nkind = "tools"\nurl = "http://127.0.0.1:8080/v1"\n\n[brains.claude]\nkind = "claude-code"\n'
+    _, agent, _, _ = make(tmp_path, policy, one)
+    m = menus.menu(agent, "/cloud")
+    assert m.title == "CLOUD · MODE" and m.items[0].more == "/cloud --brain claude --mode read_only"
+
+
+def test_without_a_cloud_there_is_no_cloud_menu(agent) -> None:
+    assert menus.menu(agent, "/cloud") is None
+
+
+@pytest.fixture
+def remembering(agent, tmp_path) -> Agent:
+    agent.memory = Memory(tmp_path / "state" / "memory.db")
+    agent.memory.add("prefers short answers")
+    agent.memory.add("studies networking on Tuesdays")
+    agent.memory.add_chat_note("They planned to rebuild the lab network next week.")
+    return agent
+
+
+def test_memory_lists_facts_and_notes_and_a_pick_offers_to_forget(remembering) -> None:
+    m = menus.menu(remembering, "/memory")
+    assert m.title == "MEMORY" and [i.more for i in m.items[:-1]] == ["/memory forget 1", "/memory forget 2", "/memory forget c1"]
+    assert m.items[0].label == "1: prefers short answers" and m.items[2].label.startswith("c1: They planned")
+    assert m.items[-1] == menus.Item("show all", "the whole list as text", run="/memory")
+    sure = menus.menu(remembering, "/memory forget 2")
+    assert sure.title == "FORGET THIS?" and sure.note == "studies networking on Tuesdays"
+    assert [(i.label, i.run, i.more) for i in sure.items] == [("forget it", "/memory forget 2 yes", None), ("keep it", None, "/memory")]
+    assert menus.menu(remembering, "/memory forget c1").items[0].run == "/memory forget c1 yes"
+    for line in ["/memory forget 99", "/memory forget c9", "/memory forget 2 yes", "/memory forget", "/memory forget x", "/memory dance", "/memory forget 2 no"]:
+        assert menus.menu(remembering, line) is None, line
+
+
+def test_forget_with_yes_is_the_same_command_as_without(remembering) -> None:
+    assert "Forgotten: studies networking" in commands.run_text_command(remembering, "/memory forget 2 yes")
+    assert [f.text for f in remembering.memory.facts()] == ["prefers short answers"]
+    assert "Forgotten" in commands.run_text_command(remembering, "/memory forget 1")
+    assert "Usage" in commands.run_text_command(remembering, "/memory forget c1 maybe") and len(remembering.memory.chat_notes()) == 1
+
+
+def test_a_long_memory_is_cut_but_all_of_it_can_be_shown(remembering) -> None:
+    for n in range(20):
+        remembering.memory.add(f"fact number {n}")
+    m = menus.menu(remembering, "/memory")
+    assert len(m.items) == menus.MAX_ITEMS and m.items[-1].run == "/memory" and m.note == "12 more: choose \"show all\""
+
+
+def test_an_empty_memory_has_no_menu(agent, tmp_path) -> None:
+    assert menus.menu(agent, "/memory") is None
+    agent.memory = Memory(tmp_path / "state" / "memory.db")
+    assert menus.menu(agent, "/memory") is None
+
+
+def folders_in(tmp_path: Path, *names: str) -> list[Path]:
+    made = []
+    for name in names:
+        (tmp_path / "home" / name).mkdir(parents=True, exist_ok=True)
+        made.append((tmp_path / "home" / name).resolve())
+    return made
+
+
+def test_cd_offers_recent_folders_home_and_typing_a_path(agent, tmp_path) -> None:
+    a, b, cd = folders_in(tmp_path, "a", "b", "c d")
+    agent.context = Context()
+    for folder in (b, cd, a):  # a is where he is now; "c d" was before it, b before that
+        agent.context.change(agent.policy, str(folder))
+    m = menus.menu(agent, "/cd")
+    assert m.title == "FOLDER" and m.note == "now: ~/a"
+    assert [(i.label, i.run, i.fill) for i in m.items] == [("~/c d", f"/cd {cd}", None), ("~/b", f"/cd {b}", None), ("home", "/cd ~", None), ("type a path", None, "/cd ")]
+    commands.run_text_command(agent, m.items[0].run)  # a space needs no quoting: /cd takes the rest of the line
+    assert agent.context.cwd == cd
+    assert menus.menu(agent, "/cd ~/a") is None
+    agent.context = Context()
+    assert menus.menu(agent, "/cd").note == "now: no current folder"
+    agent.context = None
+    assert menus.menu(agent, "/cd") is None
+
+
+def test_recent_folders_are_kept_newest_first_without_repeats_and_survive_a_restart(tmp_path) -> None:
+    policy = Policy.default(home=tmp_path / "home", etc=tmp_path / "etc")
+    made = folders_in(tmp_path, *[f"f{n}" for n in range(10)])
+    kept = tmp_path / "state" / "recent-folders"
+    context = Context(recent_file=kept)
+    for folder in [*made, made[3], made[9]]:  # two of them twice; f9 is where he ends
+        context.change(policy, str(folder))
+    recent = context.recent_folders(policy)
+    assert len(recent) == MAX_RECENT_FOLDERS == 8 and context.cwd == made[9] and made[9] not in recent
+    assert recent[:3] == [made[3], made[8], made[7]] and len(set(recent)) == 8
+    assert (kept.stat().st_mode & 0o777) == 0o600
+    again = Context(recent_file=kept)  # a new start: no current folder yet, so the last one is offered too
+    assert again.cwd is None and again.recent_folders(policy)[:2] == [made[9], made[3]] and len(again.recent_folders(policy)) == 8
+    made[3].rmdir()  # gone since
+    (tmp_path / "home" / ".ssh").mkdir()
+    kept.write_text(f"{tmp_path / 'home' / '.ssh'}\nrelative/path\n\n{made[3]}\n{made[8]}\n" + "x" * 5000 + "\n")
+    assert Context(recent_file=kept).recent_folders(policy) == [made[8]]  # denied, relative, gone and absurd lines are dropped
+    kept.write_bytes(b"\xff\xfe\x00")
+    assert Context(recent_file=kept).recent_folders(policy) == []
+    assert Context().recent_folders(policy) == [] and Context(recent_file=tmp_path / "none" / "file").recent_folders(policy) == []

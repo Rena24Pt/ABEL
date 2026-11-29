@@ -311,6 +311,8 @@ def _memory_command(agent: Agent, line: str, out: TextIO) -> None:
         print("Memory is not set up.", file=out)
         return
     words = line.split()[1:]
+    if len(words) == 3 and words[0] == "forget" and words[2] == "yes":
+        words = words[:2]  # the picker's "forget it": the same command, already confirmed there
     if not words:
         facts, notes = memory.facts(), memory.chat_notes()
         if not facts and not notes:
@@ -348,10 +350,9 @@ def _memory_command(agent: Agent, line: str, out: TextIO) -> None:
     print(sanitize(f"Forgotten: {fact.text}"), file=out)
 
 
-def parse_cloud_command(line: str) -> dict | None:
-    """Options and task of a ``/cloud`` line, or None when it is not valid.
-
-    Options come first; everything after them is the task, so a task may contain dashes.
+def cloud_options(line: str) -> tuple[dict, str] | None:
+    """The options of a ``/cloud`` line and the task after them (which may be empty), or None when an
+    option is not valid. Options come first; everything after them is the task, so a task may contain dashes.
     """
     try:
         tokens = shlex.split(line)[1:]
@@ -384,9 +385,15 @@ def parse_cloud_command(line: str) -> dict | None:
             except ValueError:
                 return None
         i += 2
-    task = " ".join(tokens[i:])
-    if not task:
+    return options, " ".join(tokens[i:])
+
+
+def parse_cloud_command(line: str) -> dict | None:
+    """Options and task of a ``/cloud`` line, or None when it is not valid (a task is required)."""
+    parsed = cloud_options(line)
+    if parsed is None or not parsed[1]:
         return None
+    options, task = parsed
     options["task"] = task
     return options
 

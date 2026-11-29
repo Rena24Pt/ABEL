@@ -688,6 +688,12 @@ class CloudService:
             raise ToolError("not_a_cloud_brain", f"{name} is not a cloud agent: talk to it with /brain {name}.")
         return profile
 
+    def modes_of(self, brain: str) -> tuple[str, ...]:
+        """The modes this cloud brain can really be used in: what its profile allows and its program can do."""
+        profile = self._profile(brain)
+        backend = self._backend(profile)
+        return tuple(m for m in MODES if m in backend.modes and (profile is None or m in profile.modes))
+
     def _backend(self, profile: Brain | None) -> CloudBackend:
         """The program behind this brain: its kind picks it. No profile: the default one."""
         if profile is None or profile.kind == "claude-code":

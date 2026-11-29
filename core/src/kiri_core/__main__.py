@@ -76,7 +76,7 @@ def build_agent() -> Agent:
     brains = Brains.load(home=policy.home)  # raises BrainError (a PolicyError) on a broken brains.toml
     cloud = CloudService(policy, config, ClaudeCodeBackend(policy, config), audit, brains=brains,
                          others=(CodexBackend(policy, config),))  # fmt: skip
-    session = Session(policy=policy, audit=audit, brains=brains, context=Context(), cloud=cloud,
+    session = Session(policy=policy, audit=audit, brains=brains, context=Context(recent_file=audit.path.parent / "recent-folders"), cloud=cloud,
                       desktop=Opener(policy), reminders=Reminders(),
                       memory=Memory(audit.path.parent / "memory.db"))  # fmt: skip
     return session.agent()
