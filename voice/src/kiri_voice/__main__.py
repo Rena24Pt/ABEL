@@ -26,7 +26,7 @@ import sys
 import threading
 from pathlib import Path
 
-from kiri_voice.engines import Config, ConfigError, Ears, Microphone, Mouth, Speaker, sound_file, voice_name
+from kiri_voice.engines import Blipper, Config, ConfigError, Ears, Microphone, Mouth, Speaker, sound_file, voice_name
 from kiri_voice.service import Voice
 
 SOCKET_NAME = "kiri-voice.sock"
@@ -72,8 +72,9 @@ def answer(voice: Voice, line: bytes) -> dict:
         other = request.get("voice")  # to try out another installed voice, once
         if other is not None and (voice_name(other) is None or other not in voice.mouth.installed()):
             return {"ok": False, "error": "no such voice", "voices": voice.mouth.installed()}
+        plan = voice.plan(text, spoken_question=spoken, force=force, voice=other)  # told back, so the chat can type in step
         threading.Thread(target=voice.say, args=(text,), kwargs={"spoken_question": spoken, "force": force, "voice": other}, daemon=True).start()
-        return {"ok": True, "state": voice.status()}
+        return {"ok": True, "state": voice.status(), **plan}
     if kind == "voices" and set(request) == {"type"}:
         return {"ok": True, "voices": voice.mouth.installed(), "current": voice.mouth.voice_name}
     if kind == "hush" and set(request) == {"type"}:
@@ -208,7 +209,8 @@ def main() -> int:
         print(f"kiri-voice: {exc}", file=sys.stderr)
         return 2
     voice = Voice(ears=Ears(config.model), mouth=Mouth(config.voice, pace=config.pace, expression=config.expression), microphone=lambda: Microphone(config.microphone),
-                  speaker=Speaker(config.volume), report=report_to_core, sound_file=sound_file, speak=config.speak, wake_word=config.wake_word)  # fmt: skip
+                  speaker=Speaker(config.volume), report=report_to_core, sound_file=sound_file, speak=config.speak, wake_word=config.wake_word,
+                  blipper=Blipper(config.blip_pitch) if config.sound == "blips" else None)  # fmt: skip
     stop = threading.Event()
 
     def end(signum: int, frame: object) -> None:
@@ -218,7 +220,8 @@ def main() -> int:
     signal.signal(signal.SIGINT, end)
     if config.wake_word:
         threading.Thread(target=voice.wake_loop, daemon=True).start()
-    print(f"Mr. Kiri's voice is ready (voice: {config.voice}; wake word: {'on' if config.wake_word else 'off'}).", flush=True)
+    how = "blips" if config.sound == "blips" else f"voice {config.voice}"
+    print(f"Mr. Kiri's voice is ready ({how}; wake word: {'on' if config.wake_word else 'off'}).", flush=True)
     try:
         serve(voice, runtime_dir() / SOCKET_NAME, stop)
     finally:

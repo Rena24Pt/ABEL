@@ -28,6 +28,8 @@ use crate::hypr;
 use crate::protocol::{self, FromCore, Suggestion, ToCore, Typed};
 
 const MAX_ENTRIES: usize = 60;
+/// The sound starts a moment after it is asked for: typing waits this long so that they begin together.
+const TYPING_LEAD_MS: u64 = 90;
 const MAX_REMEMBERED_INPUTS: usize = 30;
 const RETRY_SECONDS: u32 = 3;
 
@@ -406,6 +408,13 @@ impl Chat {
         self.tell_body(Body::Shown(true));
     }
 
+    /// Show the box without taking the keyboard: for what he does by himself (listening, a notice).
+    pub fn show_without_focus(&self) {
+        self.window.present();
+        self.scroll_down();
+        self.tell_body(Body::Shown(true));
+    }
+
     /// Hide the box. An unanswered question from the core is answered with no.
     pub fn close(&self) {
         self.answer(false);
@@ -554,6 +563,43 @@ impl Chat {
         self.follow.set(true);
         let adjustment = self.scroller.vadjustment();
         adjustment.set_value(adjustment.upper() - adjustment.page_size());
+    }
+
+    /// Show an answer a character at a time, `pace_ms` apart, counted from the clock (so that a
+    /// late tick catches up and the letters stay in step with the sound), then with its formatting.
+    fn type_out(self: &Rc<Self>, label: &gtk::Label, text: String, marked: Option<String>, pace_ms: f64) {
+        let chars: Vec<char> = text.chars().collect();
+        label.set_text("");
+        let began = std::time::Instant::now() + std::time::Duration::from_millis(TYPING_LEAD_MS);
+        let (label, weak) = (label.downgrade(), Rc::downgrade(self));
+        let mut shown = 0;
+        glib::timeout_add_local(std::time::Duration::from_millis(pace_ms.clamp(16.0, 50.0) as u64), move || {
+            let (Some(label), Some(chat)) = (label.upgrade(), weak.upgrade()) else { return glib::ControlFlow::Break };
+            if label.parent().is_none() {
+                return glib::ControlFlow::Break; // the conversation was cleared meanwhile
+            }
+            let now = std::time::Instant::now();
+            if now < began {
+                return glib::ControlFlow::Continue;
+            }
+            let upto = protocol::typed_so_far((now - began).as_secs_f64() * 1000.0, pace_ms, chars.len());
+            if upto >= chars.len() {
+                match marked.as_deref() {
+                    Some(marked) => label.set_markup(marked),
+                    None => label.set_text(&text),
+                }
+                chat.scroll_down();
+                return glib::ControlFlow::Break;
+            }
+            if upto != shown {
+                shown = upto;
+                // The marks of bold and code are left out while typing; the formatting comes at the end.
+                let so_far: String = chars[..upto].iter().collect::<String>().replace("**", "").replace('`', "");
+                label.set_text(&so_far);
+                chat.scroll_down();
+            }
+            glib::ControlFlow::Continue
+        });
     }
 
     fn note(&self, text: &str) {
@@ -789,7 +835,7 @@ impl Chat {
                     self.show_suggestions(protocol::merged(items, protocol::body_suggestions(&typed)));
                 }
             }
-            FromCore::AssistantMessage { text, source, actions, cost_usd, context_used, context_size, face } => {
+            FromCore::AssistantMessage { text, source, actions, cost_usd, context_used, context_size, face, typing_ms } => {
                 if let Some(face) = face.as_deref().and_then(protocol::face_name) {
                     self.tell_body(Body::Face(face));
                 }
@@ -804,8 +850,15 @@ impl Chat {
                 // that `text::markup` adds itself. If Pango still refuses it, plain text is shown.
                 let answer = self.text_label(&text, "kiri-answer");
                 let marked = crate::text::markup(&text);
-                if gtk::pango::parse_markup(&marked, '\0').is_ok() {
-                    answer.set_markup(&marked);
+                let marked = gtk::pango::parse_markup(&marked, '\0').is_ok().then_some(marked);
+                match protocol::typing_pace(typing_ms) {
+                    // He "talks" in blips: the text is typed out in step with them, then shown whole.
+                    Some(pace) => self.type_out(&answer, text.clone(), marked, pace),
+                    None => {
+                        if let Some(marked) = marked.as_deref() {
+                            answer.set_markup(marked);
+                        }
+                    }
                 }
                 self.add(&answer);
                 match (source.as_str(), cost_usd) {

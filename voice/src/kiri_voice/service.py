@@ -24,7 +24,8 @@ MAX_HEARD_CHARS = 1000
 class Voice:
     def __init__(self, *, ears, mouth, microphone: Callable[[], object], speaker, report: Callable[[str, str | None], None],
                  sound_file: Callable[[], object], speak: str = "spoken", wake_word: bool = False,
-                 clock: Callable[[], float] = time.monotonic) -> None:  # fmt: skip
+                 clock: Callable[[], float] = time.monotonic, blipper=None) -> None:  # fmt: skip
+        self.blipper = blipper  # with one, he "talks" in blips in step with the text instead of a voice
         self.ears, self.mouth, self.speaker = ears, mouth, speaker
         self._microphone, self._sound_file, self._report = microphone, sound_file, report
         self.speak_policy, self.wake_word, self.clock = speak, wake_word, clock
@@ -117,11 +118,24 @@ class Voice:
 
     # --- speaking ----------------------------------------------------------------------------------
 
-    def say(self, text: str, *, spoken_question: bool = False, force: bool = False, voice: str | None = None) -> bool:
-        """Say an answer aloud, if the settings say this one is to be said. True when it was."""
+    def plan(self, text: str, *, spoken_question: bool = False, force: bool = False, voice: str | None = None) -> dict:
+        """What saying this would be, without saying it: ``{"sound": "blips"|"voice"|None, "typing_ms": ...}``.
+        With blips, ``typing_ms`` is how long each character takes: the chat box types the text out at
+        that pace, so that sound and letters go together."""
         wanted = force or self.speak_policy == "all" or (self.speak_policy == "spoken" and spoken_question)
-        words = speakable(text)
-        if not wanted or not words:
+        if not wanted or self._speaking or not text.strip():
+            return {"sound": None, "typing_ms": None}
+        if self.blipper is not None and voice is None:
+            from kiri_voice.blips import blip_times, slot_ms
+
+            return {"sound": "blips", "typing_ms": slot_ms(text)} if blip_times(text) else {"sound": None, "typing_ms": None}
+        return {"sound": "voice", "typing_ms": None} if speakable(text) else {"sound": None, "typing_ms": None}
+
+    def say(self, text: str, *, spoken_question: bool = False, force: bool = False, voice: str | None = None) -> bool:
+        """Say an answer (in blips or aloud), if the settings say this one is to be said. True when it was."""
+        kind = self.plan(text, spoken_question=spoken_question, force=force, voice=voice)["sound"]
+        words = text if kind == "blips" else speakable(text)
+        if kind is None:
             return False
         with self._lock:
             if self._speaking:
@@ -130,7 +144,12 @@ class Voice:
         path = None
         try:
             path = self._sound_file()
-            self.mouth.say_to_file(words, path, voice) if voice else self.mouth.say_to_file(words, path)
+            if kind == "blips":
+                self.blipper.say_to_file(words, path)
+            elif voice:
+                self.mouth.say_to_file(words, path, voice)
+            else:
+                self.mouth.say_to_file(words, path)
             self._tell("speaking")
             self.speaker.play(path)
             return True

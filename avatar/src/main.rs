@@ -1196,6 +1196,7 @@ impl Avatar {
             _ => "smirk",
         };
         self.view.set_thinking(mood == chat::Mood::Thinking);
+        self.view.set_listening(mood == chat::Mood::Listening);
         self.view.set_tie((busy || bidding) && !matches!(mood, chat::Mood::NoSignal | chat::Mood::Resting));
         self.view.set_expression(self.expression(name).or_else(|| self.expression("neutral")));
     }
@@ -1315,6 +1316,22 @@ impl Avatar {
                 self.attention.borrow_mut().contact(self.now());
                 self.refresh_look();
                 Ok(())
+            }
+            chat::Body::Mood(chat::Mood::Listening) => {
+                // The microphone is open (push-to-talk, or his name was said): he shows himself where
+                // the user is, with the chat box open, and a microphone on his screen.
+                self.mood.set(chat::Mood::Listening);
+                if !self.window.is_visible() && !self.tucked.get() {
+                    self.set_hidden(false);
+                }
+                self.wake();
+                self.contact();
+                self.come_to_the_user();
+                if let Some(chat) = self.chat.as_ref().filter(|chat| !chat.is_open()) {
+                    self.place_chat();
+                    chat.show_without_focus();
+                }
+                return self.refresh_look();
             }
             chat::Body::Mood(chat::Mood::Asking) => {
                 self.mood.set(chat::Mood::Asking);

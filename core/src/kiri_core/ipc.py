@@ -51,6 +51,7 @@ NOTIFY_READ_TIMEOUT_S = 2.0
 VOICE_SOCKET_NAME = "kiri-voice.sock"  # the voice service's own socket: answers go there to be said aloud
 MAX_HEARD_CHARS = 1000
 VOICE_EVENTS_PER_MINUTE = 60
+VOICE_ANSWER_TIMEOUT_S = 0.5  # the voice only has to say what it will do; an answer never waits longer for it
 
 
 class IpcError(Exception):
@@ -564,23 +565,25 @@ class IpcServer:
             return {"type": "voice_done", "shown": False}
         return {"type": "voice_done", "shown": True}
 
-    def _speak(self, text: str, spoken: bool) -> None:
-        """Hand an answer to the voice service, which decides by its own settings whether to say it.
-        Not waited for, and no voice service is no error."""
+    def _speak(self, text: str, spoken: bool) -> float | None:
+        """Hand an answer to the voice service, which decides by its own settings whether to voice it.
+        It answers at once (the sound is made afterwards). When it will "talk" in blips, it says how
+        long each character should take to appear, so that the chat box types the text in step with
+        the sound: that number is returned (milliseconds), else None. No voice service is no error."""
         if self.voice_path is None:
-            return
-
-        def send() -> None:
-            try:
-                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-                    sock.settimeout(2)
-                    sock.connect(str(self.voice_path))
-                    sock.sendall(json.dumps({"type": "speak", "text": text[:8000], "spoken": spoken}).encode("utf-8") + b"\n")
-                    sock.recv(1024)
-            except OSError:
-                pass
-
-        threading.Thread(target=send, daemon=True).start()
+            return None
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                sock.settimeout(VOICE_ANSWER_TIMEOUT_S)
+                sock.connect(str(self.voice_path))
+                sock.sendall(json.dumps({"type": "speak", "text": text[:8000], "spoken": spoken}).encode("utf-8") + b"\n")
+                reply = json.loads(sock.recv(4096).split(b"\n", 1)[0].decode("utf-8"))
+        except (OSError, ValueError):
+            return None
+        pace = reply.get("typing_ms") if isinstance(reply, dict) else None
+        if isinstance(pace, bool) or not isinstance(pace, (int, float)) or not 1.0 <= pace <= 200.0:
+            return None
+        return float(pace)
 
     # --- rest mode ------------------------------------------------------------------------------
 
@@ -644,11 +647,10 @@ class IpcServer:
             link.send(_error("internal_error", "Something went wrong inside Mr. Kiri."))
             link.send({"type": "state", "value": self._at_ease()})
             return
-        self._send_reply(link, reply)
-        if not reply.error_code:
-            self._speak(reply.text, spoken)
+        typing_ms = self._speak(reply.text, spoken) if not reply.error_code else None
+        self._send_reply(link, reply, typing_ms=typing_ms)
 
-    def _send_reply(self, link: _Link, reply: AgentReply) -> None:
+    def _send_reply(self, link: _Link, reply: AgentReply, typing_ms: float | None = None) -> None:
         if reply.error_code:
             link.send(_error(reply.error_code, reply.text, request_id=reply.request_id))
             link.send({"type": "state", "value": "offline" if reply.error_code == "llm_unavailable" else "idle"})
@@ -659,6 +661,7 @@ class IpcServer:
             "cost_usd": reply.cost_usd,
             "context_used": reply.context_tokens,
             "face": reply.face,
+            "typing_ms": typing_ms,
             "context_size": self._model_context() if reply.context_tokens is not None else None,
         })  # fmt: skip
         link.send({"type": "state", "value": self._at_ease()})

@@ -386,3 +386,79 @@ def test_choosing_a_voice_keeps_the_other_settings(tmp_path: Path, monkeypatch, 
     assert entry.use("en_GB-northern_english_male-medium") == 0  # no file yet: one is made
     assert Config.load(path).voice == "en_GB-northern_english_male-medium"
     assert entry.install("../../etc/passwd") == 2 and entry.install("alan") == 2  # not a voice name: nothing is fetched
+
+
+# --- blips instead of a voice ------------------------------------------------------------------
+
+
+class Blips:
+    def __init__(self) -> None:
+        self.said: list[str] = []
+
+    def say_to_file(self, text: str, path: Path) -> None:
+        self.said.append(text)
+        path.write_bytes(b"RIFF")
+
+
+def test_with_blips_he_makes_sounds_for_the_text_as_written_and_says_how_fast_to_type_it(tmp_path: Path) -> None:
+    from kiri_voice.__main__ import answer
+
+    mouth, blips = Mouth(), Blips()
+    voice, events = make(tmp_path, mouth=mouth, blipper=blips, speak="all")
+    reply = answer(voice, b'{"type": "speak", "text": "**Splendid**, sir: `584 GB` free."}')
+    assert reply["ok"] is True and reply["sound"] == "blips" and reply["typing_ms"] == 42.0
+    wait_for(lambda: blips.said == ["**Splendid**, sir: `584 GB` free."])  # the text as the chat shows it, mark for mark
+    wait_for(lambda: voice.status() == "idle")
+    assert mouth.said == [] and events == [("speaking", None), ("spoken", None)]
+    long = answer(voice, ("{\"type\": \"speak\", \"text\": \"" + "word " * 200 + "\"}").encode())
+    assert long["typing_ms"] == pytest.approx(9.0)
+    wait_for(lambda: voice.status() == "idle")
+
+
+def test_blips_follow_the_same_setting_about_which_answers_are_voiced(tmp_path: Path) -> None:
+    from kiri_voice.__main__ import answer
+
+    blips = Blips()
+    voice, _ = make(tmp_path, blipper=blips, speak="spoken")
+    assert answer(voice, b'{"type": "speak", "text": "Typed.", "spoken": false}')["sound"] is None
+    assert answer(voice, b'{"type": "speak", "text": "... !!!", "spoken": true}')["sound"] is None  # nothing to blip
+    assert answer(voice, b'{"type": "speak", "text": "Asked aloud.", "spoken": true}')["sound"] == "blips"
+    wait_for(lambda: blips.said == ["Asked aloud."])
+    wait_for(lambda: voice.status() == "idle")
+    voice, _ = make(tmp_path, blipper=Blips(), speak="none")
+    assert answer(voice, b'{"type": "speak", "text": "x", "spoken": true}')["typing_ms"] is None
+
+
+def test_trying_another_voice_uses_the_voice_even_when_he_blips(tmp_path: Path) -> None:
+    from kiri_voice.__main__ import answer
+
+    mouth, blips = Mouth(), Blips()
+    voice, _ = make(tmp_path, mouth=mouth, blipper=blips)
+    reply = answer(voice, b'{"type": "speak", "text": "Try me.", "force": true, "voice": "en_US-joe-medium"}')
+    assert reply["sound"] == "voice" and reply["typing_ms"] is None
+    wait_for(lambda: mouth.said == ["en_US-joe-medium: Try me."])
+    assert blips.said == []
+
+
+def test_sound_and_pitch_are_settings(tmp_path: Path) -> None:
+    assert Config().sound == "blips" and Config().blip_pitch == 300.0
+    path = tmp_path / "voice.toml"
+    path.write_text('sound = "voice"\nblip_pitch = 440\n')
+    assert (Config.load(path).sound, Config.load(path).blip_pitch) == ("voice", 440)
+    for bad in ['sound = "beeps"', "blip_pitch = 20", "blip_pitch = 5000", 'blip_pitch = "high"']:
+        path.write_text(bad + "\n")
+        with pytest.raises(ConfigError):
+            Config.load(path)
+
+
+def test_the_blipper_writes_a_real_quiet_sound_file(tmp_path: Path) -> None:
+    import wave
+
+    from kiri_voice.engines import Blipper
+
+    path = tmp_path / "b.wav"
+    Blipper(300.0).say_to_file("Good evening, sir.", path)
+    with wave.open(str(path)) as w:
+        assert (w.getnchannels(), w.getsampwidth(), w.getframerate()) == (1, 2, 22050)
+        samples = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
+    assert 0.5 < len(samples) / 22050 < 1.2 and 0 < np.max(np.abs(samples)) < 0.4 * 32767

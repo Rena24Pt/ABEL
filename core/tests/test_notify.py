@@ -312,11 +312,11 @@ def test_a_spoken_question_has_its_answer_sent_to_the_voice_and_a_typed_one_is_m
     listener.listen(2)
 
     def voice_service() -> None:
-        for _ in range(2):
+        for reply in (b'{"ok": true, "sound": "blips", "typing_ms": 42.0}\n', b'{"ok": true, "sound": null, "typing_ms": null}\n'):
             conn, _ = listener.accept()
             with conn:
                 got.append(json.loads(conn.recv(65536).split(b"\n")[0]))
-                conn.sendall(b'{"ok": true}\n')
+                conn.sendall(reply)
 
     threading.Thread(target=voice_service, daemon=True).start()
     agent = Agent(FakeLLM(says("584 GB, sir.\n[face: smirk]"), says("Typed answer.")), build_registry(policy),
@@ -327,9 +327,10 @@ def test_a_spoken_question_has_its_answer_sent_to_the_voice_and_a_typed_one_is_m
     try:
         him = avatar(server)
         him.send({"type": "user_message", "text": "How much disk space is free?", "spoken": True})
-        assert him.until("assistant_message")["text"] == "584 GB, sir."
+        first = him.until("assistant_message")
+        assert first["text"] == "584 GB, sir." and first["typing_ms"] == 42.0  # blips: the chat types in step
         him.send({"type": "user_message", "text": "and typed?"})
-        him.until("assistant_message")
+        assert him.until("assistant_message")["typing_ms"] is None  # not voiced: shown at once
         him.send({"type": "user_message", "text": "x", "spoken": "yes"})  # only a real boolean
         assert him.until("error")["code"] == "bad_message"
         for _ in range(100):
@@ -423,3 +424,57 @@ def test_a_failing_self_description_does_not_stop_him(running) -> None:
     _, agent, _ = running
     agent.about = lambda: 1 / 0
     assert "About yourself" not in agent.system_prompt and "Mr. Kiri" in agent.system_prompt
+
+
+@pytest.mark.parametrize("reply", [b'{"ok": true, "typing_ms": 99999}\n', b'{"ok": true, "typing_ms": "42"}\n', b'{"ok": true, "typing_ms": true}\n',
+                                   b'{"ok": true, "typing_ms": -5}\n', b"not json\n", b"[]\n", b""])  # fmt: skip
+def test_a_voice_service_that_answers_nonsense_just_means_no_typing_effect(tmp_path: Path, policy: Policy, reply: bytes) -> None:
+    from fakes import text as says
+
+    voice_sock = tmp_path / "kiri-voice.sock"
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    listener.bind(str(voice_sock))
+    listener.listen(1)
+
+    def voice_service() -> None:
+        conn, _ = listener.accept()
+        with conn:
+            conn.recv(65536)
+            conn.sendall(reply)
+
+    threading.Thread(target=voice_service, daemon=True).start()
+    agent = Agent(FakeLLM(says("Fine.")), build_registry(policy), AuditLog(tmp_path / "audit.jsonl"), policy=policy)
+    server = IpcServer(agent, tmp_path / "kiri.sock", voice_path=voice_sock)
+    server.start()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        him = avatar(server)
+        him.send({"type": "user_message", "text": "hello"})
+        answer = him.until("assistant_message")
+        assert answer["text"] == "Fine." and answer["typing_ms"] is None
+        him.close()
+    finally:
+        server.close()
+        listener.close()
+
+
+def test_a_voice_service_that_hangs_does_not_hold_up_the_answer(tmp_path: Path, policy: Policy, monkeypatch) -> None:
+    from fakes import text as says
+
+    monkeypatch.setattr(ipc, "VOICE_ANSWER_TIMEOUT_S", 0.15)
+    voice_sock = tmp_path / "kiri-voice.sock"
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    listener.bind(str(voice_sock))
+    listener.listen(1)  # accepts into the backlog and never answers
+    agent = Agent(FakeLLM(says("Fine.")), build_registry(policy), AuditLog(tmp_path / "audit.jsonl"), policy=policy)
+    server = IpcServer(agent, tmp_path / "kiri.sock", voice_path=voice_sock)
+    server.start()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        him = avatar(server)
+        him.send({"type": "user_message", "text": "hello"})
+        assert him.until("assistant_message")["text"] == "Fine."
+        him.close()
+    finally:
+        server.close()
+        listener.close()

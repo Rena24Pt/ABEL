@@ -97,6 +97,8 @@ mod imp {
         pub expression: RefCell<Option<Expression>>,
         pub tie_on: Cell<bool>,
         pub thinking: Cell<bool>,
+        /// The microphone is open: his screen shows a microphone instead of his face.
+        pub listening: Cell<bool>,
         pub wheel_step: Cell<u32>,
         pub wheel_timer: RefCell<Option<glib::SourceId>>,
         /// During a teleport: how his picture is torn right now. None the rest of the time.
@@ -178,7 +180,26 @@ mod imp {
                 // An empty screen: everything on it is drawn here.
                 let (sx, sy, sw, sh) = (sx as f32, sy as f32, sw as f32, sh as f32);
                 let ink = |alpha: f32| gdk::RGBA::new(0.07, 0.07, 0.08, alpha);
-                if self.thinking.get() && !asleep {
+                if self.listening.get() && !asleep {
+                    // A microphone, drawn in his own ink: a capsule, the holder under it, a stem and a
+                    // foot; and a red dot, as on a recorder.
+                    let u = sw.min(sh);
+                    let (cx, top) = (sx + sw / 2.0, sy + sh * 0.14);
+                    let (body_w, body_h) = ((u * 0.22).max(4.0).round(), (u * 0.40).max(7.0).round());
+                    let line = (u * 0.055).max(1.0).round();
+                    let rect = |x: f32, y: f32, w: f32, h: f32, colour: &gdk::RGBA| snapshot.append_color(colour, &graphene::Rect::new(x.round(), y.round(), w.max(1.0), h.max(1.0)));
+                    let dark = ink(1.0);
+                    rect(cx - body_w / 2.0, top + line, body_w, body_h - 2.0 * line, &dark); // the capsule,
+                    rect(cx - body_w / 2.0 + line, top, body_w - 2.0 * line, body_h, &dark); // with its corners taken off
+                    let (arm, arm_top, arm_bottom) = (body_w / 2.0 + line * 1.6, top + body_h * 0.50, top + body_h + line);
+                    rect(cx - arm - line / 2.0, arm_top, line, arm_bottom - arm_top, &dark); // the holder: two sides
+                    rect(cx + arm - line / 2.0, arm_top, line, arm_bottom - arm_top, &dark);
+                    rect(cx - arm - line / 2.0, arm_bottom, 2.0 * arm + line, line, &dark); // and its bottom
+                    rect(cx - line / 2.0, arm_bottom + line, line, u * 0.12, &dark); // the stem
+                    rect(cx - body_w * 0.55, arm_bottom + line + u * 0.12, body_w * 1.1, line, &dark); // the foot
+                    let dot = (u * 0.11).max(2.0).round();
+                    rect(sx + sw - dot * 2.2, sy + dot * 1.1, dot, dot, &gdk::RGBA::new(0.89, 0.18, 0.27, 1.0));
+                } else if self.thinking.get() && !asleep {
                     // The loading wheel: eight dots in a circle, the brightest one going round.
                     let strengths = crate::face::wheel(self.wheel_step.get(), 8);
                     let (radius, dot) = (sw.min(sh) * 0.30, (sw.min(sh) * 0.11).max(2.0));
@@ -366,6 +387,13 @@ impl SpriteView {
     /// Light his tie's "ON AIR", or turn it off.
     pub fn set_tie(&self, on: bool) {
         if self.imp().tie_on.replace(on) != on {
+            self.redraw();
+        }
+    }
+
+    /// Show a microphone on his screen instead of his face (he is listening), or stop.
+    pub fn set_listening(&self, listening: bool) {
+        if self.imp().listening.replace(listening) != listening {
             self.redraw();
         }
     }

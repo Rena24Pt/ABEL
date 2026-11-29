@@ -55,6 +55,10 @@ pub enum FromCore {
         /// The expression he chose for this answer (see `face_name`).
         #[serde(default)]
         face: Option<String>,
+        /// He "talks" in blips for this answer: type the text out, one character every this many
+        /// milliseconds, so that letters and sound go together. Absent: show it at once.
+        #[serde(default)]
+        typing_ms: Option<f64>,
     },
     /// What one of Mr. Kiri's own commands had to say.
     CommandResult {
@@ -192,6 +196,20 @@ pub enum Typed {
     Nothing,
 }
 
+/// The pace for typing an answer out, if the core gave a usable one: between 1 ms and 200 ms a
+/// character (anything else, and the answer is simply shown at once).
+pub fn typing_pace(typing_ms: Option<f64>) -> Option<f64> {
+    typing_ms.filter(|ms| ms.is_finite() && (1.0..=200.0).contains(ms))
+}
+
+/// How many characters of an answer are shown `elapsed_ms` after typing began.
+pub fn typed_so_far(elapsed_ms: f64, pace_ms: f64, total: usize) -> usize {
+    if pace_ms <= 0.0 || !elapsed_ms.is_finite() {
+        return total;
+    }
+    ((elapsed_ms.max(0.0) / pace_ms) as usize + 1).min(total)
+}
+
 /// The expressions he has a drawing for (`assets/faces/NAME.png`).
 pub const FACES: [&str; 15] = [
     "neutral", "smirk", "smirk_alt", "curious", "skeptical", "laugh", "laugh_hard", "laugh_wink", "smug_wink", "surprised", "annoyed",
@@ -238,6 +256,26 @@ pub fn typed(input: &str) -> Typed {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_answer_is_typed_out_at_the_pace_the_core_gives() {
+        let with = parse(r#"{"type": "assistant_message", "text": "x", "typing_ms": 42.0}"#);
+        assert!(matches!(with, Some(FromCore::AssistantMessage { typing_ms: Some(ms), .. }) if ms == 42.0));
+        assert!(matches!(parse(r#"{"type": "assistant_message", "text": "x"}"#), Some(FromCore::AssistantMessage { typing_ms: None, .. })));
+        assert_eq!(typing_pace(Some(42.0)), Some(42.0));
+        for bad in [None, Some(0.0), Some(-3.0), Some(5000.0), Some(f64::NAN), Some(f64::INFINITY)] {
+            assert_eq!(typing_pace(bad), None, "{bad:?}");
+        }
+        // One character at once, then one more every 42 ms, never more than there are.
+        assert_eq!(typed_so_far(0.0, 42.0, 10), 1);
+        assert_eq!(typed_so_far(41.0, 42.0, 10), 1);
+        assert_eq!(typed_so_far(42.0, 42.0, 10), 2);
+        assert_eq!(typed_so_far(300.0, 42.0, 10), 8);
+        assert_eq!(typed_so_far(99_999.0, 42.0, 10), 10);
+        assert_eq!(typed_so_far(-5.0, 42.0, 10), 1);
+        assert_eq!(typed_so_far(10.0, 0.0, 10), 10); // a pace that makes no sense: all of it
+        assert_eq!(typed_so_far(0.0, 42.0, 0), 0);
+    }
 
     #[test]
     fn only_his_own_faces_are_accepted_by_name() {

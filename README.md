@@ -402,13 +402,18 @@ The voice is a third small program, [`voice/`](voice/) (Python, its own environm
 hears goes into Mr. Kiri's chat box as text, exactly as if it had been typed, and what he answers it says aloud.
 
 - **Listening when asked:** `kiri listen` (bind it to a key) opens the microphone until you stop talking; the
-  same again ends it early. Speech is recognised by whisper.cpp (`base.en`, on the CPU, about half a second for
+  same again ends it early. He comes to the monitor you are on, opens his chat box and shows a microphone on
+  his screen for as long as he listens. Speech is recognised by whisper.cpp (`base.en`, on the CPU, about half a second for
   a sentence).
 - **A wake phrase, if you want one:** with `wake_word = true` in `~/.config/kiri/voice.toml` the microphone is
   listened to all the time, on this machine only, and a sentence that begins with "Mr. Kiri" is taken as a
   request. Everything else is recognised and thrown away at once: it is not kept, logged or sent anywhere. Off
   by default.
-- **Speaking:** Piper, on the CPU. By default he says the answers to what you asked aloud (`speak = "spoken"`;
+- **Blips, by default:** instead of a spoken voice he "talks" in short soft sounds, one for the letters of his
+  answer, while the chat box types the text out in step with them (as characters do in some games). The
+  sound is made from numbers by the voice program itself: no voice model, nothing downloaded. `blip_pitch`
+  and `volume` in `voice.toml` shape it; `speak` says which answers get sound (`"all"`, `"spoken"`, `"none"`).
+- **Or a spoken voice** (`sound = "voice"`): Piper, on the CPU. By default he says the answers to what you asked aloud (`speak = "spoken"`;
   `"all"` or `"none"` change that). `kiri say "..."` makes him say something; `kiri hush` stops him. `volume`
   sets how loud he is (quiet by default); `kiri voices` lists the installed voices and
   `kiri say --voice NAME "..."` tries one; `pace` and `expression` shape how he speaks.

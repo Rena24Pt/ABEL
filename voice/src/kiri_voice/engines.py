@@ -30,6 +30,7 @@ _VOICE_RE = re.compile(r"^[A-Za-z]{2}_[A-Za-z]{2}-[A-Za-z0-9_]+-(x_low|low|mediu
 _SOURCE_RE = re.compile(r"^[A-Za-z0-9_.:+-]{1,200}$")
 _WHISPER_MODELS = ("tiny.en", "base.en", "small.en")
 SPEAK_CHOICES = ("spoken", "all", "none")
+SOUND_CHOICES = ("blips", "voice")
 
 
 def data_dir() -> Path:
@@ -49,6 +50,8 @@ class Config:
     microphone: str = ""  # a PipeWire source name; empty: the default microphone
     model: str = "base.en"
     volume: float = 0.4  # how loud he speaks, 0.05 to 1.0 (1.0 is as loud as the system volume allows)
+    sound: str = "blips"  # how he "talks": blips in step with the text, or a spoken voice
+    blip_pitch: float = 300.0  # how high the blips are, in Hz: 150 (low) to 800 (high)
     pace: float = 1.0  # how slowly he speaks: 0.7 (fast) to 1.5 (slow)
     expression: float = 0.667  # how much his tone varies: 0.2 (flat, steady) to 1.2 (lively, less even)
 
@@ -63,7 +66,7 @@ class Config:
             data = tomllib.loads(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
             raise ConfigError(f"Cannot read {path}: {exc}") from exc
-        unknown = set(data) - {"voice", "wake_word", "speak", "microphone", "model", "volume", "pace", "expression"}
+        unknown = set(data) - {"voice", "wake_word", "speak", "microphone", "model", "volume", "pace", "expression", "sound", "blip_pitch"}
         if unknown:
             raise ConfigError(f"{path}: unknown key(s) {sorted(unknown)}")
         config = cls(**data)
@@ -78,7 +81,9 @@ class Config:
         volume = config.volume
         if isinstance(volume, bool) or not isinstance(volume, (int, float)) or not 0.05 <= volume <= 1.0:
             raise ConfigError(f"{path}: volume must be a number from 0.05 to 1.0")
-        for key, low, high in (("pace", 0.7, 1.5), ("expression", 0.2, 1.2)):
+        if config.sound not in SOUND_CHOICES:
+            raise ConfigError(f"{path}: sound must be one of {', '.join(SOUND_CHOICES)}")
+        for key, low, high in (("pace", 0.7, 1.5), ("expression", 0.2, 1.2), ("blip_pitch", 150, 800)):
             value = getattr(config, key)
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high:
                 raise ConfigError(f"{path}: {key} must be a number from {low} to {high}")
@@ -154,6 +159,23 @@ class Mouth:
 
     def unload(self) -> None:
         self._loaded = None
+
+
+class Blipper:
+    """Writes the blips for a text to a sound file (see ``blips.py``)."""
+
+    def __init__(self, pitch: float = 300.0) -> None:
+        self.pitch = pitch
+
+    def say_to_file(self, text: str, path: Path) -> None:
+        from kiri_voice import blips
+
+        sound = blips.render(text, self.pitch)
+        with wave.open(str(path), "wb") as out:
+            out.setnchannels(1)
+            out.setsampwidth(2)
+            out.setframerate(blips.RATE)
+            out.writeframes(sound.tobytes())
 
 
 class Microphone:

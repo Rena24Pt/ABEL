@@ -311,7 +311,11 @@ Talking to Mr. Kiri and hearing him answer. Everything runs on this PC.
 - **Push-to-talk.** Press the key bound to `kiri listen`, say what you want, and stop talking: he takes it
   from there. Press again to end it early. What he heard appears in the chat box with a microphone mark and is
   handled exactly like a typed message (same confirmations). A spoken sentence is never run as a `/command`.
-- **He answers aloud** when you asked aloud. `kiri hush` stops him at once; `kiri say "text"` makes him say
+- **While he listens** he comes to the monitor you are on, opens the chat box, and shows a microphone on his
+  screen.
+- **How he "talks".** By default in blips: short soft sounds for the letters of his answer, while the chat
+  box types the text out in step with them. `sound = "voice"` gives him a spoken voice instead. `speak`
+  says which answers get sound at all. `kiri hush` stops him at once; `kiri say "text"` makes him say
   something.
 - **Wake phrase (optional).** With `wake_word = true` he listens all the time for a sentence that begins with
   "Mr. Kiri" ("Mr. Kiri, how much disk space is free?"; or just "Mr. Kiri", and then your request). Other talk
@@ -319,9 +323,11 @@ Talking to Mr. Kiri and hearing him answer. Everything runs on this PC.
 - **Settings** are in `voice.toml` next to the other settings files (all optional):
 
 ```toml
-voice = "en_GB-alan-medium"   # a Piper voice installed in the voice data folder
+sound = "blips"               # "blips" (short sounds in step with the text) or "voice" (spoken)
+blip_pitch = 300              # how high the blips are, in Hz: 150 (low) to 800 (high)
+voice = "en_GB-alan-medium"   # for sound = "voice": a Piper voice installed in the voice data folder
 wake_word = false             # true: listen all the time for "Mr. Kiri ..."
-speak = "spoken"              # which answers he says aloud: "spoken", "all" or "none"
+speak = "spoken"              # which answers get sound: "spoken" (asked aloud), "all" or "none"
 microphone = ""               # a PipeWire source name; empty: the default microphone
 volume = 0.4                  # how loud he speaks, 0.05 to 1.0
 pace = 1.0                    # 0.7 (fast) to 1.5 (slow)
