@@ -102,6 +102,33 @@ pub fn monitor_at(point: (i32, i32), monitors: &[(i32, i32, i32, i32)]) -> Optio
     monitors.iter().position(|&(x, y, w, h)| point.0 >= x && point.0 < x + w && point.1 >= y && point.1 < y + h)
 }
 
+/// A picture made smaller: every new pixel is the average of the block of old pixels it covers.
+/// The pixels are premultiplied, so averaging is correct at the edges too.
+pub fn shrink(pixels: &[u8], width: usize, height: usize, new_width: usize, new_height: usize) -> Vec<u8> {
+    let (new_width, new_height) = (new_width.max(1), new_height.max(1));
+    let mut out = vec![0u8; new_width * new_height * 4];
+    if width == 0 || height == 0 || pixels.len() < width * height * 4 {
+        return out;
+    }
+    for y in 0..new_height {
+        let (y0, y1) = (y * height / new_height, ((y + 1) * height / new_height).max(y * height / new_height + 1).min(height));
+        for x in 0..new_width {
+            let (x0, x1) = (x * width / new_width, ((x + 1) * width / new_width).max(x * width / new_width + 1).min(width));
+            let mut sum = [0u32; 4];
+            for yy in y0..y1 {
+                for xx in x0..x1 {
+                    for (c, total) in sum.iter_mut().enumerate() {
+                        *total += pixels[(yy * width + xx) * 4 + c] as u32;
+                    }
+                }
+            }
+            let count = ((y1 - y0) * (x1 - x0)) as u32;
+            out[(y * new_width + x) * 4..(y * new_width + x) * 4 + 4].copy_from_slice(&sum.map(|total| (total / count) as u8));
+        }
+    }
+    out
+}
+
 /// A square tray icon made from a picture (premultiplied BGRA, tight rows): the picture shrunk to
 /// fit, centred, on a transparent background. The result is what the tray protocol wants: one
 /// pixel after another as alpha, red, green, blue, with the colour not scaled by the alpha.
@@ -291,6 +318,17 @@ mod tests {
         assert_eq!(px(0, 1), [255, 255, 0, 0]); // alpha, red, green, blue
         assert_eq!(px(3, 2), [128, 0, 0, 255]); // half transparent, its colour at full strength
         assert_eq!(px(3, 3), [0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn shrinking_averages_blocks_of_pixels() {
+        // 4x2: left half black and solid, right half nothing.
+        let pixels: Vec<u8> = [[0, 0, 0, 255], [0, 0, 0, 255], [0, 0, 0, 0], [0, 0, 0, 0]].concat().repeat(2);
+        assert_eq!(shrink(&pixels, 4, 2, 2, 1), [0, 0, 0, 255, 0, 0, 0, 0]);
+        assert_eq!(shrink(&pixels, 4, 2, 1, 1), [0, 0, 0, 127]); // half covered
+        assert_eq!(shrink(&pixels, 4, 2, 4, 2), pixels); // the same size: unchanged
+        assert_eq!(shrink(&[1, 2, 3], 4, 2, 2, 1), vec![0; 8]); // too short: empty, no panic
+        assert_eq!(shrink(&pixels, 4, 2, 0, 0).len(), 4);
     }
 
     #[test]

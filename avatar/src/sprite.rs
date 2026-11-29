@@ -52,6 +52,18 @@ pub struct Frame {
     pub marks: [Option<Mark>; 2],
     pub blink: Option<Mark>,
     pub face: Option<Face>,
+    /// His empty screen in this frame (x, y, width, height), when the art comes blank: what is on
+    /// it is drawn by code.
+    pub screen: Option<(i32, i32, i32, i32)>,
+    /// The lit letters of his tie for this frame, drawn when the tie is on.
+    pub tie: Option<Mark>,
+}
+
+/// A face for the empty screen, already at the right size: with the eyes open and closed.
+#[derive(Clone)]
+pub struct Expression {
+    pub open: gdk::Texture,
+    pub closed: gdk::Texture,
 }
 
 fn random_below(n: u32) -> u32 {
@@ -79,6 +91,12 @@ mod imp {
         pub is_asleep: Cell<bool>,
         /// Drawn facing left (the pictures face right).
         pub mirrored: Cell<bool>,
+        /// What is drawn on an empty screen: his face now, whether the tie is lit, and the loading wheel.
+        pub expression: RefCell<Option<Expression>>,
+        pub tie_on: Cell<bool>,
+        pub thinking: Cell<bool>,
+        pub wheel_step: Cell<u32>,
+        pub wheel_timer: RefCell<Option<glib::SourceId>>,
         /// During a teleport: how his picture is torn right now. None the rest of the time.
         pub tear: RefCell<Option<Tear>>,
         /// Between vanishing and appearing: nothing of him is drawn.
@@ -100,7 +118,7 @@ mod imp {
 
     impl ObjectImpl for SpriteView {
         fn dispose(&self) {
-            for timer in [self.frame_timer.take(), self.glitch_timer.take(), self.blink_timer.take(), self.teleport_timer.take()].into_iter().flatten() {
+            for timer in [self.frame_timer.take(), self.glitch_timer.take(), self.blink_timer.take(), self.teleport_timer.take(), self.wheel_timer.take()].into_iter().flatten() {
                 timer.remove();
             }
         }
@@ -151,6 +169,56 @@ mod imp {
             };
             draw(&frame.body, 0, 0);
             let eyes_closed = asleep || self.eyes_closed.get();
+            if let Some(light) = frame.tie.as_ref().filter(|_| self.tie_on.get() && !asleep) {
+                draw(&light.texture, light.x, light.y);
+            }
+            if let Some((sx, sy, sw, sh)) = frame.screen {
+                // An empty screen: everything on it is drawn here.
+                let (sx, sy, sw, sh) = (sx as f32, sy as f32, sw as f32, sh as f32);
+                let ink = |alpha: f32| gdk::RGBA::new(0.07, 0.07, 0.08, alpha);
+                if self.thinking.get() && !asleep {
+                    // The loading wheel: eight dots in a circle, the brightest one going round.
+                    let strengths = crate::face::wheel(self.wheel_step.get(), 8);
+                    let (radius, dot) = (sw.min(sh) * 0.30, (sw.min(sh) * 0.11).max(2.0));
+                    for (place, strength) in strengths.iter().enumerate() {
+                        let angle = place as f32 * std::f32::consts::TAU / 8.0 - std::f32::consts::FRAC_PI_2;
+                        let (x, y) = (sx + sw / 2.0 + radius * angle.cos() - dot / 2.0, sy + sh / 2.0 + radius * angle.sin() - dot / 2.0);
+                        snapshot.append_color(&ink(*strength as f32 / 255.0), &graphene::Rect::new(x.round(), y.round(), dot.round(), dot.round()));
+                    }
+                } else if let Some(expression) = self.expression.borrow().as_ref() {
+                    let face = if eyes_closed { &expression.closed } else { &expression.open };
+                    let (dx, dy) = if asleep { (0, 0) } else { self.look.get() };
+                    let x = sx + (sw - face.width() as f32) / 2.0 + dx as f32;
+                    let y = sy + (sh - face.height() as f32) / 2.0 + dy as f32;
+                    snapshot.append_texture(face, &graphene::Rect::new(x.round(), y.round(), face.width() as f32, face.height() as f32));
+                }
+                // His glitch: the cyan bar on his left cheek, the red one on his right, and stray
+                // pixels, placed by the screen's size and moved by the same twitches as before.
+                let twitch = if asleep { Twitch::REST } else { self.twitch.get() };
+                let colours = [gdk::RGBA::new(0.89, 0.18, 0.27, 1.0), gdk::RGBA::new(0.12, 0.70, 0.72, 1.0)];
+                let bar = (sh * 0.10).max(2.0).round();
+                let dotted = (sh * 0.06).max(1.0).round();
+                // (which colour, x, y, width, height), in parts of the screen's width and height
+                let marks: [(usize, f32, f32, f32, f32); 7] = [
+                    (glitch::CYAN, -0.24, 0.58, 0.40, bar),
+                    (glitch::RED, 0.80, 0.55, 0.42, bar),
+                    (glitch::CYAN, -0.26, 0.40, 0.05, dotted),
+                    (glitch::CYAN, -0.18, 0.46, 0.04, dotted),
+                    (glitch::RED, 1.10, 0.30, 0.05, dotted),
+                    (glitch::RED, 1.04, 0.80, 0.05, dotted),
+                    (glitch::RED, -0.10, 0.82, 0.06, dotted),
+                ];
+                for (colour, x, y, width, height) in marks {
+                    if twitch.visible[colour] {
+                        let rect = graphene::Rect::new((sx + sw * x).round() + twitch.dx[colour] as f32, (sy + sh * y).round() + twitch.dy[colour] as f32, (sw * width).max(1.0).round(), height);
+                        snapshot.append_color(&colours[colour], &rect);
+                    }
+                }
+                if asleep {
+                    snapshot.append_color(&gdk::RGBA::new(0.0, 0.0, 0.0, 0.5), &graphene::Rect::new(sx, sy, sw, sh)); // the screen turned down
+                }
+                return;
+            }
             if let Some(face) = frame.face.as_ref() {
                 let (dx, dy) = if asleep { (0, 0) } else { self.look.get() };
                 draw(if eyes_closed { &face.closed } else { &face.open }, face.x + dx, face.y + dy);
@@ -194,8 +262,8 @@ impl SpriteView {
         imp.tear.replace(None);
         imp.gone.set(false);
         imp.is_asleep.set(false);
-        let has_marks = frames.iter().any(|f| f.marks.iter().any(Option::is_some));
-        let has_eyes = frames.iter().any(|f| f.blink.is_some() || f.face.is_some());
+        let has_marks = frames.iter().any(|f| f.marks.iter().any(Option::is_some) || f.screen.is_some());
+        let has_eyes = frames.iter().any(|f| f.blink.is_some() || f.face.is_some() || f.screen.is_some());
         imp.eyes_closed.set(false);
         imp.look.set((0, 0));
         imp.blink_clock.replace(BlinkClock::default());
@@ -244,7 +312,7 @@ impl SpriteView {
             // Awake again: his sway, his glitches and his blinking start over.
             let (has_marks, has_eyes) = {
                 let frames = imp.frames.borrow();
-                (frames.iter().any(|f| f.marks.iter().any(Option::is_some)), frames.iter().any(|f| f.blink.is_some() || f.face.is_some()))
+                (frames.iter().any(|f| f.marks.iter().any(Option::is_some) || f.screen.is_some()), frames.iter().any(|f| f.blink.is_some() || f.face.is_some() || f.screen.is_some()))
             };
             imp.frame.set(0);
             imp.twitch.set(Twitch::REST);
@@ -258,6 +326,42 @@ impl SpriteView {
             }
         }
         self.queue_draw();
+    }
+
+    /// The face shown on an empty screen (None: none).
+    pub fn set_expression(&self, expression: Option<Expression>) {
+        self.imp().expression.replace(expression);
+        self.redraw();
+    }
+
+    /// Light his tie's "ON AIR", or turn it off.
+    pub fn set_tie(&self, on: bool) {
+        if self.imp().tie_on.replace(on) != on {
+            self.redraw();
+        }
+    }
+
+    /// Show the loading wheel on his screen instead of his face (he is thinking), or stop.
+    pub fn set_thinking(&self, thinking: bool) {
+        let imp = self.imp();
+        if imp.thinking.replace(thinking) == thinking {
+            return;
+        }
+        if let Some(timer) = imp.wheel_timer.take() {
+            timer.remove();
+        }
+        if thinking {
+            let weak = self.downgrade();
+            let timer = glib::timeout_add_local(Duration::from_millis(110), move || {
+                let Some(view) = weak.upgrade() else { return glib::ControlFlow::Break };
+                let imp = view.imp();
+                imp.wheel_step.set(imp.wheel_step.get().wrapping_add(1));
+                view.redraw();
+                glib::ControlFlow::Continue
+            });
+            imp.wheel_timer.replace(Some(timer));
+        }
+        self.redraw();
     }
 
     /// Draw him facing left (true) or right, the way the pictures are (false).

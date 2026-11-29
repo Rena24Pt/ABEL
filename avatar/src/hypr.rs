@@ -53,10 +53,10 @@ pub fn monitors() -> Vec<Monitor> {
 }
 
 /// Call `on_event` for everything Hyprland reports, for as long as the program runs: with the event
-/// when it is one that matters to him, with None for the rest (a sign that the user is there,
-/// nothing more: what the line says is not looked at). Reading is asynchronous on GTK's event
-/// loop: nothing runs while nothing happens.
-pub fn listen(on_event: impl Fn(Option<Event>) + 'static) {
+/// when it is one that matters to him (None for the rest), and whether it is something the user
+/// did (a sign that someone is there). Reading is asynchronous on GTK's event loop: nothing runs
+/// while nothing happens.
+pub fn listen(on_event: impl Fn(Option<Event>, bool) + 'static) {
     let Some(path) = socket(".socket2.sock") else { return };
     gio::SocketClient::new().connect_async(&gio::UnixSocketAddress::new(&path), gio::Cancellable::NONE, move |result| {
         let Ok(connection) = result else { return };
@@ -66,12 +66,12 @@ pub fn listen(on_event: impl Fn(Option<Event>) + 'static) {
     });
 }
 
-fn read_next(lines: gio::DataInputStream, on_event: std::rc::Rc<dyn Fn(Option<Event>)>) {
+fn read_next(lines: gio::DataInputStream, on_event: std::rc::Rc<dyn Fn(Option<Event>, bool)>) {
     let stream = lines.clone();
     lines.read_line_utf8_async(glib::Priority::DEFAULT, gio::Cancellable::NONE, move |result| {
         // When Hyprland ends, the stream ends, and so does this.
         if let Ok(Some(line)) = result {
-            on_event(world::parse_event(&line));
+            on_event(world::parse_event(&line), world::is_user_action(&line));
             read_next(stream, on_event);
         }
     });

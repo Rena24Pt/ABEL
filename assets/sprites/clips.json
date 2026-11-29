@@ -47,6 +47,29 @@
    "pivotX": 0.5,
    "pivotY": 0.0547,
    "loop": true
+  },
+  {
+   "name": "stand",
+   "count": 1,
+   "fps": 1,
+   "cellWidth": 240,
+   "cellHeight": 384,
+   "columns": 1,
+   "rows": 1,
+   "loop": false,
+   "blank": true,
+   "headRegion": [
+    78,
+    2,
+    88,
+    62
+   ],
+   "tieRegion": [
+    98,
+    76,
+    22,
+    44
+   ]
   }
  ]
 }

@@ -34,6 +34,13 @@ pub struct Clip {
     /// not touch the edge is his face, which head mode turns toward the pointer.
     #[serde(default)]
     pub face_region: Option<[i32; 4]>,
+    /// The frames have an empty screen and a dark tie: his face, the glitches, a loading wheel and
+    /// the tie's light are drawn by code. `headRegion` says where to look for the screen.
+    #[serde(default)]
+    pub blank: bool,
+    /// Roughly where his tie is, in every frame: the faint letters inside it can be lit.
+    #[serde(default)]
+    pub tie_region: Option<[i32; 4]>,
 }
 
 #[derive(Deserialize)]
@@ -79,11 +86,11 @@ impl Clip {
         if self.columns > MAX_FRAMES || self.rows > MAX_FRAMES {
             return bad("the grid is too large");
         }
-        for region in [self.glitch_region, self.eye_region, self.head_region, self.face_region].into_iter().flatten() {
+        for region in [self.glitch_region, self.eye_region, self.head_region, self.face_region, self.tie_region].into_iter().flatten() {
             let [x, y, w, h] = region;
             let inside = x >= 0 && y >= 0 && w > 0 && h > 0 && x.saturating_add(w) <= self.cell_width as i32 && y.saturating_add(h) <= self.cell_height as i32;
             if !inside {
-                return bad("a region (glitch, eye, head, face) must lie inside a frame");
+                return bad("a region (glitch, eye, head, face, tie) must lie inside a frame");
             }
         }
         Ok(())
@@ -212,6 +219,17 @@ mod tests {
         for bad in ["[8, 0, 4, 4]", "[0, 8, 4, 4]", "[-1, 0, 4, 4]", "[0, 0, 0, 4]", "[0, 0, 2147483647, 2147483647]", "[1, 2, 3]", "\"head\""] {
             assert!(with(bad).is_err(), "accepted: {bad}");
         }
+    }
+
+    #[test]
+    fn a_blank_clip_says_so_and_names_its_tie() {
+        let blank = &clip(r#"{"name": "stand", "count": 1, "fps": 1, "cellWidth": 240, "cellHeight": 384, "columns": 1, "rows": 1,
+                             "blank": true, "headRegion": [78, 2, 88, 62], "tieRegion": [98, 76, 22, 44]}"#).unwrap()[0];
+        assert!(blank.blank && blank.tie_region == Some([98, 76, 22, 44]));
+        assert!(!clip(IDLE).unwrap()[0].blank);
+        assert!(clip(r#"{"name": "a", "count": 1, "fps": 1, "cellWidth": 10, "cellHeight": 10, "columns": 1, "rows": 1, "tieRegion": [5, 5, 9, 9]}"#).is_err());
+        let real = parse(include_str!("../../assets/sprites/clips.json")).unwrap();
+        assert!(real.iter().any(|c| c.name == "stand" && c.blank && c.head_region.is_some()));
     }
 
     #[test]

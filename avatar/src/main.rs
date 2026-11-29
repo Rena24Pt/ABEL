@@ -81,6 +81,12 @@ const PRESENCE_MS: u64 = 1000;
 /// Walking: pixels per second, and how often his window is moved along (ms).
 const WALK_SPEED: f64 = 150.0;
 const WALK_TICK_MS: u64 = 33;
+/// Woken, he sleeps this much longer before his screen comes back up (ms).
+const WAKE_MS: u64 = 2500;
+/// After the last thing between him and the user, his tie stays lit this long.
+const BUSY_FOR: Duration = Duration::from_secs(20);
+/// After something went wrong, he looks annoyed this long.
+const TROUBLE_FOR: Duration = Duration::from_secs(6);
 /// A window that moved less than this many pixels takes him along without a teleport.
 const CARRY_PIXELS: i32 = 120;
 /// Head mode: how often the pointer's position is asked for (ms). Ten times a second looks alive
@@ -229,13 +235,20 @@ fn body_frames(strip: &Strip) -> Result<Vec<Frame>, String> {
         .map(|index| {
             let mut frame = clips::frame_pixels(&strip.pixels, strip.stride, clip, index)?;
             let (w, h) = (clip.cell_width as i32, clip.cell_height as i32);
+            if clip.blank {
+                // An empty screen and a dark tie: find them; what goes on them is drawn later, by code.
+                let head = clip.head_region.map_or((0, 0, w, h / 3), |[x, y, rw, rh]| (x, y, rw, rh));
+                let screen = face::screen_box(&frame, w as usize, h as usize, head);
+                let tie = clip.tie_region.and_then(|[x, y, rw, rh]| face::tie_light(&frame, w as usize, h as usize, (x, y, rw, rh))).map(mark_of);
+                return Some(Frame { body: texture_of(frame, w, h), marks: [None, None], blink: None, face: None, screen, tie });
+            }
             let marks = match clip.glitch_region {
                 Some([x, y, rw, rh]) => glitch::split(&mut frame, w as usize, h as usize, (x, y, rw, rh)),
                 None => [None, None],
             };
             // The patch that closes his eyes in this frame (made after the marks are lifted: no colour in it).
             let blink = clip.eye_region.and_then(|[x, y, rw, rh]| face::blink_patch(&frame, w as usize, h as usize, (x, y, rw, rh)));
-            Some(Frame { body: texture_of(frame, w, h), marks: marks.map(|m| m.map(mark_of)), blink: blink.map(mark_of), face: None })
+            Some(Frame { body: texture_of(frame, w, h), marks: marks.map(|m| m.map(mark_of)), blink: blink.map(mark_of), face: None, screen: None, tie: None })
         })
         .collect::<Option<Vec<_>>>()
         .ok_or_else(|| "the sprite strip is smaller than clips.json says".to_string())
@@ -249,6 +262,15 @@ fn head_frame(strip: &Strip) -> Result<(Clip, Frame, Option<Rect>), String> {
     let small = clips::frame_pixels(&strip.pixels, strip.stride, clip, 0).and_then(|frame| head::crop(&frame, clip.cell_width as usize, region));
     let small = small.ok_or("the headRegion does not fit in the frame")?;
     let (mut pixels, w, h) = head::enlarge(&small, region.2 as usize, region.3 as usize, HEAD_SCALE);
+    let one = Clip {
+        name: "head".into(), count: 1, fps: 1.0, cell_width: w as u32, cell_height: h as u32, columns: 1, rows: 1, looped: false,
+        glitch_region: None, eye_region: None, head_region: None, face_region: None, blank: clip.blank, tie_region: None,
+    };
+    if clip.blank {
+        // An empty screen: nothing to lift off it. Find it; his face is drawn on it by code.
+        let screen = face::screen_box(&pixels, w, h, (0, 0, w as i32, h as i32));
+        return Ok((one, Frame { body: texture_of(pixels, w as i32, h as i32), marks: [None, None], blink: None, face: None, screen, tie: None }, screen));
+    }
     let placed = |r: Option<[i32; 4]>| r.and_then(|[x, y, rw, rh]| head::place((x, y, rw, rh), region, HEAD_SCALE, (w, h)));
     let marks = match placed(clip.glitch_region) {
         Some(area) => glitch::split(&mut pixels, w, h, area),
@@ -261,12 +283,8 @@ fn head_frame(strip: &Strip) -> Result<(Clip, Frame, Option<Rect>), String> {
         open: texture_of(open.pixels, open.width, open.height),
         closed: texture_of(closed.pixels, closed.width, closed.height),
     });
-    let one = Clip {
-        name: "head".into(), count: 1, fps: 1.0, cell_width: w as u32, cell_height: h as u32, columns: 1, rows: 1, looped: false,
-        glitch_region: None, eye_region: None, head_region: None, face_region: None,
-    };
     let screen = placed(clip.face_region);
-    Ok((one, Frame { body: texture_of(pixels, w as i32, h as i32), marks: marks.map(|m| m.map(mark_of)), blink: None, face }, screen))
+    Ok((one, Frame { body: texture_of(pixels, w as i32, h as i32), marks: marks.map(|m| m.map(mark_of)), blink: None, face, screen: None, tie: None }, screen))
 }
 
 // --- the avatar ------------------------------------------------------------------------------
@@ -345,7 +363,20 @@ struct Avatar {
     /// When he last moved by himself, for the hourly limit.
     moves: RefCell<Vec<Instant>>,
     walk_timer: RefCell<Option<glib::SourceId>>,
+    /// Waking up: he stays asleep a moment longer, so the user sees that he was.
+    waking: Cell<bool>,
+    /// What he is doing, as the chat box reports it; it decides his face and his tie.
+    mood: Cell<chat::Mood>,
+    /// Until when he counts as busy with the user (tie lit) after the last thing that happened.
+    active_until: Cell<Option<Instant>>,
+    trouble_until: Cell<Option<Instant>>,
+    /// The size of his empty screen right now, when his picture has one.
+    screen_size: Cell<Option<(i32, i32)>>,
+    /// Faces already scaled for a screen size, by name.
+    faces: RefCell<Vec<FaceKey>>,
 }
+
+type FaceKey = ((String, (i32, i32)), sprite::Expression);
 
 impl Avatar {
     fn start(app: &gtk::Application, options: &Rc<Options>) -> Result<Rc<Avatar>, String> {
@@ -399,6 +430,12 @@ impl Avatar {
             tucked: Cell::new(false),
             moves: RefCell::new(Vec::new()),
             walk_timer: RefCell::new(None),
+            waking: Cell::new(false),
+            mood: Cell::new(chat::Mood::NoSignal),
+            active_until: Cell::new(None),
+            trouble_until: Cell::new(None),
+            screen_size: Cell::new(None),
+            faces: RefCell::new(Vec::new()),
         });
         avatar.apply_monitor();
 
@@ -438,9 +475,11 @@ impl Avatar {
         // What happens on the desktop: a window opens, a workspace changes (see `world.rs`).
         if options.preview.is_none() {
             let weak = Rc::downgrade(&avatar);
-            hypr::listen(move |event| {
+            hypr::listen(move |event, by_the_user| {
                 let Some(avatar) = weak.upgrade() else { return };
-                avatar.sign_of_life(); // whatever it was, someone is using the desktop
+                if by_the_user {
+                    avatar.sign_of_life(); // someone is using the desktop
+                }
                 if let Some(event) = event {
                     avatar.desktop_changed(event);
                 }
@@ -767,8 +806,9 @@ impl Avatar {
 
     /// Back to standing: the idle animation, with its rests.
     fn stand(self: &Rc<Self>) {
-        if let Ok(art) = self.art("idle") {
+        if let Ok(art) = self.art(self.standing()) {
             self.view.play(art.clip, art.frames, Some(IDLE_REST_MS));
+            self.refresh_look();
         }
     }
 
@@ -809,14 +849,14 @@ impl Avatar {
     }
 
     /// Someone is using the desktop: remember when, and wake him if he was napping.
-    fn sign_of_life(&self) {
+    fn sign_of_life(self: &Rc<Self>) {
         self.presence.borrow_mut().something_happened(self.now());
         self.wake();
     }
 
     /// Once a second: has the pointer moved? Asleep, that wakes him; with no sign of the user for
     /// long enough, he takes a nap.
-    fn look_for_the_user(&self) {
+    fn look_for_the_user(self: &Rc<Self>) {
         if !self.window.is_visible() {
             return;
         }
@@ -830,10 +870,79 @@ impl Avatar {
         }
     }
 
-    fn wake(&self) {
-        if self.asleep.replace(false) {
-            self.view.set_asleep(false, self.screen.get());
+    /// The user is back. He stays asleep for a moment more (so that he is seen sleeping, not just
+    /// found awake), then his screen comes back up and his eyes open.
+    fn wake(self: &Rc<Self>) {
+        if !self.asleep.get() || self.waking.replace(true) {
+            return;
         }
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local_once(Duration::from_millis(WAKE_MS), move || {
+            let Some(avatar) = weak.upgrade() else { return };
+            avatar.waking.set(false);
+            if avatar.asleep.replace(false) {
+                avatar.view.set_asleep(false, avatar.screen.get());
+                avatar.refresh_look();
+            }
+        });
+    }
+
+    // --- his face and his tie (pictures with an empty screen) -----------------------------------------
+
+    /// A face from `assets/faces`, scaled for his screen as it is now, with its closed-eyes version.
+    fn expression(&self, name: &str) -> Option<sprite::Expression> {
+        let screen = self.screen_size.get()?;
+        if let Some((_, known)) = self.faces.borrow().iter().find(|((n, s), _)| n == name && *s == screen) {
+            return Some(known.clone());
+        }
+        let texture = gdk::Texture::from_filename(self.options.assets.join("faces").join(format!("{name}.png"))).ok()?;
+        let (width, height) = (texture.width() as usize, texture.height() as usize);
+        let mut pixels = vec![0u8; width * height * 4];
+        texture.download(&mut pixels, width * 4);
+        let (w, h) = face::face_size((width, height), screen);
+        let open = head::shrink(&pixels, width, height, w, h);
+        let closed = face::closed_eyes(&open, w, h);
+        let made = sprite::Expression { open: texture_of(open, w as i32, h as i32), closed: texture_of(closed, w as i32, h as i32) };
+        self.faces.borrow_mut().push(((name.to_string(), screen), made.clone()));
+        Some(made)
+    }
+
+    /// Show what he is doing: the loading wheel while he thinks, a face for his mood otherwise, and
+    /// the tie lit while he is busy with the user and dark when he is left to himself.
+    fn refresh_look(self: &Rc<Self>) {
+        let now = Instant::now();
+        let mood = self.mood.get();
+        let chat_open = self.chat.as_ref().is_some_and(|chat| chat.is_open());
+        let busy = chat_open || matches!(mood, chat::Mood::Thinking | chat::Mood::Asking) || self.active_until.get().is_some_and(|until| until > now);
+        let name = match mood {
+            _ if self.trouble_until.get().is_some_and(|until| until > now) => "annoyed",
+            chat::Mood::Asking => "curious",
+            chat::Mood::NoSignal => "tired",
+            _ => "smirk",
+        };
+        self.view.set_thinking(mood == chat::Mood::Thinking);
+        self.view.set_tie(busy && mood != chat::Mood::NoSignal);
+        self.view.set_expression(self.expression(name).or_else(|| self.expression("neutral")));
+    }
+
+    fn refresh_in(self: &Rc<Self>, after: Duration) {
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local_once(after + Duration::from_millis(100), move || {
+            if let Some(avatar) = weak.upgrade() {
+                avatar.refresh_look();
+            }
+        });
+    }
+
+    /// Something just happened between him and the user: he stays "on air" for a while after it.
+    fn stay_busy(self: &Rc<Self>) {
+        self.active_until.set(Some(Instant::now() + BUSY_FOR));
+        self.refresh_in(BUSY_FOR);
+    }
+
+    /// The clip he stands in: the newer one with an empty screen when it is there, else the old idle one.
+    fn standing(&self) -> &'static str {
+        if self.art("stand").is_ok() { "stand" } else { "idle" }
     }
 
     /// A fullscreen window on his monitor: he gets out of the way, and comes back when it ends.
@@ -899,6 +1008,24 @@ impl Avatar {
                 let mut remembered = self.remembered.borrow_mut();
                 (remembered.chat_width, remembered.chat_height) = (width, height);
                 Ok(())
+            }
+            chat::Body::Mood(chat::Mood::Trouble) => {
+                self.trouble_until.set(Some(Instant::now() + TROUBLE_FOR));
+                self.refresh_in(TROUBLE_FOR);
+                return self.refresh_look();
+            }
+            chat::Body::Mood(mood) => {
+                let was = self.mood.replace(mood);
+                if matches!(was, chat::Mood::Thinking | chat::Mood::Asking) {
+                    self.stay_busy(); // an answer just came: he stays "on air" a little
+                }
+                return self.refresh_look();
+            }
+            chat::Body::Shown(open) => {
+                if !open {
+                    self.stay_busy();
+                }
+                return self.refresh_look();
             }
             chat::Body::Head if !self.head_mode.get() => self.show_head(),
             chat::Body::Whole if self.head_mode.get() => self.show_body(),
@@ -967,8 +1094,12 @@ impl Avatar {
 
     /// Full body: where he last stood, or on the floor of his monitor.
     fn show_body(self: &Rc<Self>) -> Result<(), String> {
-        let name = self.options.preview.as_deref().unwrap_or("idle");
+        let name = self.options.preview.as_deref().unwrap_or(self.standing());
         let Art { clip, frames, figure } = self.art(name)?;
+        self.screen_size.set(frames.first().and_then(|f| f.screen).map(|(_, _, w, h)| (w, h)));
+        if let Some(screen) = frames.first().and_then(|f| f.screen) {
+            self.screen.set(Some(screen));
+        }
         self.click_area.set(figure);
         self.screen.set(clip.face_region.map(|[x, y, w, h]| (x, y, w, h)));
         self.asleep.set(false);
@@ -991,6 +1122,7 @@ impl Avatar {
         self.window.set_default_size(size.0, size.1);
         // A previewed clip just loops; idle stands still between plays.
         self.view.play(clip, frames, self.options.preview.is_none().then_some(IDLE_REST_MS));
+        self.refresh_look();
         self.apply_click_area();
         self.place_chat();
         self.queue_check(); // the place he remembers may be gone by now
@@ -999,9 +1131,10 @@ impl Avatar {
 
     /// Only his head, where the user pinned it, looking at the pointer.
     fn show_head(self: &Rc<Self>) -> Result<(), String> {
-        let strip = load_strip(&self.options.assets.join("sprites"), "idle")?;
+        let strip = load_strip(&self.options.assets.join("sprites"), self.standing())?;
         let (clip, frame, screen) = head_frame(&strip)?;
         self.screen.set(screen);
+        self.screen_size.set(frame.screen.map(|(_, _, w, h)| (w, h)));
         self.asleep.set(false);
         let size = (clip.cell_width as i32, clip.cell_height as i32);
         self.click_area.set(Some((0, 0, size.0, size.1)));
@@ -1012,6 +1145,7 @@ impl Avatar {
         self.place_head(self.head_position(), size);
         self.window.set_default_size(size.0, size.1);
         self.view.play(clip, vec![frame], None);
+        self.refresh_look();
         self.apply_click_area();
         self.place_chat();
 
@@ -1157,7 +1291,7 @@ impl Avatar {
 
 /// His head as tray icons (two sizes, for ordinary and dense screens). Empty when it cannot be made.
 fn tray_icons(sprites: &Path) -> Vec<tray::Icon> {
-    let Ok(strip) = load_strip(sprites, "idle") else { return Vec::new() };
+    let Ok(strip) = load_strip(sprites, "stand").or_else(|_| load_strip(sprites, "idle")) else { return Vec::new() };
     let clip = &strip.clip;
     let Some(frame) = clips::frame_pixels(&strip.pixels, strip.stride, clip, 0) else { return Vec::new() };
     let whole = (0, 0, clip.cell_width as i32, clip.cell_height as i32);

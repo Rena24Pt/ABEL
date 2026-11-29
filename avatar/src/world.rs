@@ -152,6 +152,19 @@ pub fn parse_event(line: &str) -> Option<Event> {
     }
 }
 
+/// Is this line of Hyprland's event stream something the user did (changed focus, switched
+/// workspace, opened or closed a window)? Things programs do by themselves, like a video player
+/// changing its window's title, are not a sign that anyone is there.
+pub fn is_user_action(line: &str) -> bool {
+    let name = line.split_once(">>").map_or("", |(name, _)| name);
+    matches!(
+        name,
+        "activewindow" | "activewindowv2" | "workspace" | "workspacev2" | "focusedmon" | "focusedmonv2" | "openwindow" | "closewindow" | "movewindow"
+            | "movewindowv2" | "changefloatingmode" | "fullscreen" | "activespecial" | "activespecialv2" | "submap" | "activelayout" | "togglegroup"
+            | "moveintogroup" | "moveoutofgroup" | "pin"
+    )
+}
+
 /// Which monitor holds most of this area.
 pub fn monitor_of(area: Area, monitors: &[Monitor]) -> Option<&Monitor> {
     let centre = (area.0 + area.2 / 2, area.1 + area.3 / 2);
@@ -419,6 +432,17 @@ mod tests {
         }
         for line in ["activewindow>>kitty,some title", "activewindowv2>>55d0", "windowtitle>>55d0", "openwindow>>", "openwindow>>not-hex,2,x,y", "garbage", ""] {
             assert_eq!(parse_event(line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn only_what_the_user_does_counts_as_a_sign_of_life() {
+        for line in ["activewindowv2>>55d0", "workspacev2>>3,3", "openwindow>>55d0,2,kitty,x", "closewindow>>55d0", "fullscreen>>1", "focusedmon>>DP-2,2"] {
+            assert!(is_user_action(line), "{line}");
+        }
+        // A player updating its title, a program asking for attention, the screen list changing: not the user.
+        for line in ["windowtitle>>55d0", "windowtitlev2>>55d0,Song 2 of 12", "urgent>>55d0", "monitoradded>>DP-3", "configreloaded>>", "garbage", ""] {
+            assert!(!is_user_action(line), "{line}");
         }
     }
 

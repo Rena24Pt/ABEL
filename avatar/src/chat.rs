@@ -89,6 +89,24 @@ pub enum Body {
     Whole,
     /// The box was resized to this width and list height.
     Resized(i32, i32),
+    /// What he is doing changed (for his face and his tie).
+    Mood(Mood),
+    /// The box was opened (true) or closed.
+    Shown(bool),
+}
+
+/// What he is doing, as far as the chat box knows.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum Mood {
+    #[default]
+    Idle,
+    Thinking,
+    /// Waiting for a yes or no.
+    Asking,
+    /// Something just went wrong.
+    Trouble,
+    /// No core, or no model answering.
+    NoSignal,
 }
 
 /// (the pointer on the desktop, the box's size) when a resize began.
@@ -366,12 +384,14 @@ impl Chat {
         self.window.present();
         self.entry.grab_focus();
         self.scroll_down();
+        self.tell_body(Body::Shown(true));
     }
 
     /// Hide the box. An unanswered question from the core is answered with no.
     pub fn close(&self) {
         self.answer(false);
         self.window.set_visible(false);
+        self.tell_body(Body::Shown(false));
     }
 
     pub fn toggle(&self) {
@@ -484,6 +504,9 @@ impl Chat {
         }
         self.detail.set_text(detail);
         self.detail.set_visible(!detail.is_empty());
+        if tag == Tag::NoSignal {
+            self.tell_body(Body::Mood(Mood::NoSignal));
+        }
     }
 
     fn add(&self, widget: &impl IsA<gtk::Widget>) {
@@ -697,6 +720,7 @@ impl Chat {
             }
             FromCore::Hello { .. } => {
                 self.set_tag(Tag::Standby, "");
+                self.tell_body(Body::Mood(Mood::Idle));
                 if let Some(text) = self.say_first.take() {
                     self.typed(&text);
                 }
@@ -706,10 +730,19 @@ impl Chat {
                 }
             }
             FromCore::State { value } => match value.as_str() {
-                "thinking" => self.set_tag(Tag::OnAir, ""),
-                "confirm_request" => self.set_tag(Tag::OnAir, "waiting for your answer"),
+                "thinking" => {
+                    self.set_tag(Tag::OnAir, "");
+                    self.tell_body(Body::Mood(Mood::Thinking));
+                }
+                "confirm_request" => {
+                    self.set_tag(Tag::OnAir, "waiting for your answer");
+                    self.tell_body(Body::Mood(Mood::Asking));
+                }
                 "offline" => self.set_tag(Tag::NoSignal, "the model is not answering. Is one loaded? /load lists them."),
-                _ => self.set_tag(Tag::Standby, ""),
+                _ => {
+                    self.set_tag(Tag::Standby, "");
+                    self.tell_body(Body::Mood(Mood::Idle));
+                }
             },
             FromCore::CommandResult { text } => self.add(&self.text_label(&text, "kiri-command")),
             FromCore::Completions { typed, items } => {
@@ -741,7 +774,10 @@ impl Chat {
                 }
             }
             FromCore::ConfirmRequest { id, level, summary, details, .. } => self.ask(id, &level, &summary, &details),
-            FromCore::Error { message, .. } => self.add(&self.text_label(&message, "kiri-error")),
+            FromCore::Error { message, .. } => {
+                self.add(&self.text_label(&message, "kiri-error"));
+                self.tell_body(Body::Mood(Mood::Trouble));
+            }
             FromCore::ResetDone => {
                 while let Some(child) = self.log.first_child() {
                     self.log.remove(&child);

@@ -31,6 +31,18 @@ fn shapes(frame: &[u8], width: usize, x0: usize, y0: usize, x1: usize, y1: usize
         let px = &frame[(y * width + x) * 4..(y * width + x) * 4 + 4];
         px[3] >= SOLID && (px[0] as u32 + px[1] as u32 + px[2] as u32) / 3 < DARK
     };
+    connected(&dark, x0, y0, x1, y1).into_iter().filter(|s| !s.touches(x0, y0, x1, y1) && s.pixels.len() >= MIN_SHAPE).collect()
+}
+
+impl Shape {
+    fn touches(&self, x0: usize, y0: usize, x1: usize, y1: usize) -> bool {
+        self.left == x0 || self.top == y0 || self.right == x1 - 1 || self.bottom == y1 - 1
+    }
+}
+
+/// Every group of touching pixels for which `wanted` is true, inside the region.
+fn connected(wanted: &dyn Fn(usize, usize) -> bool, x0: usize, y0: usize, x1: usize, y1: usize) -> Vec<Shape> {
+    let dark = wanted;
     let (w, h) = (x1 - x0, y1 - y0);
     let mut seen = vec![false; w * h];
     let mut found = Vec::new();
@@ -56,13 +68,124 @@ fn shapes(frame: &[u8], width: usize, x0: usize, y0: usize, x1: usize, y1: usize
                     }
                 }
             }
-            let touches_edge = shape.left == x0 || shape.top == y0 || shape.right == x1 - 1 || shape.bottom == y1 - 1;
-            if !touches_edge && shape.pixels.len() >= MIN_SHAPE {
-                found.push(shape);
-            }
+            found.push(shape);
         }
     }
     found
+}
+
+// --- a blank screen to draw on ------------------------------------------------------------------
+//
+// Newer animations come with his TV screen empty and his tie dark. What is on the screen (his face,
+// a loading wheel, the glitches) and whether the tie is lit is then drawn by code, per state,
+// instead of being part of the picture.
+
+const BRIGHT: u32 = 232;
+
+/// His empty screen in this frame: the box around the largest bright area inside `region` (which
+/// is roughly where his head is). None when there is no such area of a sensible size.
+pub fn screen_box(frame: &[u8], width: usize, height: usize, region: Rect) -> Option<Rect> {
+    if frame.len() < width * height * 4 {
+        return None;
+    }
+    let (x0, y0, x1, y1) = clip_region(region, width, height)?;
+    let bright = |x: usize, y: usize| {
+        let px = &frame[(y * width + x) * 4..(y * width + x) * 4 + 4];
+        px[3] >= SOLID && (px[0] as u32 + px[1] as u32 + px[2] as u32) / 3 >= BRIGHT
+    };
+    let largest = connected(&bright, x0, y0, x1, y1).into_iter().max_by_key(|s| s.pixels.len())?;
+    let (w, h) = (largest.right - largest.left + 1, largest.bottom - largest.top + 1);
+    // A real screen is a good part of the head and mostly filled; a highlight on the frame is not.
+    (w >= 12 && h >= 8 && largest.pixels.len() * 10 >= w * h * 6).then_some((largest.left as i32, largest.top as i32, w as i32, h as i32))
+}
+
+/// The lit letters of his tie for this frame: a layer that, drawn over the frame, turns the faint
+/// "ON AIR" inside `region` (roughly the tie) into glowing red. The letters are the pixels a little
+/// lighter than the dark tie; pixels beside something bright are the tie's edge against the shirt
+/// and are left alone.
+pub fn tie_light(frame: &[u8], width: usize, height: usize, region: Rect) -> Option<Layer> {
+    if frame.len() < width * height * 4 {
+        return None;
+    }
+    let (x0, y0, x1, y1) = clip_region(region, width, height)?;
+    let level = |x: usize, y: usize| {
+        let px = &frame[(y * width + x) * 4..(y * width + x) * 4 + 4];
+        (px[3] >= SOLID).then(|| (px[0] as u32 + px[1] as u32 + px[2] as u32) / 3)
+    };
+    let (w, h) = (x1 - x0, y1 - y0);
+    let mut pixels = vec![0u8; w * h * 4];
+    let mut lit = 0;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let Some(here) = level(x, y).filter(|l| (26..=120).contains(l)) else { continue };
+            let near_bright = (y.saturating_sub(1)..=(y + 1).min(height - 1)).any(|ny| (x.saturating_sub(1)..=(x + 1).min(width - 1)).any(|nx| level(nx, ny).is_none_or(|l| l > 150)));
+            if near_bright {
+                continue;
+            }
+            // The lighter the letter's pixel, the stronger its light. Red, as "ON AIR" signs are.
+            let strength = ((here - 20) * 255 / 60).min(255);
+            let at = ((y - y0) * w + (x - x0)) * 4;
+            pixels[at..at + 4].copy_from_slice(&[(71 * strength / 255) as u8, (59 * strength / 255) as u8, strength as u8, strength as u8]); // premultiplied blue, green, red, alpha
+            lit += 1;
+        }
+    }
+    (lit >= 6).then_some(Layer { x: x0 as i32, y: y0 as i32, width: w as i32, height: h as i32, pixels })
+}
+
+/// A face drawing (dark shapes on nothing, premultiplied) with its eyes closed: of the shapes in its
+/// upper part, the lowest of each column is an eye and becomes a line; brows and mouth stay.
+pub fn closed_eyes(face: &[u8], width: usize, height: usize) -> Vec<u8> {
+    let mut closed = face.to_vec();
+    if face.len() < width * height * 4 || width == 0 || height == 0 {
+        return closed;
+    }
+    let solid = |x: usize, y: usize| face[(y * width + x) * 4 + 3] >= 110;
+    let upper = (height * 62).div_ceil(100).max(1);
+    let all = connected(&solid, 0, 0, width, height);
+    let in_upper: Vec<Shape> = all.into_iter().filter(|s| s.bottom < upper && s.pixels.len() >= 3).collect();
+    for eye in eyes_among(&in_upper) {
+        for &(x, y) in &eye.pixels {
+            for ny in y.saturating_sub(1)..=(y + 1).min(height - 1) {
+                for nx in x.saturating_sub(1)..=(x + 1).min(width - 1) {
+                    // Only the eye and its soft edge: a brow resting on the eye keeps its own pixels.
+                    if solid(nx, ny) && !eye.pixels.contains(&(nx, ny)) {
+                        continue;
+                    }
+                    closed[(ny * width + nx) * 4..(ny * width + nx) * 4 + 4].fill(0);
+                }
+            }
+        }
+        let line = eye.top + (eye.bottom - eye.top) * 6 / 10;
+        let thick = if eye.bottom - eye.top >= 4 { 2 } else { 1 };
+        for y in line..(line + thick).min(height) {
+            for x in eye.left..=eye.right {
+                closed[(y * width + x) * 4..(y * width + x) * 4 + 4].copy_from_slice(&LID);
+            }
+        }
+    }
+    closed
+}
+
+/// The size a face drawing of `face` pixels gets on a screen of `screen` pixels: as large as fits in
+/// the middle three quarters of it, keeping its shape.
+pub fn face_size(face: (usize, usize), screen: (i32, i32)) -> (usize, usize) {
+    if face.0 == 0 || face.1 == 0 {
+        return (1, 1);
+    }
+    let scale = (screen.0.max(1) as f32 * 0.76 / face.0 as f32).min(screen.1.max(1) as f32 * 0.74 / face.1 as f32);
+    (((face.0 as f32 * scale).round() as usize).max(1), ((face.1 as f32 * scale).round() as usize).max(1))
+}
+
+/// The dots of the loading wheel shown while he thinks: for each of `count` places around a circle,
+/// how strong it is drawn at this `step` (255: the head of the wheel, fading behind it).
+pub fn wheel(step: u32, count: u32) -> Vec<u8> {
+    let count = count.max(1);
+    (0..count)
+        .map(|place| {
+            let behind = (step % count + count - place) % count; // how many places behind the head this one is
+            (255 * (count - behind) / count).max(40) as u8
+        })
+        .collect()
 }
 
 /// The patch that closes the eyes of this frame (tight rows of `width * 4` bytes), or None when no
@@ -401,6 +524,126 @@ mod tests {
         assert_eq!(seen[5].trim(), "");
         assert_eq!(seen[6].trim(), "");
         assert!(seen[2].contains('#') || seen[3].contains('#'));
+    }
+
+    /// A frame from rows of characters: '#' black, '.' white screen, 'g' the tie's faint grey, ' ' transparent.
+    fn frame(rows: &[&str]) -> (Vec<u8>, usize, usize) {
+        let width = rows[0].len();
+        let pixels = rows.iter().flat_map(|row| row.bytes().flat_map(|c| match c { b'#' => K, b'.' => [250, 250, 250, 255], b'g' => [60, 60, 60, 255], _ => [0; 4] })).collect();
+        (pixels, width, rows.len())
+    }
+
+    #[test]
+    fn the_empty_screen_is_found_inside_the_head() {
+        let rows = [
+            "                    ",
+            " ################## ",
+            " #................# ",
+            " #................# ",
+            " #................# ",
+            " #................# ",
+            " #................# ",
+            " #................# ",
+            " #................# ",
+            " #................# ",
+            " ################## ",
+            "        ####        ",
+            "  ................  ", // his white shirt: bright too, but outside the head region
+        ];
+        let (pixels, w, h) = frame(&rows);
+        assert_eq!(screen_box(&pixels, w, h, (0, 0, 20, 11)), Some((2, 2, 16, 8)));
+        assert_eq!(screen_box(&pixels, w, h, (0, 0, 20, 2)), None); // no screen in that part
+        assert_eq!(screen_box(&pixels[..9], w, h, (0, 0, 20, 11)), None);
+        assert_eq!(screen_box(&pixels, w, h, (50, 50, 5, 5)), None);
+    }
+
+    #[test]
+    fn a_small_highlight_is_not_a_screen() {
+        let (pixels, w, h) = frame(&["##########", "#..#######", "##########"]);
+        assert_eq!(screen_box(&pixels, w, h, (0, 0, 10, 3)), None);
+    }
+
+    #[test]
+    fn the_ties_letters_light_up_red_and_its_edge_does_not() {
+        let rows = [
+            "..........",
+            ".########.",
+            ".##gg####.", // letters: faint grey inside the dark tie
+            ".##gg#gg#.",
+            ".####gg##.",
+            ".##gg####.",
+            ".########.",
+            "..........",
+        ];
+        let (pixels, w, h) = frame(&rows);
+        let light = tie_light(&pixels, w, h, (0, 0, 10, 8)).unwrap();
+        let alpha = |x: usize, y: usize| light.pixels[(y * light.width as usize + x) * 4 + 3];
+        let red = |x: usize, y: usize| light.pixels[(y * light.width as usize + x) * 4 + 2];
+        assert!(alpha(3, 2) > 100 && red(3, 2) >= alpha(3, 2) / 2); // a letter pixel: lit, and red
+        assert_eq!(alpha(1, 3), 0); // the dark tie itself stays dark
+        assert_eq!(alpha(0, 0), 0); // the shirt is not touched
+        // The same grey right at the tie's edge, against the white shirt, is the edge, not a letter.
+        let (edge, w2, h2) = frame(&["......", ".g###.", ".g###.", ".g###.", ".g###.", ".g###.", ".g###.", "......"]);
+        assert_eq!(tie_light(&edge, w2, h2, (0, 0, 6, 8)), None);
+        assert_eq!(tie_light(&pixels[..7], w, h, (0, 0, 10, 8)), None);
+    }
+
+    /// A face drawing from rows of characters: '#' solid black, ' ' nothing.
+    fn drawing(rows: &[&str]) -> (Vec<u8>, usize, usize) {
+        let width = rows[0].len();
+        let pixels = rows.iter().flat_map(|row| row.bytes().flat_map(|c| if c == b'#' { [0, 0, 0, 255] } else { [0; 4] })).collect();
+        (pixels, width, rows.len())
+    }
+
+    fn inked(pixels: &[u8], width: usize) -> Vec<String> {
+        pixels.chunks(width * 4).map(|row| row.chunks(4).map(|px| if px[3] > 100 { '#' } else { ' ' }).collect()).collect()
+    }
+
+    #[test]
+    fn a_face_drawing_closes_its_eyes_and_keeps_brows_and_mouth() {
+        let rows = [
+            " ####    #### ", // brows
+            "              ",
+            " ####    #### ", // eyes: rows 2 to 5
+            " ####    #### ",
+            " ####    #### ",
+            " ####    #### ",
+            "              ",
+            "              ",
+            "    ######    ", // mouth
+            "    ######    ",
+        ];
+        let (face, w, h) = drawing(&rows);
+        let closed = inked(&closed_eyes(&face, w, h), w);
+        assert_eq!(closed[0], rows[0]); // brows as drawn
+        assert_eq!(closed[8], rows[8]); // mouth as drawn
+        assert_eq!(closed[2].trim(), ""); // the eyes are gone,
+        assert_eq!(closed[5].trim(), "");
+        assert_eq!(closed[3], " ####    #### "); // a line where each was
+        assert_eq!(closed_eyes(&face[..5], w, h), face[..5].to_vec()); // odd input comes back unchanged
+        assert_eq!(closed_eyes(&[], 0, 0), Vec::<u8>::new());
+    }
+
+    #[test]
+    fn a_face_fits_the_middle_of_the_screen_and_keeps_its_shape() {
+        assert_eq!(face_size((720, 484), (54, 40)), (41, 28)); // limited by the screen's width
+        assert_eq!(face_size((720, 484), (200, 40)), (44, 30)); // limited by its height
+        let (w, h) = face_size((720, 484), (81, 60));
+        assert!((w as f32 / h as f32 - 720.0 / 484.0).abs() < 0.05);
+        assert_eq!(face_size((0, 0), (54, 40)), (1, 1));
+        assert_eq!(face_size((720, 484), (0, -3)), (1, 1));
+    }
+
+    #[test]
+    fn the_loading_wheel_turns_one_place_per_step() {
+        let at = |step| wheel(step, 8);
+        assert_eq!(at(0).len(), 8);
+        assert_eq!(at(0)[0], 255); // the head of the wheel
+        assert_eq!(at(3)[3], 255);
+        assert_eq!(at(11)[3], 255); // and round again
+        assert!(at(3)[2] < 255 && at(3)[2] > at(3)[1] && at(3)[1] > at(3)[0]); // fading behind the head
+        assert!(at(3).iter().all(|&a| a >= 40)); // every place stays faintly visible
+        assert_eq!(wheel(5, 0), vec![255]);
     }
 
     #[test]

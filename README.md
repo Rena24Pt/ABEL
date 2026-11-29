@@ -312,6 +312,12 @@ frames on a transparent background) and an entry in `clips.json` with `name`, `c
 `cellHeight`, `columns`, `rows` and `loop`. An optional `glitchRegion` (`[x, y, width, height]` inside a
 frame) marks where the red and cyan glitch marks on the head are; the avatar lifts them out of the drawing
 and animates them. The region must cover the head in every frame and stay clear of other colour (the tie).
+**Newer clips are drawn blank:** his TV screen empty and his tie dark (`"blank": true`, with `headRegion`
+saying where his head is and `tieRegion` where his tie is). On those the avatar draws everything that
+changes: his face (a drawing from `assets/faces/`, with a closed-eyes version made from it for blinking), the
+cyan and red glitch marks, a loading wheel while he thinks, and the tie's "ON AIR" lit in red while he is busy
+with you and dark when he is left to himself. The older clips have a face painted in; for those:
+
 An optional `eyeRegion` holds his eyes and brows (not the whole mouth) and lets him blink.
 `headRegion` (his head in the first frame) and `faceRegion` (the TV's screen, edge included) make head mode
 possible.
