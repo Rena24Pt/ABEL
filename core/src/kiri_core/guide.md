@@ -324,12 +324,19 @@ wake_word = false             # true: listen all the time for "Mr. Kiri ..."
 speak = "spoken"              # which answers he says aloud: "spoken", "all" or "none"
 microphone = ""               # a PipeWire source name; empty: the default microphone
 volume = 0.4                  # how loud he speaks, 0.05 to 1.0
+pace = 1.0                    # 0.7 (fast) to 1.5 (slow)
+expression = 0.667            # 0.2 (flat, steady) to 1.2 (lively, less even)
 ```
 
   After a change, restart the voice service.
 - **Choosing his voice.** `kiri voices` lists the installed voices (his is marked). `kiri say --voice NAME
-  "Good evening, sir."` says one sentence in another voice so you can compare. Put the one you like in
-  `voice.toml`.
+  "Good evening, sir."` says one sentence in another voice so you can compare. `kiri-voice use NAME` makes
+  one his (it sets `voice` in `voice.toml`).
+- **More voices.** His voice is a Piper voice: one model file per voice, each made from one speaker's
+  recordings. The catalogue, with a sample of every voice to listen to, is at
+  <https://rhasspy.github.io/piper-samples/>. `kiri-voice install NAME` downloads one by the name shown there
+  (for example `en_GB-cori-medium`). Names end in the quality: `low`, `medium` or `high`; `high` sounds
+  better where a voice has it and is a little slower to make.
 - If he hears nothing, check that the microphone is not muted (many have a button) and is the default input.
 
 ## Rest

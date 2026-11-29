@@ -259,6 +259,7 @@ class IpcServer:
         self._notice_times: list[float] = []
         self._notice_lock = threading.Lock()
         agent.rest.on_change = self._rest_changed
+        agent.about = self._about
         self.confirm_timeout_s = confirm_timeout_s
         self.allowed_uid = os.geteuid() if allowed_uid is None else allowed_uid
         self._listener: socket.socket | None = None
@@ -507,6 +508,30 @@ class IpcServer:
             size = None
         self._context_size = (time.monotonic(), size)
         return size
+
+    def _about(self) -> str:
+        """What the model is told about its own body and voice (true of this running setup)."""
+        text = (
+            "About yourself, for when the user asks: you appear on their desktop as an animated character "
+            "(a gentleman with a TV for a head) with a chat box, and you get everything as text."
+        )
+        try:
+            has_voice = self.voice_path is not None and stat.S_ISSOCK(os.lstat(self.voice_path).st_mode)
+        except OSError:
+            has_voice = False
+        if has_voice:
+            text += (
+                " You do have a voice: the user can talk to you with a push-to-talk key (or a wake phrase, if "
+                "they turned it on), and your answers to spoken questions are said aloud. Their speech is turned "
+                "into text by whisper.cpp and your answers into speech by a Piper text-to-speech voice, both "
+                "running on this PC. Which voice, how loud, how fast and how lively is set in "
+                "~/.config/kiri/voice.toml (voice, volume, pace, expression), a file only the user edits. In a "
+                "terminal: `kiri voices` lists the installed voices, `kiri say --voice NAME \"text\"` tries one, "
+                "`kiri-voice install NAME` downloads another Piper voice and `kiri-voice use NAME` makes it yours."
+            )
+        else:
+            text += " You have no voice right now: the voice service is not running."
+        return text
 
     # --- voice ----------------------------------------------------------------------------------
 

@@ -411,7 +411,9 @@ hears goes into Mr. Kiri's chat box as text, exactly as if it had been typed, an
 - **Speaking:** Piper, on the CPU. By default he says the answers to what you asked aloud (`speak = "spoken"`;
   `"all"` or `"none"` change that). `kiri say "..."` makes him say something; `kiri hush` stops him. `volume`
   sets how loud he is (quiet by default); `kiri voices` lists the installed voices and
-  `kiri say --voice NAME "..."` tries one.
+  `kiri say --voice NAME "..."` tries one; `pace` and `expression` shape how he speaks.
+  `kiri-voice install NAME` downloads another Piper voice (catalogue with samples:
+  <https://rhasspy.github.io/piper-samples/>) and `kiri-voice use NAME` makes it his.
 - **What is heard is not trusted more than what is typed:** it goes through the same agent, tools and
   confirmation cards, and a spoken sentence is never run as a `/command`.
 - **Light when idle:** the models load when first needed and are dropped after three idle minutes (about 35 MB

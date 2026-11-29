@@ -49,6 +49,8 @@ class Config:
     microphone: str = ""  # a PipeWire source name; empty: the default microphone
     model: str = "base.en"
     volume: float = 0.4  # how loud he speaks, 0.05 to 1.0 (1.0 is as loud as the system volume allows)
+    pace: float = 1.0  # how slowly he speaks: 0.7 (fast) to 1.5 (slow)
+    expression: float = 0.667  # how much his tone varies: 0.2 (flat, steady) to 1.2 (lively, less even)
 
     @classmethod
     def load(cls, path: Path | None = None) -> Config:
@@ -61,7 +63,7 @@ class Config:
             data = tomllib.loads(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
             raise ConfigError(f"Cannot read {path}: {exc}") from exc
-        unknown = set(data) - {"voice", "wake_word", "speak", "microphone", "model", "volume"}
+        unknown = set(data) - {"voice", "wake_word", "speak", "microphone", "model", "volume", "pace", "expression"}
         if unknown:
             raise ConfigError(f"{path}: unknown key(s) {sorted(unknown)}")
         config = cls(**data)
@@ -76,6 +78,10 @@ class Config:
         volume = config.volume
         if isinstance(volume, bool) or not isinstance(volume, (int, float)) or not 0.05 <= volume <= 1.0:
             raise ConfigError(f"{path}: volume must be a number from 0.05 to 1.0")
+        for key, low, high in (("pace", 0.7, 1.5), ("expression", 0.2, 1.2)):
+            value = getattr(config, key)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high:
+                raise ConfigError(f"{path}: {key} must be a number from {low} to {high}")
         if config.model not in _WHISPER_MODELS:
             raise ConfigError(f"{path}: model must be one of {', '.join(_WHISPER_MODELS)}")
         return config
@@ -94,6 +100,9 @@ def clean_heard(text: str) -> str:
     return " ".join(_NOT_WORDS_RE.sub(" ", text).split())
 
 
+HEARING_HINT = "A conversation with Mr. Kiri, a desktop assistant. Kiri."
+
+
 class Ears:
     def __init__(self, model: str = "base.en", folder: Path | None = None) -> None:
         self.model_name, self.folder, self._model = model, folder or data_dir() / "whisper", None
@@ -107,7 +116,8 @@ class Ears:
             self.folder.mkdir(parents=True, exist_ok=True)
             self._model = Model(self.model_name, models_dir=str(self.folder), redirect_whispercpp_logs_to=None,
                                 print_realtime=False, print_progress=False, n_threads=4)  # fmt: skip
-        segments = self._model.transcribe(audio.astype(np.float32))
+        # His name is not a word the recogniser knows ("Kati", "Kitty"): told beforehand, it hears it.
+        segments = self._model.transcribe(audio.astype(np.float32), initial_prompt=HEARING_HINT)
         return clean_heard(" ".join(segment.text for segment in segments))
 
     def unload(self) -> None:
@@ -115,8 +125,9 @@ class Ears:
 
 
 class Mouth:
-    def __init__(self, voice: str, folder: Path | None = None) -> None:
+    def __init__(self, voice: str, folder: Path | None = None, pace: float = 1.0, expression: float = 0.667) -> None:
         self.voice_name, self.folder = voice, folder or data_dir() / "piper"
+        self.pace, self.expression = pace, expression
         self._loaded: tuple[str, object] | None = None  # the one voice in memory
 
     def installed(self) -> list[str]:
@@ -135,8 +146,11 @@ class Mouth:
             if not model.exists():
                 raise FileNotFoundError(f"The voice {name} is not installed in {self.folder}.")
             self._loaded = (name, PiperVoice.load(model))
+        from piper import SynthesisConfig
+
+        manner = SynthesisConfig(length_scale=self.pace, noise_scale=self.expression)
         with wave.open(str(path), "wb") as out:
-            self._loaded[1].synthesize_wav(text, out)
+            self._loaded[1].synthesize_wav(text, out, syn_config=manner)
 
     def unload(self) -> None:
         self._loaded = None

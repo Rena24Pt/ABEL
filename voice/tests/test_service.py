@@ -354,3 +354,35 @@ def test_the_volume_is_a_setting_and_quiet_by_default(tmp_path: Path) -> None:
         path.write_text(bad + "\n")
         with pytest.raises(ConfigError):
             Config.load(path)
+
+
+def test_pace_and_expression_are_settings_within_limits(tmp_path: Path) -> None:
+    assert (Config().pace, Config().expression) == (1.0, 0.667)
+    path = tmp_path / "voice.toml"
+    path.write_text("pace = 1.2\nexpression = 0.9\n")
+    assert (Config.load(path).pace, Config.load(path).expression) == (1.2, 0.9)
+    for bad in ["pace = 3", "pace = 0.1", 'pace = "slow"', "expression = 5", "expression = true"]:
+        path.write_text(bad + "\n")
+        with pytest.raises(ConfigError):
+            Config.load(path)
+
+
+def test_choosing_a_voice_keeps_the_other_settings(tmp_path: Path, monkeypatch, capsys) -> None:
+    from kiri_voice import __main__ as entry
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    voices = tmp_path / "data/kiri/voice/piper"
+    voices.mkdir(parents=True)
+    (voices / "en_GB-northern_english_male-medium.onnx").write_bytes(b"x")
+    path = tmp_path / "config/kiri/voice.toml"
+    path.parent.mkdir(parents=True)
+    path.write_text('# my settings\nvoice = "en_GB-alan-medium"   # the old one\nvolume = 0.3\n')
+    assert entry.use("en_GB-northern_english_male-medium") == 0
+    assert path.read_text() == '# my settings\nvoice = "en_GB-northern_english_male-medium"   # the old one\nvolume = 0.3\n'
+    assert entry.use("en_US-not_installed-medium") == 1 and entry.use("../../etc/passwd") == 1
+    assert "northern" in path.read_text()
+    path.unlink()
+    assert entry.use("en_GB-northern_english_male-medium") == 0  # no file yet: one is made
+    assert Config.load(path).voice == "en_GB-northern_english_male-medium"
+    assert entry.install("../../etc/passwd") == 2 and entry.install("alan") == 2  # not a voice name: nothing is fetched

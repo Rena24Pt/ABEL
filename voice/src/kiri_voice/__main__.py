@@ -142,13 +142,72 @@ def serve(voice: Voice, path: Path, stop: threading.Event) -> None:
             pass
 
 
+def install(name: str) -> int:
+    """Download a Piper voice by name into the voice data folder."""
+    if voice_name(name) is None:
+        print("kiri-voice: a voice is named like en_GB-alan-medium (language_REGION-name-quality).", file=sys.stderr)
+        return 2
+    from piper.download_voices import download_voice
+
+    folder = Mouth(name).folder
+    folder.mkdir(parents=True, exist_ok=True)
+    try:
+        download_voice(name, folder)
+    except Exception as exc:  # noqa: BLE001  (no network, no such voice)
+        print(f"kiri-voice: could not download {name}: {exc}", file=sys.stderr)
+        return 1
+    print(f"Installed {name}. Try it:  kiri say --voice {name} \"Good evening, sir.\"")
+    return 0
+
+
+def use(name: str) -> int:
+    """Make an installed voice his: set it in voice.toml (the other settings are kept)."""
+    if voice_name(name) is None or name not in Mouth(name).installed():
+        print(f"kiri-voice: {name} is not installed. Installed: {', '.join(Mouth('x').installed()) or 'none'}", file=sys.stderr)
+        return 1
+    home = os.environ.get("XDG_CONFIG_HOME", "")
+    path = (Path(home) if os.path.isabs(home) else Path.home() / ".config") / "kiri" / "voice.toml"
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    setting = f'voice = "{name}"'
+    found = [i for i, line in enumerate(lines) if line.split("#")[0].split("=")[0].strip() == "voice"]
+    if found:
+        comment = lines[found[0]].partition("#")[2]
+        lines[found[0]] = setting + (f"   #{comment}" if comment else "")
+    else:
+        lines.append(setting)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    try:
+        Config.load(path)
+    except ConfigError as exc:
+        print(f"kiri-voice: {exc}", file=sys.stderr)
+        return 2
+    print(f"His voice is now {name}. Restart the voice to hear it:  systemctl --user restart kiri-voice")
+    return 0
+
+
+def cli() -> int:
+    """``kiri-voice``: run the service, or ``install NAME`` / ``use NAME`` for voices."""
+    args = sys.argv[1:]
+    if args[:1] == ["install"] and len(args) == 2:
+        return install(args[1])
+    if args[:1] == ["use"] and len(args) == 2:
+        return use(args[1])
+    if args:
+        print("usage: kiri-voice [install NAME | use NAME]\n\n  (no argument)  run the voice service\n"
+              "  install NAME   download a Piper voice (names and samples: https://rhasspy.github.io/piper-samples/)\n"
+              "  use NAME       make an installed voice his", file=sys.stderr)  # fmt: skip
+        return 2
+    return main()
+
+
 def main() -> int:
     try:
         config = Config.load()
     except ConfigError as exc:
         print(f"kiri-voice: {exc}", file=sys.stderr)
         return 2
-    voice = Voice(ears=Ears(config.model), mouth=Mouth(config.voice), microphone=lambda: Microphone(config.microphone),
+    voice = Voice(ears=Ears(config.model), mouth=Mouth(config.voice, pace=config.pace, expression=config.expression), microphone=lambda: Microphone(config.microphone),
                   speaker=Speaker(config.volume), report=report_to_core, sound_file=sound_file, speak=config.speak, wake_word=config.wake_word)  # fmt: skip
     stop = threading.Event()
 
@@ -168,4 +227,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(cli())

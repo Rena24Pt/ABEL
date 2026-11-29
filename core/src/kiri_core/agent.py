@@ -269,6 +269,9 @@ class Agent:
         # How he speaks (see persona.py): text added to the end of the instructions, or None.
         self.persona: str | None = None
         self.rest = RestMode()  # resting while the user plays (see rest.py); the interface listens to it
+        # What he is told about his own body and voice, so that he can answer questions about himself
+        # (a model knows nothing of the programs around it). Set by the interface that has them.
+        self.about: Callable[[], str | None] | None = None
         self._noted = 0  # how many turns of the history are already in a note
         self._last_turn_at: float | None = None
         self.monotonic: Callable[[], float] = time.monotonic
@@ -405,6 +408,14 @@ class Agent:
                 f"\n- The user's current folder is {self._short(self.context.cwd)}. When they say \"here\", "
                 "\"this repo\" or \"this project\", or name no folder, they mean that one."
             )
+        about = None
+        if self.about is not None:
+            try:
+                about = self.about()
+            except Exception:  # noqa: BLE001  (not knowing about himself is no reason not to answer)
+                about = None
+        if about:
+            prompt += "\n- " + about
         if self.persona:
             prompt += "\n\n" + self.persona
         earlier = self.memory.chats_for_prompt() if self.memory is not None and not self.off_machine else None
