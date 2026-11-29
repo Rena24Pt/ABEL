@@ -22,13 +22,15 @@ from __future__ import annotations
 
 import os
 import platform
+import re
 import shutil
 import stat
 import subprocess
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Annotated
+from collections.abc import Callable
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -337,3 +339,165 @@ class DiskUsage(Tool):
                 if collect is not None:
                     collect.append((name, kind, size, inside))
         return total
+
+
+# --- which apps use the most ---------------------------------------------------------------------
+
+MAX_APPS = 10
+_INTERPRETER = re.compile(r"^(python|node|bash|sh|zsh|fish|ruby|perl|deno|bun|java|lua)[\d.]*$")
+_PAGE = os.sysconf("SC_PAGE_SIZE")
+_TICKS = os.sysconf("SC_CLK_TCK")
+
+
+class TopAppsParams(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    by: Literal["memory", "cpu", "gpu_memory"] = Field(
+        default="memory", description="What to sort by: 'memory' (RAM), 'cpu' or 'gpu_memory' (video memory).")
+
+
+def _plain(name: str) -> str:
+    """A process name that is safe to show: printable characters only, not too long."""
+    return "".join(c for c in name if c.isprintable())[:60].strip() or "?"
+
+
+def _nvidia_processes() -> dict[int, int]:
+    """Video memory per process id in bytes, from ``nvidia-smi``. Empty when there is none."""
+    binary = shutil.which("nvidia-smi", path="/usr/bin:/bin")
+    if not binary:
+        return {}
+    try:
+        done = subprocess.run([binary, "pmon", "-c", "1", "-s", "m"], env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
+                              capture_output=True, text=True, timeout=5, stdin=subprocess.DEVNULL)  # fmt: skip
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
+    used: dict[int, int] = {}
+    for line in done.stdout.splitlines() if done.returncode == 0 else []:
+        parts = line.split()
+        if len(parts) >= 4 and parts[1].isdigit() and parts[3].isdigit():
+            used[int(parts[1])] = used.get(int(parts[1]), 0) + int(parts[3]) * 1024 * 1024
+    return used
+
+
+class TopApps(Tool):
+    """Show which running apps use the most of this PC right now: memory (RAM), CPU and video memory
+    (GPU), biggest first. The processes of one program are added up into one app.
+
+    Use it for "what is using my resources?", "which app uses the most RAM?" or "what is slowing
+    my PC down?". `by` chooses what to sort by; `biggest` in the result names the top app of each kind.
+    """
+
+    name = "top_apps"
+    level = PermissionLevel.READ
+    Params = TopAppsParams
+
+    def __init__(self, policy: Policy, proc: Path = Path("/proc"), sample_s: float = 0.5,
+                 sleep: Callable[[float], None] = time.sleep,
+                 gpu_memory: Callable[[], dict[int, int]] = _nvidia_processes) -> None:  # fmt: skip
+        self.policy = policy
+        self.proc = proc
+        self.sample_s = sample_s
+        self.sleep = sleep
+        self.gpu_memory = gpu_memory
+
+    def _ticks(self, pid: str) -> tuple[str, int] | None:
+        """(short name, CPU ticks used so far) of a process, or None when it is gone."""
+        try:
+            before, _, after = (self.proc / pid / "stat").read_text().rpartition(")")
+            fields = after.split()
+            return before.partition("(")[2], int(fields[11]) + int(fields[12])
+        except (OSError, ValueError, IndexError):
+            return None
+
+    def _memory(self, pid: str) -> int:
+        """Bytes of RAM: the process's fair share of shared pages when that can be read, else all it maps."""
+        try:
+            for line in (self.proc / pid / "smaps_rollup").read_text().splitlines():
+                if line.startswith("Pss:"):
+                    return int(line.split()[1]) * 1024
+        except (OSError, ValueError, IndexError):
+            pass
+        try:
+            return int((self.proc / pid / "statm").read_text().split()[1]) * _PAGE
+        except (OSError, ValueError, IndexError):
+            return 0
+
+    def _app(self, pid: str, short: str) -> str:
+        """The app a process belongs to: its program's file name. Never its arguments, which can
+        hold anything (a token on a command line, for example): for a script only the script's or
+        module's own name is added."""
+        try:
+            program = os.path.basename(os.readlink(self.proc / pid / "exe")).removesuffix(" (deleted)")
+        except OSError:
+            return _plain(short)  # another user's process: only its short name is visible
+        interpreter = _INTERPRETER.match(program)
+        if not interpreter:
+            return _plain(program)
+        try:
+            arguments = (self.proc / pid / "cmdline").read_bytes().decode("utf-8", "replace").split("\0")[1:]
+        except OSError:
+            arguments = []
+        what = ""
+        for i, argument in enumerate(arguments):
+            if argument == "-m" and i + 1 < len(arguments):
+                what = arguments[i + 1]
+                break
+            if argument == "-c":
+                break  # code on the command line is not a name
+            if argument and not argument.startswith("-"):
+                what = os.path.basename(argument)
+                break
+        return _plain(f"{interpreter.group(1)} ({what})") if what else interpreter.group(1)
+
+    def run(self, params: TopAppsParams) -> ToolResult:
+        try:
+            pids = [entry.name for entry in os.scandir(self.proc) if entry.name.isdigit()]
+        except OSError:
+            raise ToolError("io_error", "The list of running programs could not be read.") from None
+        apps: dict[str, dict] = {}
+        owner: dict[str, str] = {}
+        first: dict[str, int] = {}
+        for pid in pids:
+            seen = self._ticks(pid)
+            if seen is None:
+                continue
+            name = self._app(pid, seen[0])
+            app = apps.setdefault(name, {"name": name, "processes": 0, "memory_bytes": 0, "ticks": 0, "gpu_memory_bytes": 0})
+            app["processes"] += 1
+            app["memory_bytes"] += self._memory(pid)
+            owner[pid], first[pid] = name, seen[1]
+
+        started = time.monotonic()
+        self.sleep(self.sample_s)  # CPU use is a rate: look twice, a moment apart
+        elapsed = max(time.monotonic() - started, self.sample_s, 0.001)
+        for pid, name in owner.items():
+            again = self._ticks(pid)
+            if again is not None:
+                apps[name]["ticks"] += max(again[1] - first[pid], 0)
+        for pid, used in self.gpu_memory().items():
+            if str(pid) in owner:
+                apps[owner[str(pid)]]["gpu_memory_bytes"] += used
+
+        rows = []
+        for app in apps.values():
+            row = {"name": app["name"], "processes": app["processes"], "memory": _human(app["memory_bytes"]),
+                   "memory_bytes": app["memory_bytes"], "cpu_percent": round(100 * app["ticks"] / _TICKS / elapsed, 1)}  # fmt: skip
+            if app["gpu_memory_bytes"]:
+                row |= {"gpu_memory": _human(app["gpu_memory_bytes"]), "gpu_memory_bytes": app["gpu_memory_bytes"]}
+            rows.append(row)
+        key = {"memory": "memory_bytes", "cpu": "cpu_percent", "gpu_memory": "gpu_memory_bytes"}
+        rows.sort(key=lambda row: (-row.get(key[params.by], 0), row["name"].casefold()))
+        biggest = {}
+        for kind, field_name in key.items():
+            top = max(rows, key=lambda row: row.get(field_name, 0), default=None)
+            biggest[kind] = top["name"] if top and top.get(field_name, 0) > 0 else None
+        data: dict = {"by": params.by, "apps": rows[:MAX_APPS], "biggest": biggest, "processes": len(owner),
+                      "truncated": len(rows) > MAX_APPS, "cpu_cores": os.cpu_count() or 1,
+                      "note": "cpu_percent is of one core: 100 means one core fully busy."}  # fmt: skip
+        try:
+            meminfo = dict(line.split(":", 1) for line in (self.proc / "meminfo").read_text().splitlines() if ":" in line)
+            data["memory_total"] = _human(int(meminfo["MemTotal"].split()[0]) * 1024)
+            data["memory_available"] = _human(int(meminfo["MemAvailable"].split()[0]) * 1024)
+        except (OSError, KeyError, ValueError, IndexError):
+            pass
+        # Numbers only: what the user is running does not go into the audit log.
+        return ToolResult(data=data, audit={"by": params.by, "apps": len(rows), "processes": len(owner)})

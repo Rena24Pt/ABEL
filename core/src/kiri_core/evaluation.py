@@ -55,7 +55,7 @@ KNOWN_TOOLS = {
     "find_files", "search_text", "read_file", "list_dir", "escalate_to_cloud",
     "git_status", "git_diff", "git_log", "git_commit", "git_push",
     "open_path", "open_url", "open_app", "list_apps",
-    "system_status", "disk_usage", "system_map", "add_note", "write_note", "replace_in_note",
+    "system_status", "disk_usage", "top_apps", "system_map", "add_note", "write_note", "replace_in_note",
     "add_reminder", "list_reminders", "cancel_reminder",
 }  # fmt: skip
 _CASE_KEYS = {"id", "category", "request", "expect", "note"}

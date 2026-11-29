@@ -23,6 +23,7 @@ What you need running, and how to start a conversation.
    - "What's the state of this repo?" (after `/cd` into it)
    - "Remind me at 18:00 to call the dentist."
    - "Which folder takes the most space, not counting Steam and its games?"
+   - "Which app is using the most of my system resources?"
 
 Under each answer, the lines starting with `·` are the tools that actually ran. Those lines come from
 Mr. Kiri's own record, not from what the model says: trust them over the text.
@@ -133,7 +134,7 @@ and start Mr. Kiri again. `/brain` then lists it and `/brain NAME` switches to i
 | `files` | find files, search inside files, read a file, list a folder |
 | `git` | status, diff and log; commit and push (those two ask first) |
 | `open` | open a file, folder, link or installed app (asks first); list the installed apps |
-| `system` | memory, disk and GPU right now; what takes up the disk space in a folder; the system map, if you have one |
+| `system` | memory, disk and GPU right now; what takes up the disk space in a folder; which apps use the most memory, CPU and video memory; the system map, if you have one |
 | `notes` | add a note; create or change notes in your notes folder (asks first) |
 | `reminders` | set, list and cancel reminders (setting and cancelling ask first) |
 | `cloud` | propose sending a hard task to the cloud agent (asks first) |
