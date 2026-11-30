@@ -240,7 +240,7 @@ def _models(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
 
 def _log_row(event: dict[str, Any]) -> Row:
     kind = str(event.get("event", ""))
-    when = clean(event.get("ts", ""), 19).replace("T", " ")
+    when = clean(event.get("ts", ""))[:19].replace("T", " ")
     shown = [f"{name}: {clean(event[name], 80)}" for name in _LOG_FIELDS.get(kind, ()) if event.get(name) not in (None, "")]
     cost = event.get("cost_usd")
     if kind in ("cloud_run", "model_call") and isinstance(cost, (int, float)) and cost > 0:

@@ -33,6 +33,8 @@ mod glitch;
 mod head;
 mod hypr;
 mod panel;
+mod page_view;
+mod pages;
 mod picker;
 mod protocol;
 mod sprite;
@@ -120,6 +122,8 @@ struct Options {
     chat: bool,
     say: Option<String>,
     type_first: Option<String>,
+    /// Open the full panel on this page at start (for looking at it).
+    page: Option<String>,
     /// With no sign of the user for this long (ms), he takes a nap.
     nap_after_ms: u64,
     /// He wanders after a random time in this range (ms).
@@ -177,6 +181,7 @@ fn arguments(args: Vec<String>) -> Result<Options, String> {
     let (mut chosen, mut preview, mut head) = (std::env::var_os("KIRI_ASSETS").map(PathBuf::from), None, false);
     let (mut chat, mut say, mut type_first) = (false, None, None);
     let (mut nap_after_ms, mut wander_ms, mut attention_ms) = (NAP_AFTER_MS, WANDER_MS, ATTENTION_AFTER_MS);
+    let mut page = None;
     let seconds = |text: Option<String>| text.and_then(|t| t.parse::<u32>().ok()).filter(|s| (1..=86_400).contains(s)).ok_or(usage);
     let mut rest = args.into_iter();
     while let Some(flag) = rest.next() {
@@ -185,6 +190,7 @@ fn arguments(args: Vec<String>) -> Result<Options, String> {
             "--chat" => chat = true,
             "--say" => say = Some(rest.next().ok_or(usage)?),
             "--type" => type_first = Some(rest.next().ok_or(usage)?),
+            "--page" => page = Some(rest.next().ok_or(usage)?),
             "--nap-after" => nap_after_ms = seconds(rest.next())? as u64 * 1000,
             "--attention-after" => attention_ms = seconds(rest.next())? as u64 * 1000,
             "--wander-every" => {
@@ -196,7 +202,7 @@ fn arguments(args: Vec<String>) -> Result<Options, String> {
             _ => return Err(usage.into()),
         }
     }
-    Ok(Options { assets: assets_dir(chosen)?, preview, head, chat, say, type_first, nap_after_ms, wander_ms, attention_ms })
+    Ok(Options { assets: assets_dir(chosen)?, preview, head, chat, say, type_first, page, nap_after_ms, wander_ms, attention_ms })
 }
 
 fn assets_dir(chosen: Option<PathBuf>) -> Result<PathBuf, String> {
@@ -556,6 +562,22 @@ impl Avatar {
         avatar.connect_mouse();
         if let Some(chat) = avatar.chat.as_ref() {
             let weak = Rc::downgrade(&avatar);
+            let weak_too = Rc::downgrade(&avatar);
+            chat.on_behaviour(move || {
+                let Some(avatar) = weak_too.upgrade() else { return (false, false, (0, 0, 0)) };
+                let options = &avatar.options;
+                (avatar.remembered.borrow().quiet, avatar.head_mode.get(), (options.nap_after_ms / 1000, u64::from(options.wander_ms.0) / 1000, options.attention_ms / 1000))
+            });
+            if let Some(page) = avatar.options.page.clone() {
+                // For looking at a page without a key press: the full panel opens on it.
+                let chat = chat.clone();
+                glib::timeout_add_local_once(Duration::from_millis(1500), move || {
+                    chat.request(panel::Request::Open);
+                    if let Some(tab) = pages::Tab::ALL.into_iter().find(|tab| tab.name() == page) {
+                        chat.show_tab(tab);
+                    }
+                });
+            }
             chat.on_body(move |what| {
                 if let Some(avatar) = weak.upgrade() {
                     avatar.body_command(what);

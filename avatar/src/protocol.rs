@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The protocol version this avatar speaks.
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 /// The longest API key the core accepts.
 pub const MAX_KEY_CHARS: usize = 512;
 /// The longest typed text a request for suggestions may carry.
@@ -160,6 +160,12 @@ pub enum FromCore {
         #[serde(default)]
         resting: bool,
     },
+    /// One of the panel's pages (see pages.rs): blocks of text, rows with buttons, and setting fields.
+    Page {
+        page: String,
+        #[serde(default)]
+        blocks: Vec<Block>,
+    },
     /// One setting was changed, or a key stored (`field` is then `keys.NAME`).
     SettingsDone {
         field: String,
@@ -194,6 +200,67 @@ pub fn parse(line: &str) -> Option<FromCore> {
     serde_json::from_str(line).ok()
 }
 
+/// A button on a page: a command line the avatar sends as the user's own command.
+#[derive(Debug, Clone, PartialEq, Deserialize, Default)]
+pub struct PageAction {
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub run: String,
+    /// Pressed twice before it is sent.
+    #[serde(default)]
+    pub sure: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Default)]
+pub struct Row {
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub note: String,
+    #[serde(default)]
+    pub actions: Vec<PageAction>,
+    #[serde(default)]
+    pub tone: String,
+}
+
+/// One setting as a page shows it. `value` is whatever the core says it is now.
+#[derive(Debug, Clone, PartialEq, Deserialize, Default)]
+pub struct Field {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub value: serde_json::Value,
+    #[serde(default)]
+    pub choices: Vec<String>,
+    #[serde(default)]
+    pub help: String,
+    #[serde(default)]
+    pub asks: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Default)]
+pub struct Block {
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub tone: String,
+    #[serde(default)]
+    pub rows: Vec<Row>,
+    #[serde(default)]
+    pub fields: Vec<Field>,
+    #[serde(default)]
+    pub entry: Option<PageAction>,
+}
+
 /// What the avatar sends.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -219,6 +286,14 @@ pub enum ToCore {
     KeySet { name: String, value: String },
     /// "This is what is typed so far: what could it become?"
     Complete { text: String },
+    /// One of the panel's pages, as it is now (reading only).
+    PageGet {
+        page: String,
+        #[serde(skip_serializing_if = "String::is_empty")]
+        filter: String,
+    },
+    /// The user changed one setting on a page. The core decides whether a card comes first.
+    SettingsSet { field: String, value: serde_json::Value },
 }
 
 impl ToCore {
@@ -463,7 +538,7 @@ mod tests {
         );
         assert_eq!(parse(r#"{"type":"settings_done","field":"x"}"#), Some(FromCore::SettingsDone { field: "x".into(), ok: false }));
         assert_eq!(parse(r#"{"type":"settings","sections":[]}"#), None); // the list of settings is for the panel, which does not exist yet
-        assert_eq!(VERSION, 5);
+        assert_eq!(VERSION, 6);
     }
 
     #[test]

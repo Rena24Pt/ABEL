@@ -1,0 +1,260 @@
+//! One page of the panel, drawn from what the core described (see pages.rs and protocol.rs).
+//!
+//! Everything here is a widget and nothing else: a button or a changed field only reports what
+//! the user did (`Act`); chat.rs sends it. All text is shown plain: `Label::new` never reads markup.
+
+use std::rc::Rc;
+use std::time::Duration;
+
+use gtk::glib;
+use gtk::prelude::*;
+use gtk4 as gtk;
+use serde_json::Value;
+
+use crate::pages;
+use crate::protocol::{Block, Field, PageAction, Row};
+
+/// What the user did on a page.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Act {
+    /// Send this command line, as if typed.
+    Run(String),
+    /// Put this start of a command in the entry line, for the user to finish.
+    Fill(String),
+    /// Change one setting.
+    Set { field: String, value: Value },
+}
+
+pub type Tell = Rc<dyn Fn(Act)>;
+
+pub const CSS: &str = "
+.kiri-tabs { padding: 2px 0 0 0; }
+.kiri-tabs button { background: none; border: none; box-shadow: none; border-radius: 0; color: #8f8f98; font-family: monospace; font-size: 10px; letter-spacing: 1px; padding: 3px 9px; min-height: 0; border-bottom: 2px solid transparent; }
+.kiri-tabs button:hover { color: #ececec; }
+.kiri-tabs button.shown { color: #ececec; border-bottom-color: #ff3b47; }
+.kiri-page { padding: 6px 4px 10px 2px; }
+.kiri-page-title { color: #2fb8b8; font-family: monospace; font-size: 10px; letter-spacing: 1px; margin-top: 10px; }
+.kiri-page-text { color: #b9b9c2; font-size: 12px; }
+.kiri-page-text.warn, .kiri-page-row.warn .kiri-row-text { color: #ff3b47; }
+.kiri-page-text.dim, .kiri-page-row.dim .kiri-row-text { color: #8f8f98; }
+.kiri-page-row { padding: 3px 6px; border-bottom: 1px solid #1d1d23; }
+.kiri-row-text { color: #ececec; font-size: 12px; }
+.kiri-row-note { color: #8f8f98; font-size: 11px; }
+.kiri-page button.act, .kiri-page button.pick { background: #1b1b21; color: #d6d6dc; border: 1px solid #33333b; border-radius: 4px; padding: 1px 9px; min-height: 0; font-size: 11px; box-shadow: none; }
+.kiri-page button.act:hover, .kiri-page button.pick:hover { background: #26262e; }
+.kiri-page button.sure { border-color: #ff3b47; color: #ff3b47; }
+.kiri-page button.pick.on { border-color: #2fb8b8; color: #2fb8b8; }
+.kiri-page entry, .kiri-page textview, .kiri-filter { background: #17171c; color: #ececec; border: 1px solid #2c2c31; border-radius: 4px; padding: 2px 6px; min-height: 0; font-size: 12px; }
+.kiri-page textview text { background: none; color: #ececec; }
+.kiri-page entry.bad { border-color: #ff3b47; }
+.kiri-page dropdown > button { background: #1b1b21; color: #d6d6dc; border: 1px solid #33333b; border-radius: 4px; padding: 1px 8px; min-height: 0; font-size: 11px; box-shadow: none; }
+.kiri-page-said { color: #2fb8b8; font-size: 12px; padding: 3px 6px; }
+";
+
+fn label(text: &str, class: &str, chars: i32) -> gtk::Label {
+    let label = gtk::Label::new(Some(text)); // plain: nothing in it is interpreted
+    label.add_css_class(class);
+    label.set_xalign(0.0);
+    label.set_wrap(true);
+    label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+    label.set_max_width_chars(chars);
+    label
+}
+
+fn button(action: &PageAction, tell: &Tell) -> gtk::Button {
+    let button = gtk::Button::with_label(&action.label);
+    button.add_css_class("act");
+    button.set_focus_on_click(false);
+    button.set_valign(gtk::Align::Center);
+    let (action, tell) = (action.clone(), tell.clone());
+    button.connect_clicked(move |button| {
+        if action.run.ends_with(' ') {
+            return tell(Act::Fill(action.run.clone())); // it needs something typed after it
+        }
+        let Some(line) = pages::line_for(&action, "") else { return };
+        if action.sure && !button.has_css_class("sure") {
+            // Asked once more, in place; left alone for three seconds it is as it was.
+            button.add_css_class("sure");
+            button.set_label("Sure?");
+            let (weak, was) = (button.downgrade(), action.label.clone());
+            glib::timeout_add_local_once(Duration::from_secs(3), move || {
+                if let Some(button) = weak.upgrade() {
+                    button.remove_css_class("sure");
+                    button.set_label(&was);
+                }
+            });
+            return;
+        }
+        tell(Act::Run(line));
+    });
+    button
+}
+
+fn row(row: &Row, chars: i32, tell: &Tell) -> gtk::Box {
+    let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    line.add_css_class("kiri-page-row");
+    if !row.tone.is_empty() {
+        line.add_css_class(if row.tone == "warn" { "warn" } else { "dim" });
+    }
+    let words = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    words.set_hexpand(true);
+    words.append(&label(&row.text, "kiri-row-text", chars));
+    if !row.note.is_empty() {
+        words.append(&label(&row.note, "kiri-row-note", chars));
+    }
+    line.append(&words);
+    for action in &row.actions {
+        line.append(&button(action, tell));
+    }
+    line
+}
+
+/// One setting: its name, what it is now, and the way to change it that fits its kind.
+fn field(field: &Field, chars: i32, tell: &Tell) -> gtk::Box {
+    let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    line.add_css_class("kiri-page-row");
+    let words = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    words.set_hexpand(true);
+    words.set_size_request(260, -1); // the name keeps its room whatever stands beside it
+    words.append(&label(&field.label, "kiri-row-text", chars / 2));
+    let mut help = field.help.clone();
+    if !field.asks.is_empty() {
+        help = format!("{help}{}Asks first: {}", if help.is_empty() { "" } else { " " }, field.asks);
+    }
+    if !help.is_empty() {
+        words.append(&label(&help, "kiri-row-note", chars / 2));
+    }
+    line.append(&words);
+    let send = {
+        let (tell, field) = (tell.clone(), field.clone());
+        move |input: &str| -> bool {
+            let Some(value) = pages::change(&field, input) else { return false };
+            if value != field.value {
+                tell(Act::Set { field: field.id.clone(), value });
+            }
+            true
+        }
+    };
+    let now = pages::value_text(field);
+    match field.kind.as_str() {
+        "choice" if field.choices.len() > 4 || field.choices.iter().map(|choice| choice.chars().count()).sum::<usize>() > 40 => {
+            // Many choices, or long ones: a list to pick from, so the row keeps its width.
+            let names: Vec<&str> = field.choices.iter().map(String::as_str).collect();
+            let list = gtk::DropDown::from_strings(&names);
+            list.set_valign(gtk::Align::Center);
+            if let Some(at) = field.choices.iter().position(|choice| *choice == now) {
+                list.set_selected(at as u32);
+            }
+            let choices = field.choices.clone();
+            list.connect_selected_notify(move |list| {
+                if let Some(choice) = choices.get(list.selected() as usize) {
+                    send(choice);
+                }
+            });
+            line.append(&list);
+        }
+        "switch" | "choice" => {
+            let options: Vec<String> = if field.kind == "switch" { vec!["on".into(), "off".into()] } else { field.choices.clone() };
+            for option in options {
+                let pick = gtk::Button::with_label(&option);
+                pick.add_css_class("pick");
+                pick.set_focus_on_click(false);
+                pick.set_valign(gtk::Align::Center);
+                if option == now {
+                    pick.add_css_class("on");
+                }
+                let send = send.clone();
+                pick.connect_clicked(move |_| {
+                    send(&option);
+                });
+                line.append(&pick);
+            }
+        }
+        "number" | "text" => {
+            let entry = gtk::Entry::new();
+            entry.set_text(&now);
+            entry.set_width_chars(if field.kind == "number" { 8 } else { 28 });
+            entry.set_valign(gtk::Align::Center);
+            entry.connect_activate(move |entry| {
+                if send(entry.text().as_str()) { entry.remove_css_class("bad") } else { entry.add_css_class("bad") }
+            });
+            line.append(&entry);
+        }
+        "list" | "folders" => {
+            let text = gtk::TextView::new();
+            text.buffer().set_text(&now);
+            text.set_size_request(300, 44);
+            text.set_monospace(true);
+            let apply = gtk::Button::with_label("Apply");
+            apply.add_css_class("act");
+            apply.set_valign(gtk::Align::Center);
+            let buffer = text.buffer();
+            apply.connect_clicked(move |_| {
+                send(buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).as_str());
+            });
+            line.append(&text);
+            line.append(&apply);
+        }
+        _ => line.append(&label(&now, "kiri-row-note", 30)), // a key's state, or a kind not known here: shown, not changed
+    }
+    line
+}
+
+/// The whole page. `own` are rows the avatar adds itself (his behaviour), `said` the last thing
+/// that happened on this page (a command's answer).
+pub fn build(blocks: &[Block], own: &[Row], said: &str, chars: i32, tell: &Tell) -> gtk::Box {
+    let page = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    page.add_css_class("kiri-page");
+    if !said.is_empty() {
+        page.append(&label(said, "kiri-page-said", chars));
+    }
+    for block in blocks {
+        if !block.title.is_empty() {
+            page.append(&label(&block.title.to_uppercase(), "kiri-page-title", chars));
+        }
+        if !block.text.is_empty() {
+            let text = label(&block.text, "kiri-page-text", chars);
+            if !block.tone.is_empty() {
+                text.add_css_class(if block.tone == "warn" { "warn" } else { "dim" });
+            }
+            page.append(&text);
+        }
+        for one in &block.fields {
+            page.append(&field(one, chars, tell));
+        }
+        for one in &block.rows {
+            page.append(&row(one, chars, tell));
+        }
+        if let Some(entry) = block.entry.clone() {
+            let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            line.add_css_class("kiri-page-row");
+            let input = gtk::Entry::new();
+            input.set_hexpand(true);
+            input.set_placeholder_text(Some(&entry.label));
+            let add = gtk::Button::with_label(&entry.label);
+            add.add_css_class("act");
+            let send = {
+                let (tell, input) = (tell.clone(), input.clone());
+                move || {
+                    if let Some(line) = pages::line_for(&entry, input.text().as_str()) {
+                        input.set_text("");
+                        tell(Act::Run(line));
+                    }
+                }
+            };
+            let again = send.clone();
+            input.connect_activate(move |_| again());
+            add.connect_clicked(move |_| send());
+            line.append(&input);
+            line.append(&add);
+            page.append(&line);
+        }
+    }
+    if !own.is_empty() {
+        page.append(&label("ON THE DESKTOP", "kiri-page-title", chars));
+        for one in own {
+            page.append(&row(one, chars, tell));
+        }
+    }
+    page
+}
