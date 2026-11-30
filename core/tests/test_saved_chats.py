@@ -235,3 +235,226 @@ def test_a_cloud_answer_in_a_saved_chat_is_stored_too(make, store) -> None:
     assert store.turns(chat.id)[-1].answer == "The cloud's answer."
     agent._keep_turn("another", "With a tag. [face: smirk]")
     assert store.turns(chat.id)[-1].answer == "With a tag."  # whatever reaches the store has no face tag
+
+
+# --- opening a chat again, starting one in a folder, the summary of the older part ----------------------
+
+from kiri_core.brains import BrainError  # noqa: E402
+
+from test_trust import make as make_session  # noqa: E402
+
+BRAINS = """
+[brains.local]
+kind = "tools"
+url = "http://127.0.0.1:8080/v1"
+
+[brains.far]
+kind = "tools"
+url = "https://models.example.org/v1"
+location = "remote"
+model = "far-1"
+
+[brains.claude]
+kind = "claude-code"
+"""
+
+
+@pytest.fixture
+def with_brains(home, tmp_path, store, memory):
+    """An agent built by a session with a local brain, a remote chat brain and a cloud agent."""
+
+    def _make(*script, answer: bool = True):
+        cfg = tmp_path / "policy.toml"
+        cfg.write_text('[local_only]\npaths = ["~/Vault"]\n')
+        policy = Policy.load(home=home, etc=tmp_path / "etc", config_path=cfg)
+        session, agent, _, made = make_session(tmp_path, policy, BRAINS, *script, answer=answer)
+        session.memory = session.chats = None
+        agent.memory, agent.chats = memory, store
+        return session, agent, made
+
+    return _make
+
+
+def sent_after(agent: Agent, start: int) -> str:
+    return json.dumps(agent.llm.calls[start:])
+
+
+def test_an_opened_chat_continues_where_it_stopped(make, store, tmp_path) -> None:
+    chat = store.create("Subnets", None, [("what is a subnet?", "A range of addresses, sir."), ("and a mask?", "It marks the range.")], local_only=False)
+    agent = make(text("As I said: a range."))
+    assert agent.open_chat(chat.id).id == chat.id and agent.saved.id == chat.id and len(agent.history) == 2
+    agent.handle("remind me")
+    messages = agent.llm.calls[-1]["messages"]
+    assert [m["content"] for m in messages[1:]] == ["what is a subnet?", "A range of addresses, sir.", "and a mask?", "It marks the range.", "remind me"]
+    assert [t.question for t in store.turns(chat.id)] == ["what is a subnet?", "and a mask?", "remind me"]
+    opened = events(tmp_path, "chat_opened")
+    assert len(opened) == 1 and (opened[0]["chat"], opened[0]["turns"]) == (chat.id, 2) and "Subnets" not in json.dumps(opened)
+
+
+def test_opening_a_chat_ends_the_current_conversation(make, store, memory) -> None:
+    chat = store.create("Old", None, [("q", "a")], local_only=False)
+    agent = make(text("Fine."), text("The user plans to repaint the fence on Saturday."))
+    agent.handle("I will repaint the fence on Saturday")
+    agent.open_chat(chat.id)
+    assert [n.text for n in memory.chat_notes()] == ["The user plans to repaint the fence on Saturday."]  # the ordinary one was noted
+    assert "repaint" not in json.dumps(agent.history)
+    other = store.create("Other", None, [("x", "y")], local_only=False)
+    calls_before = len(agent.llm.calls)
+    agent.open_chat(other.id)
+    assert len(agent.llm.calls) == calls_before and len(memory.chat_notes()) == 1  # leaving a saved chat writes no note
+
+
+def test_nothing_of_another_chat_reaches_the_model(make, store, memory) -> None:
+    memory.add_chat_note("They talked about the maple plan in general.")
+    a = store.create("A", None, [("tell me the walnut plan", "The walnut plan is ready.")], local_only=False)
+    store.set_summary(a.id, "Earlier they discussed the walnut budget.", 0)
+    b = store.create("B", None, [("tell me the teal plan", "The teal plan is ready.")], local_only=False)
+    agent = make(text("Walnut it is."), text("Teal it is."))
+    agent.open_chat(a.id)
+    agent.handle("go on")
+    assert "walnut budget" in last_prompt(agent)
+    start = len(agent.llm.calls)
+    agent.open_chat(b.id)
+    agent.handle("go on")
+    after = sent_after(agent, start)
+    assert "teal" in after and "walnut" not in after and "maple" not in after
+
+
+def test_a_missing_chat_or_no_store_is_an_error_and_the_conversation_stays(make, store) -> None:
+    agent = make(text("One."))
+    agent.handle("hello")
+    with pytest.raises(ChatsError) as missing:
+        agent.open_chat(99)
+    assert missing.value.code == "not_found" and len(agent.history) == 1  # nothing was ended for a chat that is not there
+    agent.chats = None
+    with pytest.raises(ChatsError):
+        agent.open_chat(1)
+
+
+def test_a_local_only_chat_is_refused_on_a_brain_that_is_not_on_this_machine(with_brains, store) -> None:
+    store.add_folder("away")
+    store.set_folder("away", brain="far")
+    chat = store.create("Diary talk", None, [("what is in my diary?", "Private thoughts, sir.")], local_only=True)
+    session, agent, _ = with_brains()
+    agent.open_chat(chat.id)  # on the local brain it opens
+    assert agent.saved.id == chat.id and agent._local_only_seen is True  # and nothing of it can be sent out, as after reading the vault
+    store.move(chat.id, "away")  # moved into a folder whose brain is on another machine
+    asked_before = len(agent.confirmer.requests)
+    with pytest.raises(ChatsError) as refused:
+        agent.open_chat(chat.id)
+    assert refused.value.code == "local_only" and len(agent.confirmer.requests) == asked_before and agent.brain.name == "local"  # refused before any switch
+    store.move(chat.id, None)
+    session.switch(agent, "far")
+    with pytest.raises(ChatsError) as away:
+        agent.open_chat(chat.id)
+    assert away.value.code == "local_only" and agent.saved is None
+
+
+def test_a_folders_brain_is_switched_to_and_asks_as_its_profile_says(with_brains, store) -> None:
+    store.add_folder("away")
+    store.set_folder("away", brain="far", instructions="Be brief.")
+    chat = store.create("Far talk", "away", [("q", "a")], local_only=False)
+    session, agent, made = with_brains()
+    agent.open_chat(chat.id)
+    assert agent.brain.name == "far" and agent.off_machine is True and len(agent.confirmer.requests) == 1
+    assert agent.saved.id == chat.id and agent.chat_folder.name == "away" and agent.history == [("q", "a")]
+    session, agent, made = with_brains(answer=False)
+    with pytest.raises(BrainError):
+        agent.open_chat(chat.id)
+    assert agent.brain.name == "local" and agent.saved is None and agent.history == []  # still on the old brain; the old conversation had ended
+
+
+def test_a_folder_whose_brain_is_gone_or_is_a_cloud_agent_says_so(with_brains, store, make) -> None:
+    store.add_folder("gone")
+    store.set_folder("gone", brain="nosuch")
+    store.add_folder("agent")
+    store.set_folder("agent", brain="claude")
+    session, agent, _ = with_brains(text("One."))
+    agent.handle("hello")
+    for folder in ("gone", "agent"):
+        chat = store.create(folder, folder, [("q", "a")], local_only=False)
+        with pytest.raises(ChatsError) as refused:
+            agent.open_chat(chat.id)
+        assert refused.value.code == "no_brain" and folder in str(refused.value) and len(agent.history) == 1  # the conversation was not ended for it
+        with pytest.raises(ChatsError):
+            agent.new_chat_in(folder)
+    plain = make()  # an agent without brain profiles: a folder that wants a brain cannot be served
+    with pytest.raises(ChatsError) as no_session:
+        plain.new_chat_in("gone")
+    assert no_session.value.code == "no_brain"
+
+
+def test_a_chat_started_in_a_folder_is_saved_from_its_first_turn_with_the_folders_instructions(make, store, tmp_path) -> None:
+    store.add_folder("teacher")
+    store.set_folder("teacher", instructions="You are my networking teacher. Quiz me.")
+    agent = make(text("Lesson one."), text("Lesson two."))
+    assert agent.new_chat_in("teacher").name == "teacher" and store.chats() == [] and agent.saved is None
+    agent.handle("teach me about subnets")
+    assert last_prompt(agent).endswith("You are my networking teacher. Quiz me.")
+    saved = store.chats("teacher")
+    assert len(saved) == 1 and saved[0].title == "teach me about subnets" and saved[0].turns == 1 and agent.saved.id == saved[0].id
+    agent.handle("go on")
+    assert store.get(saved[0].id).turns == 2 and len(store.chats()) == 1
+    assert len(events(tmp_path, "chat_saved")) == 1
+
+
+def test_a_folder_chosen_and_then_left_creates_no_empty_chat(make, store) -> None:
+    store.add_folder("teacher")
+    agent = make(text("One."))
+    agent.new_chat_in("teacher")
+    agent.reset()
+    agent.handle("hello")
+    assert store.chats() == [] and agent.chat_folder is None
+    with pytest.raises(ChatsError) as missing:
+        agent.new_chat_in("nosuch")
+    assert missing.value.code == "not_found"
+
+
+def long_chat(make, store, *extra, turns: int = 9):
+    agent = make(*[text(f"Answer number {n}, with some words to take up room.") for n in range(turns)], *extra, max_history_chars=130)
+    agent.handle("question 0 about the walnut plan")
+    chat = agent.save_chat()
+    return agent, chat
+
+
+def test_a_long_chat_gets_a_summary_of_what_no_longer_fits(make, store, tmp_path) -> None:
+    agent, chat = long_chat(make, store, text("They discussed the walnut plan at length."), turns=8)
+    for n in range(1, 8):
+        agent.handle(f"question {n}")
+    assert store.get(chat.id).summary == "They discussed the walnut plan at length." and store.get(chat.id).summarised >= 6
+    summary_call = agent.llm.calls[-1]["messages"]
+    assert "summar" in summary_call[0]["content"].lower() and "question 0 about the walnut plan" in summary_call[1]["content"]
+    assert len(events(tmp_path, "chat_summarised")) == 1
+    reopened = make(text("Indeed."), max_history_chars=130)  # another day, the same small window
+    reopened.open_chat(chat.id)
+    reopened.handle("where were we?")
+    prompt = last_prompt(reopened)
+    assert "Earlier in this conversation (a summary of the part you can no longer see):\nThey discussed the walnut plan at length." in prompt
+    assert "question 0 about the walnut plan" not in json.dumps(reopened.llm.calls[-1]["messages"][1:])  # the old turns themselves are not sent
+
+
+def test_the_summary_is_not_rewritten_on_every_turn(make, store) -> None:
+    agent, chat = long_chat(make, store, text("First summary."), text("Answer 8."), text("Answer 9."), turns=8)
+    for n in range(1, 8):
+        agent.handle(f"question {n}")
+    calls_after_summary = len(agent.llm.calls)
+    agent.handle("question 8")
+    agent.handle("question 9")
+    assert len(agent.llm.calls) == calls_after_summary + 2 and store.get(chat.id).summary == "First summary."  # two answers, no new summary yet
+
+
+@pytest.mark.parametrize("bad", ["raise", "tool", "empty"])
+def test_a_summary_that_fails_changes_nothing(make, store, bad) -> None:
+    extra = {"raise": RuntimeError("model went away"), "tool": calls(("read_file", {"path": "/x"})), "empty": text("   ")}[bad]
+    agent, chat = long_chat(make, store, extra, turns=8)
+    replies = [agent.handle(f"question {n}") for n in range(1, 8)]
+    assert all(r.text.startswith("Answer number") for r in replies) and store.get(chat.id).summary == "" and store.get(chat.id).turns == 8
+    assert agent.saved is not None and agent.chat_stopped is None
+
+
+def test_the_summary_is_blanked_and_cut(make, store) -> None:
+    agent, chat = long_chat(make, store, text(f"They shared {FAKE}. " + "More words. " * 200), turns=8)
+    for n in range(1, 8):
+        agent.handle(f"question {n}")
+    summary = store.get(chat.id).summary
+    assert FAKE not in summary and outgoing.BLANK in summary and len(summary) <= 800
