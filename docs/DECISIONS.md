@@ -343,7 +343,11 @@ studio column, and one conversation is shown at either size.
   edge was built and taken out again at the owner's wish).
 - **A speech bubble for what needs no typing** (owner's wish): notices and spoken exchanges are shown in a
   small window with a tail over his head (`bubble.rs`) while the chat is closed, 10 to 15 s by length, no
-  keyboard. A confirmation still opens the chat box, since it needs buttons.
+  keyboard. A confirmation asked while
+  answering a spoken request is shown there too, short (`ask_lines`: six lines of 64 characters, the start of
+  each value kept, a pointer to the full card when anything is cut), with two buttons; unanswered it is a no.
+  Cloud confirmations are never shortened: they open the chat box, because what leaves the machine must be
+  shown whole.
 - **The small size is for short exchanges:** it shows the newest six entries and closes itself when idle
   (12 s after showing something by itself, 45 s after being used, plus reading time up to a minute); never
   while a confirmation is open, since closing counts as "no". The rules are in `panel.rs` (`may_hide`,

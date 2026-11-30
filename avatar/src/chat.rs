@@ -1343,6 +1343,11 @@ impl Chat {
         self.note(if approved { "You said yes." } else { "You said no." });
     }
 
+    /// The answer given in his speech bubble.
+    pub fn answer_from_bubble(&self, approved: bool) {
+        self.answer(approved);
+    }
+
     fn clear_question(&self) {
         while let Some(child) = self.question.first_child() {
             self.question.remove(&child);
@@ -1380,6 +1385,13 @@ impl Chat {
         card.append(&buttons);
         self.question.append(&card);
         self.pending.replace(Some(id));
+        // Asked while answering something said aloud, the box closed: the question goes into his
+        // speech bubble, short, with its two buttons (the whole card is here when the box is
+        // opened). Anything that sends data off the machine is always asked here, in full.
+        if level != "cloud" && !self.is_open() && self.heard.borrow().is_some() {
+            let you = self.heard.borrow().clone();
+            return self.bubble(crate::bubble::Say { you, text: Some(summary.to_string()), ask: Some(crate::bubble::ask_lines(details)), ..Default::default() });
+        }
         self.open(); // he needs an answer: the box comes up by itself, the keyboard stays where the user clicks
     }
 
@@ -1460,7 +1472,7 @@ impl Chat {
                 self.tell_body(Body::Answered(text.chars().count()));
                 if let Some(you) = self.heard.take().filter(|_| !self.is_open()) {
                     // The answer to something said aloud, the box closed: typed out in his bubble.
-                    self.bubble(crate::bubble::Say { you: Some(you), heading: None, text: Some(text.clone()), pace: protocol::typing_pace(typing_ms) });
+                    self.bubble(crate::bubble::Say { you: Some(you), heading: None, text: Some(text.clone()), pace: protocol::typing_pace(typing_ms), ask: None });
                 }
                 if !actions.is_empty() {
                     let ran: Vec<String> = actions.iter().map(|a| format!("· {} → {}", a.tool, a.error_code.as_deref().unwrap_or(&a.outcome))).collect();

@@ -483,6 +483,15 @@ impl Avatar {
         window.set_child(Some(&view));
         let chat_size = (remembered.chat_width, remembered.chat_height);
         let chat = options.preview.is_none().then(|| chat::Chat::new(app, options.say.clone(), options.type_first.clone(), chat_size));
+        let bubble = options.preview.is_none().then(|| bubble::Bubble::new(app));
+        if let (Some(bubble), Some(chat)) = (bubble.as_ref(), chat.as_ref()) {
+            let weak = Rc::downgrade(chat);
+            bubble.on_answer(move |approved| {
+                if let Some(chat) = weak.upgrade() {
+                    chat.answer_from_bubble(approved);
+                }
+            });
+        }
         let wants_head = options.preview.is_none() && (options.head || remembered.head_mode);
         let starts_hidden = remembered.hidden && options.preview.is_none() && !options.chat && options.say.is_none();
         let avatar = Rc::new(Avatar {
@@ -490,7 +499,7 @@ impl Avatar {
             window,
             view,
             chat,
-            bubble: options.preview.is_none().then(|| bubble::Bubble::new(app)),
+            bubble,
             to_say: RefCell::new(None),
             click_area: Cell::new(None),
             size: Cell::new((0, 0)),

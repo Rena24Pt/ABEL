@@ -516,6 +516,10 @@ The chat box is also his panel. It has two sizes, and it is the same conversatio
   takes no keyboard and goes away by itself 10 to 15 seconds after the text is complete (longer texts stay
   longer; a very long answer is cut short there and is whole in the chat). A click on it puts it away at
   once. All of it is in the conversation too. With the chat open, these appear in the chat instead.
+  When something you asked by voice needs your yes ("open the hyprland config"), the question is asked in
+  the bubble too, with its details in short lines and a Yes and a No button; no answer in a minute and a half
+  is a no, and a click on him opens the chat with the whole card. A question about sending something off
+  the machine is always asked in the chat box, in full.
 - **Small:** the box beside him, for a quick typed question: a click on him opens it, and it opens by itself
   for a question that needs an answer. It shows only the newest few messages (the whole conversation is
   at the full size) and puts itself away when nothing happens in it: about a minute after you used it, a little longer for a long answer. It stays while he

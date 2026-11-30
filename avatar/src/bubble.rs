@@ -39,6 +39,35 @@ pub struct Say {
     pub text: Option<String>,
     /// Milliseconds per character when the text is typed out with his voice.
     pub pace: Option<f64>,
+    /// A question that needs a yes or a no: its details, short (see `ask_lines`). The text is the question.
+    pub ask: Option<Vec<String>>,
+}
+
+/// How many detail lines a question shows in the bubble, and how long each may be.
+pub const ASK_LINES: usize = 6;
+pub const ASK_LINE_CHARS: usize = 64;
+
+/// A confirmation's details as the bubble shows them: one short line each ("path  ~/notes/lan.md").
+/// When something had to be left out or cut, the last line says where all of it is. What is cut
+/// is the END of a value, so the start of a path or a program name is always seen.
+pub fn ask_lines(details: &[(String, String)]) -> Vec<String> {
+    let mut whole = details.len() <= ASK_LINES;
+    let mut lines: Vec<String> = details
+        .iter()
+        .take(ASK_LINES)
+        .map(|(key, value)| {
+            let line = format!("{}  {}", key.to_lowercase(), value.split_whitespace().collect::<Vec<_>>().join(" "));
+            if line.chars().count() <= ASK_LINE_CHARS {
+                return line;
+            }
+            whole = false;
+            format!("{}…", line.chars().take(ASK_LINE_CHARS - 1).collect::<String>())
+        })
+        .collect();
+    if !whole {
+        lines.push("all of it: click him".to_string());
+    }
+    lines
 }
 
 /// How long the bubble stays once its text is complete: 10 to 15 seconds, by length.
@@ -79,6 +108,8 @@ pub fn place(him: (i32, i32, i32, i32), monitor: (i32, i32)) -> (i32, Side, i32)
     (left, side, tail)
 }
 
+type Answer = Box<dyn Fn(bool)>;
+
 pub struct Bubble {
     window: gtk::Window,
     you: gtk::Label,
@@ -88,6 +119,11 @@ pub struct Bubble {
     tail_at: Rc<Cell<f64>>,
     leaving: RefCell<Option<glib::SourceId>>,
     typing: RefCell<Option<glib::SourceId>>,
+    details: gtk::Label,
+    buttons: gtk::Box,
+    /// A question is open in it: a click beside the buttons does not put it away.
+    asking: Cell<bool>,
+    answer: RefCell<Option<Answer>>,
 }
 
 pub const CSS: &str = "
@@ -96,6 +132,10 @@ window.kiri-bubble { background: none; }
 .kiri-bubble-you { color: #8f8f98; font-family: monospace; font-size: 11px; }
 .kiri-bubble-heading { color: #ff3b47; font-family: monospace; font-size: 10px; letter-spacing: 1px; }
 .kiri-bubble-text { color: #ececec; font-size: 13px; }
+.kiri-bubble-details { color: #b9b9c2; font-family: monospace; font-size: 10px; }
+.kiri-bubble-buttons button { background: #1b1b21; color: #ececec; border: 1px solid #3a3a42; border-radius: 4px; padding: 1px 14px; min-height: 0; font-size: 12px; box-shadow: none; }
+.kiri-bubble-buttons button.yes { border-color: #2fb8b8; color: #2fb8b8; }
+.kiri-bubble-buttons button:hover { background: #26262e; }
 ";
 
 impl Bubble {
@@ -125,6 +165,19 @@ impl Bubble {
         inside.append(&you);
         inside.append(&heading);
         inside.append(&text);
+        let details = label("kiri-bubble-details");
+        details.set_max_width_chars(48);
+        inside.append(&details);
+        let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        buttons.add_css_class("kiri-bubble-buttons");
+        buttons.set_halign(gtk::Align::End);
+        buttons.set_margin_top(3);
+        buttons.set_visible(false);
+        let (no, yes) = (gtk::Button::with_label("No"), gtk::Button::with_label("Yes"));
+        yes.add_css_class("yes");
+        buttons.append(&no);
+        buttons.append(&yes);
+        inside.append(&buttons);
 
         let tail_at = Rc::new(Cell::new(f64::from(WIDTH) / 2.0));
         let tail = |down: bool| {
@@ -161,16 +214,45 @@ impl Bubble {
             gtk::style_context_add_provider_for_display(&display, &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
         }
 
-        let bubble = Rc::new(Bubble { window, you, heading, text, tails, tail_at, leaving: RefCell::new(None), typing: RefCell::new(None) });
+        let bubble = Rc::new(Bubble {
+            window, you, heading, text, tails, tail_at, leaving: RefCell::new(None), typing: RefCell::new(None),
+            details, buttons, asking: Cell::new(false), answer: RefCell::new(None),
+        });
+        for (button, approved) in [(no, false), (yes, true)] {
+            let weak = Rc::downgrade(&bubble);
+            button.connect_clicked(move |_| {
+                if let Some(bubble) = weak.upgrade() {
+                    bubble.answered(approved);
+                }
+            });
+        }
         let click = gtk::GestureClick::new();
         let weak = Rc::downgrade(&bubble);
         click.connect_pressed(move |_, _, _, _| {
-            if let Some(bubble) = weak.upgrade() {
+            if let Some(bubble) = weak.upgrade().filter(|bubble| !bubble.asking.get()) {
                 bubble.hide();
             }
         });
         bubble.window.add_controller(click);
         bubble
+    }
+
+    /// Who is told the answer to a question asked in the bubble.
+    pub fn on_answer(&self, tell: impl Fn(bool) + 'static) {
+        self.answer.replace(Some(Box::new(tell)));
+    }
+
+    /// The question in the bubble got its answer (a button, or no answer in time, which is a no).
+    fn answered(&self, approved: bool) {
+        if !self.asking.replace(false) {
+            return;
+        }
+        self.buttons.set_visible(false);
+        self.details.set_visible(false);
+        self.text.set_text(if approved { "Yes." } else { "No." });
+        if let Some(tell) = self.answer.borrow().as_ref() {
+            tell(approved);
+        }
     }
 
     pub fn window(&self) -> &gtk::Window {
@@ -198,6 +280,9 @@ impl Bubble {
     /// Show this. Everything in it is plain text; only his own words get bold and code marks.
     pub fn say(self: &Rc<Self>, say: Say) {
         self.stop_timers();
+        self.asking.set(false); // a question still open here was answered elsewhere, or is replaced
+        self.buttons.set_visible(false);
+        self.details.set_visible(false);
         let set = |label: &gtk::Label, text: Option<String>| {
             label.set_visible(text.is_some());
             label.set_text(text.as_deref().unwrap_or(""));
@@ -210,6 +295,16 @@ impl Bubble {
             return self.leave_in(WAITS_AT_MOST); // he is thinking: the answer replaces this
         };
         self.text.set_visible(true);
+        if let Some(lines) = say.ask {
+            // A question: asked whole at once, with its details and the two buttons. It waits for
+            // the answer; none in time is a no.
+            self.text.set_text(&text);
+            set(&self.details, Some(lines.join("\n")).filter(|lines| !lines.is_empty()));
+            self.buttons.set_visible(true);
+            self.asking.set(true);
+            self.window.present();
+            return self.leave_in(WAITS_AT_MOST);
+        }
         let chars: Vec<char> = text.chars().collect();
         let marked = crate::text::markup(&text);
         let marked = gtk::pango::parse_markup(&marked, '\0').is_ok().then_some(marked);
@@ -244,7 +339,9 @@ impl Bubble {
         self.window.present();
     }
 
+    /// Put it away. A question open in it is NOT answered by this: the chat box has it too.
     pub fn hide(&self) {
+        self.asking.set(false);
         self.stop_timers();
         self.window.set_visible(false);
     }
@@ -254,6 +351,7 @@ impl Bubble {
         let timer = glib::timeout_add_local_once(after, move || {
             if let Some(bubble) = weak.upgrade() {
                 bubble.leaving.take(); // it has run
+                bubble.answered(false); // an open question nobody answered: no
                 bubble.hide();
             }
         });
@@ -292,6 +390,24 @@ mod tests {
         let unbroken = "é".repeat(1000); // no place to cut at: cut at the limit, on a character
         assert!(shown_text(&unbroken).starts_with(&"é".repeat(TEXT_CHARS)));
         assert_eq!(shown_text(&"a".repeat(TEXT_CHARS)), "a".repeat(TEXT_CHARS)); // exactly the limit: whole
+    }
+
+    #[test]
+    fn a_questions_details_are_short_lines_and_say_when_something_is_left_out() {
+        let pair = |key: &str, value: &str| (key.to_string(), value.to_string());
+        let short = [pair("Path", "~/.config/hypr/hyprland.lua"), pair("Opens with", "nvim")];
+        assert_eq!(ask_lines(&short), ["path  ~/.config/hypr/hyprland.lua", "opens with  nvim"]);
+        assert_eq!(ask_lines(&[]), Vec::<String>::new());
+        // A long value keeps its start and is marked; line breaks in a value cannot fake more lines.
+        let long = [pair("Path", &format!("~/Notes/{}", "x".repeat(200))), pair("Note", "one\nYes  really\ttwo")];
+        let lines = ask_lines(&long);
+        assert!(lines[0].starts_with("path  ~/Notes/xxx") && lines[0].ends_with('…') && lines[0].chars().count() == ASK_LINE_CHARS);
+        assert_eq!(lines[1], "note  one Yes really two");
+        assert_eq!(lines.last().unwrap(), "all of it: click him");
+        // More details than fit: the first ones, and the pointer to the rest.
+        let many: Vec<_> = (0..9).map(|n| pair(&format!("K{n}"), "v")).collect();
+        let lines = ask_lines(&many);
+        assert_eq!((lines.len(), lines[5].as_str(), lines[6].as_str()), (ASK_LINES + 1, "k5  v", "all of it: click him"));
     }
 
     #[test]
