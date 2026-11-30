@@ -512,6 +512,32 @@ workspace = "~/KiriWorkspace"
 
 After changing a file, start Mr. Kiri again.
 
+### Doing things without asking
+
+For a few low-risk actions you can switch the card off, in `policy.toml`:
+
+```toml
+[dont_ask]
+add_reminder = true
+open_app = true
+```
+
+Only these can be switched: `open_app`, `open_path`, `open_url`, `add_reminder`, `cancel_reminder`, `add_note`,
+`remember`, `forget`. Pushing, committing, editing your vault and anything sent to a cloud brain always ask;
+writing another name in `[dont_ask]` is an error, not a wish he grants. With a switch on, the action's own
+checks still run, it is logged as done without asking, and he tells you what he did.
+
+One exception, on purpose: once he has used any tool in the same request (read a file, searched, looked
+something up), he asks again, switch or no switch. What a file says must never be able to make a change by
+itself. So "remind me in 20 minutes" just happens, and "read my todo and add what it says" shows a card.
+
+### Changing settings from the avatar
+
+The avatar can list every setting and change one at a time (the control panel will use this). A change that
+widens what he or a brain may do or see shows a card with the value now and after; tightening does not ask.
+The first time he rewrites a file you wrote by hand, your version is kept beside it as `NAME.toml.by-hand`
+(your comments do not survive a rewrite), and the previous version is always kept as `NAME.toml.bak`.
+
 ## Problems
 
 What to check when something does not work.

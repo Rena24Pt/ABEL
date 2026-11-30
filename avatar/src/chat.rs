@@ -172,6 +172,8 @@ pub struct Chat {
     /// The typed command whose menu is awaited: its line in the log is taken away when the menu
     /// opens, because the command that really runs is the one picked.
     asked_bubble: RefCell<Option<gtk::Label>>,
+    /// Set while the entry line is the masked field for an API key: the name the key is stored under.
+    key_for: RefCell<Option<String>>,
     chosen: Cell<usize>,
     /// Stay at the newest entry. Off while the user has scrolled up to read.
     follow: Rc<Cell<bool>>,
@@ -205,6 +207,9 @@ fn socket_path() -> Option<PathBuf> {
 fn chars_for(width: i32) -> i32 {
     ((width - 44) as f32 / 7.4) as i32
 }
+
+/// What the empty entry line says.
+const ENTRY_HINT: &str = "Ask Mr. Kiri…   / for commands";
 
 /// His body's own commands: carried out by the avatar, never sent to the core.
 fn body_command(text: &str) -> Option<Body> {
@@ -317,7 +322,7 @@ impl Chat {
         });
 
         let entry = gtk::Entry::new();
-        entry.set_placeholder_text(Some("Ask Mr. Kiri…   / for commands"));
+        entry.set_placeholder_text(Some(ENTRY_HINT));
         entry.set_max_length(protocol::MAX_TEXT_CHARS as i32);
         entry.set_hexpand(true);
         let footer = gtk::Box::new(gtk::Orientation::Horizontal, 4);
@@ -350,6 +355,7 @@ impl Chat {
             suggestions: RefCell::new(Vec::new()),
             picker: RefCell::new(Picker::new()),
             asked_bubble: RefCell::new(None),
+            key_for: RefCell::new(None),
             chosen: Cell::new(0),
             follow,
             entry,
@@ -382,6 +388,9 @@ impl Chat {
         let weak = Rc::downgrade(&chat);
         chat.entry.connect_changed(move |entry| {
             let Some(chat) = weak.upgrade() else { return };
+            if chat.key_for.borrow().is_some() {
+                return; // a key is being typed: it is no command, and nothing about it goes anywhere yet
+            }
             let text = entry.text();
             chat.drop_picker(); // typing takes over from choosing
             chat.show_suggestions(protocol::body_suggestions(&text));
@@ -407,6 +416,17 @@ impl Chat {
                 let action = chat.picker.borrow_mut().key(pressed);
                 chat.picker_action(action);
                 return glib::Propagation::Stop;
+            }
+            if chat.key_for.borrow().is_some() {
+                return match key {
+                    gdk::Key::Escape => {
+                        chat.end_key_entry();
+                        chat.note("No key was stored.");
+                        glib::Propagation::Stop
+                    }
+                    gdk::Key::Up | gdk::Key::Down | gdk::Key::Tab | gdk::Key::ISO_Left_Tab => glib::Propagation::Stop, // no history, no suggestions
+                    _ => glib::Propagation::Proceed,
+                };
             }
             let offered = chat.suggestions.borrow().len();
             match key {
@@ -471,6 +491,7 @@ impl Chat {
 
     /// Hide the box. An unanswered question from the core is answered with no.
     pub fn close(&self) {
+        self.end_key_entry();
         self.drop_picker();
         self.answer(false);
         self.window.set_visible(false);
@@ -678,7 +699,27 @@ impl Chat {
         self.entry.set_position(-1);
     }
 
+    /// The entry line stops being the masked field for a key (stored, cancelled, or the box closed).
+    fn end_key_entry(&self) {
+        if self.key_for.take().is_some() {
+            self.entry.set_text("");
+            self.entry.set_visibility(true);
+            self.entry.set_placeholder_text(Some(ENTRY_HINT));
+        }
+    }
+
     fn typed(&self, input: &str) {
+        // A key typed into the masked field: sent to be sealed, and kept nowhere here (not in the
+        // log, not in the lines the up arrow brings back).
+        if let Some(name) = self.key_for.borrow().clone() {
+            self.end_key_entry();
+            match protocol::key_value(input) {
+                Some(value) if self.connection.borrow().is_some() => self.send(&ToCore::KeySet { name, value }),
+                Some(_) => self.note("Mr. Kiri's core is not running, so the key was not stored."),
+                None => self.note("That is not a key I can store (empty, too long, or more than one line). Nothing was stored."),
+            }
+            return;
+        }
         let text = input.trim();
         if !text.is_empty() {
             let mut inputs = self.inputs.borrow_mut();
@@ -690,6 +731,16 @@ impl Chat {
             }
         }
         self.input_at.set(None);
+        if let Some(name) = protocol::key_command(text) {
+            // The next line typed is the key: the entry hides what is typed until it is sent or dropped.
+            self.drop_picker();
+            self.clear_choices();
+            self.note(&format!("Key for {name}: type or paste it below."));
+            self.entry.set_visibility(false);
+            self.entry.set_placeholder_text(Some(&format!("Paste the key for {name} · Enter stores it · Esc cancels")));
+            self.key_for.replace(Some(name));
+            return;
+        }
         // His body's own commands are carried out here; they are not the core's business.
         if let Some(body) = body_command(text) {
             self.tell_body(body);
@@ -1107,6 +1158,11 @@ impl Chat {
                 }
                 self.scroll_down();
             }
+            FromCore::SettingsDone { field, ok } => {
+                if let Some(name) = field.strip_prefix("keys.").filter(|_| ok) {
+                    self.note(&format!("Key {name}: stored."));
+                }
+            }
             FromCore::ResetDone => {
                 while let Some(child) = self.log.first_child() {
                     self.log.remove(&child);
@@ -1158,6 +1214,7 @@ impl Chat {
     /// No core: say so, drop what was open, and look again in a few seconds.
     fn lost(self: &Rc<Self>, why: &str) {
         self.connection.replace(None);
+        self.end_key_entry();
         self.drop_picker();
         if self.pending.take().is_some() {
             self.clear_question(); // the core is gone: for it, the question was answered with no

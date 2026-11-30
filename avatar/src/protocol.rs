@@ -1,4 +1,4 @@
-//! The messages between the avatar and the core (see `docs/ipc-protocol.md`, version 3).
+//! The messages between the avatar and the core (see `docs/ipc-protocol.md`, version 4).
 //!
 //! One JSON object per line. The avatar shows what the core sends and passes on what the user
 //! typed or clicked; it decides nothing. Everything here is plain data and is unit tested.
@@ -6,7 +6,9 @@
 use serde::{Deserialize, Serialize};
 
 /// The protocol version this avatar speaks.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
+/// The longest API key the core accepts.
+pub const MAX_KEY_CHARS: usize = 512;
 /// The longest typed text a request for suggestions may carry.
 pub const MAX_TYPED_CHARS: usize = 200;
 /// The longest text the core accepts in one message.
@@ -141,6 +143,12 @@ pub enum FromCore {
         message: String,
     },
     ResetDone,
+    /// One setting was changed, or a key stored (`field` is then `keys.NAME`).
+    SettingsDone {
+        field: String,
+        #[serde(default)]
+        ok: bool,
+    },
     /// Coding agents at work elsewhere on this PC (Claude Code, Codex), as they report themselves:
     /// one line to show, and how many are working and how many wait for the user.
     CodeSessions {
@@ -188,6 +196,8 @@ pub enum ToCore {
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         menus: bool,
     },
+    /// An API key typed into the masked field. The core seals it; it is never shown or sent back.
+    KeySet { name: String, value: String },
     /// "This is what is typed so far: what could it become?"
     Complete { text: String },
 }
@@ -305,6 +315,27 @@ pub fn is_greeting(text: &str) -> bool {
     words[hello..].iter().all(|w| matches!(*w, "there" | "kiri" | "mr" | "mister" | "again" | "buddy" | "friend")) && words.len() <= hello + 3
 }
 
+/// The key name in `/brain key NAME`, if that is what was typed. The avatar handles this command
+/// itself: the next line typed is the key, entered in a masked field, and never an ordinary message.
+pub fn key_command(entry: &str) -> Option<String> {
+    let mut words = entry.split_whitespace();
+    if (words.next(), words.next()) != (Some("/brain"), Some("key")) {
+        return None;
+    }
+    let (name, nothing_more) = (words.next()?, words.next().is_none());
+    let mut chars = name.chars();
+    let starts_right = chars.next().is_some_and(|c| c.is_ascii_lowercase());
+    let rest_right = chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-');
+    (nothing_more && starts_right && rest_right && name.len() <= 32).then(|| name.to_string())
+}
+
+/// What was typed into the masked field, as the key to store: one line of plain characters, not
+/// empty and not longer than the core accepts. None: nothing is sent.
+pub fn key_value(typed: &str) -> Option<String> {
+    let key = typed.trim();
+    (!key.is_empty() && key.chars().count() <= MAX_KEY_CHARS && !key.chars().any(char::is_control)).then(|| key.to_string())
+}
+
 pub fn typed(input: &str) -> Typed {
     let text = input.trim();
     if text.is_empty() {
@@ -383,7 +414,37 @@ mod tests {
         assert_eq!(typed("/"), Typed::Send(ToCore::Command { text: "/".into(), menus: true }));
         assert_eq!(ToCore::Command { text: "/model".into(), menus: true }.line(), "{\"type\":\"command\",\"text\":\"/model\",\"menus\":true}\n");
         assert_eq!(ToCore::Command { text: "/model x".into(), menus: false }.line(), "{\"type\":\"command\",\"text\":\"/model x\"}\n");
-        assert_eq!(VERSION, 3);
+    }
+
+    #[test]
+    fn the_key_command_is_recognised_and_nothing_else_is() {
+        assert_eq!(key_command("/brain key venice"), Some("venice".into()));
+        assert_eq!(key_command("  /brain key my-key_2  "), Some("my-key_2".into()));
+        for other in ["/brain key", "/brain key Bad Name", "/brain key a b", "/brain keys x", "/brain venice", "brain key x", "/brain key ../x",
+                      "/brain key 9lives", "/brain key x/y", "/brain  key x extra", &format!("/brain key {}", "a".repeat(33))] {
+            assert_eq!(key_command(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn a_key_is_sent_whole_and_a_bad_one_is_not_sent() {
+        assert_eq!(key_value("  sk-not-real-123  "), Some("sk-not-real-123".into()));
+        assert_eq!(key_value(&"x".repeat(512)), Some("x".repeat(512)));
+        for bad in ["", "   ", "a\nb", "a\tb", "a\u{7f}b", &"x".repeat(513)] {
+            assert_eq!(key_value(bad), None);
+        }
+        assert_eq!(ToCore::KeySet { name: "venice".into(), value: "k".into() }.line(), "{\"type\":\"key_set\",\"name\":\"venice\",\"value\":\"k\"}\n");
+    }
+
+    #[test]
+    fn settings_done_is_understood_and_the_version_is_the_cores() {
+        assert_eq!(
+            parse(r#"{"type":"settings_done","field":"keys.venice","ok":true,"asked":false}"#),
+            Some(FromCore::SettingsDone { field: "keys.venice".into(), ok: true })
+        );
+        assert_eq!(parse(r#"{"type":"settings_done","field":"x"}"#), Some(FromCore::SettingsDone { field: "x".into(), ok: false }));
+        assert_eq!(parse(r#"{"type":"settings","sections":[]}"#), None); // the list of settings is for the panel, which does not exist yet
+        assert_eq!(VERSION, 4);
     }
 
     #[test]
@@ -398,7 +459,7 @@ mod tests {
 
     #[test]
     fn every_message_of_the_core_is_understood() {
-        assert_eq!(parse(r#"{"type": "hello", "protocol": 3, "state": "idle", "commands": [{"name": "/help"}]}"#), Some(FromCore::Hello { protocol: 3 }));
+        assert_eq!(parse(r#"{"type": "hello", "protocol": 4, "state": "idle", "commands": [{"name": "/help"}]}"#), Some(FromCore::Hello { protocol: 4 }));
         assert_eq!(parse(r#"{"type": "command_result", "text": "Model unloaded."}"#), Some(FromCore::CommandResult { text: "Model unloaded.".into() }));
         assert_eq!(
             parse(r#"{"type": "completions", "for": "/lo", "items": [{"text": "/load", "note": "load a model"}]}"#),
