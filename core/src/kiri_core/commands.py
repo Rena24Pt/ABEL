@@ -311,8 +311,6 @@ def _memory_command(agent: Agent, line: str, out: TextIO) -> None:
         print("Memory is not set up.", file=out)
         return
     words = line.split()[1:]
-    if len(words) == 3 and words[0] == "forget" and words[2] == "yes":
-        words = words[:2]  # the picker's "forget it": the same command, already confirmed there
     if not words:
         facts, notes = memory.facts(), memory.chat_notes()
         if not facts and not notes:
@@ -354,10 +352,16 @@ def cloud_options(line: str) -> tuple[dict, str] | None:
     """The options of a ``/cloud`` line and the task after them (which may be empty), or None when an
     option is not valid. Options come first; everything after them is the task, so a task may contain dashes.
     """
+    raw_task: str | None = None
     try:
         tokens = shlex.split(line)[1:]
-    except ValueError:  # an unbalanced quote: fall back to plain words
-        tokens = line.split()[1:]
+    except ValueError:
+        # An unbalanced quote. Usually it is an apostrophe in the task ("what's in here?"), after
+        # options that are fine: read the options one by one, and take the task as it was typed.
+        loose = _cloud_options_then_text(line)
+        if loose is None:
+            return None  # the quote that does not close is inside an option
+        tokens, raw_task = loose
     options: dict = {"folders": []}
     i = 0
     while i < len(tokens) and tokens[i].startswith("--"):
@@ -385,7 +389,34 @@ def cloud_options(line: str) -> tuple[dict, str] | None:
             except ValueError:
                 return None
         i += 2
+    if raw_task is not None:
+        return (options, raw_task) if i == len(tokens) else None
     return options, " ".join(tokens[i:])
+
+
+def _cloud_options_then_text(line: str) -> tuple[list[str], str] | None:
+    """The leading options of a ``/cloud`` line as words (quotes resolved), and the rest as typed.
+    None when an option's own value has a quote that does not close."""
+    rest = line.strip().partition(" ")[2]
+    words: list[str] = []
+    while rest.lstrip().startswith("--"):
+        flag, _, rest = rest.lstrip().partition(" ")
+        words.append(flag)
+        if flag == "--new":
+            continue
+        if flag not in ("--model", "--budget", "--folder", "--mode", "--brain"):
+            return words, ""  # not an option of ours: the caller refuses the line
+        reader = shlex.shlex(rest, posix=True)
+        reader.whitespace_split, reader.commenters = True, ""
+        try:
+            value = reader.get_token()
+        except ValueError:
+            return None
+        if value is None:
+            return words, ""
+        words.append(value)
+        rest = reader.instream.read()
+    return words, rest.strip()
 
 
 def parse_cloud_command(line: str) -> dict | None:

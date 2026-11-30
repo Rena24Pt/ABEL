@@ -198,14 +198,16 @@ def _memory(agent: Agent, words: list[str]) -> Menu | None:
         return None
     entries = [(str(f.id), f.text, f.created) for f in memory.facts()] + [(f"c{n.id}", n.text, n.created) for n in memory.chat_notes()]
     if not words:
-        rows = [Item(f"{key}: {text}", created, more=f"/memory forget {key}") for key, text, created in entries]
+        rows = [Item(f"{key}: {text}", created, more=f"/memory choose {key}") for key, text, created in entries]
         if not rows:
             return None
         return _menu("MEMORY", rows, last=Item("show all", "the whole list as text", run="/memory"), more='choose "show all"')
-    if len(words) == 2 and words[0] == "forget":
+    # "choose" exists only as a step of the picker. A typed "/memory forget N" has no menu: it forgets
+    # at once, as it always did.
+    if len(words) == 2 and words[0] == "choose":
         for key, text, _ in entries:
             if key == words[1]:
-                rows = [Item("forget it", "it is removed for good", run=f"/memory forget {key} yes"), Item("keep it", "back to the list", more="/memory")]
+                rows = [Item("forget it", "it is removed for good", run=f"/memory forget {key}"), Item("keep it", "back to the list", more="/memory")]
                 return _menu("FORGET THIS?", rows, note=text)
     return None
 

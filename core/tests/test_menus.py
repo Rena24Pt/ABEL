@@ -224,6 +224,18 @@ def test_the_filled_cloud_line_parses_back_to_the_same_choices(cloudy, tmp_path)
     assert commands.parse_cloud_command("/cloud --mode read-only --new look at this") == {"folders": [], "mode": "read_only", "new_session": True, "task": "look at this"}
 
 
+def test_a_task_with_an_apostrophe_after_a_quoted_folder_keeps_both_whole(cloudy, tmp_path) -> None:
+    # Found in review: the picker fills in a quoted folder, and "what's" then unbalanced the quotes.
+    here = str(tmp_path / "home" / "Mr. Kiri")
+    fill = menus.menu(cloudy, "/cloud --brain codex --mode read_only").items[1].fill
+    assert commands.parse_cloud_command(fill + "what's in here?") == {"folders": [here], "brain": "codex", "mode": "read_only", "task": "what's in here?"}
+    assert commands.parse_cloud_command(fill + "it's Kiri's   folder, isn't it") == {"folders": [here], "brain": "codex", "mode": "read_only", "task": "it's Kiri's   folder, isn't it"}
+    assert commands.parse_cloud_command("/cloud --new what's this") == {"folders": [], "new_session": True, "task": "what's this"}
+    assert commands.parse_cloud_command("/cloud don't panic") == {"folders": [], "task": "don't panic"}
+    assert commands.parse_cloud_command("/cloud --folder 'unclosed path and a task") is None  # the option itself is broken
+    assert commands.parse_cloud_command("/cloud --mode sideways what's this") is None
+
+
 def test_cloud_with_a_task_or_a_bad_option_has_no_menu(cloudy) -> None:
     for line in ["/cloud explain this", "/cloud --brain codex explain", "/cloud --brain nosuch", "/cloud --brain local", "/cloud --mode sideways",
                  "/cloud --brain codex --mode full", "/cloud --brain codex --mode workspace", "/cloud --brain codex --mode read_only --folder /srv/work",
@@ -260,22 +272,24 @@ def remembering(agent, tmp_path) -> Agent:
 
 def test_memory_lists_facts_and_notes_and_a_pick_offers_to_forget(remembering) -> None:
     m = menus.menu(remembering, "/memory")
-    assert m.title == "MEMORY" and [i.more for i in m.items[:-1]] == ["/memory forget 1", "/memory forget 2", "/memory forget c1"]
+    assert m.title == "MEMORY" and [i.more for i in m.items[:-1]] == ["/memory choose 1", "/memory choose 2", "/memory choose c1"]
     assert m.items[0].label == "1: prefers short answers" and m.items[2].label.startswith("c1: They planned")
     assert m.items[-1] == menus.Item("show all", "the whole list as text", run="/memory")
-    sure = menus.menu(remembering, "/memory forget 2")
+    sure = menus.menu(remembering, "/memory choose 2")
     assert sure.title == "FORGET THIS?" and sure.note == "studies networking on Tuesdays"
-    assert [(i.label, i.run, i.more) for i in sure.items] == [("forget it", "/memory forget 2 yes", None), ("keep it", None, "/memory")]
-    assert menus.menu(remembering, "/memory forget c1").items[0].run == "/memory forget c1 yes"
-    for line in ["/memory forget 99", "/memory forget c9", "/memory forget 2 yes", "/memory forget", "/memory forget x", "/memory dance", "/memory forget 2 no"]:
+    assert [(i.label, i.run, i.more) for i in sure.items] == [("forget it", "/memory forget 2", None), ("keep it", None, "/memory")]
+    assert menus.menu(remembering, "/memory choose c1").items[0].run == "/memory forget c1"
+    for line in ["/memory choose 99", "/memory choose c9", "/memory choose", "/memory choose x", "/memory dance", "/memory choose 2 no",
+                 "/memory forget 2", "/memory forget c1", "/memory forget 99"]:  # a typed "forget" forgets at once, as it always did
         assert menus.menu(remembering, line) is None, line
 
 
-def test_forget_with_yes_is_the_same_command_as_without(remembering) -> None:
-    assert "Forgotten: studies networking" in commands.run_text_command(remembering, "/memory forget 2 yes")
+def test_the_picked_forget_is_the_typed_command_and_choose_alone_changes_nothing(remembering) -> None:
+    picked = menus.menu(remembering, "/memory choose 2").items[0].run
+    assert "Forgotten: studies networking" in commands.run_text_command(remembering, picked)
     assert [f.text for f in remembering.memory.facts()] == ["prefers short answers"]
-    assert "Forgotten" in commands.run_text_command(remembering, "/memory forget 1")
-    assert "Usage" in commands.run_text_command(remembering, "/memory forget c1 maybe") and len(remembering.memory.chat_notes()) == 1
+    assert "Usage" in commands.run_text_command(remembering, "/memory choose 1") and len(remembering.memory.facts()) == 1
+    assert "Usage" in commands.run_text_command(remembering, "/memory forget 1 yes") and len(remembering.memory.facts()) == 1
 
 
 def test_a_long_memory_is_cut_but_all_of_it_can_be_shown(remembering) -> None:

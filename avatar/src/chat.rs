@@ -1009,7 +1009,12 @@ impl Chat {
                     self.tell_body(Body::Mood(Mood::Idle));
                 }
             },
-            FromCore::CommandResult { text } => self.add(&self.text_label(&text, "kiri-command")),
+            FromCore::CommandResult { text } => {
+                // The command ran (it had nothing to choose after all): choices still open belong to
+                // a step that is over.
+                self.drop_picker();
+                self.add(&self.text_label(&text, "kiri-command"))
+            }
             FromCore::Menu(menu) => self.take_menu(menu),
             FromCore::Completions { typed, items } => {
                 if typed == self.entry.text().as_str() && !self.picker.borrow().is_open() {
