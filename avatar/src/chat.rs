@@ -39,6 +39,8 @@ const RETRY_SECONDS: u32 = 3;
 
 const CSS: &str = "
 window.kiri-chat { background: none; }
+.kiri-plus { background: #1b1b21; color: #2fb8b8; border: 1px solid #2c2c31; border-radius: 4px; padding: 0 9px; min-height: 0; font-size: 15px; box-shadow: none; }
+.kiri-plus:hover { background: #26262e; color: #ececec; }
 .kiri-waiting { padding: 2px 6px; border-left: 2px solid #2fb8b8; margin: 2px 0; }
 .kiri-code { background-color: #0b0b0e; border: 1px solid #2c2c31; border-left: 2px solid #2fb8b8; border-radius: 4px; margin: 2px 0; }
 .kiri-code-name { color: #8f8f98; font-family: monospace; font-size: 10px; letter-spacing: 1px; padding: 2px 8px; }
@@ -195,6 +197,7 @@ pub struct Chat {
     code: gtk::Label,
     waiting: gtk::Box,
     pastes: Cell<u32>,
+    plus: gtk::Button,
     /// "CTX 22%": how full the model's memory of the conversation is.
     meter: gtk::Label,
     log: gtk::Box,
@@ -412,6 +415,11 @@ impl Chat {
         entry.set_max_length(protocol::MAX_TEXT_CHARS as i32);
         entry.set_hexpand(true);
         let footer = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        let plus = gtk::Button::with_label("+");
+        plus.add_css_class("kiri-plus");
+        plus.set_focus_on_click(false);
+        plus.set_tooltip_text(Some("Show him an image (or paste one with Ctrl+V)"));
+        footer.append(&plus);
         footer.append(&entry);
         footer.append(&grips[2]);
 
@@ -481,6 +489,7 @@ impl Chat {
             code,
             waiting,
             pastes: Cell::new(0),
+            plus,
             meter,
             log,
             scroller,
@@ -535,6 +544,12 @@ impl Chat {
             type_first: RefCell::new(type_first),
         });
         chat.me.replace(Rc::downgrade(&chat));
+        let weak = Rc::downgrade(&chat);
+        chat.plus.connect_clicked(move |_| {
+            if let Some(chat) = weak.upgrade() {
+                chat.pick_image();
+            }
+        });
         let mut button = chat.tabs.first_child();
         for tab in Tab::ALL {
             let Some(widget) = button else { break };
@@ -1195,6 +1210,57 @@ impl Chat {
         self.stay();
     }
 
+    /// The "+" beside the entry: the desktop's own file window, to choose up to four images. What is
+    /// chosen is only named to the core (as `/attach`), which reads it under its own rules.
+    fn pick_image(&self) {
+        let images = gtk::FileFilter::new();
+        images.set_name(Some("Images (PNG, JPEG, WebP)"));
+        for kind in ["image/png", "image/jpeg", "image/webp"] {
+            images.add_mime_type(kind);
+        }
+        let filters = gio::ListStore::new::<gtk::FileFilter>();
+        filters.append(&images);
+        let dialog = gtk::FileDialog::builder().title("An image for Mr. Kiri").modal(false).filters(&filters).build();
+        if let Some(pictures) = glib::user_special_dir(glib::UserDirectory::Pictures).filter(|folder| folder.is_dir()) {
+            dialog.set_initial_folder(Some(&gio::File::for_path(pictures)));
+        }
+        // The panel is on the overlay layer, above every window, and at full size it holds the
+        // keyboard: it steps aside while the file window is open, and comes back as it was.
+        let full = self.panel_size.get() == panel::Size::Full;
+        self.window.set_keyboard_mode(KeyboardMode::OnDemand);
+        self.window.set_visible(false);
+        let weak = self.me.borrow().clone();
+        dialog.open_multiple(gtk::Window::NONE, gio::Cancellable::NONE, move |chosen| {
+            let Some(chat) = weak.upgrade() else { return };
+            if chat.panel_size.get() != panel::Size::Closed {
+                if full && chat.panel_size.get() == panel::Size::Full {
+                    chat.window.set_keyboard_mode(KeyboardMode::Exclusive);
+                }
+                chat.window.present();
+                chat.entry.grab_focus();
+            }
+            let files = match chosen {
+                Ok(files) => files,
+                Err(why) => {
+                    if !why.matches(gtk::DialogError::Dismissed) && !why.matches(gtk::DialogError::Cancelled) {
+                        chat.note("The file window could not be opened. /attach PATH still works.");
+                        eprintln!("kiri-avatar: file dialog: {why}");
+                    }
+                    return; // closed without choosing
+                }
+            };
+            let paths: Vec<String> = (0..files.n_items())
+                .filter_map(|at| files.item(at).and_downcast::<gio::File>().and_then(|file| file.path()))
+                .filter_map(|path| path.to_str().map(str::to_string))
+                .filter(|path| !path.chars().any(char::is_control) && path.chars().count() < 1000)
+                .take(4)
+                .collect();
+            for path in paths {
+                chat.send(&ToCore::Command { text: format!("/attach \"{path}\""), menus: false });
+            }
+        });
+    }
+
     /// Ctrl+V with a picture on the clipboard: it is sent to the core in parts, to go with the next
     /// message. True when the clipboard held a picture (text is pasted as always).
     fn paste_image(&self) -> bool {
@@ -1418,6 +1484,9 @@ impl Chat {
             self.entry.set_placeholder_text(Some(&format!("Paste the key for {name} · Enter stores it · Esc cancels")));
             self.key_for.replace(Some(name));
             return;
+        }
+        if text == "/attach" {
+            return self.pick_image(); // the same as the "+" beside the entry
         }
         if text == "/paste" {
             // The same as Ctrl+V with a picture on the clipboard, for when the key is not at hand.

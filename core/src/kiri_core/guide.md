@@ -297,8 +297,11 @@ A brain with a key but without prices is not counted at all, and `/brain` says s
 A brain whose model takes images can be shown one. Switch "Can look at images" on for that brain (the BRAINS
 page; it asks once). Then, in the chat:
 
-- **Ctrl+V** with a picture on the clipboard (a screenshot, a copied image), or `/paste`;
-- `/attach PATH` for an image file; `/attach` says what is waiting, `/attach clear` drops it.
+- the **+** beside the entry line opens the desktop's file window: choose up to four images (the chat steps
+  aside while it is open and comes back when you have chosen or closed it);
+- **Ctrl+V** with a picture on the clipboard (a screenshot, a copied image);
+- typed instead: `/attach` opens the same file window, `/attach PATH` names a file, `/paste` takes the
+  clipboard's picture, `/attach clear` drops what is waiting (so does the "drop" beside the waiting line).
 
 What waits is shown above the entry line and goes with your next message. PNG, JPEG and WebP, up to 5 MB each,
 up to four at a time. He still sees them for your next three questions, then they are let go; `/clear` lets
