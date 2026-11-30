@@ -357,3 +357,20 @@ studio column, and one conversation is shown at either size.
   minute.
 - **Status is sent only while watched:** the avatar says `watch` when the full size opens and takes it back on
   leaving; the model name is cached for ten seconds so the model server is not polled every two.
+
+## 2026-11-30: The panel's pages are described by the core
+
+The ten tabs of the full panel (chat plus nine pages) are not ten screens built in the avatar. The core sends
+each page as data (text, rows with buttons, setting fields) and the avatar has one view that draws any page.
+
+- **No new way to change anything.** A button carries a command line and is sent as the user's own command; a
+  field is sent as `settings_set`. Both paths existed, were tested, ask where they must and are logged. Asking
+  for a page changes nothing and is refused on the notice socket.
+- **Nothing sensitive on a page:** every text is one plain line cut at 300 characters; a key shows only whether
+  it is stored; the log page shows a fixed list of fields per kind of event (never a tool's parameters, a task's
+  text or a setting's old and new values) and reads at most the last 2 MB of the file.
+- **The avatar stays thin:** a page's widgets exist only while its tab is shown. Measured: at most 6.6 MB kept
+  after the heaviest page (brains) was opened and closed, against a limit of 15 MB; no CPU while closed; with
+  the full panel open about 1.5 to 2% of a core on any tab (his animation drawn in a large window).
+- **Left for later:** a copy button on code blocks in the chat; a "say something" test on the voice page; his
+  shape and monitor are not changed from the behaviour page, because he stands in the panel while it is open.

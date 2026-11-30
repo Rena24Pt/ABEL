@@ -531,7 +531,18 @@ The chat box is also his panel. It has two sizes, and it is the same conversatio
   the same key closes it. On the left is his studio: he teleports in and stands there, and under him are the
   readouts (the brain and model in use, graphics memory, how full the conversation's context is, and coding
   sessions running elsewhere). The full size holds the keyboard while it is open.
-- **Switching:** Ctrl+M, or the small square in the header, goes from one size to the other. Esc closes either;
+- **Pages:** at the full size a row of tabs is under the header; a click, Ctrl+1 to Ctrl+0, or Ctrl+Tab
+  switches. CHAT is the conversation. CHATS: your saved chats by folder (open, move, delete; a folder's
+  instructions and brain). MEMORY: the facts and conversation notes he keeps, with a filter, a line to add a
+  fact and a Forget button on each. BRAINS: every brain's settings, its key (set, never shown), add and
+  remove. MODELS: the local models, load and unload. VOICE: how he sounds and listens. BEHAVIOUR: how he
+  addresses you, rest mode, do not disturb. PRIVACY: private places, local-only folders, budgets, and what
+  he may do without asking. LOG: what he did, newest first, and today's spend (read-only). ABOUT: services,
+  keys, where the settings files are, and this guide.
+  A button does exactly what its command does when typed, and a setting that loosens something still shows
+  its card first. Buttons that remove something are pressed twice ("Sure?"). A button that needs a word
+  from you (Move to, Instructions) puts the start of the command in the entry line for you to finish.
+- **Switching sizes:** Ctrl+M, or the small square in the header, goes from one size to the other. Esc closes either;
   at the small size a second way out is a click on him.
 - **Closing** sends him back to the floor. A question left open when the panel closes counts as "no".
 - `kiri panel open` and `kiri panel close` do only the one thing, for scripts.
