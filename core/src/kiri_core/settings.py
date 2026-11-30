@@ -230,7 +230,9 @@ class _Spec:
     help: str
     choices: tuple[str, ...] = ()
     default: Any = None  # what applies when the file says nothing (None: see ``empty``)
-    optional: bool = True  # may a choice be "none"?
+    optional: bool = True  # may it be "not set"?
+    limits: tuple[float, float] | None = None  # for a number: lowest and highest
+    pattern: re.Pattern | None = None  # for text: what it must look like
 
     @property
     def empty(self) -> Any:
@@ -274,7 +276,44 @@ _ABOUT = {
     "policy": "What he may and may not touch, his places, and what he does without asking.\nExplained in /guide privacy.",
     "cloud": "Budgets, the workspace folder and limits for cloud tasks.\nExplained in /guide cloud.",
     "brains": "The models he can think with, and how far each is trusted.\nExplained in /guide brains.",
+    "voice": "How he sounds and when he listens.\nExplained in /guide voice.",
 }
+
+
+# The voice service's own settings (voice/src/kiri_voice/engines.py). The core does not import that
+# package, so the keys and limits are repeated here; a test keeps the two in step.
+_VOICE_NAME = re.compile(r"^[A-Za-z]{2}_[A-Za-z]{2}-[A-Za-z0-9_]+-(x_low|low|medium|high)$")
+_SOURCE_NAME = re.compile(r"^[A-Za-z0-9_.:+-]{1,200}$")
+
+
+def _voice(key: str, label: str, kind: str, help_: str, **more: Any) -> _Spec:
+    return _Spec(f"voice.{key}", "voice", label, kind, "voice", "", key, help_, **{"optional": False, **more})
+
+
+_VOICE_SPECS: tuple[_Spec, ...] = (
+    _voice("sound", "How he talks", "choice", "Blips in step with the text, or a spoken voice.", choices=("blips", "voice"), default="blips"),
+    _voice("blip_pitch", "How high the blips are", "number", "In hertz: 150 (low) to 800 (high).", default=300.0, limits=(150, 800)),
+    _voice("voice", "His spoken voice", "text", "An installed Piper voice, such as en_GB-alan-medium.", default="en_GB-alan-medium", pattern=_VOICE_NAME),
+    _voice("volume", "How loud he is", "number", "0.05 to 1.0 (1.0 is as loud as the system volume allows).", default=0.4, limits=(0.05, 1.0)),
+    _voice("pace", "How slowly he speaks", "number", "0.7 (fast) to 1.5 (slow). For the spoken voice.", default=1.0, limits=(0.7, 1.5)),
+    _voice("expression", "How much his tone varies", "number", "0.2 (flat) to 1.2 (lively). For the spoken voice.", default=0.667, limits=(0.2, 1.2)),
+    _voice("speak", "Which answers he says aloud", "choice", "Those you asked by voice, all of them, or none.", choices=("spoken", "all", "none"), default="spoken"),
+    _voice("wake_word", "Listen all the time for his name", "switch", "Off: he listens only when you press the key. Takes effect when the voice service restarts."),
+    _voice("microphone", "Microphone", "text", "A PipeWire source name. Not set: the default microphone.", optional=True, pattern=_SOURCE_NAME),
+    _voice("model", "Hearing model", "choice", "Bigger hears better and is slower. Takes effect when the voice service restarts.", choices=("tiny.en", "base.en", "small.en"), default="base.en"),
+)  # fmt: skip
+_SECTION_TITLES["voice"] = "His voice"
+
+
+def _voice_specs(home: Path) -> tuple[_Spec, ...]:
+    """The voice settings; the voice is a choice among the installed ones when they can be listed."""
+    try:
+        installed = tuple(sorted(p.stem for p in (home / ".local/share/kiri/voice/piper").glob("*.onnx") if _VOICE_NAME.fullmatch(p.stem)))
+    except OSError:
+        installed = ()
+    if not installed:
+        return _VOICE_SPECS
+    return tuple(dataclasses.replace(spec, kind="choice", choices=installed) if spec.key == "voice" else spec for spec in _VOICE_SPECS)
 
 
 def _brains(files: Files) -> Brains | None:
@@ -342,7 +381,7 @@ def _brain_specs(brains: Brains) -> list[_Spec]:
 
 def _specs(files: Files, home: Path) -> tuple[_Spec, ...]:
     brains = _brains(files)
-    return (*_POLICY_SPECS, *_CLOUD_SPECS, *(_brain_specs(brains) if brains is not None else ()))
+    return (*_POLICY_SPECS, *_CLOUD_SPECS, *(_brain_specs(brains) if brains is not None else ()), *_voice_specs(home))
 
 
 # --- reading and writing the files -------------------------------------------------------------------
@@ -360,7 +399,7 @@ def _read(path: Path) -> dict:
 
 def _table(raw: dict, dotted: str, create: bool = False) -> dict | None:
     table: Any = raw
-    for part in dotted.split("."):
+    for part in dotted.split(".") if dotted else ():
         if not isinstance(table, dict):
             return None
         if part not in table:
@@ -391,8 +430,11 @@ def _with(raw: dict, spec: _Spec, value: Any) -> dict:
 
 def _tables(raw: dict) -> dict[str, dict]:
     """The file's tables by dotted name, as the writer wants them (brains are one table each)."""
-    out: dict[str, dict] = {}
+    loose = {name: value for name, value in raw.items() if not isinstance(value, dict)}
+    out: dict[str, dict] = {"": loose} if loose else {}  # keys outside any table (the voice file) go first
     for name, table in raw.items():
+        if not isinstance(table, dict):
+            continue
         if name == "brains" and isinstance(table, dict) and all(isinstance(v, dict) for v in table.values()):
             out.update({f"brains.{brain}": settings for brain, settings in table.items()})
         else:
@@ -437,7 +479,17 @@ def _load_brains(text: str, home: Path) -> Brains:
             raise SettingsError("bad_value", _plain(exc, candidate)) from None
 
 
-_LOADERS: dict[str, Callable[[str, Path], Any]] = {"policy": _load_policy, "cloud": _load_cloud, "brains": _load_brains}
+def _load_voice(text: str, home: Path) -> None:
+    """The same checks the voice service makes when it reads its file."""
+    data = tomllib.loads(text)
+    known = {spec.key: spec for spec in _VOICE_SPECS}
+    if set(data) - set(known):
+        raise SettingsError("bad_value", f"The voice file has setting(s) the voice service does not know: {sorted(set(data) - set(known))}.")
+    for key, value in data.items():
+        _check_kind(known[key], value)
+
+
+_LOADERS: dict[str, Callable[[str, Path], Any]] = {"policy": _load_policy, "cloud": _load_cloud, "brains": _load_brains, "voice": _load_voice}
 
 
 def _refuse_what_would_break_him(spec: _Spec, value: Any, files: Files, home: Path) -> None:
@@ -460,6 +512,8 @@ def _check_kind(spec: _Spec, value: Any) -> None:
     def bad(what: str) -> SettingsError:
         return SettingsError("bad_value", f"{spec.label}: {what}.")
 
+    if value is None and not spec.optional:
+        raise bad("this cannot be left empty")
     if spec.kind == "switch":
         if value is not True and value is not False:
             raise bad("this is a switch, on or off")
@@ -469,12 +523,16 @@ def _check_kind(spec: _Spec, value: Any) -> None:
     elif spec.kind == "number":
         if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))):
             raise bad("this is a number")
+        if value is not None and spec.limits is not None and not spec.limits[0] <= value <= spec.limits[1]:
+            raise bad(f"it must be from {spec.limits[0]:g} to {spec.limits[1]:g}")
     elif spec.kind == "choice":
         if (value is None and not spec.optional) or (value is not None and value not in spec.choices):
             raise bad(f"choose one of: {', '.join(spec.choices) or 'nothing fits yet'}")
     elif spec.kind == "text":
         if value is not None and (not isinstance(value, str) or not value.strip() or len(value) > 4096):
             raise bad("this is a line of text")
+        if value is not None and spec.pattern is not None and not spec.pattern.fullmatch(value):
+            raise bad("that is not a name of the right form")
     else:
         raise SettingsError("not_allowed", f"{spec.label} cannot be changed this way.")
 

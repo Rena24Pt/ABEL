@@ -24,7 +24,8 @@ MAX_HEARD_CHARS = 1000
 class Voice:
     def __init__(self, *, ears, mouth, microphone: Callable[[], object], speaker, report: Callable[[str, str | None], None],
                  sound_file: Callable[[], object], speak: str = "spoken", wake_word: bool = False,
-                 clock: Callable[[], float] = time.monotonic, blipper=None) -> None:  # fmt: skip
+                 clock: Callable[[], float] = time.monotonic, blipper=None, reload: Callable[[], dict] | None = None) -> None:  # fmt: skip
+        self._reload = reload  # reads the settings file again and builds the parts that depend on it
         self.blipper = blipper  # with one, he "talks" in blips in step with the text instead of a voice
         self.ears, self.mouth, self.speaker = ears, mouth, speaker
         self._microphone, self._sound_file, self._report = microphone, sound_file, report
@@ -34,6 +35,20 @@ class Voice:
         self._speaking = False
         self._closed = False
         self._last_use = clock()
+
+    # --- the settings changed ------------------------------------------------------------------
+
+    def reload(self) -> bool:
+        """Read the settings again and use them from the next thing he says or hears. Returns whether
+        something only a restart can change was changed too (the wake word, the hearing model).
+        Settings that cannot be read change nothing: the error is the caller's to report."""
+        if self._reload is None:
+            raise RuntimeError("this voice cannot read its settings again")
+        new = self._reload()
+        parts = (new["mouth"], new["speaker"], new["blipper"], new["speak"], new["microphone"])  # all there, or nothing changes
+        with self._lock:
+            self.mouth, self.speaker, self.blipper, self.speak_policy, self._microphone = parts
+        return new.get("restart") is True
 
     # --- listening on request ------------------------------------------------------------------
 

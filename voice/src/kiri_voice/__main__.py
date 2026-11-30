@@ -8,6 +8,7 @@ and from Mr. Kiri's core) and tells the core what it hears through the core's no
     {"type": "voices"}                                        the installed voices, and his
     {"type": "hush"}                                          stop talking and listening
     {"type": "status"}
+    {"type": "reload"}                                        read voice.toml again (after a change)
 
 Every request gets one line back: ``{"ok": true, "state": "idle"|"listening"|"speaking"}``.
 The socket is the user's own (mode 600, peer checked); nothing here runs a command from a
@@ -82,6 +83,15 @@ def answer(voice: Voice, line: bytes) -> dict:
         return {"ok": True, "state": voice.status()}
     if kind == "status" and set(request) == {"type"}:
         return {"ok": True, "state": voice.status()}
+    if kind == "reload" and set(request) == {"type"}:
+        # The settings file was changed (by the control panel): read it again. It reads its own file
+        # and nothing it is told; what went wrong is in the service's log, not in the answer.
+        try:
+            restart = voice.reload()
+        except Exception as exc:  # noqa: BLE001
+            print(f"kiri-voice: settings not reloaded: {exc}", file=sys.stderr, flush=True)
+            return {"ok": False, "error": "The voice settings could not be read; the old ones stay in use."}
+        return {"ok": True, "state": voice.status(), "restart_needed": restart}
     return {"ok": False, "error": "not a request"}
 
 
@@ -208,9 +218,16 @@ def main() -> int:
     except ConfigError as exc:
         print(f"kiri-voice: {exc}", file=sys.stderr)
         return 2
+    def again() -> dict:
+        new = Config.load()
+        return {"mouth": Mouth(new.voice, pace=new.pace, expression=new.expression), "speaker": Speaker(new.volume),
+                "blipper": Blipper(new.blip_pitch) if new.sound == "blips" else None, "speak": new.speak,
+                "microphone": lambda: Microphone(new.microphone),
+                "restart": new.wake_word != config.wake_word or new.model != config.model}  # fmt: skip
+
     voice = Voice(ears=Ears(config.model), mouth=Mouth(config.voice, pace=config.pace, expression=config.expression), microphone=lambda: Microphone(config.microphone),
                   speaker=Speaker(config.volume), report=report_to_core, sound_file=sound_file, speak=config.speak, wake_word=config.wake_word,
-                  blipper=Blipper(config.blip_pitch) if config.sound == "blips" else None)  # fmt: skip
+                  blipper=Blipper(config.blip_pitch) if config.sound == "blips" else None, reload=again)  # fmt: skip
     stop = threading.Event()
 
     def end(signum: int, frame: object) -> None:

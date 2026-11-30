@@ -354,3 +354,62 @@ def test_without_a_brains_file_brain_settings_are_not_offered(files, home) -> No
     assert "cloud" in sections and not any(s.startswith("brains.") for s in sections) and "defaults" not in sections
     with pytest.raises(SettingsError):
         settings.plan(files, home, "brains.local.model", "x")
+
+
+# --- voice settings ----------------------------------------------------------------------------------
+
+VOICE_TOML = 'sound = "blips"\nblip_pitch = 300\nvoice = "en_GB-alan-medium"\nvolume = 0.4\nspeak = "all"\nwake_word = false\n'
+
+
+def voice_fields(files, home) -> dict:
+    return {f.id: f for s in settings.snapshot(files, home) if s.id == "voice" for f in s.fields}
+
+
+def test_every_voice_setting_is_listed_with_its_value_and_never_asks(files, home) -> None:
+    files.voice.write_text("# mine\n" + VOICE_TOML)
+    fields = voice_fields(files, home)
+    assert set(fields) == {f"voice.{k}" for k in ("sound", "blip_pitch", "voice", "volume", "pace", "expression", "speak", "wake_word", "microphone", "model")}
+    assert (fields["voice.sound"].value, fields["voice.volume"].value, fields["voice.speak"].value) == ("blips", 0.4, "all")
+    assert fields["voice.pace"].value == 1.0 and fields["voice.wake_word"].value is False and fields["voice.microphone"].value is None  # what applies when not written
+    assert fields["voice.sound"].choices == ("blips", "voice") and fields["voice.speak"].choices == ("spoken", "all", "none")
+    assert all(f.asks == "" and f.label and f.help for f in fields.values())
+
+
+@pytest.mark.parametrize(("field", "new"), [("voice.volume", 0.7), ("voice.sound", "voice"), ("voice.wake_word", True), ("voice.speak", "none"),
+                                            ("voice.blip_pitch", 450), ("voice.pace", 1.2), ("voice.microphone", "alsa_input.usb-Mic_1.mono"), ("voice.voice", "en_US-amy-medium")])  # fmt: skip
+def test_a_voice_change_is_written_flat_and_reads_back(files, home, field, new) -> None:
+    files.voice.write_text(VOICE_TOML)
+    planned = settings.plan(files, home, field, new)
+    assert planned.widens is False
+    settings.write(planned)
+    data = tomllib.loads(files.voice.read_text())
+    assert data[field.split(".")[1]] == new and data["sound"] in ("blips", "voice") and not any(isinstance(v, dict) for v in data.values())  # no tables: the voice service reads flat keys
+    assert voice_fields(files, home)[field].value == new
+
+
+@pytest.mark.parametrize(("field", "bad"), [("voice.volume", 0.0), ("voice.volume", 1.5), ("voice.volume", "loud"), ("voice.volume", True), ("voice.sound", "beeps"),
+                                            ("voice.speak", "sometimes"), ("voice.blip_pitch", 100), ("voice.blip_pitch", 900), ("voice.pace", 0.1), ("voice.expression", 2),
+                                            ("voice.voice", "../../etc/passwd"), ("voice.voice", "alan"), ("voice.microphone", "a b; rm"), ("voice.wake_word", "yes"),
+                                            ("voice.model", "gigantic"), ("voice.volume", None), ("voice.sound", None)])  # fmt: skip
+def test_voice_values_out_of_range_are_refused(files, home, field, bad) -> None:
+    files.voice.write_text(VOICE_TOML)
+    with pytest.raises(SettingsError) as refused:
+        settings.plan(files, home, field, bad)
+    assert refused.value.code == "bad_value" and files.voice.read_text() == VOICE_TOML
+
+
+def test_the_core_and_the_voice_service_agree_on_the_keys() -> None:
+    import re
+
+    source = (Path(__file__).parents[2] / "voice/src/kiri_voice/engines.py").read_text()
+    known = set(re.findall(r'"([a-z_]+)"', re.search(r"unknown = set\(data\) - \{([^}]*)\}", source).group(1)))
+    assert known == {spec.key for spec in settings._VOICE_SPECS} and len(known) == 10
+    for name, pattern in [("_VOICE_RE", settings._VOICE_NAME), ("_SOURCE_RE", settings._SOURCE_NAME)]:
+        assert re.search(rf'^{name} = re\.compile\(r"(.*)"\)$', source, re.M).group(1) == pattern.pattern, name
+
+
+def test_top_level_keys_can_be_written(tmp_path) -> None:
+    text = toml_out.dumps({"": {"volume": 0.4, "sound": "blips"}, "extra": {"k": 1}}, "x")
+    assert tomllib.loads(text) == {"volume": 0.4, "sound": "blips", "extra": {"k": 1}}
+    with pytest.raises(ValueError):
+        toml_out.dumps({"t": {"k": 1}, "": {"late": 2}}, "x")  # top-level keys must come first, or they would join the table above

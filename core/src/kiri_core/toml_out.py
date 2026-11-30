@@ -49,10 +49,15 @@ def _text(text: str) -> str:
 def dumps(tables: Mapping[str, Mapping[str, Value | None]], about: str) -> str:
     """The file's text: his header, ``about`` as comment lines, then each table in the order given."""
     lines = [HEADER_MARK] + [f"# {' '.join(line.split())}" for line in about.splitlines() if line.strip()]
-    for name, table in tables.items():
-        if not isinstance(name, str) or not name or not all(_KEY_RE.fullmatch(part) for part in name.split(".")):
+    for position, (name, table) in enumerate(tables.items()):
+        if name == "":  # keys of the file itself, outside any table: only before the first table
+            if position != 0:
+                raise ValueError("keys outside a table must be written first")
+            lines.append("")
+        elif not isinstance(name, str) or not all(_KEY_RE.fullmatch(part) for part in name.split(".")):
             raise ValueError(f"not a table name that can be written: {name!r}")
-        lines += ["", f"[{name}]"]
+        else:
+            lines += ["", f"[{name}]"]
         for key, v in table.items():
             if not isinstance(key, str) or not _KEY_RE.fullmatch(key):
                 raise ValueError(f"not a key that can be written: {key!r}")

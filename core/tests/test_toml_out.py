@@ -28,7 +28,7 @@ def test_text_cannot_add_lines_or_keys_of_its_own(nasty) -> None:
 
 
 @pytest.mark.parametrize("bad", [{"t": {"k": {"a": 1}}}, {"t": {"k": [1, 2]}}, {"t": {"k": float("nan")}}, {"t": {"k": float("inf")}}, {"t": {"bad key": 1}},
-                                 {"bad table!": {"k": 1}}, {"t": {"k": [["a"]]}}, {"t": {"k": b"bytes"}}, {"t": {"": 1}}, {"a..b": {"k": 1}}, {"": {"k": 1}}])  # fmt: skip
+                                 {"bad table!": {"k": 1}}, {"t": {"k": [["a"]]}}, {"t": {"k": b"bytes"}}, {"t": {"": 1}}, {"a..b": {"k": 1}}])  # fmt: skip
 def test_what_cannot_be_written_safely_is_refused(bad) -> None:
     with pytest.raises(ValueError):
         toml_out.dumps(bad, "x")

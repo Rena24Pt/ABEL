@@ -462,3 +462,60 @@ def test_the_blipper_writes_a_real_quiet_sound_file(tmp_path: Path) -> None:
         assert (w.getnchannels(), w.getsampwidth(), w.getframerate()) == (1, 2, 22050)
         samples = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
     assert 0.5 < len(samples) / 22050 < 1.2 and 0 < np.max(np.abs(samples)) < 0.4 * 32767
+
+
+# --- reading the settings again (after the control panel changed them) ---------------------------------
+
+
+def test_reload_takes_the_new_voice_volume_and_sound_into_use(tmp_path: Path) -> None:
+    new_mouth, new_speaker, blipper = Mouth(), Speaker(), object()
+    loads = []
+
+    def load() -> dict:
+        loads.append(1)
+        return {"mouth": new_mouth, "speaker": new_speaker, "blipper": blipper, "speak": "none", "microphone": lambda: "the new mic", "restart": False}
+
+    voice, _ = make(tmp_path, reload=load)
+    old_mouth = voice.mouth
+    assert voice.reload() is False and loads == [1]
+    assert voice.mouth is new_mouth and voice.mouth is not old_mouth and voice.speaker is new_speaker and voice.blipper is blipper
+    assert voice.speak_policy == "none" and voice._microphone() == "the new mic"
+
+
+def test_reload_says_when_a_restart_is_needed(tmp_path: Path) -> None:
+    voice, _ = make(tmp_path, reload=lambda: {"mouth": Mouth(), "speaker": Speaker(), "blipper": None, "speak": "all", "microphone": lambda: None, "restart": True})
+    assert voice.reload() is True and voice.blipper is None and voice.speak_policy == "all"
+
+
+def test_settings_that_cannot_be_read_change_nothing(tmp_path: Path) -> None:
+    def broken() -> dict:
+        raise ValueError("volume must be a number")
+
+    voice, _ = make(tmp_path, reload=broken, speak="spoken")
+    before = (voice.mouth, voice.speaker, voice.blipper, voice.speak_policy)
+    with pytest.raises(ValueError):
+        voice.reload()
+    assert (voice.mouth, voice.speaker, voice.blipper, voice.speak_policy) == before
+    half, _ = make(tmp_path, reload=lambda: {"mouth": Mouth()})  # an incomplete answer is as good as none
+    before = (half.mouth, half.speaker)
+    with pytest.raises(KeyError):
+        half.reload()
+    assert (half.mouth, half.speaker) == before
+    plain, _ = make(tmp_path)
+    with pytest.raises(RuntimeError):
+        plain.reload()
+
+
+def test_the_reload_request_over_the_socket_protocol(tmp_path: Path) -> None:
+    from kiri_voice.__main__ import answer as handle
+
+    voice, _ = make(tmp_path, reload=lambda: {"mouth": Mouth(), "speaker": Speaker(), "blipper": None, "speak": "all", "microphone": lambda: None, "restart": True})
+    assert handle(voice, b'{"type": "reload"}') == {"ok": True, "state": voice.status(), "restart_needed": True}
+    assert handle(voice, b'{"type": "reload", "path": "/etc/passwd"}')["ok"] is False  # it reads its own file, nothing it is told
+
+    def broken() -> dict:
+        raise ValueError("secret detail about a path")
+
+    bad, _ = make(tmp_path, reload=broken)
+    answer = handle(bad, b'{"type": "reload"}')
+    assert answer["ok"] is False and "secret detail" not in answer["error"] and "old" in answer["error"]
