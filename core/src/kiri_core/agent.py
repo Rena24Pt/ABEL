@@ -42,6 +42,7 @@ from kiri_core.outgoing import blank_secrets, find_secrets
 from kiri_core.permissions import Policy
 from kiri_core.reminders import Reminders
 from kiri_core.tools import Confirmer, ToolError, ToolRegistry, ToolResult
+from kiri_core.tools.brain import SwitchBrain
 from kiri_core.tools.cloud import CloudCommand, EscalateToCloud
 from kiri_core.tools.files import ListDir, ReadFile
 from kiri_core.tools.git import GitCommit, GitDiff, GitLog, GitPush, GitRunner, GitStatus
@@ -199,6 +200,7 @@ def build_registry(
     undo_dir: Path | None = None,
     groups: Collection[str] | None = None,
     memory: Memory | None = None,
+    brains: Any = None,
 ) -> ToolRegistry:
     """The tools offered to a brain.
 
@@ -228,6 +230,8 @@ def build_registry(
         registry.register(SystemStatus(policy))
         registry.register(DiskUsage(policy))
         registry.register(TopApps(policy))
+        if brains is not None:
+            registry.register(SwitchBrain(brains))  # "switch to the cloud": asked first, done after the answer
         if policy.system_map is not None:
             registry.register(SystemMap(policy))
     if assistant and allowed("notes"):

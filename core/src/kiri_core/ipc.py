@@ -1133,6 +1133,19 @@ class IpcServer:
             return
         typing_ms = self._speak(reply.text, spoken) if not reply.error_code else None
         self._send_reply(link, reply, typing_ms=typing_ms)
+        session = self.agent.session
+        wanted = session.switch_wanted if session is not None else None
+        if wanted is not None:
+            # He was asked to think with another brain, and the user said yes to the card: done now
+            # that his answer is out. The conversation starts fresh on the new one.
+            session.switch_wanted = None
+            try:
+                brain = session.switch(self.agent, wanted, asked=True)
+                where = "on this machine" if brain.location == "local" else "on another machine"
+                link.send({"type": "reset_done"})
+                link.send({"type": "command_result", "text": sanitize(f"Now thinking with {brain.name} ({where}). A fresh conversation.")})
+            except Exception as exc:  # no key, no such brain any more: he stays as he is, and says so
+                link.send(_error("not_switched", sanitize(f"I could not switch: {exc}")))
         if self.agent.game_opened:
             # He just started a game for the user: its memory is wanted now, so he rests at once
             # (after his answer, so that the model is not loaded again to say it).

@@ -44,6 +44,26 @@ class Session:
     llm_factory: Callable[[Brain], ChatModel] | None = None  # tests put a scripted model here
     keys_path: Path | None = None  # the API keys file; None: the default one
     _asked: set[str] = field(default_factory=set)  # remote brains the user said yes to since the start
+    switch_wanted: str | None = None  # the model's switch_brain tool was approved: done after the answer
+    _current: str | None = None  # the brain the agent thinks with now
+
+    # --- what the switch_brain tool needs (tools/brain.py) -----------------------------------------
+
+    def chat_brains(self) -> dict[str, Brain]:
+        return {name: brain for name, brain in self.brains.all.items() if brain.kind == "tools"}
+
+    def current_brain(self) -> str | None:
+        return self._current
+
+    def default_brain(self) -> str:
+        return self.brains.chat
+
+    def stand_in(self) -> str | None:
+        return getattr(self.brains, "rest", None)
+
+    def check_usable(self, brain: Brain) -> None:
+        """Raises ``BrainError`` when the brain cannot be used (its key is not stored)."""
+        self._key(brain)
 
     def agent(self) -> Agent:
         """A new agent that thinks with the default chat brain."""
@@ -57,20 +77,24 @@ class Session:
         agent = Agent(self._llm(brain, self._key(brain)), self._registry(brain), self.audit, cloud=self.cloud,
                       models=self._models(brain), context=self.context, policy=self.policy)  # fmt: skip
         agent.brain, agent.session = brain, self
+        self._current = brain.name
         agent.memory = self.memory
         agent.chats = self.chats
         agent.persona = persona.prompt(self.policy.address)  # the same manner whichever brain speaks
         return agent
 
-    def switch(self, agent: Agent, name: str) -> Brain:
+    def switch(self, agent: Agent, name: str, *, asked: bool = False) -> Brain:
         """Make ``name`` the brain this agent thinks with. Raises ``BrainError``.
 
         A brain on another machine is used only after the user's yes: from then on what they type
-        and what its tools read is sent there.
+        and what its tools read is sent there. ``asked``: that yes was just given (to the card of
+        the ``switch_brain`` tool, which shows the same), so it is not asked for twice.
         """
         brain = self._chat_brain(name)
         api_key = self._key(brain)  # first: a brain whose key is missing is refused before anything is asked
-        if brain.location != "local" and self._must_ask(brain):
+        if asked and brain.location != "local":
+            self._asked.add(brain.name)
+        elif brain.location != "local" and self._must_ask(brain):
             self._confirm_remote(agent, brain)
             self._asked.add(brain.name)
         agent.end_conversation()  # noted by the brain that had the conversation, before it is replaced
@@ -78,6 +102,7 @@ class Session:
         agent.off_machine = brain.location != "local"
         agent.memory = self.memory if brain.location == "local" else None
         agent.llm, agent.registry, agent.models, agent.brain = llm, self._registry(brain), self._models(brain), brain
+        self._current = brain.name
         agent.reset()
         return brain
 
@@ -154,8 +179,10 @@ class Session:
         policy = self._policy(brain)
         # Memory is for brains on this machine: one elsewhere neither sees the facts nor saves any.
         memory = self.memory if brain.location == "local" else None
+        # Changing brains by asking is only on offer when there is another chat brain to change to.
+        switcher = self if len(self.chat_brains()) > 1 else None
         return build_registry(policy, cloud=self.cloud, context=self.context, desktop=self.desktop,
-                              assistant=True, reminders=self.reminders, groups=brain.tools, memory=memory)  # fmt: skip
+                              assistant=True, reminders=self.reminders, groups=brain.tools, memory=memory, brains=switcher)  # fmt: skip
 
     def _models(self, brain: Brain) -> ModelManager | None:
         if brain.location != "local":

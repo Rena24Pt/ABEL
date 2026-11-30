@@ -87,6 +87,10 @@ What asks: git commit and push, opening files, links and apps, notes, reminders,
 A **brain** is a model Mr. Kiri can think with. Each brain has a name, its own settings and its own tools,
 so you can give a small or less trusted model fewer abilities than your main one.
 
+You can also just ask him: "change to cloud mode", "go back to the local model", "switch to NAME". He shows
+where that brain is and what will be sent there, and asks first; the change comes right after his answer and
+starts a fresh conversation. Asked which brain or model he is, he says the one he is really using.
+
 There are two kinds:
 
 - `kind = "tools"`: any server that speaks the OpenAI chat API (PolyStrata, LM Studio, llama.cpp, Ollama).

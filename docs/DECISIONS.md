@@ -396,3 +396,18 @@ Rest mode waited to see a fullscreen window with a busy GPU for twenty seconds, 
 a game is launched; the owner unloaded the model by hand meanwhile (seen in the log, twice). Now `open_app` on
 an entry in the Game category that is not a launcher (Steam itself, Lutris, Heroic) makes him rest as soon as
 his answer is out, and he waits three minutes for the game's window before the usual waking rules apply.
+
+## 2026-11-30: Changing brains by asking him (`switch_brain`)
+
+The owner wanted to say "change to cloud mode". A new typed tool, `switch_brain(brain)`: "local", "cloud" or a
+brain's name; offered only when there is a second chat brain.
+
+- **Always asked**, whatever the brain's own trust setting, because it is the model that proposes it. The card
+  shows what the `/brain` command shows before a remote brain: where it is, whether the connection is
+  encrypted, and that what is typed and what its tools read goes there.
+- **Level `change`, not `cloud`:** the switch itself sends nothing (the conversation starts fresh and the old
+  one is not sent). This lets the question be asked in the speech bubble and answered by voice. It is not on
+  the "don't ask" list and cannot be put there.
+- **Made after the answer:** the brain that is answering cannot be replaced while it answers, so the tool only
+  notes the wish and the interface switches once the answer is out, without asking a second time.
+- He is also told, in the line about himself, which brain and model he is using right now.
