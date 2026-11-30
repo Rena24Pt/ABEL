@@ -1319,7 +1319,10 @@ impl Chat {
     fn typed(&self, input: &str) {
         // A key typed into the masked field: sent to be sealed, and kept nowhere here (not in the
         // log, not in the lines the up arrow brings back).
-        if let Some(name) = self.key_for.borrow().clone() {
+        // (The name is taken out first: ending the entry changes that very cell, and a value still
+        // being read from it there stopped the whole program. Found by the owner.)
+        let key_for = self.key_for.borrow().clone();
+        if let Some(name) = key_for {
             self.end_key_entry();
             match protocol::key_value(input) {
                 Some(value) if self.connection.borrow().is_some() => self.send(&ToCore::KeySet { name, value }),
@@ -1656,7 +1659,11 @@ impl Chat {
                 self.set_tag(Tag::Standby, "");
                 self.tell_body(Body::Mood(Mood::Idle));
                 if let Some(text) = self.say_first.take() {
-                    self.typed(&text);
+                    // Each line is typed and sent in turn (for trying things that take two lines,
+                    // like a key and its value, without a keyboard).
+                    for line in text.lines() {
+                        self.typed(line);
+                    }
                 }
                 if let Some(text) = self.type_first.take() {
                     self.entry.set_text(&text);
