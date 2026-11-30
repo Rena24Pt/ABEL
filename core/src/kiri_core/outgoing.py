@@ -64,6 +64,17 @@ def find_secrets(text: str) -> list[str]:
     return [name for name, _, pattern in _SECRET_RULES if pattern.search(text)]
 
 
+BLANK = "[removed: looked like a secret]"
+
+
+def blank_secrets(text: str) -> str:
+    """``text`` with everything a secret rule matches replaced by ``BLANK``: for text that is kept
+    (a saved chat) rather than sent, where refusing the whole of it would lose the rest."""
+    for _, _, pattern in _SECRET_RULES:
+        text = pattern.sub(BLANK, text)
+    return text
+
+
 def check_task(text: str) -> str:
     """Return the trimmed task text if it may be sent, else raise ``ToolError``."""
     if not isinstance(text, str) or "\x00" in text:
