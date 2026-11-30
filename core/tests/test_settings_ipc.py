@@ -87,7 +87,7 @@ def fields(message: dict) -> dict:
 
 def test_the_settings_are_listed(world) -> None:
     w = world()
-    assert w.him.hello["protocol"] == PROTOCOL == 4
+    assert w.him.hello["protocol"] == PROTOCOL == 5
     w.him.send({"type": "settings_get"})
     listed = w.him.until("settings")
     by_id = fields(listed)
@@ -138,6 +138,7 @@ def test_a_lost_connection_while_the_card_is_open_makes_nothing_happen(world) ->
     before = w.files.policy.read_bytes()
     w.him.send({"type": "settings_set", "field": "dont_ask.add_note", "value": True})
     w.him.until("confirm_request")
+    w.him.file.close()  # both: a socket with a file object on it stays open until the file is closed too
     w.him.sock.close()
     again = None
     for _ in range(50):  # the server lets go of the old connection, then takes a new one

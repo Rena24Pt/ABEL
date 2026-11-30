@@ -1,6 +1,6 @@
 # IPC protocol: avatar ↔ core
 
-Version 4. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
+Version 5. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
 user typed or clicked. They talk over a Unix socket.
 
 - **Socket:** `$XDG_RUNTIME_DIR/kiri.sock`, created by the core with mode 600. Start the core with
@@ -19,6 +19,8 @@ user typed or clicked. They talk over a Unix socket.
 | `assistant_message` | `text`, `request_id`, `source` (`local`, `cloud`, ...), `actions`, `cost_usd` (number or null), `context_used` and `context_size` (tokens, or null), `face` (one of his expressions, or null) | the answer, how full the model's context is after it, and the expression he chose for it. With `typing_ms` (a number, or null) the avatar types the text out one character every that many milliseconds, in step with the blips the voice service plays for it; null: shown at once. The core only sends a face from its fixed list; the avatar checks the name against its own list again before it becomes a file name |
 | `command_result` | `text` | what one of Mr. Kiri's own commands had to say |
 | `completions` | `for` (the typed text it answers), `items` (list of `{text, note}`) | suggestions for what is being typed |
+| `panel` | `action`: `toggle`, `open` or `close` | the user asked for the panel (`kiri panel`, bound to a key); the avatar shows or hides it |
+| `status` | `brain`, `model` (names or null), `gpu_used_mb`, `gpu_total_mb` (numbers or null), `resting` | the readouts for the panel's studio, sent only while the avatar watches (see "The panel") |
 | `settings` | `sections`: list of `{id, title, fields}`; a field is `{id, label, kind, value, choices, help, asks}` | every setting as it is now (see "Settings") |
 | `settings_done` | `field`, `ok` (true), `asked` (was a card shown?) | one change was made; a fresh `settings` follows |
 | `menu` | `for` (the command it answers), `title`, `note`, `items` (list of `{label, detail}` plus exactly one of `run`, `more`, `fill`) | the choices a command still needs (see "Menus") |
@@ -42,6 +44,7 @@ reached.
 | `reset` | | forget the conversation |
 | `command` | `text` (1 to 4000 characters, starts with `/`), `menus` (true or false; may be left out: false) | one of Mr. Kiri's own commands; the core runs it and never shows it to a model. With `menus` true, a command that still needs a choice is answered with `menu` and not run |
 | `complete` | `text` (at most 200 characters) | what is typed so far; answered with `completions` |
+| `watch` | `on` (true or false) | the full panel is open (or closed again): send `status` meanwhile |
 | `settings_get` | | list the settings; answered with `settings` |
 | `settings_set` | `field` (a field's id), `value` (true/false, a number, text, a list of text, or null for "not set") | change one setting (see "Settings") |
 | `key_set` | `name` (lowercase, as in a brain's `key`), `value` (1 to 512 characters, one line) | store an API key; it is sealed and never sent back |
@@ -72,6 +75,17 @@ A command that is complete, unknown, or whose menu cannot be built is simply run
 core alone knows the choices; the avatar draws what it is sent. A picked item is an ordinary command line: it
 goes through the same handler, checks, confirmations and log as a typed one. A menu has at most 16 items;
 when more exist, `note` says how to reach them.
+
+## The panel
+
+Since version 5. `kiri panel [open|close]` (meant for a key) sends `{"type": "panel", "action": ...}` to the
+notice socket; the core answers `{"type": "panel_done", "shown": true|false}` and passes the message on to
+the avatar, which shows or hides its panel. The core does nothing else with it, and at most 30 a minute.
+
+While its full panel is open the avatar sends `{"type": "watch", "on": true}`. The core then sends `status`
+at once and every two seconds: the brain in use, the loaded local model, the GPU's memory and whether he is
+resting. A value that cannot be had is null, never an error. `{"type": "watch", "on": false}`, or the avatar
+going away, ends it: while nobody watches nothing is looked up and no thread runs.
 
 ## Settings
 

@@ -19,6 +19,7 @@ usage: kiri notify [--title TITLE] [--no-fallback] TEXT...
        kiri say [--voice NAME] TEXT...
        kiri voices
        kiri hush
+       kiri panel [open|close]
        kiri session working|waiting|done|error|gone [--source claude-code|codex] [--project NAME]
 
   notify   say something through Mr. Kiri: he comes over and shows it. Without him, a desktop
@@ -29,9 +30,26 @@ usage: kiri notify [--title TITLE] [--no-fallback] TEXT...
            voice for this one sentence.
   voices   the voices that are installed, and which one is his.
   hush     he stops talking and listening at once.
+  panel    open his panel, or close it when it is open (bind it to a key); open or close says which.
   session  for a coding agent's hooks: tells Mr. Kiri that a session is working, waits for you, is
            done, failed or is gone. It reads the hook's own data on its input only for the session's
            id and folder name, prints nothing, and always succeeds, so it can never disturb the agent."""
+
+
+def panel(action: str) -> int:
+    """Open, close or toggle Mr. Kiri's panel (bind it to a key). 0: he showed it; 1: he is not running."""
+    from kiri_core.ipc import NOTIFY_SOCKET_NAME, IpcError, default_socket_path
+
+    try:
+        path = default_socket_path().with_name(NOTIFY_SOCKET_NAME)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(3)
+            sock.connect(str(path))
+            sock.sendall(json.dumps({"type": "panel", "action": action}).encode("utf-8") + b"\n")
+            reply = json.loads(sock.recv(4096).split(b"\n", 1)[0].decode("utf-8"))
+    except (OSError, ValueError, IpcError):
+        return 1
+    return 0 if isinstance(reply, dict) and reply.get("shown") is True else 1
 
 
 def voice(request: dict, show: bool = False) -> int:
@@ -80,6 +98,11 @@ def main(argv: list[str] | None = None) -> int:
         return voice({"type": "voices"}, show=True)
     if args == ["hush"]:
         return voice({"type": "hush"})
+    if args[:1] == ["panel"]:
+        if len(args) > 2 or args[1:] not in ([], ["open"], ["close"]):
+            print(USAGE, file=sys.stderr)
+            return 2
+        return panel(args[1] if len(args) == 2 else "toggle")
     asked_for_help = args[:1] in (["-h"], ["--help"], ["help"])
     print(USAGE, file=sys.stdout if asked_for_help else sys.stderr)
     return 0 if asked_for_help else 2

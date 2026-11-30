@@ -39,8 +39,10 @@ from kiri_core.agent import Agent, AgentReply
 from kiri_core.confirm import DenyAll
 from kiri_core.sessions import Sessions
 from kiri_core.tools.base import ConfirmRequest, PermissionLevel
+from kiri_core.text import sanitize
+from kiri_core.tools import system as system_tools
 
-PROTOCOL = 4
+PROTOCOL = 5
 MAX_TYPED_CHARS = 200  # how much typed text a suggestion request may carry
 CONTEXT_SIZE_TTL_S = 30.0
 MAX_LINE_BYTES = 64 * 1024
@@ -58,6 +60,9 @@ VOICE_SOCKET_NAME = "kiri-voice.sock"  # the voice service's own socket: answers
 MAX_HEARD_CHARS = 1000
 VOICE_EVENTS_PER_MINUTE = 60
 SESSION_EVENTS_PER_MINUTE = 120
+PANEL_EVENTS_PER_MINUTE = 30
+STATUS_EVERY_S = 2.0  # how often a watching panel is told the brain, the model and the GPU memory
+STATUS_MODEL_TTL_S = 10.0  # the model server is asked which model is loaded at most this often
 VOICE_ANSWER_TIMEOUT_S = 0.5  # the voice only has to say what it will do; an answer never waits longer for it
 
 
@@ -180,9 +185,24 @@ class _KeySet(_Strict):
         return value
 
 
+class _Panel(_Strict):
+    """``kiri panel``: open, close or toggle the avatar's panel. Passed on to the avatar, which decides nothing else."""
+
+    type: Literal["panel"]
+    action: Literal["toggle", "open", "close"]
+
+
+class _Watch(_Strict):
+    """The avatar's full panel is open (or closed again): send it the readouts meanwhile."""
+
+    type: Literal["watch"]
+    on: bool
+
+
 _INCOMING = {"user_message": _UserMessage, "confirm_response": _ConfirmResponse, "reset": _Reset, "command": _Command,
              "complete": _Complete, "notify": _Notify, "voice": _Voice, "session": _SessionEvent,
-             "settings_get": _SettingsGet, "settings_set": _SettingsSet, "key_set": _KeySet}  # fmt: skip
+             "settings_get": _SettingsGet, "settings_set": _SettingsSet, "key_set": _KeySet,
+             "panel": _Panel, "watch": _Watch}  # fmt: skip
 # What only the avatar's own connection may send; the notice socket refuses these.
 _MAIN_ONLY = (_SettingsGet, _SettingsSet, _KeySet)
 
@@ -304,7 +324,13 @@ class IpcServer:
         voice_path: Path | None = None,
         files: settings.Files | None = None,
         rebuild: Callable[[], Agent] | None = None,
+        status: Callable[[], dict] | None = None,
     ) -> None:
+        # Where the readouts of a watching panel come from (tests give their own).
+        self._status_source = status if status is not None else self._look
+        self._watch: threading.Event | None = None  # set to end the readouts that are being sent
+        self._status_model: tuple[float, str | None] = (0.0, None)
+        self._panel_times: list[float] = []
         self.agent = agent
         # Where the settings live, and how a new agent is made from them after one changed. Without
         # the files, settings cannot be read or changed from the avatar.
@@ -412,6 +438,9 @@ class IpcServer:
             if isinstance(message, _SessionEvent):
                 link.send(self._session_event(message))
                 return
+            if isinstance(message, _Panel):
+                link.send(self._panel_event(message))
+                return
             text = clean_notice(message.text) if isinstance(message, _Notify) else ""
             if not text:
                 link.send(_error("bad_message", "That is not a notice I can show."))
@@ -491,6 +520,7 @@ class IpcServer:
                 self.agent.confirmer = DenyAll()
                 self._current = None
                 self._avatar = None
+                self._watching(link, False)  # nobody is looking at the readouts any more
                 try:
                     self.agent.audit.log("ipc_disconnect")
                 except Exception:  # an unwritable audit log must not keep the lock held
@@ -526,6 +556,10 @@ class IpcServer:
                 except Exception:  # suggestions are a convenience: never worth an error
                     items = []
                 link.send({"type": "completions", "for": message.text, "items": items})
+            elif isinstance(message, _Panel):
+                link.send(_error("bad_message", "That message is not valid."))  # it comes over the notice socket
+            elif isinstance(message, _Watch):
+                self._watching(link, message.on)
             elif isinstance(message, _MAIN_ONLY):
                 self._settings(link, message)
             elif isinstance(message, _Command):
@@ -696,6 +730,84 @@ class IpcServer:
         if isinstance(pace, bool) or not isinstance(pace, (int, float)) or not 1.0 <= pace <= 200.0:
             return None
         return float(pace)
+
+    # --- the panel ------------------------------------------------------------------------------
+
+    def _panel_event(self, message: _Panel) -> dict[str, Any]:
+        """``kiri panel``: pass it on to the avatar. The core does nothing else with it."""
+        now = time.monotonic()
+        with self._notice_lock:
+            self._panel_times = [t for t in self._panel_times if now - t < 60.0]
+            if len(self._panel_times) >= PANEL_EVENTS_PER_MINUTE:
+                return _error("too_many", "Too many panel requests in a minute: this one was dropped.")
+            self._panel_times.append(now)
+        avatar = self._avatar
+        if avatar is not None:
+            try:
+                avatar.send({"type": "panel", "action": message.action})
+            except OSError:
+                avatar = None
+        return {"type": "panel_done", "shown": avatar is not None}
+
+    def _watching(self, link: _Link, on: bool) -> None:
+        """Start or stop sending the readouts to this avatar. Nothing is looked up while nobody watches."""
+        if self._watch is not None:
+            self._watch.set()
+            self._watch = None
+        if not on:
+            return
+        stop = self._watch = threading.Event()
+
+        def send() -> None:
+            while not stop.is_set() and not self._closed and self._avatar is link:
+                try:
+                    link.send(self._status())
+                except OSError:
+                    return
+                stop.wait(STATUS_EVERY_S)
+
+        threading.Thread(target=send, daemon=True).start()
+
+    def _status(self) -> dict[str, Any]:
+        """The readouts as a message: only the five things, each of the right kind, or nothing."""
+        try:
+            found = self._status_source()
+        except Exception:  # a readout that cannot be had is shown as missing, never as an error
+            found = {}
+        found = found if isinstance(found, dict) else {}
+
+        def name(key: str) -> str | None:
+            value = found.get(key)
+            return sanitize(value)[:80] if isinstance(value, str) and value else None
+
+        def megabytes(key: str) -> int | None:
+            value = found.get(key)
+            return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value < 10_000_000 else None
+
+        return {"type": "status", "brain": name("brain"), "model": name("model"), "gpu_used_mb": megabytes("gpu_used_mb"),
+                "gpu_total_mb": megabytes("gpu_total_mb"), "resting": found.get("resting") is True}  # fmt: skip
+
+    def _look(self) -> dict[str, Any]:
+        """The real readouts: the brain in use, the loaded local model, the GPU's memory, resting or not."""
+        agent = self.agent
+        asked, model = self._status_model
+        if time.monotonic() - asked >= STATUS_MODEL_TTL_S:
+            model = None
+            try:
+                if agent.models is not None:
+                    model = next((m.id for m in agent.models.list() if m.current), None)
+            except Exception:
+                model = None
+            self._status_model = (time.monotonic(), model)
+        used = total = None
+        try:
+            gpus = system_tools._gpus()
+            if gpus:
+                used, total = round(gpus[0]["memory_used_gb"] * 1024), round(gpus[0]["memory_total_gb"] * 1024)
+        except Exception:
+            used = total = None
+        return {"brain": agent.brain.name if agent.brain is not None else None, "model": model,
+                "gpu_used_mb": used, "gpu_total_mb": total, "resting": agent.rest.active}  # fmt: skip
 
     # --- settings -------------------------------------------------------------------------------
 
