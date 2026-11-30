@@ -341,6 +341,9 @@ studio column, and one conversation is shown at either size.
 - **Where he is:** inside the studio at full size (his picture is moved into the panel, so he is really in it,
   not floating over it); at the small size he stays where he is on the desktop (sitting on the small panel's
   edge was built and taken out again at the owner's wish).
+- **A speech bubble for what needs no typing** (owner's wish): notices and spoken exchanges are shown in a
+  small window with a tail over his head (`bubble.rs`) while the chat is closed, 10 to 15 s by length, no
+  keyboard. A confirmation still opens the chat box, since it needs buttons.
 - **The small size is for short exchanges:** it shows the newest six entries and closes itself when idle
   (12 s after showing something by itself, 45 s after being used, plus reading time up to a minute); never
   while a confirmation is open, since closing counts as "no". The rules are in `panel.rs` (`may_hide`,

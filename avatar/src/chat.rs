@@ -123,6 +123,8 @@ pub enum Body {
     Panel(panel::Size),
     /// The full panel is about to open: he comes to the monitor in use first (and says how big it is).
     Summon,
+    /// Something to say without the chat box: his speech bubble shows it.
+    Bubble,
     /// The box was resized to this width and list height.
     Resized(i32, i32),
     /// What he is doing changed (for his face and his tie).
@@ -193,6 +195,10 @@ pub struct Chat {
     picker: RefCell<Picker>,
     /// Itself, for timers started from plain methods.
     me: RefCell<std::rc::Weak<Chat>>,
+    /// What the user said aloud, while its answer is awaited with the box closed: the answer goes
+    /// to his speech bubble.
+    heard: RefCell<Option<String>>,
+    said: RefCell<Option<crate::bubble::Say>>,
     /// The small size puts itself away when nothing happens in it: the timer for that, and what it goes by.
     hide_timer: RefCell<Option<glib::SourceId>>,
     used: Cell<bool>,
@@ -432,6 +438,8 @@ impl Chat {
             suggestions: RefCell::new(Vec::new()),
             picker: RefCell::new(Picker::new()),
             me: RefCell::new(std::rc::Weak::new()),
+            heard: RefCell::new(None),
+            said: RefCell::new(None),
             hide_timer: RefCell::new(None),
             used: Cell::new(false),
             busy: Cell::new(false),
@@ -738,6 +746,17 @@ impl Chat {
                 self.readouts.append(&bar);
             }
         }
+    }
+
+    /// Have this said in his speech bubble.
+    fn bubble(&self, say: crate::bubble::Say) {
+        self.said.replace(Some(say));
+        self.tell_body(Body::Bubble);
+    }
+
+    /// What is to be said in the bubble (taken once).
+    pub fn take_said(&self) -> Option<crate::bubble::Say> {
+        self.said.take()
     }
 
     /// Something happened in the small panel: it stays for a while from now, then puts itself away
@@ -1439,6 +1458,10 @@ impl Chat {
                 }
                 self.meter.set_tooltip_text(protocol::context_meter(context_used, context_size).as_deref());
                 self.tell_body(Body::Answered(text.chars().count()));
+                if let Some(you) = self.heard.take().filter(|_| !self.is_open()) {
+                    // The answer to something said aloud, the box closed: typed out in his bubble.
+                    self.bubble(crate::bubble::Say { you: Some(you), heading: None, text: Some(text.clone()), pace: protocol::typing_pace(typing_ms) });
+                }
                 if !actions.is_empty() {
                     let ran: Vec<String> = actions.iter().map(|a| format!("· {} → {}", a.tool, a.error_code.as_deref().unwrap_or(&a.outcome))).collect();
                     self.add(&self.text_label(&ran.join("\n"), "kiri-tools"));
@@ -1472,6 +1495,9 @@ impl Chat {
             FromCore::Error { message, .. } => {
                 self.drop_picker();
                 self.add(&self.text_label(&message, "kiri-error"));
+                if let Some(you) = self.heard.take().filter(|_| !self.is_open()) {
+                    self.bubble(crate::bubble::Say { you: Some(you), text: Some(message.clone()), ..Default::default() });
+                }
                 self.tell_body(Body::Mood(Mood::Trouble));
             }
             FromCore::CodeSessions { line, working, waiting } => {
@@ -1488,10 +1514,11 @@ impl Chat {
                 if text.is_empty() || text.chars().count() > protocol::MAX_TEXT_CHARS || self.connection.borrow().is_none() {
                     return;
                 }
+                // With the box closed the exchange is shown in his speech bubble; it is in the
+                // conversation all the same.
                 if !self.is_open() {
-                    self.shown_small();
-                    self.window.present();
-                    self.tell_body(Body::Shown(true));
+                    self.heard.replace(Some(text.to_string()));
+                    self.bubble(crate::bubble::Say { you: Some(text.to_string()), ..Default::default() });
                 }
                 if protocol::is_greeting(text) {
                     self.tell_body(Body::Greeting);
@@ -1507,7 +1534,8 @@ impl Chat {
                 self.tell_body(Body::Notice);
                 self.newest_chars.set(text.chars().count());
                 self.drop_picker();
-                let heading = gtk::Label::new(Some(&title.unwrap_or_else(|| "Notice".to_string()).to_uppercase()));
+                let shown_heading = title.unwrap_or_else(|| "Notice".to_string());
+                let heading = gtk::Label::new(Some(&shown_heading.to_uppercase()));
                 heading.set_xalign(0.0);
                 heading.add_css_class("key");
                 let card = gtk::Box::new(gtk::Orientation::Vertical, 2);
@@ -1516,9 +1544,8 @@ impl Chat {
                 card.append(&self.text_label(&text, "kiri-notice-text"));
                 self.add(&card);
                 if !self.is_open() {
-                    self.shown_small();
-                    self.window.present(); // shown, but the keyboard stays where the user is typing
-                    self.tell_body(Body::Shown(true));
+                    // Said in his speech bubble; the card is in the conversation for later.
+                    self.bubble(crate::bubble::Say { heading: Some(shown_heading), text: Some(text), ..Default::default() });
                 }
                 self.scroll_down();
             }

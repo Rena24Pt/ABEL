@@ -511,10 +511,14 @@ Saved chats: conversations you chose to keep, sorted into folders, each with its
 
 The chat box is also his panel. It has two sizes, and it is the same conversation in both.
 
-- **Small:** the box beside him, for a quick question: a click on him opens it, and it opens by itself for a
-  notice or a question that needs an answer. It shows only the newest few messages (the whole conversation is
-  at the full size) and puts itself away when nothing happens in it: after about a quarter of a minute when it
-  only showed a notice, about a minute after you used it, a little longer for a long answer. It stays while he
+- **Speech bubble:** with the chat closed, a notice ("Claude Code is done") and anything you say to him by
+  voice appear in a small bubble over his head: what he heard, then his answer typed out as he speaks. It
+  takes no keyboard and goes away by itself 10 to 15 seconds after the text is complete (longer texts stay
+  longer; a very long answer is cut short there and is whole in the chat). A click on it puts it away at
+  once. All of it is in the conversation too. With the chat open, these appear in the chat instead.
+- **Small:** the box beside him, for a quick typed question: a click on him opens it, and it opens by itself
+  for a question that needs an answer. It shows only the newest few messages (the whole conversation is
+  at the full size) and puts itself away when nothing happens in it: about a minute after you used it, a little longer for a long answer. It stays while he
   is working, while a question waits for your answer, while something is typed and not sent, and while the
   pointer is on it.
 - **Full:** `kiri panel` (bind it to a key in the compositor) opens it in the middle of the monitor in use, and

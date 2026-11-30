@@ -25,6 +25,7 @@
 //! cargo run --release -- --wander-every 60 # wander every one to two minutes (default: every 4 to 9 minutes)
 //! ```
 
+mod bubble;
 mod chat;
 mod clips;
 mod face;
@@ -379,6 +380,10 @@ struct Avatar {
     view: SpriteView,
     /// The chat box and the connection to the core. None while a clip is only being previewed.
     chat: Option<Rc<chat::Chat>>,
+    /// His speech bubble (notices and spoken exchanges while the chat box is closed).
+    bubble: Option<Rc<bubble::Bubble>>,
+    /// Something to say once he has arrived where he is going.
+    to_say: RefCell<Option<bubble::Say>>,
     /// The part of the window that takes the mouse; everything else lets clicks through.
     click_area: Cell<Option<Rect>>,
     /// How big he is right now (full body or head), known the moment the mode changes: the widget
@@ -485,6 +490,8 @@ impl Avatar {
             window,
             view,
             chat,
+            bubble: options.preview.is_none().then(|| bubble::Bubble::new(app)),
+            to_say: RefCell::new(None),
             click_area: Cell::new(None),
             size: Cell::new((0, 0)),
             remembered: RefCell::new(remembered),
@@ -686,6 +693,9 @@ impl Avatar {
         self.window.set_monitor(Some(&screen.monitor));
         if let Some(chat) = self.chat.as_ref() {
             chat.window().set_monitor(Some(&screen.monitor));
+        }
+        if let Some(bubble) = self.bubble.as_ref() {
+            bubble.window().set_monitor(Some(&screen.monitor));
         }
     }
 
@@ -1434,11 +1444,7 @@ impl Avatar {
                 }
                 self.wake();
                 self.contact();
-                self.come_to_the_user();
-                if let Some(chat) = self.chat.as_ref().filter(|chat| !chat.is_open()) {
-                    self.place_chat();
-                    chat.show_without_focus();
-                }
+                self.come_to_the_user(); // what is heard and his answer appear in his speech bubble
                 return self.refresh_look();
             }
             chat::Body::Mood(chat::Mood::Asking) => {
@@ -1496,8 +1502,18 @@ impl Avatar {
                 }
                 return;
             }
+            chat::Body::Bubble => {
+                if let Some(say) = self.chat.as_ref().and_then(|chat| chat.take_said()) {
+                    self.say(say);
+                }
+                return;
+            }
             chat::Body::Shown(open) => {
                 if open {
+                    self.to_say.take();
+                    if let Some(bubble) = self.bubble.as_ref() {
+                        bubble.hide(); // the chat box takes over
+                    }
                     self.contact();
                 } else {
                     self.stay_busy();
@@ -1517,7 +1533,64 @@ impl Avatar {
     // --- the chat box ------------------------------------------------------------------------------
 
     /// Put the chat box next to him: beside the full body, under (or above) the head.
+    /// His visible figure on his monitor (left, top, width, height): what the speech bubble points at.
+    fn figure_on_screen(&self) -> Option<(i32, i32, i32, i32)> {
+        if self.head_mode.get() {
+            let ((x, y), (width, height)) = (self.head_position(), self.size.get());
+            return Some((x, y, width, height));
+        }
+        let (spot, body) = (self.spot.borrow().clone()?, self.body.get()?);
+        let top = self.top_of(&spot) + if self.seated() { body.sits.map_or(body.figure.1, |(_, head)| head) } else { body.figure.1 };
+        Some((spot.x + body.figure.0, top, body.figure.2, body.figure.3))
+    }
+
+    /// The speech bubble follows him: over his head when there is room, else under him.
+    fn place_bubble(&self) {
+        let (Some(bubble), Some(him), Some((_, _, width, height))) = (self.bubble.as_ref(), self.figure_on_screen(), self.monitor()) else { return };
+        let (left, side, tail) = bubble::place(him, (width, height));
+        bubble.put(left, side, tail);
+    }
+
+    /// Say this in the speech bubble; on his way somewhere, once he has arrived.
+    fn say(self: &Rc<Self>, say: bubble::Say) {
+        if self.bubble.is_none() {
+            return;
+        }
+        if self.in_studio.get() || self.chat.as_ref().is_some_and(|chat| chat.is_open()) {
+            return; // the chat is open: it is said there
+        }
+        if self.moving.get() {
+            if self.to_say.replace(Some(say)).is_none() {
+                let (weak, mut tries) = (Rc::downgrade(self), 0);
+                glib::timeout_add_local(Duration::from_millis(150), move || {
+                    let Some(avatar) = weak.upgrade() else { return glib::ControlFlow::Break };
+                    tries += 1;
+                    if avatar.moving.get() && tries < 40 {
+                        return glib::ControlFlow::Continue;
+                    }
+                    if let Some(say) = avatar.to_say.take() {
+                        avatar.say_now(say);
+                    }
+                    glib::ControlFlow::Break
+                });
+            }
+            return;
+        }
+        self.to_say.take();
+        self.say_now(say);
+    }
+
+    fn say_now(&self, say: bubble::Say) {
+        let Some(bubble) = self.bubble.as_ref() else { return };
+        if self.in_studio.get() || self.chat.as_ref().is_some_and(|chat| chat.is_open()) {
+            return;
+        }
+        self.place_bubble();
+        bubble.say(say);
+    }
+
     fn place_chat(&self) {
+        self.place_bubble(); // wherever the chat box is put again, he has moved
         let Some(chat) = self.chat.as_ref() else { return };
         if let Some((_, _, width, height)) = self.monitor() {
             chat.set_monitor((width, height));
