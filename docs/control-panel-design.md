@@ -81,7 +81,7 @@ The owner chose 1, with layout A (studio on the left, channels across the top, c
 - The small size stays open while the owner works, and it **replaces today's chat box**: a left click on him
   opens it. Only the full size behaves like a launcher.
 - At most 15 MB kept after the panel was opened and closed.
-- "Don't ask" switches, with this split. May be switched: opening apps, files and links; adding and cancelling
+- "Don't ask" switches, with this split. May be switched: opening apps and files; adding and cancelling
   reminders; adding a line to the notes file; remembering and forgetting a fact. Always ask, no switch:
   pushing, committing, editing the vault, anything sent to a cloud brain.
 - Saved chats: only the ones the owner chooses; folders that fit a personal assistant (so: with their own
@@ -170,7 +170,8 @@ My calls here:
 ### "Don't ask" switches
 
 A new `[dont_ask]` part of `policy.toml`: one switch per tool, accepted only for the tools the owner listed
-(`open_app`, `open_path`, `open_url`, `add_reminder`, `cancel_reminder`, `add_note`, `remember`, `forget`); any
+(`open_app`, `open_path`, `add_reminder`, `cancel_reminder`, `add_note`, `remember`, `forget`; opening a link was
+on the list at first and was taken off by the owner after the review, because a link can carry data out); any
 other name in it is an error when the file is read, so a hand edit cannot switch off the card for pushing. With
 a switch on, the tool's own checks still run (what it refuses, it still refuses), the action is logged with
 `asked: false`, and his answer says what he did. A call that the model makes in a turn that read a file or a

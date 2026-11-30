@@ -73,7 +73,7 @@ def test_without_the_switch_it_asks_and_is_logged_as_asked(home, tmp_path) -> No
 
 
 def test_a_tool_that_is_not_switched_still_asks(home, tmp_path) -> None:
-    agent, asked = agent_with(home, tmp_path, "[dont_ask]\nopen_url = true\n", NOTE, text("Noted."))
+    agent, asked = agent_with(home, tmp_path, "[dont_ask]\nopen_app = true\n", NOTE, text("Noted."))
     agent.handle("note: buy milk")
     assert [r.action for r in asked.asked] == ["add_note"]
 
@@ -119,7 +119,7 @@ def _write(tmp_path: Path, body: str) -> Path:
     return cfg
 
 
-@pytest.mark.parametrize("name", ["git_push", "git_commit", "write_note", "replace_in_note", "escalate_to_cloud", "cloud", "read_file", "nosuch", "ADD_NOTE"])
+@pytest.mark.parametrize("name", ["git_push", "git_commit", "write_note", "replace_in_note", "escalate_to_cloud", "cloud", "read_file", "nosuch", "ADD_NOTE", "open_url"])
 def test_only_the_listed_tools_can_be_switched(home, tmp_path, name) -> None:
     with pytest.raises(PolicyError) as error:
         Policy.load(home=home, etc=tmp_path / "etc", config_path=_write(tmp_path, f"[dont_ask]\n{name} = true\n"))
@@ -138,7 +138,7 @@ def test_a_switch_set_to_false_is_off_and_the_list_is_the_owners(home, tmp_path)
     policy = Policy.load(home=home, etc=tmp_path / "etc", config_path=_write(tmp_path, "[dont_ask]\nopen_app = false\nremember = true\nforget = true\n"))
     assert policy.dont_ask == frozenset({"remember", "forget"})
     assert Policy.default(home=home, etc=tmp_path / "etc").dont_ask == frozenset()
-    assert DONT_ASK_TOOLS == ("open_app", "open_path", "open_url", "add_reminder", "cancel_reminder", "add_note", "remember", "forget")
+    assert DONT_ASK_TOOLS == ("open_app", "open_path", "add_reminder", "cancel_reminder", "add_note", "remember", "forget")
     assert policy.off_machine().dont_ask == policy.dont_ask
 
 
@@ -169,13 +169,30 @@ def test_a_brain_on_another_machine_never_acts_unasked(home, tmp_path) -> None:
     assert [r.action for r in asked.asked] == ["add_note"] and tool_events(tmp_path)[0]["asked"] is True
 
 
-def test_opening_a_link_unasked_needs_a_conversation_in_which_nothing_was_read(home, tmp_path) -> None:
+def test_nothing_that_sends_out_can_be_switched(home, tmp_path) -> None:
+    # Opening a link was on the list at first; the owner took it off: a link can carry data out.
+    from kiri_core.tools.opening import Opener
+
+    policy = load(home, tmp_path, "")
+    registry = build_registry(policy, assistant=True, desktop=Opener(policy))
+    assert {"open_app", "open_path", "open_url", "add_note"} <= set(registry.names())
+    assert [name for name in DONT_ASK_TOOLS if name in registry.names() and registry.sends_out(name)] == []
+    assert registry.sends_out("open_url") and "open_url" not in DONT_ASK_TOOLS
+
+
+def test_a_tool_that_sends_out_would_be_held_to_the_whole_conversation(home, tmp_path, monkeypatch) -> None:
+    # No such tool can be switched today. Should one ever be put on the list, this rule is already there:
     # A link can carry data out. What an earlier answer repeated from a file must not be able to send it
     # in a later request, so for a tool that sends out the whole conversation counts, not just this request.
     link = calls(("open_url", {"url": "https://example.org/docs"}))
     read = calls(("read_file", {"path": str(home / "docs/todo.txt")}))
     opened: list[list[str]] = []
     body = "[dont_ask]\nopen_url = true\nadd_note = true\n"
+    from kiri_core import permissions
+    from kiri_core.tools import base
+
+    monkeypatch.setattr(permissions, "DONT_ASK_TOOLS", (*DONT_ASK_TOOLS, "open_url"))
+    monkeypatch.setattr(base, "DONT_ASK_TOOLS", (*DONT_ASK_TOOLS, "open_url"))
 
     def make(*script):
         from kiri_core.tools.opening import Opener

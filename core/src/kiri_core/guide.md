@@ -522,8 +522,8 @@ add_reminder = true
 open_app = true
 ```
 
-Only these can be switched: `open_app`, `open_path`, `open_url`, `add_reminder`, `cancel_reminder`, `add_note`,
-`remember`, `forget`. Pushing, committing, editing your vault and anything sent to a cloud brain always ask;
+Only these can be switched: `open_app`, `open_path`, `add_reminder`, `cancel_reminder`, `add_note`,
+`remember`, `forget`. Opening a link, pushing, committing, editing your vault and anything sent to a cloud brain always ask;
 writing another name in `[dont_ask]` is an error, not a wish he grants. With a switch on, the action's own
 checks still run, it is logged as done without asking, and he tells you what he did.
 
@@ -531,9 +531,9 @@ One exception, on purpose: once he has used any tool in the same request (read a
 something up), he asks again, switch or no switch. What a file says must never be able to make a change by
 itself. So "remind me in 20 minutes" just happens, and "read my todo and add what it says" shows a card.
 
-Two things are stricter still. Opening a link can carry data out, so with that switch on he still asks once
-anything was read anywhere in the conversation (`/reset` starts a clean one). And a brain that is not on this
-machine never acts without the card: there a model you trust less chooses the action.
+One thing is stricter still: a brain that is not on this machine never acts without the card, because there
+a model you trust less chooses the action. And opening a link cannot be switched at all: a link can carry
+data out.
 
 ### Changing settings from the avatar
 

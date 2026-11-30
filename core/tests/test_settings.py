@@ -434,7 +434,7 @@ def test_a_chat_brains_folder_list_asks_for_any_change(files, home, brain, old, 
 
 def test_undoing_a_change_that_created_the_file_removes_it_and_never_brings_back_an_old_one(files, home) -> None:
     stale = files.policy.with_name("policy.toml.bak")
-    stale.write_text("[dont_ask]\nopen_url = true\n")  # left from long ago; the file itself was deleted since
+    stale.write_text("[dont_ask]\nopen_app = true\n")  # left from long ago; the file itself was deleted since
     planned = settings.plan(files, home, "assistant.address", "boss")
     settings.write(planned)
     settings.undo(planned)

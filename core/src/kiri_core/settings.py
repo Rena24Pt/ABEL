@@ -245,7 +245,7 @@ class _Spec:
 
 _SECTION_TITLES = {"assistant": "Him and his places", "deny": "Private: never readable", "local_only": "Local only: never sent out",
                    "dont_ask": "Don't ask first"}  # fmt: skip
-_DONT_ASK_LABELS = {"open_app": "Opening an app", "open_path": "Opening a file or folder", "open_url": "Opening a link",
+_DONT_ASK_LABELS = {"open_app": "Opening an app", "open_path": "Opening a file or folder",
                     "add_reminder": "Adding a reminder", "cancel_reminder": "Cancelling a reminder", "add_note": "Adding a line to your notes file",
                     "remember": "Remembering a fact about you", "forget": "Forgetting a fact"}  # fmt: skip
 

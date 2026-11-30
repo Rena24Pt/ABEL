@@ -68,8 +68,9 @@ DEFAULT_DENY_IN_HOME: tuple[str, ...] = (
 )
 
 # The low-risk actions the owner may set to "don't ask" (policy.toml, [dont_ask]). Nothing else can
-# be: pushing, committing, editing the vault and anything sent to a cloud brain always ask.
-DONT_ASK_TOOLS: tuple[str, ...] = ("open_app", "open_path", "open_url", "add_reminder", "cancel_reminder", "add_note", "remember", "forget")
+# be: pushing, committing, editing the vault and anything sent to a cloud brain always ask, and so
+# does opening a link (it can carry data out; the owner took it off this list).
+DONT_ASK_TOOLS: tuple[str, ...] = ("open_app", "open_path", "add_reminder", "cancel_reminder", "add_note", "remember", "forget")
 
 # Files and folders under /etc that are never readable (most are root-only anyway;
 # denying them here gives a clear audit entry instead of a permission error).
