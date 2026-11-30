@@ -247,10 +247,11 @@ def test_a_pasted_image_waits_for_the_next_message_and_then_goes_with_it(world) 
     assert w.server._attached and w.server.agent.pending_images == []
     w.him.send({"type": "user_message", "text": "what is this?"})
     assert w.him.until("attached")["images"] == []  # taken along: nothing waits any more
+    # This brain does not see: nothing was sent to it, the images wait on for one that does, and he says so.
+    assert w.him.until("attached")["images"] == [{"name": "pasted image", "kb": 1}] and len(w.server._attached) == 1
     reply = w.him.until("error")
-    assert reply["code"] == "no_images" and "cannot look at images" in reply["message"]  # this brain does not see: told, nothing sent to it
+    assert reply["code"] == "no_images" and "cannot look at images" in reply["message"]
     assert w.llm.calls == []
-    assert w.him.until("attached")["images"] == [{"name": "pasted image", "kb": 1}] and len(w.server._attached) == 1  # they wait on for a brain that sees
 
 
 def test_attach_by_path_clear_and_what_is_refused(world) -> None:  # noqa: F811
