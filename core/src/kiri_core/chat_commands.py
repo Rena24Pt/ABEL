@@ -102,7 +102,11 @@ def _chats(agent: Agent, rest: str) -> str:
     if action == "open" and len(arguments) == 1:
         chat = agent.open_chat(number)
         where = f" in {chat.folder}" if chat.folder else ""
-        return sanitize(f"Continuing {_named(chat)}{where}: {chat.turns} turns so far.")
+        away = ""
+        if agent.off_machine:
+            brain = agent.brain.name if agent.brain is not None else "the brain in use"
+            away = f" It continues on {brain}, which is not on this machine: this chat's earlier turns are sent there as you go on."
+        return sanitize(f"Continuing {_named(chat)}{where}: {chat.turns} turns so far.{away}")
     if action == "rename" and len(arguments) >= 2:
         chat = store.rename(number, rest.split(None, 2)[2])
         agent.audit.log("chat_renamed", chat=chat.id)

@@ -59,6 +59,9 @@ _SECRET_RULES: tuple[tuple[str, str, re.Pattern[str]], ...] = (
 )
 
 
+_KEY_BLOCK = re.compile(_KEY_BEGIN + r"[A-Z0-9 ]*" + _KEY_WORDS + r"(?: BLOCK)?-----.*?(?:-----END [A-Z0-9 ]*-----|\Z)", re.DOTALL)
+
+
 def find_secrets(text: str) -> list[str]:
     """Names of the secret rules that match ``text`` (never the matched text)."""
     return [name for name, _, pattern in _SECRET_RULES if pattern.search(text)]
@@ -70,6 +73,10 @@ BLANK = "[removed: looked like a secret]"
 def blank_secrets(text: str) -> str:
     """``text`` with everything a secret rule matches replaced by ``BLANK``: for text that is kept
     (a saved chat) rather than sent, where refusing the whole of it would lose the rest."""
+    # A private key first, and whole: the rules above know a key by its first line, which is enough to
+    # refuse a text but would leave the key's body standing here. From that line to the END line, or
+    # to the end of the text when the last line is missing.
+    text = _KEY_BLOCK.sub(BLANK, text)
     for _, _, pattern in _SECRET_RULES:
         text = pattern.sub(BLANK, text)
     return text

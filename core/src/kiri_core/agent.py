@@ -38,7 +38,7 @@ from kiri_core.cloud import CloudService
 from kiri_core.context import Context
 from kiri_core.llm import ChatReply, LLMError, LLMUnavailableError, ToolCall
 from kiri_core.models import ModelManager
-from kiri_core.outgoing import find_secrets
+from kiri_core.outgoing import blank_secrets, find_secrets
 from kiri_core.permissions import Policy
 from kiri_core.reminders import Reminders
 from kiri_core.tools import Confirmer, ToolError, ToolRegistry, ToolResult
@@ -288,6 +288,11 @@ class Agent:
         self.chat_folder: Folder | None = None
         self.chat_stopped: str | None = None  # said to the user once, when saving had to stop
         self._folder_chat_failed = False  # a chat started in a folder could not be created: not tried again
+        # True from the moment a conversation is saved or put in a folder until it is over, whatever
+        # happens to the saved chat meanwhile (deleted, or the store failing): what was said in a chat
+        # that keeps to itself never becomes a general conversation note.
+        self._apart = False
+        self._summary_tried = 0  # turns outside the window when a summary was last attempted
         # What he is told about his own body and voice, so that he can answer questions about himself
         # (a model knows nothing of the programs around it). Set by the interface that has them.
         self.about: Callable[[], str | None] | None = None
@@ -381,7 +386,7 @@ class Agent:
         """
         turns = self.history[self._noted :]
         self._noted = len(self.history)
-        if self.saved is not None or self.chat_folder is not None:
+        if self._apart or self.saved is not None or self.chat_folder is not None:
             return False  # a saved chat keeps to itself: it leaves no note in the general memory
         if not turns or self.memory is None or self.off_machine or self._local_only_seen:
             return False
@@ -413,7 +418,8 @@ class Agent:
         self.end_conversation()
         self.history.clear()
         self.saved = self.chat_folder = None  # the saved chat is left as it is; what comes now is not part of it
-        self._folder_chat_failed = False
+        self._folder_chat_failed = self._apart = False
+        self._summary_tried = 0
         self._tools_run_conversation = 0  # a new conversation: nothing has been read in it
         self._noted = 0
         self._last_turn_at = None
@@ -446,7 +452,7 @@ class Agent:
             prompt += "\n- " + about
         if self.persona:
             prompt += "\n\n" + self.persona
-        own_context = self.saved is not None or self.chat_folder is not None  # a saved chat is not given the general notes
+        own_context = self._apart or self.saved is not None or self.chat_folder is not None  # a saved chat is not given the general notes
         earlier = self.memory.chats_for_prompt() if self.memory is not None and not self.off_machine and not own_context else None
         if earlier:
             prompt += (
@@ -483,9 +489,10 @@ class Agent:
         if not self.history:
             raise ChatsError("nothing", "There is nothing to save yet: say something first.")
         turns = [(question, persona_text.split_face(answer)[0]) for question, answer in self.history]
-        name = title or " ".join(turns[0][0].split())[:60]
+        name = title or " ".join(blank_secrets(turns[0][0]).split())[:60]  # blanked whole, then cut: a cut must not hide half a secret
         folder = self.chat_folder.name if self.chat_folder is not None else None
         self.saved = self.chats.create(name, folder, turns, self._local_only_seen)
+        self._apart = True
         self.audit.log("chat_saved", chat=self.saved.id, turns=self.saved.turns, folder=folder, local_only=self.saved.local_only)
         return self.saved
 
@@ -528,9 +535,10 @@ class Agent:
     def _enter(self, brain: Brain | None) -> None:
         """End the conversation that is going on and, if the folder asks for another brain, switch to
         it (which asks the user as that brain's profile says, and raises ``BrainError`` on a no)."""
-        self.reset()
         if brain is not None and (self.brain is None or self.brain.name != brain.name):
-            self.session.switch(self, brain.name)
+            self.session.switch(self, brain.name)  # asks first; on a yes it ends the conversation itself
+        else:
+            self.reset()
 
     def open_chat(self, chat: int) -> Chat:
         """Continue a saved chat. Everything that can refuse does so before the current conversation
@@ -548,6 +556,7 @@ class Agent:
         self.history = [(turn.question, turn.answer) for turn in turns]
         self._noted = len(self.history)
         self.saved, self.chat_folder, self._local_only_seen = found, folder, found.local_only
+        self._apart = True
         self.audit.log("chat_opened", chat=found.id, turns=len(turns), brain=self.brain.name if self.brain is not None else None)
         return found
 
@@ -558,7 +567,7 @@ class Agent:
             raise ChatsError("io_error", "Saved chats are not set up here.")
         found = self.chats.folder(folder)
         self._enter(self._folder_brain(found))
-        self.chat_folder = found
+        self.chat_folder, self._apart = found, True
         return found
 
     def _summarise_older(self) -> None:
@@ -568,8 +577,9 @@ class Agent:
             return
         outside = len(self.history) - len(self._recent_history())
         covered = self.saved.summarised
-        if outside - covered < SUMMARY_EVERY:
-            return
+        if outside - max(covered, self._summary_tried) < SUMMARY_EVERY:
+            return  # not due yet; after a try that failed, the next one waits just as long
+        self._summary_tried = outside
         try:
             ready = getattr(self.llm, "is_loaded", None)
             if ready is not None and not ready():

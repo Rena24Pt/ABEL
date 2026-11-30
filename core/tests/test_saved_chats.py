@@ -361,7 +361,7 @@ def test_a_folders_brain_is_switched_to_and_asks_as_its_profile_says(with_brains
     session, agent, made = with_brains(answer=False)
     with pytest.raises(BrainError):
         agent.open_chat(chat.id)
-    assert agent.brain.name == "local" and agent.saved is None and agent.history == []  # still on the old brain; the old conversation had ended
+    assert agent.brain.name == "local" and agent.saved is None  # still on the old brain
 
 
 def test_a_folder_whose_brain_is_gone_or_is_a_cloud_agent_says_so(with_brains, store, make) -> None:
@@ -600,3 +600,84 @@ def test_without_a_store_the_commands_say_so(make) -> None:
     agent.chats = None
     for line in ("/save", "/chats", "/folder", "/chats open 1", "/folder add x"):
         assert "not set up" in say(agent, line).lower(), line
+
+
+# --- found in review ------------------------------------------------------------------------------------
+
+
+def test_the_default_title_is_blanked_before_it_is_cut(make, store) -> None:
+    agent = make(text("One."))
+    agent.handle("x" * 45 + f" my key {FAKE} is this one")  # the key starts before character 60 and ends after it
+    chat = agent.save_chat()
+    assert "sk-ant" not in chat.title and b"sk-ant" not in store.path.read_bytes() and len(chat.title) <= 60
+
+
+def test_a_chat_that_was_saved_never_ends_up_in_the_general_notes(make, store, memory) -> None:
+    agent = make(text("One."), text("Two."), text("Three."))
+    agent.handle("I am planning a surprise walnut party")
+    agent.save_chat()
+    agent.handle("keep it between us")
+    say(agent, "/chats delete 1")  # "gone for good"
+    agent.handle("one more thing")
+    calls_before = len(agent.llm.calls)
+    agent.reset()
+    assert memory.chat_notes() == [] and len(agent.llm.calls) == calls_before  # no note is written from it, and the model is not asked for one
+    fresh = make(text("Hello."), text("The user said hello and asked about tea."))
+    fresh.handle("hello, and what about tea?")
+    fresh.reset()
+    assert len(memory.chat_notes()) == 1  # an ordinary conversation is noted as always
+
+
+def test_a_chat_whose_saving_stopped_stays_apart_too(make, store, memory) -> None:
+    agent = make(text("One."), text("Two."))
+    agent.handle("the walnut plan")
+    agent.save_chat()
+    os.chmod(store.path, 0o400)
+    os.chmod(store.path.parent, 0o500)
+    try:
+        agent.handle("more of it")
+    finally:
+        os.chmod(store.path.parent, 0o700)
+        os.chmod(store.path, 0o600)
+    assert agent.saved is None
+    calls_before = len(agent.llm.calls)
+    agent.reset()
+    assert memory.chat_notes() == [] and len(agent.llm.calls) == calls_before
+
+
+def test_a_summary_that_failed_is_not_tried_again_on_every_turn(make, store) -> None:
+    answers = [text(f"Answer number {n}, with some words to take up room.") for n in range(20)]
+    script = answers[:8] + [text("   ")] + answers[8:]  # the first summary comes back empty
+    agent = make(*script, max_history_chars=130)
+    agent.handle("question 0")
+    agent.save_chat()
+    for n in range(1, 12):
+        agent.handle(f"question {n}")
+    summary_calls = [c for c in agent.llm.calls if "running summary" in c["messages"][0]["content"]]
+    assert len(summary_calls) == 1  # 12 turns: one try, and the next only after six more turns have left the window
+
+
+def test_a_declined_switch_costs_nothing(with_brains, store) -> None:
+    store.add_folder("away")
+    store.set_folder("away", brain="far")
+    chat = store.create("Far talk", "away", [("q", "a")], local_only=False)
+    session, agent, _ = with_brains(text("One."), answer=False)
+    agent.handle("hello")
+    with pytest.raises(BrainError):
+        agent.open_chat(chat.id)
+    assert agent.brain.name == "local" and agent.history == [("hello", "One.")] and agent.saved is None  # the conversation is still there
+    with pytest.raises(BrainError):
+        agent.new_chat_in("away")
+    assert agent.history == [("hello", "One.")] and agent.chat_folder is None
+
+
+def test_opening_a_chat_on_a_brain_elsewhere_says_that_its_history_goes_there(with_brains, store) -> None:
+    store.add_folder("away")
+    store.set_folder("away", brain="far")
+    store.create("Far talk", "away", [("q", "a")], local_only=False)
+    store.create("Near talk", None, [("q", "a")], local_only=False)
+    session, agent, _ = with_brains()
+    answer = say(agent, "/chats open 1")
+    assert "far" in answer and "not on this machine" in answer and "earlier turns" in answer
+    session.switch(agent, "local")
+    assert "not on this machine" not in say(agent, "/chats open 2")

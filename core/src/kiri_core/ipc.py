@@ -805,6 +805,7 @@ class IpcServer:
         new.rest = old.rest  # the object the game watcher and the avatar's state follow
         # A saved chat that is open stays open: the same chat, the same folder.
         new.saved, new.chat_folder, new._folder_chat_failed = old.saved, old.chat_folder, old._folder_chat_failed
+        new._apart, new._noted, new._summary_tried, new.chat_stopped = old._apart, old._noted, old._summary_tried, old.chat_stopped
         if new.chats is None:
             new.chats = old.chats
         self.agent, self._before_rest = new, None

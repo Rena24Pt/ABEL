@@ -172,3 +172,27 @@ def test_text_is_stored_as_data(store, nasty) -> None:
     with sqlite3.connect(store.path) as db:
         assert {row[0] for row in db.execute("select name from sqlite_master where type = 'table'")} >= {"folders", "chats", "turns"}
     assert len(store.chats()) == 1 and store.folders()[0].chats == 1
+
+
+# --- found in review ------------------------------------------------------------------------------------
+
+KEY_BEGIN, KEY_END = "-----" + "BEGIN OPENSSH " + "PRIVATE" + " KEY-----", "-----" + "END OPENSSH " + "PRIVATE" + " KEY-----"
+KEY_BODY = "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ" + "Zm9v" * 12  # the shape of a key's body; not a key
+
+
+def test_a_private_key_is_blanked_whole_not_only_its_first_line(store) -> None:
+    pasted = f"here is my key:\n{KEY_BEGIN}\n{KEY_BODY}\n{KEY_BODY}\n{KEY_END}\nplease remember it"
+    blanked = outgoing.blank_secrets(pasted)
+    assert KEY_BODY not in blanked and "END OPENSSH" not in blanked and blanked.startswith("here is my key:") and blanked.endswith("please remember it")
+    cut_off = outgoing.blank_secrets(f"{KEY_BEGIN}\n{KEY_BODY}\n{KEY_BODY}")  # pasted without its last line
+    assert KEY_BODY not in cut_off and cut_off == outgoing.BLANK
+    chat = store.create("a chat", None, [(pasted, f"I see {KEY_BEGIN}\n{KEY_BODY}\n{KEY_END}")], local_only=False)
+    store.add_turn(chat.id, pasted, "noted", local_only=False)
+    assert KEY_BODY.encode() not in store.path.read_bytes() and KEY_BODY[:20].encode() not in store.path.read_bytes()
+
+
+def test_folder_names_are_found_whatever_their_case(store) -> None:
+    store.add_folder("Work")
+    chat = store.create("t", None, TURNS, local_only=False)
+    assert store.folder("work").name == "Work" and store.move(chat.id, "WORK").folder == "Work" and len(store.chats("work")) == 1
+    assert store.set_folder("work", instructions="x").name == "Work" and store.rename_folder("work", "work").name == "work"

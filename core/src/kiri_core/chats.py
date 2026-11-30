@@ -151,7 +151,7 @@ class Chats:
     def _folder_id(db: sqlite3.Connection, name: str | None) -> int | None:
         if name is None:
             return None
-        row = db.execute("SELECT id FROM folders WHERE name = ?", (name,)).fetchone() if isinstance(name, str) else None
+        row = db.execute("SELECT id FROM folders WHERE name = ? COLLATE NOCASE", (name,)).fetchone() if isinstance(name, str) else None
         if row is None:
             raise ChatsError("not_found", "There is no folder of that name.")
         return row[0]
@@ -159,7 +159,7 @@ class Chats:
     @staticmethod
     def _folder(db: sqlite3.Connection, name: str) -> Folder:
         row = db.execute(
-            "SELECT f.name, f.instructions, f.brain, (SELECT COUNT(*) FROM chats c WHERE c.folder = f.id) FROM folders f WHERE f.name = ?", (name,)
+            "SELECT f.name, f.instructions, f.brain, (SELECT COUNT(*) FROM chats c WHERE c.folder = f.id) FROM folders f WHERE f.name = ? COLLATE NOCASE", (name,)
         ).fetchone()
         if row is None:
             raise ChatsError("not_found", "There is no folder of that name.")
