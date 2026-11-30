@@ -492,9 +492,9 @@ impl Avatar {
         let bubble = options.preview.is_none().then(|| bubble::Bubble::new(app));
         if let (Some(bubble), Some(chat)) = (bubble.as_ref(), chat.as_ref()) {
             let weak = Rc::downgrade(chat);
-            bubble.on_answer(move |approved| {
+            bubble.on_answer(move |id, approved| {
                 if let Some(chat) = weak.upgrade() {
-                    chat.answer_from_bubble(approved);
+                    chat.answer_from_bubble(id, approved);
                 }
             });
         }
@@ -1590,7 +1590,19 @@ impl Avatar {
         if self.in_studio.get() || self.chat.as_ref().is_some_and(|chat| chat.is_open()) {
             return; // the chat is open: it is said there
         }
+        if !self.window.is_visible() {
+            // Nobody to point at (hidden, or tucked away under a fullscreen window): the chat box
+            // shows it, as it holds the notice or the question already.
+            if let Some(chat) = self.chat.as_ref() {
+                self.place_chat();
+                chat.show_without_focus();
+            }
+            return;
+        }
         if self.moving.get() {
+            if let Some(bubble) = self.bubble.as_ref() {
+                bubble.hide(); // what it showed is over: nothing old stays up while he is on his way
+            }
             if self.to_say.replace(Some(say)).is_none() {
                 let (weak, mut tries) = (Rc::downgrade(self), 0);
                 glib::timeout_add_local(Duration::from_millis(150), move || {

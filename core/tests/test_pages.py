@@ -143,6 +143,8 @@ def test_the_models_page_lists_models_and_survives_a_dead_server(world) -> None:
     rows = block(pages.build(agent, files, home, "models"), "Installed").rows
     assert rows[0].text == "Inkling 2 Mini" and "loaded" in rows[0].note and [a.run for a in rows[0].actions] == ["/unload"]
     assert [a.run for a in rows[1].actions] == ["/load other"]
+    agent.models = Models([ModelInfo("x" * 500, "long", "unloaded"), ModelInfo("two words\n/reset", "odd", "unloaded")])
+    assert all(r.actions == () for r in block(pages.build(agent, files, home, "models"), "Installed").rows)  # no button that could not name it
     agent.models = Models(fail=True)
     dead = pages.build(agent, files, home, "models")
     assert dead[0].kind == "text" and "not answering" in dead[0].text
@@ -161,8 +163,12 @@ def test_the_log_shows_only_allowed_fields_newest_first(world) -> None:
     assert "claude" in text and "read_file" in text
     for hidden in ("secret-plan", "private words", "~/a", "'x'", "params"):
         assert hidden not in text
+    agent.audit.log("setting_refused", field="deny.paths", code="declined")
+    agent.audit.log("cloud_run", brain="claude", mode="read_only", ok=False, error_code="over_budget")
+    newest = block(pages.build(agent, files, home, "log"), "Newest first").rows
+    assert "error_code: over_budget" in newest[0].note and "code: declined" in newest[1].note  # why it failed is shown
     only = block(pages.build(agent, files, home, "log", filter="cloud"), "Newest first").rows
-    assert len(only) == 1 and only[0].text.startswith("cloud run")
+    assert len(only) == 2 and all(r.text.startswith("cloud run") for r in only)
     assert not any(r.actions for r in rows)  # read-only
 
 
@@ -177,6 +183,8 @@ def test_the_log_page_survives_a_missing_and_a_huge_log(world) -> None:
     newest = agent.audit.newest(50)
     assert len(newest) == 50 and time.monotonic() - began < 0.5
     assert len(agent.audit.newest(10**9, max_bytes=10_000)) < 200  # never more than the cap reads
+    agent.audit.path.write_text("[" * 100_000 + "\n" + line)
+    assert len(agent.audit.newest(5)) == 1  # a line nested absurdly deep is skipped, not fatal
 
 
 def test_about_lists_the_guide_and_starts_no_program(world, monkeypatch) -> None:

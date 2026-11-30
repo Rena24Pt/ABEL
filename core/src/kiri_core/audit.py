@@ -94,7 +94,7 @@ class AuditLog:
                 break
             try:
                 event = json.loads(line)
-            except ValueError:
+            except (ValueError, RecursionError):  # not JSON, or nested absurdly deep
                 continue
             if isinstance(event, dict) and (kinds is None or event.get("event") in kinds):
                 found.append(event)

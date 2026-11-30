@@ -589,6 +589,11 @@ impl Chat {
             let Some(chat) = weak.upgrade() else { return glib::Propagation::Proceed };
             chat.used.set(true);
             chat.stay();
+            // Typing in a field of a page: the arrows, Tab and the rest are that field's own.
+            let in_page = gtk::prelude::GtkWindowExt::focus(&chat.window).is_some_and(|focused| focused.is_ancestor(&chat.page));
+            if in_page && key != gdk::Key::Escape && !modifiers.contains(gdk::ModifierType::CONTROL_MASK) {
+                return glib::Propagation::Proceed;
+            }
             if chat.picker.borrow().is_open() {
                 let pressed = match key {
                     gdk::Key::Up => picker::Key::Up,
@@ -767,6 +772,7 @@ impl Chat {
 
     /// Show this tab: the conversation, or one of the pages (which is asked for now).
     pub fn show_tab(&self, tab: Tab) {
+        self.end_key_entry();
         let tab = if self.panel_size.get() == panel::Size::Full { tab } else { Tab::Chat };
         let changed = self.tab.replace(tab) != tab;
         let mut button = self.tabs.first_child();
@@ -833,6 +839,7 @@ impl Chat {
 
     /// Something was pressed or changed on a page. A button's line goes the way a typed line goes.
     fn act(&self, act: page_view::Act) {
+        self.end_key_entry(); // a line sent from a page is never taken for a key being typed
         match act {
             page_view::Act::Run(line) => {
                 // What opens a conversation or a long text is read in the chat.
@@ -1255,6 +1262,7 @@ impl Chat {
             return;
         }
         let text = input.trim();
+        self.heard.take(); // something typed: what follows is not the answer to something said aloud
         if !text.is_empty() {
             let mut inputs = self.inputs.borrow_mut();
             if inputs.last().map(String::as_str) != Some(text) {
@@ -1510,8 +1518,10 @@ impl Chat {
     }
 
     /// The answer given in his speech bubble.
-    pub fn answer_from_bubble(&self, approved: bool) {
-        self.answer(approved);
+    pub fn answer_from_bubble(&self, id: &str, approved: bool) {
+        if self.pending.borrow().as_deref() == Some(id) {
+            self.answer(approved); // only for the question that bubble showed
+        }
     }
 
     fn clear_question(&self) {
@@ -1554,9 +1564,11 @@ impl Chat {
         // Asked while answering something said aloud, the box closed: the question goes into his
         // speech bubble, short, with its two buttons (the whole card is here when the box is
         // opened). Anything that sends data off the machine is always asked here, in full.
-        if level != "cloud" && !self.is_open() && self.heard.borrow().is_some() {
-            let you = self.heard.borrow().clone();
-            return self.bubble(crate::bubble::Say { you, text: Some(summary.to_string()), ask: Some(crate::bubble::ask_lines(details)), ..Default::default() });
+        let lines = crate::bubble::ask_lines(details);
+        let whole = lines.last().map(String::as_str) != Some(crate::bubble::NOT_WHOLE);
+        if level != "cloud" && whole && !self.is_open() && self.heard.borrow().is_some() {
+            let (you, ask_id) = (self.heard.borrow().clone(), self.pending.borrow().clone());
+            return self.bubble(crate::bubble::Say { you, text: Some(summary.to_string()), ask: Some(lines), ask_id, ..Default::default() });
         }
         self.open(); // he needs an answer: the box comes up by itself, the keyboard stays where the user clicks
     }
@@ -1640,7 +1652,7 @@ impl Chat {
                 self.tell_body(Body::Answered(text.chars().count()));
                 if let Some(you) = self.heard.take().filter(|_| !self.is_open()) {
                     // The answer to something said aloud, the box closed: typed out in his bubble.
-                    self.bubble(crate::bubble::Say { you: Some(you), heading: None, text: Some(text.clone()), pace: protocol::typing_pace(typing_ms), ask: None });
+                    self.bubble(crate::bubble::Say { you: Some(you), heading: None, text: Some(text.clone()), pace: protocol::typing_pace(typing_ms), ask: None, ask_id: None });
                 }
                 if !actions.is_empty() {
                     let ran: Vec<String> = actions.iter().map(|a| format!("· {} → {}", a.tool, a.error_code.as_deref().unwrap_or(&a.outcome))).collect();
@@ -1672,11 +1684,15 @@ impl Chat {
                 self.drop_picker();
                 self.ask(id, &level, &summary, &details)
             }
-            FromCore::Error { message, .. } => {
+            FromCore::Error { message, code } => {
                 self.drop_picker();
                 self.add(&self.text_label(&message, "kiri-error"));
                 self.page_said.replace(message.chars().take(200).collect());
-                self.refresh_page(); // the page shows what is really so, and why nothing changed
+                // The page shows what is really so, and why nothing changed. Not when asking for the
+                // page is what failed: asking again would go round for ever.
+                if !matches!(code.as_str(), "bad_message" | "unknown_page" | "not_available") {
+                    self.refresh_page();
+                }
                 if let Some(you) = self.heard.take().filter(|_| !self.is_open()) {
                     self.bubble(crate::bubble::Say { you: Some(you), text: Some(message.clone()), ..Default::default() });
                 }
@@ -1725,7 +1741,9 @@ impl Chat {
                 card.append(&heading);
                 card.append(&self.text_label(&text, "kiri-notice-text"));
                 self.add(&card);
-                if !self.is_open() {
+                if !self.is_open() && self.pending.borrow().is_some() {
+                    self.open(); // a question waits in his bubble: it must not be covered, so the box takes both
+                } else if !self.is_open() {
                     // Said in his speech bubble; the card is in the conversation for later.
                     self.bubble(crate::bubble::Say { heading: Some(shown_heading), text: Some(text), ..Default::default() });
                 }
@@ -1757,6 +1775,7 @@ impl Chat {
                 self.refresh_page();
             }
             FromCore::ResetDone => {
+                self.heard.take();
                 while let Some(child) = self.log.first_child() {
                     self.log.remove(&child);
                 }
@@ -1807,6 +1826,8 @@ impl Chat {
     /// No core: say so, drop what was open, and look again in a few seconds.
     fn lost(self: &Rc<Self>, why: &str) {
         self.connection.replace(None);
+        self.heard.take();
+        self.busy.set(false);
         self.end_key_entry();
         self.drop_picker();
         if self.pending.take().is_some() {

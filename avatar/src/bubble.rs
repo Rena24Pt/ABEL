@@ -41,6 +41,8 @@ pub struct Say {
     pub pace: Option<f64>,
     /// A question that needs a yes or a no: its details, short (see `ask_lines`). The text is the question.
     pub ask: Option<Vec<String>>,
+    /// Which question that is: the answer given in the bubble is for this one and no other.
+    pub ask_id: Option<String>,
 }
 
 /// How many detail lines a question shows in the bubble, and how long each may be.
@@ -65,10 +67,14 @@ pub fn ask_lines(details: &[(String, String)]) -> Vec<String> {
         })
         .collect();
     if !whole {
-        lines.push("all of it: click him".to_string());
+        lines.push(NOT_WHOLE.to_string());
     }
     lines
 }
+
+/// The last line of details that did not fit: such a question is asked in the chat box instead,
+/// where all of it is shown, because a yes must be given to what was read.
+pub const NOT_WHOLE: &str = "all of it: click him";
 
 /// How long the bubble stays once its text is complete: 10 to 15 seconds, by length.
 pub fn stays_seconds(chars: usize) -> u64 {
@@ -108,7 +114,7 @@ pub fn place(him: (i32, i32, i32, i32), monitor: (i32, i32)) -> (i32, Side, i32)
     (left, side, tail)
 }
 
-type Answer = Box<dyn Fn(bool)>;
+type Answer = Box<dyn Fn(&str, bool)>;
 
 pub struct Bubble {
     window: gtk::Window,
@@ -121,8 +127,8 @@ pub struct Bubble {
     typing: RefCell<Option<glib::SourceId>>,
     details: gtk::Label,
     buttons: gtk::Box,
-    /// A question is open in it: a click beside the buttons does not put it away.
-    asking: Cell<bool>,
+    /// The question open in it (its id): a click beside the buttons does not put it away.
+    asking: RefCell<Option<String>>,
     answer: RefCell<Option<Answer>>,
 }
 
@@ -216,7 +222,7 @@ impl Bubble {
 
         let bubble = Rc::new(Bubble {
             window, you, heading, text, tails, tail_at, leaving: RefCell::new(None), typing: RefCell::new(None),
-            details, buttons, asking: Cell::new(false), answer: RefCell::new(None),
+            details, buttons, asking: RefCell::new(None), answer: RefCell::new(None),
         });
         for (button, approved) in [(no, false), (yes, true)] {
             let weak = Rc::downgrade(&bubble);
@@ -229,7 +235,7 @@ impl Bubble {
         let click = gtk::GestureClick::new();
         let weak = Rc::downgrade(&bubble);
         click.connect_pressed(move |_, _, _, _| {
-            if let Some(bubble) = weak.upgrade().filter(|bubble| !bubble.asking.get()) {
+            if let Some(bubble) = weak.upgrade().filter(|bubble| bubble.asking.borrow().is_none()) {
                 bubble.hide();
             }
         });
@@ -238,20 +244,18 @@ impl Bubble {
     }
 
     /// Who is told the answer to a question asked in the bubble.
-    pub fn on_answer(&self, tell: impl Fn(bool) + 'static) {
+    pub fn on_answer(&self, tell: impl Fn(&str, bool) + 'static) {
         self.answer.replace(Some(Box::new(tell)));
     }
 
     /// The question in the bubble got its answer (a button, or no answer in time, which is a no).
     fn answered(&self, approved: bool) {
-        if !self.asking.replace(false) {
-            return;
-        }
+        let Some(id) = self.asking.take() else { return };
         self.buttons.set_visible(false);
         self.details.set_visible(false);
         self.text.set_text(if approved { "Yes." } else { "No." });
         if let Some(tell) = self.answer.borrow().as_ref() {
-            tell(approved);
+            tell(&id, approved); // for the question that was shown here, and no other
         }
     }
 
@@ -280,7 +284,7 @@ impl Bubble {
     /// Show this. Everything in it is plain text; only his own words get bold and code marks.
     pub fn say(self: &Rc<Self>, say: Say) {
         self.stop_timers();
-        self.asking.set(false); // a question still open here was answered elsewhere, or is replaced
+        self.asking.take(); // a question still open here was answered elsewhere, or is replaced
         self.buttons.set_visible(false);
         self.details.set_visible(false);
         let set = |label: &gtk::Label, text: Option<String>| {
@@ -300,8 +304,9 @@ impl Bubble {
             // the answer; none in time is a no.
             self.text.set_text(&text);
             set(&self.details, Some(lines.join("\n")).filter(|lines| !lines.is_empty()));
+            let Some(id) = say.ask_id else { return self.hide() }; // a question nobody could be told the answer to
             self.buttons.set_visible(true);
-            self.asking.set(true);
+            self.asking.replace(Some(id));
             self.window.present();
             return self.leave_in(WAITS_AT_MOST);
         }
@@ -341,7 +346,7 @@ impl Bubble {
 
     /// Put it away. A question open in it is NOT answered by this: the chat box has it too.
     pub fn hide(&self) {
-        self.asking.set(false);
+        self.asking.take();
         self.stop_timers();
         self.window.set_visible(false);
     }

@@ -29,12 +29,12 @@ LOG_FILTERS = {"cloud": {"cloud_run", "cloud_step"}, "confirmations": {"confirm_
                "settings": {"setting_changed", "setting_refused"}, "tools": {"tool_call"}}  # fmt: skip
 # What a log line may show of an event, by kind. Anything else in the event stays in the file.
 _LOG_FIELDS = {
-    "cloud_run": ("brain", "mode", "model", "asked", "ok", "error"),
-    "cloud_step": ("tool", "decision"),
+    "cloud_run": ("brain", "mode", "model", "asked", "ok", "error_code"),
+    "cloud_step": ("tool", "outcome"),
     "confirm_request": ("tool", "action", "level"),
     "confirm_response": ("approved",),
     "setting_changed": ("field", "asked"),
-    "setting_refused": ("field", "error"),
+    "setting_refused": ("field", "code"),
     "tool_call": ("tool", "outcome", "error_code", "asked"),
     "memory_add": ("ok", "error"),
     "memory_forget": ("ok", "error"),
@@ -229,8 +229,11 @@ def _models(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
         if model.problem:
             parts.append(clean(model.problem, 120))
         loaded = model.status == "loaded"
-        action = Action("Unload", "/unload") if loaded else Action("Load", f"/load {clean(model.id, 120)}")
-        rows.append(Row(clean(model.name), " · ".join(parts), () if model.problem and not loaded else (action,), "warn" if model.problem else ""))
+        action = Action("Unload", "/unload") if loaded else Action("Load", f"/load {model.id}")
+        # A name that is not one plain word of sensible length gets no button: the line it would
+        # send could not name it.
+        nameable = isinstance(model.id, str) and 0 < len(model.id) <= 120 and model.id == clean(model.id) and " " not in model.id
+        rows.append(Row(clean(model.name), " · ".join(parts), (action,) if loaded or (nameable and not model.problem) else (), "warn" if model.problem else ""))
     return [_text("The models the server has. Loading one takes a few seconds and most of the graphics memory."),
             Block("rows", "Installed", "" if rows else "The server lists no models.", tuple(rows))]  # fmt: skip
 
@@ -243,7 +246,7 @@ def _log_row(event: dict[str, Any]) -> Row:
     when = clean(event.get("ts", ""))[:19].replace("T", " ")
     shown = [f"{name}: {clean(event[name], 80)}" for name in _LOG_FIELDS.get(kind, ()) if event.get(name) not in (None, "")]
     cost = event.get("cost_usd")
-    if kind in ("cloud_run", "model_call") and isinstance(cost, (int, float)) and cost > 0:
+    if kind == "cloud_run" and isinstance(cost, (int, float)) and not isinstance(cost, bool) and cost > 0:
         shown.append(f"about ${cost:.4f}")
     bad = event.get("ok") is False or event.get("outcome") == "error" or event.get("approved") is False
     return Row(f"{clean(kind).replace('_', ' ')}  ·  {when}", " · ".join(shown), tone="warn" if bad else "")
@@ -289,9 +292,10 @@ def _about(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     except PackageNotFoundError:
         version = "(development copy)"
     runtime = Path(os.environ.get("XDG_RUNTIME_DIR", "/nonexistent"))
-    llm = getattr(agent, "llm", None)
+    # From the model manager, whose requests are short; the brain's own client may wait a minute.
+    manager = getattr(agent, "models", None)
     try:
-        model = "a model is loaded" if llm is not None and llm.is_loaded() else "no model is loaded"
+        model = "not set up" if manager is None else ("a model is loaded" if any(m.status == "loaded" for m in manager.list()) else "no model is loaded")
     except Exception:
         model = "not answering"
     services = (Row("Core", "running (it is answering you)"), Row("Voice", "running" if _is_socket(runtime / "kiri-voice.sock") else "not running"),
