@@ -1,6 +1,8 @@
 # Image and video brains: design
 
-Status: for the owner's approval (2026-11-30). Nothing is built yet.
+Status: **parked by the owner (2026-11-30)**: written and reviewed, not approved for building and not built.
+It would be used too rarely to be worth it now. Kept so it can be picked up later; the service's API should be
+read again first, since it will have changed.
 
 ## Intent
 
