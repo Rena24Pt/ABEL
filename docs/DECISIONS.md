@@ -325,3 +325,25 @@ including "read my notes, then send them to the cloud", which the local-only rul
 - A first version of the push case failed for a good reason: the fixture repository also has an uncommitted
   change, and asked only "push this", the model asked whether to commit it first. The request now says which is
   meant.
+
+## 2026-11-30: The panel is the chat window at a second size
+
+The control panel is not a second program or a second window: the avatar's chat window gets a full size with a
+studio column, and one conversation is shown at either size.
+
+- **Why one window:** two chat views would have to be kept in step, and a second always-loaded window costs
+  memory. Measured on the running avatar (cairo renderer): 22.7 MB of private memory before any opening, 28.9 MB
+  with the full panel open, back to 21.0 MB after closing and after 30 more openings and closings (the limit
+  agreed with the owner was 15 MB kept; nothing is kept). Idle CPU is unchanged (30 ms in 20 s); with the full
+  panel open about 1% of a core, from the readouts refreshing every two seconds.
+- **GPU renderer rejected:** GTK's default renderer kept 22 to 32 MB after a window of this size was opened
+  once; the avatar already forces the CPU renderer.
+- **Where he is:** inside the studio at full size (his picture is moved into the panel, so he is really in it,
+  not floating over it); on the small panel's top edge when there is room, with the panel in front of his
+  legs, like a presenter behind a desk (in front of it his legs covered the header and the first lines);
+  otherwise on the floor.
+- **The key goes through the core:** `kiri panel` uses the notice socket, which only ever shows things; the
+  avatar decides what the request leads to (`panel.rs`, plain rules with tests). A burst is limited to 30 a
+  minute.
+- **Status is sent only while watched:** the avatar says `watch` when the full size opens and takes it back on
+  leaving; the model name is cached for ten seconds so the model server is not polled every two.

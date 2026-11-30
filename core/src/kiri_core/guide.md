@@ -507,6 +507,24 @@ Saved chats: conversations you chose to keep, sorted into folders, each with its
   `/chats` or `/folder` offers all of this as choices, and deleting asks first there.
 - Limits: 500 chats, 50 folders, 2,000 turns in one chat, 2,000 characters of instructions.
 
+## Panel
+
+The chat box is also his panel. It has two sizes, and it is the same conversation in both.
+
+- **Small:** the box beside him, as before: a click on him opens it, and it opens by itself for a notice or a
+  question that needs an answer. When there is room above it he sits on its top edge. It stays open while you
+  work elsewhere.
+- **Full:** `kiri panel` (bind it to a key in the compositor) opens it in the middle of the monitor in use, and
+  the same key closes it. On the left is his studio: he teleports in and stands there, and under him are the
+  readouts (the brain and model in use, graphics memory, how full the conversation's context is, and coding
+  sessions running elsewhere). The full size holds the keyboard while it is open.
+- **Switching:** Ctrl+M, or the small square in the header, goes from one size to the other. Esc closes either;
+  at the small size a second way out is a click on him.
+- **Closing** sends him back to the floor. A question left open when the panel closes counts as "no".
+- `kiri panel open` and `kiri panel close` do only the one thing, for scripts.
+- On a monitor too small for the full size (under about 1050 by 670) the key opens the small size instead.
+- While the full size is open the core reports its state every two seconds; closed or small, nothing is sent.
+
 ## Settings
 
 Three optional files in `~/.config/kiri/`. All are read strictly: a mistake stops Mr. Kiri at start and
