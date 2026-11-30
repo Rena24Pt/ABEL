@@ -20,6 +20,7 @@ from kiri_core.context import Context
 from kiri_core.keys import read_key
 from kiri_core.llm import DEFAULT_TIMEOUT_S, LLMConfig, LocalLLM
 from kiri_core import persona
+from kiri_core.chats import Chats
 from kiri_core.memory import Memory
 from kiri_core.models import ModelError, ModelManager
 from kiri_core.permissions import PathDenied, Policy
@@ -39,6 +40,7 @@ class Session:
     desktop: Opener | None = None
     reminders: Reminders | None = None
     memory: Memory | None = None  # what is remembered about the user; brains on this machine only
+    chats: Chats | None = None  # saved chats and their folders
     llm_factory: Callable[[Brain], ChatModel] | None = None  # tests put a scripted model here
     keys_path: Path | None = None  # the API keys file; None: the default one
     _asked: set[str] = field(default_factory=set)  # remote brains the user said yes to since the start
@@ -56,6 +58,7 @@ class Session:
                       models=self._models(brain), context=self.context, policy=self.policy)  # fmt: skip
         agent.brain, agent.session = brain, self
         agent.memory = self.memory
+        agent.chats = self.chats
         agent.persona = persona.prompt(self.policy.address)  # the same manner whichever brain speaks
         return agent
 

@@ -37,6 +37,7 @@ from kiri_core.agent import Agent, AgentReply, ToolAction, build_registry
 from kiri_core.audit import AuditLog
 from kiri_core.brains import CLOUD_MODES, TOOL_GROUPS, BrainError, Brains, is_this_machine, prepare_brain, write_brains
 from kiri_core.cloud import ClaudeCodeBackend, CloudConfig, CloudService
+from kiri_core.chats import Chats
 from kiri_core.codex import CodexBackend
 from kiri_core.settings import Files
 from kiri_core.commands import (  # noqa: F401  (HELP and the parser are part of this module's interface)
@@ -80,7 +81,7 @@ def build_agent() -> Agent:
                          others=(CodexBackend(policy, config),))  # fmt: skip
     session = Session(policy=policy, audit=audit, brains=brains, context=Context(recent_file=audit.path.parent / "recent-folders"), cloud=cloud,
                       desktop=Opener(policy), reminders=Reminders(),
-                      memory=Memory(audit.path.parent / "memory.db"))  # fmt: skip
+                      memory=Memory(audit.path.parent / "memory.db"), chats=Chats(audit.path.parent / "chats.db"))  # fmt: skip
     return session.agent()
 
 
