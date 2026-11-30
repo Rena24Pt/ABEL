@@ -1090,6 +1090,11 @@ class IpcServer:
             return
         typing_ms = self._speak(reply.text, spoken) if not reply.error_code else None
         self._send_reply(link, reply, typing_ms=typing_ms)
+        if self.agent.game_opened:
+            # He just started a game for the user: its memory is wanted now, so he rests at once
+            # (after his answer, so that the model is not loaded again to say it).
+            self.agent.game_opened = False
+            self.agent.rest.game_started()
 
     def _send_reply(self, link: _Link, reply: AgentReply, typing_ms: float | None = None) -> None:
         if reply.error_code:

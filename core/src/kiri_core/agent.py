@@ -280,6 +280,7 @@ class Agent:
         # How he speaks (see persona.py): text added to the end of the instructions, or None.
         self.persona: str | None = None
         self.rest = RestMode()  # resting while the user plays (see rest.py); the interface listens to it
+        self.game_opened = False  # he started a game in this turn: the model's memory is wanted back
         # Saved chats (see chats.py). ``saved``: the saved chat this conversation is, if it is one;
         # ``chat_folder``: the folder it is in, whose instructions apply. While either is set the
         # conversation keeps to itself: no general conversation notes go in or come out.
@@ -824,6 +825,8 @@ class Agent:
         except Exception:  # a bug in a tool: already logged as "crash" by call_tool
             self._actions.append(ToolAction(call.name, call.arguments, "error", "tool_crashed"))
             return _error(call, "tool_crashed", "The tool failed unexpectedly."), None
+        if call.name == "open_app" and result.audit.get("game") is True:
+            self.game_opened = True  # the interface makes him rest once this answer is out (see ipc)
         if self.off_machine and result.final_answer is None:
             rules = sorted({rule for value in _strings(result.data) for rule in find_secrets(value)})
             if rules:  # the tool ran, but its result would carry a secret to another machine

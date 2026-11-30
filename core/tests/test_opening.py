@@ -440,3 +440,14 @@ def test_no_warning_for_an_ordinary_program(registry) -> None:
     confirmer = Recorder(False)
     refused(registry, "open_path", confirmer, path="~/Documents/notes.md")
     assert "Warning" not in shown(confirmer)
+
+
+def test_a_game_is_told_apart_from_the_launcher_that_lists_it(tmp_path) -> None:
+    from kiri_core.tools.opening import _read_entry
+
+    game = _read_entry(desktop(tmp_path, "Dead by Daylight", Name="Dead by Daylight", Exec="steam steam://rungameid/381210", Categories="Game;"))
+    steam = _read_entry(desktop(tmp_path, "steam", Name="Steam", Exec="/usr/bin/steam %U", Categories="Network;FileTransfer;Game;"))
+    editor = _read_entry(desktop(tmp_path, "editor", Name="Editor", Exec="editor %F", Categories="Utility;TextEditor;"))
+    plain = _read_entry(desktop(tmp_path, "plain", Name="Plain", Exec="plain"))
+    assert game.is_game and not steam.is_game and not editor.is_game and not plain.is_game
+    assert plain.categories == ()

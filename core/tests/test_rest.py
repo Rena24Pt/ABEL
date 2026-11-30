@@ -334,3 +334,34 @@ def test_the_rest_command(running) -> None:
     for bad in ["/rest now", "/rest on off", "/rest ON"]:
         assert run_text_command(agent, bad).startswith("Usage:")
     assert not agent.rest.active
+
+
+def test_a_game_he_started_himself_sends_him_to_rest_at_once_and_is_waited_for() -> None:
+    m, changes = mode()
+    m.game_started(now=1000.0)
+    assert changes == [True] and m.active and not m.forced
+    # The game takes a while to open: no fullscreen window yet is no reason to wake.
+    for second in range(0, 170, 10):
+        m.look(False, None, now=1000.0 + second)
+    assert m.active and changes == [True]
+    # It appeared: he stays resting while it is there, and wakes as usual when it is gone.
+    m.look(True, 90, now=1100.0)
+    for second in (1300.0, 1310.0, 1320.0):
+        m.look(False, None, now=second)
+    assert not m.active and changes == [True, False]
+
+
+def test_a_game_that_never_appears_does_not_keep_him_resting() -> None:
+    m, changes = mode()
+    m.game_started(now=0.0)
+    for second in (190.0, 200.0, 210.0):
+        m.look(False, None, now=second)
+    assert not m.active and changes == [True, False]
+
+
+def test_waking_him_ends_the_wait_for_a_game() -> None:
+    m, changes = mode()
+    m.game_started(now=0.0)
+    m.wake()
+    m.look(True, 10, now=5.0)  # something fullscreen that is not busy: no rest
+    assert not m.active and changes == [True, False]

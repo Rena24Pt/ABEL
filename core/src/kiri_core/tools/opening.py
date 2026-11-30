@@ -64,6 +64,17 @@ class App:
     exec_line: str
     path: Path
     terminal: bool
+    categories: tuple[str, ...] = ()
+
+    @property
+    def is_game(self) -> bool:
+        """A game itself, not a store or launcher that merely sells or lists them."""
+        return "Game" in self.categories and self.id.lower() not in GAME_LAUNCHERS
+
+
+# Programs in the Game category that are not themselves a game being played.
+GAME_LAUNCHERS = frozenset({"steam", "lutris", "net.lutris.lutris", "heroic", "com.heroicgameslauncher.hgl", "bottles", "com.usebottles.bottles",
+                            "itch", "io.itch.itch", "minigalaxy", "protonup-qt", "net.davidotek.pupgui2"})  # fmt: skip
 
 
 class Opener:
@@ -212,7 +223,8 @@ def _read_entry(path: Path) -> App | None:
         return None
     if keys.get("NoDisplay", "").lower() == "true" or keys.get("Hidden", "").lower() == "true":
         return None
-    return App(path.stem, keys["Name"], keys["Exec"], path, keys.get("Terminal", "").lower() == "true")
+    categories = tuple(c for c in keys.get("Categories", "").split(";") if c)[:20]
+    return App(path.stem, keys["Name"], keys["Exec"], path, keys.get("Terminal", "").lower() == "true", categories)
 
 
 def editor_command(app: App, file: str, line: int) -> list[str] | None:
@@ -413,7 +425,7 @@ class OpenApp(Tool):
     def run(self, params: OpenAppParams) -> ToolResult:
         app = self._find(params.name)
         self.opener.launch(app)
-        return ToolResult(data={"started": app.name}, audit={"app": app.id, "entry": str(app.path)})
+        return ToolResult(data={"started": app.name}, audit={"app": app.id, "entry": str(app.path), "game": app.is_game})
 
     def _find(self, name: str) -> App:
         app = self.opener.find_app(name)

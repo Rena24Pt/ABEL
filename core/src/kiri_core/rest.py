@@ -22,6 +22,7 @@ import os
 import shutil
 import subprocess
 import threading
+import time
 from collections.abc import Callable
 
 SAFE_PATH = "/usr/bin:/bin"
@@ -29,6 +30,7 @@ LOOK_EVERY_S = 10.0
 GPU_BUSY_PERCENT = 50  # a film in fullscreen stays well under this; a game does not
 LOOKS_TO_REST = 2  # busy fullscreen looks in a row before he rests (20 s)
 LOOKS_TO_WAKE = 3  # looks in a row without a fullscreen window before he is back (30 s)
+GAME_STARTS_WITHIN_S = 180.0  # after he started a game himself: how long it may take to appear
 _PROBE_TIMEOUT_S = 3.0
 
 
@@ -43,11 +45,26 @@ class RestMode:
         self._calm = 0
         self._not_a_game = False  # the user woke him during this fullscreen window: leave it be
         self._fullscreen = False  # what the last look saw
+        self._expecting_until = 0.0  # he started a game himself: until then, no window is no reason to wake
         self._lock = threading.Lock()
 
-    def look(self, fullscreen: bool, gpu_percent: int | None) -> None:
+    def game_started(self, now: float | None = None) -> None:
+        """He himself just started a game for the user: he rests at once, without waiting to see it
+        (a game takes a minute to open, and its memory is needed before that). If no fullscreen
+        window ever comes, he is back when the wait is over, as after any game."""
+        with self._lock:
+            self._expecting_until = (time.monotonic() if now is None else now) + GAME_STARTS_WITHIN_S
+            self._not_a_game = False
+            changed = not self.active
+            self.active = True
+            self._busy = self._calm = 0
+        if changed:
+            self._tell(True)
+
+    def look(self, fullscreen: bool, gpu_percent: int | None, now: float | None = None) -> None:
         """One look at the desktop: is a window fullscreen, and how busy is the GPU (None: unknown)?"""
         with self._lock:
+            expecting = (time.monotonic() if now is None else now) < self._expecting_until
             self._fullscreen = fullscreen
             if not fullscreen:
                 self._not_a_game = False
@@ -58,7 +75,7 @@ class RestMode:
                 self._busy = self._busy + 1 if playing else 0
                 change = self._busy >= LOOKS_TO_REST and not self._not_a_game
             else:
-                self._calm = self._calm + 1 if not fullscreen else 0
+                self._calm = self._calm + 1 if not fullscreen and not expecting else 0
                 change = self._calm >= LOOKS_TO_WAKE
             if not change:
                 return
@@ -78,6 +95,7 @@ class RestMode:
     def wake(self) -> None:
         """The user: be awake. A fullscreen window that is open right now is not a game to him."""
         with self._lock:
+            self._expecting_until = 0.0
             changed = self.active
             self.active = self.forced = False
             self._busy = self._calm = 0

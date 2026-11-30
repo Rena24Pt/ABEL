@@ -439,3 +439,13 @@ def test_a_line_that_never_ends_is_not_collected_forever(start) -> None:
     except (ConnectionResetError, BrokenPipeError):
         pass
     assert b"line_too_long" in received or received == b""
+
+
+def test_after_he_started_a_game_he_rests_as_soon_as_his_answer_is_out(start) -> None:
+    _, agent, path = start(text("Started, sir."))
+    client = Client(path)
+    agent.game_opened = True  # what the open_app tool leaves behind for a game
+    client.send({"type": "user_message", "text": "open the game"})
+    assert client.until("assistant_message")["text"] == "Started, sir."
+    assert client.until("state")["value"] == "resting" or client.until("state")["value"] == "resting"
+    assert agent.rest.active and not agent.rest.forced and not agent.game_opened
