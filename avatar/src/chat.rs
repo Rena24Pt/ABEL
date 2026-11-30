@@ -39,6 +39,11 @@ const RETRY_SECONDS: u32 = 3;
 
 const CSS: &str = "
 window.kiri-chat { background: none; }
+.kiri-code { background-color: #0b0b0e; border: 1px solid #2c2c31; border-left: 2px solid #2fb8b8; border-radius: 4px; margin: 2px 0; }
+.kiri-code-name { color: #8f8f98; font-family: monospace; font-size: 10px; letter-spacing: 1px; padding: 2px 8px; }
+.kiri-code-copy { background: none; border: none; box-shadow: none; color: #2fb8b8; font-family: monospace; font-size: 10px; padding: 1px 8px; min-height: 0; }
+.kiri-code-copy:hover { color: #ececec; }
+.kiri-code-text { color: #e6e6ea; font-family: monospace; font-size: 12px; padding: 4px 8px 6px 8px; }
 .kiri-outer.kiri-full { border-left: 1px solid #2fb8b8; border-right: 1px solid #ff3b47; border-radius: 7px; }
 .kiri-studio {
   background-color: #0c0c0f;
@@ -220,6 +225,8 @@ pub struct Chat {
     page: gtk::ScrolledWindow,
     filter: gtk::Entry,
     page_said: RefCell<String>,
+    /// The folded blocks the user opened (page/title), so that a redraw leaves them open.
+    opened: RefCell<std::collections::HashSet<String>>,
     /// What the avatar itself knows for the behaviour page: do not disturb, head mode, the timings.
     behaviour: RefCell<Option<OwnBehaviour>>,
     /// The typed command whose menu is awaited: its line in the log is taken away when the menu
@@ -486,6 +493,7 @@ impl Chat {
             page,
             filter,
             page_said: RefCell::new(String::new()),
+            opened: RefCell::new(std::collections::HashSet::new()),
             behaviour: RefCell::new(None),
             asked_bubble: RefCell::new(None),
             key_for: RefCell::new(None),
@@ -835,7 +843,9 @@ impl Chat {
         });
         let at = self.page.vadjustment().value(); // the place the user had scrolled to is kept
         let chars = chars_for(self.text_width()) - 8;
-        self.page.set_child(Some(&page_view::build(blocks, &own, &self.page_said.borrow(), chars, &tell)));
+        let (tab, opened) = (self.tab.get().name(), self.opened.borrow());
+        let open = |title: &str| opened.contains(&format!("{tab}/{title}"));
+        self.page.set_child(Some(&page_view::build(blocks, &own, &self.page_said.borrow(), chars, &open, &tell)));
         let adjustment = self.page.vadjustment();
         glib::idle_add_local_once(move || adjustment.set_value(at));
     }
@@ -858,6 +868,11 @@ impl Chat {
                 self.entry.set_position(-1);
             }
             page_view::Act::Set { field, value } => self.send(&ToCore::SettingsSet { field, value }),
+            page_view::Act::Fold { title, open } => {
+                let key = format!("{}/{title}", self.tab.get().name());
+                let mut opened = self.opened.borrow_mut();
+                if open { opened.insert(key); } else { opened.remove(&key); }
+            }
         }
     }
 
@@ -1136,6 +1151,55 @@ impl Chat {
         label.set_max_width_chars(chars_for(self.text_width()));
         label.add_css_class(class);
         label
+    }
+
+    /// Where an answer came from and what it cost, when that is worth a line.
+    fn cost_note(&self, source: &str, cost_usd: Option<f64>) {
+        match (source, cost_usd) {
+            ("cloud", Some(cost)) => self.note(&format!("from the cloud, about ${cost:.2} (estimate)")),
+            ("cloud", None) => self.note("from the cloud"),
+            (_, Some(cost)) if cost > 0.0 => self.note(&format!("about ${cost:.4} (estimate)")),
+            _ => {}
+        }
+    }
+
+    /// A block of code from an answer: shown as it is, with a button that puts it on the clipboard.
+    fn code_block(&self, language: &str, body: &str) -> gtk::Box {
+        let block = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        block.add_css_class("kiri-code");
+        let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let name = gtk::Label::new(Some(if language.is_empty() { "code" } else { language }));
+        name.add_css_class("kiri-code-name");
+        name.set_xalign(0.0);
+        name.set_hexpand(true);
+        let copy = gtk::Button::with_label("copy");
+        copy.add_css_class("kiri-code-copy");
+        copy.set_focus_on_click(false);
+        let text = body.to_string();
+        copy.connect_clicked(move |button| {
+            if let Some(display) = gdk::Display::default() {
+                display.clipboard().set_text(&text); // the user's own click: exactly this block, nothing else
+                button.set_label("copied");
+                let weak = button.downgrade();
+                glib::timeout_add_local_once(std::time::Duration::from_millis(1500), move || {
+                    if let Some(button) = weak.upgrade() {
+                        button.set_label("copy");
+                    }
+                });
+            }
+        });
+        top.append(&name);
+        top.append(&copy);
+        let code = gtk::Label::new(Some(body)); // plain: nothing in it is interpreted
+        code.add_css_class("kiri-code-text");
+        code.set_xalign(0.0);
+        code.set_selectable(true);
+        code.set_wrap(true);
+        code.set_wrap_mode(gtk::pango::WrapMode::Char);
+        code.set_max_width_chars(chars_for(self.text_width()));
+        block.append(&top);
+        block.append(&code);
+        block
     }
 
     fn set_tag(&self, tag: Tag, detail: &str) {
@@ -1668,6 +1732,27 @@ impl Chat {
                 }
                 // The answer is escaped first; the only markup in it is the bold and monospace
                 // that `text::markup` adds itself. If Pango still refuses it, plain text is shown.
+                let pieces = crate::text::parts(&text);
+                if pieces.iter().any(|piece| matches!(piece, crate::text::Part::Code { .. })) {
+                    // An answer with code: the text as usual, each block in a box of its own with
+                    // a button that copies exactly that block. Shown whole (not typed out).
+                    let whole = gtk::Box::new(gtk::Orientation::Vertical, 4);
+                    for piece in pieces {
+                        match piece {
+                            crate::text::Part::Text(words) => {
+                                let label = self.text_label(&words, "kiri-answer");
+                                let marked = crate::text::markup(&words);
+                                if gtk::pango::parse_markup(&marked, '\0').is_ok() {
+                                    label.set_markup(&marked);
+                                }
+                                whole.append(&label);
+                            }
+                            crate::text::Part::Code { language, body } => whole.append(&self.code_block(&language, &body)),
+                        }
+                    }
+                    self.add(&whole);
+                    return self.cost_note(&source, cost_usd);
+                }
                 let answer = self.text_label(&text, "kiri-answer");
                 let marked = crate::text::markup(&text);
                 let marked = gtk::pango::parse_markup(&marked, '\0').is_ok().then_some(marked);
@@ -1681,12 +1766,7 @@ impl Chat {
                     }
                 }
                 self.add(&answer);
-                match (source.as_str(), cost_usd) {
-                    ("cloud", Some(cost)) => self.note(&format!("from the cloud, about ${cost:.2} (estimate)")),
-                    ("cloud", None) => self.note("from the cloud"),
-                    (_, Some(cost)) if cost > 0.0 => self.note(&format!("about ${cost:.4} (estimate)")),
-                    _ => {}
-                }
+                self.cost_note(&source, cost_usd);
             }
             FromCore::ConfirmRequest { id, level, summary, details, .. } => {
                 self.drop_picker();

@@ -238,3 +238,19 @@ def test_a_fact_can_be_added_by_hand_and_a_secret_cannot(world) -> None:
     assert len(agent.memory.facts()) == 1 and "secret" in refused.lower()
     logged = agent.audit.path.read_text()
     assert "memory_add" in logged and "tea" not in logged
+
+
+def test_the_busy_pages_come_folded_with_a_summary_line(world) -> None:
+    agent, files, home, _ = world
+    brains = pages.build(agent, files, home, "brains")
+    local = block(brains, next(b.title for b in brains if b.fields and b.fields[0].id.startswith("brains.local.")))
+    assert local.folded and local.summary == "on this machine · the server's own model"
+    assert not block(brains, next(b.title for b in brains if b.fields and b.fields[0].id.startswith("defaults."))).folded
+    privacy = [b for b in pages.build(agent, files, home, "privacy") if b.fields]
+    assert len(privacy) == 5 and all(b.folded and b.summary for b in privacy)
+    switches = next(b for b in privacy if b.fields[0].id.startswith("dont_ask."))
+    assert switches.summary == "0 of 7 on"
+    sent = pages.as_message("privacy", privacy)["blocks"][0]
+    assert sent["folded"] is True and sent["summary"]
+    for b in brains + privacy:  # a summary never shows a key, only whether one is stored
+        assert "sk-" not in b.summary

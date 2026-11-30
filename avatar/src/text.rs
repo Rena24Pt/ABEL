@@ -41,9 +41,68 @@ pub fn markup(text: &str) -> String {
     lines.join("\n")
 }
 
+/// A piece of an answer: ordinary text, or a block of code between ``` lines.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Part {
+    Text(String),
+    Code { language: String, body: String },
+}
+
+/// The answer cut into text and code blocks, in order. A block that is never closed runs to the
+/// end. Empty pieces are left out; an answer without a block is one piece of text.
+pub fn parts(text: &str) -> Vec<Part> {
+    let (mut found, mut lines, mut code): (Vec<Part>, Vec<&str>, Option<String>) = (Vec::new(), Vec::new(), None);
+    let mut close = |lines: &mut Vec<&str>, code: Option<String>| {
+        let body = lines.join("\n");
+        lines.clear();
+        match code {
+            Some(language) if !body.is_empty() => found.push(Part::Code { language, body }),
+            None if !body.trim().is_empty() => found.push(Part::Text(body.trim_matches('\n').to_string())),
+            _ => {}
+        }
+    };
+    for line in text.lines() {
+        match line.trim_start().strip_prefix("```") {
+            Some(rest) => {
+                // The same line opens a block (the word after it names the language) or closes one.
+                let opening = code.is_none();
+                close(&mut lines, code.take());
+                if opening {
+                    code = Some(rest.trim().chars().filter(|c| c.is_alphanumeric() || "+-#._".contains(*c)).take(20).collect());
+                }
+            }
+            None => lines.push(line),
+        }
+    }
+    close(&mut lines, code);
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_answer_is_cut_into_text_and_code_blocks() {
+        let answer = "Use this:\n```bash\nls -la\ncd /tmp\n```\nThen run it.";
+        assert_eq!(
+            parts(answer),
+            vec![Part::Text("Use this:".into()), Part::Code { language: "bash".into(), body: "ls -la\ncd /tmp".into() }, Part::Text("Then run it.".into())]
+        );
+        assert_eq!(parts("no code here, only `a span`"), vec![Part::Text("no code here, only `a span`".into())]);
+        assert_eq!(parts(""), vec![]);
+    }
+
+    #[test]
+    fn odd_code_blocks_are_still_blocks_and_nothing_in_them_is_changed() {
+        // Never closed: the rest is the block. Two in a row. An empty one is left out.
+        assert_eq!(parts("```\nx = 1"), vec![Part::Code { language: String::new(), body: "x = 1".into() }]);
+        assert_eq!(parts("```py\na\n```\n```\nb\n```").len(), 2);
+        assert_eq!(parts("before\n```\n```\nafter"), vec![Part::Text("before".into()), Part::Text("after".into())]);
+        // What is in a block is kept as it is: markup, stars, indentation.
+        let Part::Code { body, language } = &parts("```<b>rust</b> extra\n  **x** <i>&\n```")[0] else { panic!() };
+        assert_eq!((body.as_str(), language.as_str()), ("  **x** <i>&", "brustbextra")); // the language is only letters and digits
+    }
 
     #[test]
     fn bold_and_code_are_shown_as_such() {

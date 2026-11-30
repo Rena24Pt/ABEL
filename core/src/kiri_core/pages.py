@@ -75,6 +75,10 @@ class Block:
     fields: tuple[settings.Field, ...] = ()
     entry: Action | None = None  # a one-line input: its text is put after ``entry.run``
     tone: str = ""
+    # A block that is shown closed, as one line (its title and this summary), until it is opened:
+    # for pages with much on them, so that the page is first a list and only then the details.
+    folded: bool = False
+    summary: str = ""
 
 
 def _text(text: str, tone: str = "", title: str = "") -> Block:
@@ -90,7 +94,7 @@ def as_message(page: str, blocks: list[Block]) -> dict[str, Any]:
         fields = [{"id": f.id, "label": f.label, "kind": f.kind, "value": f.value, "choices": list(f.choices), "help": f.help, "asks": f.asks}
                   for f in block.fields]  # fmt: skip
         out.append({"kind": block.kind, "title": block.title, "text": block.text, "tone": block.tone, "rows": rows, "fields": fields,
-                    "entry": asdict(block.entry) if block.entry else None})  # fmt: skip
+                    "entry": asdict(block.entry) if block.entry else None, "folded": block.folded, "summary": clean(block.summary, 160)})  # fmt: skip
     return {"type": "page", "page": page, "blocks": out}
 
 
@@ -165,21 +169,64 @@ def _sections(files: settings.Files | None, home: Path) -> dict[str, settings.Se
 _NO_SETTINGS = "The settings files cannot be read or changed here."
 
 
-def _fields(sections: dict[str, settings.Section], *names: str) -> list[Block]:
-    return [Block("fields", sections[name].title, fields=sections[name].fields) for name in names if name in sections]
+def _value(field: settings.Field) -> str:
+    """A setting's value as a few words, for a summary line."""
+    value = field.value
+    if field.kind == "secret":
+        return str(value)
+    if isinstance(value, bool):
+        return "on" if value else "off"
+    if isinstance(value, (list, tuple)):
+        return "none" if not value else (str(value[0]) if len(value) == 1 else f"{len(value)} entries")
+    return "not set" if value in (None, "") else str(value)
+
+
+def _summary(fields: tuple[settings.Field, ...], *wanted: str) -> str:
+    """The named fields (by the end of their id) as "label: value" pieces; without names, how many are set."""
+    if not wanted:
+        switches = [f for f in fields if f.kind == "switch"]
+        if switches and len(switches) == len(fields):
+            on = sum(1 for f in switches if f.value is True)
+            return f"{on} of {len(switches)} on"
+        return " · ".join(f"{f.label}: {_value(f)}" for f in fields[:3])
+    found = [f for end in wanted for f in fields if f.id.endswith("." + end)]
+    return " · ".join(_value(f) if f.id.endswith(".model") or f.id.endswith(".kind") else f"{f.label.lower()}: {_value(f)}" for f in found)
+
+
+def _brain_summary(fields: tuple[settings.Field, ...]) -> str:
+    """A brain in one line: where it is, its model, how often he asks, and whether its key is stored."""
+    by_end = {f.id.rsplit(".", 1)[-1]: f for f in fields}
+    parts = ["on another machine" if "ask" in by_end else "on this machine"]
+    model = by_end.get("model")
+    parts.append(f"model {_value(model)}" if model is not None and model.value else "the server's own model")
+    if "ask" in by_end:
+        parts.append({"always": "asks every time", "session": "asks once a session", "never": "never asks"}.get(str(by_end["ask"].value), "asks every time"))
+    if "key_stored" in by_end:
+        parts.append(f"key {_value(by_end['key_stored'])}")
+    elif "key" in by_end and "ask" in by_end:
+        parts.append("no key")
+    return " · ".join(parts)
+
+
+def _fields(sections: dict[str, settings.Section], *names: str, folded: bool = False) -> list[Block]:
+    return [Block("fields", sections[name].title, fields=sections[name].fields, folded=folded, summary=_summary(sections[name].fields) if folded else "")
+            for name in names if name in sections]  # fmt: skip
 
 
 def _brains(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     sections = _sections(files, home)
     if sections is None:
         return [_text(_NO_SETTINGS, "warn")]
-    blocks = [_text("One block per brain. Loosening what a brain may see or do asks first, with a card."), *_fields(sections, "defaults")]
+    blocks = [_text("Which brain does what, then one line per brain: open one to see and change its settings. "
+                    "Loosening what a brain may see or do asks first, with a card."), *_fields(sections, "defaults")]  # fmt: skip
     for name, section in sections.items():
         if not name.startswith("brains."):
             continue
         brain = name.removeprefix("brains.")
         rows = (Row("This brain", "", (Action("Set key", f"/brain key {brain}"), Action("Remove", f"/brain remove {brain}")), "dim"),)
-        blocks.append(Block("fields", section.title, fields=section.fields, rows=rows))
+        current = getattr(getattr(agent, "brain", None), "name", None) == brain
+        about = _brain_summary(section.fields)
+        blocks.append(Block("fields", section.title, fields=section.fields, rows=rows, folded=True, summary=("in use now · " if current else "") + about))
     blocks.append(Block("rows", "More", rows=(Row("Another brain", "a local server, a remote one, Claude Code or Codex", (Action("Add a brain", "/brain add"),)),)))
     return blocks
 
@@ -196,8 +243,11 @@ def _privacy(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     if sections is None:
         return [_text(_NO_SETTINGS, "warn")]
     places = settings.Section("assistant", sections["assistant"].title, tuple(f for f in sections["assistant"].fields if f.id != "assistant.address"))
-    return [_text("What he may read, what never leaves this machine, what costs money, and what he may do without asking first."),
-            *_fields(sections, "deny", "local_only"), Block("fields", places.title, fields=places.fields), *_fields(sections, "cloud", "dont_ask")]  # fmt: skip
+    return [_text("Five groups, each closed until you open it: what he may never read, what never leaves this machine, "
+                  "his own places, what cloud tasks may cost and reach, and what he may do without asking first."),
+            *_fields(sections, "deny", "local_only", folded=True),
+            Block("fields", places.title, fields=places.fields, folded=True, summary=_summary(places.fields)),
+            *_fields(sections, "cloud", "dont_ask", folded=True)]  # fmt: skip
 
 
 def _behaviour(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:

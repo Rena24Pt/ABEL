@@ -263,6 +263,11 @@ pub struct Block {
     pub fields: Vec<Field>,
     #[serde(default)]
     pub entry: Option<PageAction>,
+    /// Shown closed, as its title and `summary`, until the user opens it.
+    #[serde(default)]
+    pub folded: bool,
+    #[serde(default)]
+    pub summary: String,
 }
 
 /// What the avatar sends.

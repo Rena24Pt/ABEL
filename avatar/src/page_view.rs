@@ -23,6 +23,8 @@ pub enum Act {
     Fill(String),
     /// Change one setting.
     Set { field: String, value: Value },
+    /// A folded block was opened or closed (remembered, so that a redraw keeps it as it was).
+    Fold { title: String, open: bool },
 }
 
 pub type Tell = Rc<dyn Fn(Act)>;
@@ -48,6 +50,9 @@ pub const CSS: &str = "
 .kiri-page textview text { background: none; color: #ececec; }
 .kiri-page entry.bad { border-color: #ff3b47; }
 .kiri-page dropdown > button { background: #1b1b21; color: #d6d6dc; border: 1px solid #33333b; border-radius: 4px; padding: 1px 8px; min-height: 0; font-size: 11px; box-shadow: none; }
+.kiri-fold { border-bottom: 1px solid #1d1d23; padding: 4px 2px; }
+.kiri-fold > title { color: #8f8f98; }
+.kiri-fold-title { color: #2fb8b8; font-family: monospace; font-size: 10px; letter-spacing: 1px; }
 .kiri-page-said { color: #2fb8b8; font-size: 12px; padding: 3px 6px; }
 ";
 
@@ -202,15 +207,46 @@ fn field(field: &Field, chars: i32, tell: &Tell) -> gtk::Box {
 
 /// The whole page. `own` are rows the avatar adds itself (his behaviour), `said` the last thing
 /// that happened on this page (a command's answer).
-pub fn build(blocks: &[Block], own: &[Row], said: &str, chars: i32, tell: &Tell) -> gtk::Box {
-    let page = gtk::Box::new(gtk::Orientation::Vertical, 2);
-    page.add_css_class("kiri-page");
+pub fn build(blocks: &[Block], own: &[Row], said: &str, chars: i32, open: &dyn Fn(&str) -> bool, tell: &Tell) -> gtk::Box {
+    let whole = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    whole.add_css_class("kiri-page");
     if !said.is_empty() {
-        page.append(&label(said, "kiri-page-said", chars));
+        whole.append(&label(said, "kiri-page-said", chars));
     }
     for block in blocks {
-        if !block.title.is_empty() {
-            page.append(&label(&block.title.to_uppercase(), "kiri-page-title", chars));
+        // A folded block is one line (its title and a summary) until it is opened; what is in it
+        // is built all the same, inside the fold.
+        let page = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        if block.folded && !block.title.is_empty() {
+            let fold = gtk::Expander::new(None);
+            fold.add_css_class("kiri-fold");
+            let head = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+            // One line each: the title in a column of its own, the summary beside it, cut if long.
+            let title = gtk::Label::new(Some(&block.title.to_uppercase()));
+            title.add_css_class("kiri-fold-title");
+            title.set_xalign(0.0);
+            title.set_width_chars(40);
+            title.set_max_width_chars(40);
+            title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            let summary = gtk::Label::new(Some(&block.summary));
+            summary.add_css_class("kiri-row-note");
+            summary.set_xalign(0.0);
+            summary.set_hexpand(true);
+            summary.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            head.set_hexpand(true);
+            head.append(&title);
+            head.append(&summary);
+            fold.set_label_widget(Some(&head));
+            fold.set_expanded(open(&block.title));
+            fold.set_child(Some(&page));
+            let (tell, title) = (tell.clone(), block.title.clone());
+            fold.connect_expanded_notify(move |fold| tell(Act::Fold { title: title.clone(), open: fold.is_expanded() }));
+            whole.append(&fold);
+        } else {
+            if !block.title.is_empty() {
+                page.append(&label(&block.title.to_uppercase(), "kiri-page-title", chars));
+            }
+            whole.append(&page);
         }
         if !block.text.is_empty() {
             let text = label(&block.text, "kiri-page-text", chars);
@@ -251,10 +287,10 @@ pub fn build(blocks: &[Block], own: &[Row], said: &str, chars: i32, tell: &Tell)
         }
     }
     if !own.is_empty() {
-        page.append(&label("ON THE DESKTOP", "kiri-page-title", chars));
+        whole.append(&label("ON THE DESKTOP", "kiri-page-title", chars));
         for one in own {
-            page.append(&row(one, chars, tell));
+            whole.append(&row(one, chars, tell));
         }
     }
-    page
+    whole
 }
