@@ -458,3 +458,145 @@ def test_the_summary_is_blanked_and_cut(make, store) -> None:
         agent.handle(f"question {n}")
     summary = store.get(chat.id).summary
     assert FAKE not in summary and outgoing.BLANK in summary and len(summary) <= 800
+
+
+# --- the commands: /save, /chats, /folder ------------------------------------------------------------------
+
+from kiri_core import chat_commands, commands  # noqa: E402
+
+
+def say(agent: Agent, line: str) -> str:
+    return commands.run_text_command(agent, line)
+
+
+def test_save_keeps_the_conversation_and_a_title_renames_it(make, store) -> None:
+    agent = make(text("One."))
+    assert "nothing to save" in say(agent, "/save").lower()
+    agent.handle("how do subnets work?")
+    answer = say(agent, "/save")
+    assert "Saved as chat 1" in answer and "how do subnets work?" in answer and store.get(1).turns == 1
+    assert "Subnet basics" in say(agent, "/save Subnet basics, part one") and store.get(1).title == "Subnet basics, part one"
+    assert "chat 1" in say(agent, "/save") and len(store.chats()) == 1
+
+
+def test_chats_lists_folders_and_chats(make, store) -> None:
+    agent = make()
+    assert "no saved chats" in say(agent, "/chats").lower()
+    store.add_folder("networking")
+    store.create("Subnets", "networking", [("q", "a"), ("q2", "a2")], local_only=False)
+    store.create("Loose talk", None, [("q", "a")], local_only=True)
+    listed = say(agent, "/chats")
+    assert "networking" in listed and "1  Subnets" in listed and "2  Loose talk" in listed and "2 turns" in listed and "local-only" in listed
+    assert listed.index("Loose talk") < listed.index("networking") or listed.index("networking") < listed.index("Loose talk")
+    assert "/chats open" in listed
+
+
+def test_chats_open_resumes_and_says_what_it_opened(make, store) -> None:
+    store.create("Subnets", None, [("what is a subnet?", "A range, sir.")], local_only=False)
+    agent = make(text("Indeed."))
+    answer = say(agent, "/chats open 1")
+    assert "chat 1" in answer and "Subnets" in answer and agent.saved.id == 1
+    agent.handle("go on")
+    assert store.get(1).turns == 2
+    for bad in ["/chats open 99", "/chats open x", "/chats open", "/chats open 1 2", "/chats open -1"]:
+        reply = say(agent, bad)
+        assert "no saved chat" in reply.lower() or "usage" in reply.lower(), bad
+
+
+def test_chats_new_starts_in_a_folder_or_plainly(make, store) -> None:
+    store.add_folder("teacher")
+    agent = make(text("One."), text("NOTHING"), text("Two."))  # the middle one: the ordinary conversation is offered for a note when it ends
+    agent.handle("hello")
+    assert "teacher" in say(agent, "/chats new teacher") and agent.chat_folder.name == "teacher" and agent.history == []
+    agent.handle("teach me")
+    assert len(store.chats("teacher")) == 1
+    assert "new conversation" in say(agent, "/chats new").lower() and agent.saved is None and agent.chat_folder is None
+    assert "no folder" in say(agent, "/chats new nosuch").lower()
+
+
+def test_rename_move_and_delete_a_chat(make, store, tmp_path) -> None:
+    store.add_folder("work")
+    store.create("First", None, [("q", "a")], local_only=False)
+    agent = make()
+    assert "A better name" in say(agent, "/chats rename 1 A better name") and store.get(1).title == "A better name"
+    assert "work" in say(agent, "/chats move 1 work") and store.get(1).folder == "work"
+    assert "unsorted" in say(agent, "/chats move 1 unsorted").lower() and store.get(1).folder is None
+    assert "no folder" in say(agent, "/chats move 1 nosuch").lower()
+    assert "Deleted chat 1" in say(agent, "/chats delete 1") and store.chats() == []
+    for bad in ["/chats rename 1", "/chats rename x y", "/chats move 1", "/chats delete", "/chats delete 1", "/chats dance", "/chats choose 1", "/chats in work"]:
+        reply = say(agent, bad).lower()
+        assert "usage" in reply or "no saved chat" in reply, bad
+    logged = json.dumps([e for kind in ("chat_renamed", "chat_moved", "chat_deleted") for e in events(tmp_path, kind)])
+    assert len(events(tmp_path, "chat_deleted")) == 1 and "better name" not in logged and "First" not in logged
+
+
+def test_deleting_or_moving_the_open_chat(make, store) -> None:
+    store.add_folder("teacher")
+    store.set_folder("teacher", instructions="Quiz me.")
+    store.create("Open one", None, [("q", "a")], local_only=False)
+    agent = make(text("One."), text("Two."))
+    agent.open_chat(1)
+    assert "teacher" in say(agent, "/chats move 1 teacher") and agent.chat_folder.name == "teacher" and agent.saved.folder == "teacher"
+    agent.handle("go on")
+    assert last_prompt(agent).endswith("Quiz me.") and store.get(1).turns == 2  # the new folder's instructions apply from the next turn
+    answer = say(agent, "/chats delete 1")
+    assert "this chat" in answer.lower() and agent.saved is None and agent.chat_folder is None
+    agent.handle("still here?")
+    assert store.chats() == [] and agent.chat_stopped is None  # nothing is stored any more, and nothing went wrong
+
+
+def test_folder_commands(make, store, tmp_path) -> None:
+    agent = make()
+    assert "no folders" in say(agent, "/folder").lower()
+    assert "networking" in say(agent, "/folder add networking") and [f.name for f in store.folders()] == ["networking"]
+    assert "already" in say(agent, "/folder add networking")
+    for bad in ["/folder add two words", "/folder add unsorted", "/folder add none", "/folder add ../x", "/folder add"]:
+        reply = say(agent, bad).lower()
+        assert "one word" in reply or "usage" in reply, bad
+    assert "set" in say(agent, "/folder instructions networking You are my teacher.  Quiz me after each topic.").lower()
+    assert store.folder("networking").instructions == "You are my teacher.  Quiz me after each topic."
+    assert "2000" in say(agent, "/folder instructions networking " + "x" * 2001) and store.folder("networking").instructions.startswith("You are")
+    listed = say(agent, "/folder")
+    assert "networking" in listed and "You are my teacher." in listed
+    assert "cleared" in say(agent, "/folder instructions networking none").lower() and store.folder("networking").instructions == ""
+    assert "net2" in say(agent, "/folder rename networking net2") and store.folders()[0].name == "net2"
+    store.create("In it", "net2", [("q", "a")], local_only=False)
+    answer = say(agent, "/folder delete net2")
+    assert "1 chat" in answer and "unsorted" in answer.lower() and store.folders() == [] and store.get(1).folder is None
+    kinds = [e["event"] for e in map(json.loads, (tmp_path / "audit.jsonl").read_text().splitlines())]
+    assert {"folder_added", "folder_changed", "folder_deleted"} <= set(kinds) and "Quiz me" not in (tmp_path / "audit.jsonl").read_text()
+
+
+def test_a_folders_brain_must_be_a_chat_brain_that_exists(with_brains, store) -> None:
+    session, agent, _ = with_brains()
+    store.add_folder("away")
+    assert "far" in say(agent, "/folder brain away far") and store.folder("away").brain == "far"
+    for bad, why in [("claude", "cloud agent"), ("nosuch", "no brain")]:
+        assert why in say(agent, f"/folder brain away {bad}").lower() and store.folder("away").brain == "far"
+    assert "brain in use" in say(agent, "/folder brain away none").lower() and store.folder("away").brain is None
+    assert "usage" in say(agent, "/folder brain away").lower() and "no folder" in say(agent, "/folder brain nosuch far").lower()
+
+
+def test_opening_a_local_only_chat_on_a_remote_brain_is_refused_in_words(with_brains, store) -> None:
+    session, agent, _ = with_brains()
+    store.create("Diary talk", None, [("q", "a")], local_only=True)
+    session.switch(agent, "far")
+    assert "on this machine" in say(agent, "/chats open 1") and agent.saved is None
+
+
+def test_the_commands_are_listed_and_explained() -> None:
+    names = [name for name, _, _ in commands.COMMANDS]
+    assert {"/save", "/chats", "/folder"} <= set(names) and all(word in commands.HELP for word in ("/save", "/chats", "/folder"))
+    from kiri_core import guide
+
+    topic = guide.topics()["chats"]
+    for word in ("/save", "/chats", "/folder", "local-only", "instructions", "not stored"):
+        assert word in topic, word
+    assert chat_commands.USAGE.count("\n") >= 8
+
+
+def test_without_a_store_the_commands_say_so(make) -> None:
+    agent = make()
+    agent.chats = None
+    for line in ("/save", "/chats", "/folder", "/chats open 1", "/folder add x"):
+        assert "not set up" in say(agent, line).lower(), line

@@ -16,6 +16,7 @@ from typing import Any, TextIO
 
 from kiri_core import guide
 from kiri_core.agent import Agent
+from kiri_core import chat_commands
 from kiri_core.brains import CLOUD_MODES, CODEX_MODES, TOOL_GROUPS, BrainError, is_this_machine, prepare_brain, write_brains
 from kiri_core.keys import check_name, has_key, is_sealed, save_key
 from kiri_core.memory import MemoryError_
@@ -47,6 +48,11 @@ Commands:
            /brain key NAME stores an API key (you type it hidden; it is never shown or logged)
   /memory  what Mr. Kiri remembers about you and of earlier conversations;
            /memory forget N removes fact N, /memory forget cN removes conversation note cN
+  /save    keep this conversation as a saved chat (and every turn after); /save TITLE names it
+  /chats   the saved chats: /chats open N continues one; /chats new FOLDER starts one in a folder;
+           /chats rename N TITLE, /chats move N FOLDER, /chats delete N
+  /folder  folders for saved chats: /folder add NAME; each can have its own instructions
+           (/folder instructions NAME TEXT) and brain (/folder brain NAME BRAIN)
   /rest    is he resting (he does by himself while a game runs)? /rest on rests now,
            /rest off wakes him
   /load    load a local model: /load NAME; without a name it lists them
@@ -480,6 +486,9 @@ COMMANDS: tuple[tuple[str, str, str], ...] = (
     ("/cd", "/cd [PATH]", "show or set the current folder"),
     ("/rest", "/rest [on|off]", "rest (free the GPU for a game) or wake up"),
     ("/memory", "/memory [forget N]", "what he remembers about you; remove a fact"),
+    ("/save", "/save [TITLE]", "keep this conversation as a saved chat"),
+    ("/chats", "/chats [open N]", "saved chats: continue, rename, move or delete one"),
+    ("/folder", "/folder [add NAME]", "folders for saved chats, with their own instructions and brain"),
     ("/cloud", "/cloud [options] TASK", "send a task to the cloud agent"),
 )
 
@@ -520,6 +529,8 @@ def run_text_command(agent: Agent, line: str) -> str:
         _memory_command(agent, line, out)
     elif word == "/rest":
         _rest_command(agent, line, out)
+    elif word in ("/save", "/chats", "/folder"):
+        return chat_commands.run(agent, line)
     else:
         return f"Unknown command {sanitize(word)!r}. Type / to see the commands."
     return out.getvalue().rstrip("\n")

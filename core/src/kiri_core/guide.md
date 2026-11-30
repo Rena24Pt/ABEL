@@ -473,6 +473,40 @@ What Mr. Kiri remembers about you from one conversation to the next.
 - This is separate from notes: a note is something you wanted written down in your notes file; a fact is
   something he should simply know about you.
 
+## Chats
+
+Saved chats: conversations you chose to keep, sorted into folders, each with its own context.
+
+- **Saving is your choice.** `/save` keeps the conversation you are in and every turn after it; `/save TITLE`
+  names it. A conversation you do not save ends as always. A chat you start inside a folder
+  (`/chats new FOLDER`) is saved from your first message: choosing the folder is choosing to keep it.
+- **What is stored**: what you typed and what he answered, with the time, in a file only you can read.
+  What is not stored: the contents of files he read, the confirmation cards, and anything shaped like a
+  password or key, which is blanked in the stored copy.
+- **Each chat keeps to itself.** A saved chat sees its own turns and its folder's instructions. It is given
+  none of his notes about other conversations and leaves none. Facts you confirmed with "remember" are
+  still his to use (on brains on this machine, as always).
+- **Folders** have a one-word name and, if you like, their own instructions and their own brain:
+
+  ```
+  /folder add networking
+  /folder instructions networking You are my networking teacher. Quiz me after each topic.
+  /folder brain networking haiku-daily
+  /chats new networking
+  ```
+
+  The instructions are added after his own rules. They shape how he helps; they cannot switch off a
+  confirmation or open a private folder. A folder's brain must be one you chat with, not a cloud agent; one
+  that is not on this machine asks before a chat is opened there, as its own settings say.
+- **Continuing**: `/chats` lists them, `/chats open N` continues one. For a long chat he sends the model the
+  recent part and keeps a summary of the older part.
+- **Local-only chats.** A chat in which he read a local-only folder (your notes vault) is marked for good. It
+  can only be continued on a brain on this machine, even if you move it into a folder that uses another.
+- **Managing**: `/chats rename N TITLE`, `/chats move N FOLDER` (or `unsorted`), `/chats delete N` (for good),
+  `/folder rename NAME NEW`, `/folder delete NAME` (its chats become unsorted). In the chat box, Enter on
+  `/chats` or `/folder` offers all of this as choices, and deleting asks first there.
+- Limits: 500 chats, 50 folders, 2,000 turns in one chat, 2,000 characters of instructions.
+
 ## Settings
 
 Three optional files in `~/.config/kiri/`. All are read strictly: a mistake stops Mr. Kiri at start and
