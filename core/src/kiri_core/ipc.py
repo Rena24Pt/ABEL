@@ -67,6 +67,7 @@ PANEL_EVENTS_PER_MINUTE = 30
 STATUS_EVERY_S = 2.0  # how often a watching panel is told the brain, the model and the GPU memory
 STATUS_MODEL_TTL_S = 10.0  # the model server is asked which model is loaded at most this often
 VOICE_ANSWER_TIMEOUT_S = 0.5  # the voice only has to say what it will do; an answer never waits longer for it
+VOICE_TROUBLE_AFTER_S = 16.0  # after the answer's speech bubble has gone
 
 
 class IpcError(Exception):
@@ -850,12 +851,20 @@ class IpcServer:
         if text is None or code in self._voice_told:
             return
         self._voice_told.add(code)
-        avatar = self._avatar
-        if avatar is not None:
-            try:
-                avatar.send({"type": "notice", "title": "Voice", "text": sanitize(text)})
-            except OSError:
-                pass
+
+        def tell() -> None:
+            avatar = self._avatar
+            if avatar is not None:
+                try:
+                    avatar.send({"type": "notice", "title": "Voice", "text": sanitize(text)})
+                except OSError:
+                    pass
+
+        # Said a while after the answer, not with it: the answer's own speech bubble would cover it
+        # at once (seen with the owner: the reason was there and gone before it could be read).
+        timer = threading.Timer(VOICE_TROUBLE_AFTER_S, tell)
+        timer.daemon = True
+        timer.start()
 
     # --- the panel ------------------------------------------------------------------------------
 
