@@ -181,6 +181,27 @@ def test_reset_forgets_the_conversation(start) -> None:
 # --- confirmations ---------------------------------------------------------------------------------
 
 
+def test_the_panel_can_start_and_stop_watching_while_a_card_is_open(start, home, monkeypatch) -> None:
+    from kiri_core import ipc
+
+    monkeypatch.setattr(ipc, "STATUS_EVERY_S", 0.05)
+    looked = []
+    _, _, path = start(*ADD_NOTE, status=lambda: looked.append(1) or {"brain": "local"})
+    client = Client(path)
+    client.send({"type": "user_message", "text": "note that the dentist is on Monday"})
+    request = client.until("confirm_request")
+    client.send({"type": "watch", "on": True})
+    assert client.until("status")["brain"] == "local" and client.until("status")
+    assert not any(m.get("type") == "error" for m in client.seen)  # not "answer the confirmation first"
+    client.send({"type": "watch", "on": False})
+    time.sleep(0.2)
+    count = len(looked)
+    time.sleep(0.3)
+    assert len(looked) == count  # nobody watches: nothing is looked up any more
+    client.send({"type": "confirm_response", "id": request["id"], "approved": True})
+    assert client.until("assistant_message")
+
+
 def test_a_change_waits_for_the_users_yes(start, home) -> None:
     _, _, path = start(*ADD_NOTE)
     client = Client(path)

@@ -271,9 +271,10 @@ class _Link:
 class _IpcConfirmer:
     """Asks the avatar. Anything but a matching ``confirm_response`` with a literal true is a no."""
 
-    def __init__(self, link: _Link, timeout_s: float) -> None:
+    def __init__(self, link: _Link, timeout_s: float, watching: Callable[[_Link, bool], None] | None = None) -> None:
         self._link = link
         self._timeout_s = timeout_s
+        self._watching = watching  # the panel may start or stop watching while a card is open
 
     def confirm(self, request: ConfirmRequest) -> bool:
         self._link.send({"type": "state", "value": "confirm_request"})
@@ -297,7 +298,9 @@ class _IpcConfirmer:
             message = _parse(line)
             if isinstance(message, _ConfirmResponse) and message.id == request_id:
                 return message.approved is True
-            if isinstance(message, _ConfirmResponse):
+            if isinstance(message, _Watch) and self._watching is not None:
+                self._watching(self._link, message.on)  # the panel's size changed: no question, nothing to refuse
+            elif isinstance(message, _ConfirmResponse):
                 self._link.send(_error("nothing_to_confirm", "That is not the confirmation that is open."))
             elif message is None:
                 self._link.send(_error("bad_message", "That message is not valid."))
@@ -514,7 +517,7 @@ class IpcServer:
                 self._current = conn
                 self._avatar = link
                 self.agent.audit.log("ipc_connect")
-                self.agent.confirmer = _IpcConfirmer(link, self.confirm_timeout_s)
+                self.agent.confirmer = _IpcConfirmer(link, self.confirm_timeout_s, self._watching)
                 self._converse(link)
             finally:
                 self.agent.confirmer = DenyAll()
@@ -874,7 +877,7 @@ class IpcServer:
         log = self.agent.audit.log
         if planned.widens or always_ask:
             request = ConfirmRequest(uuid.uuid4().hex[:12], "setting", PermissionLevel.CHANGE, planned.summary, planned.details)
-            approved = _IpcConfirmer(link, self.confirm_timeout_s).confirm(request) is True
+            approved = _IpcConfirmer(link, self.confirm_timeout_s, self._watching).confirm(request) is True
             link.send({"type": "state", "value": self._at_ease()})
             if not approved:
                 log("setting_refused", field=planned.field, code="declined")

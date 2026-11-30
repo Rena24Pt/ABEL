@@ -592,7 +592,7 @@ impl Avatar {
                 move || {
                     let avatar = weak.upgrade();
                     tray::MenuState {
-                        hidden: avatar.as_ref().is_some_and(|a| !a.window.is_visible()),
+                        hidden: avatar.as_ref().is_some_and(|a| !a.shown()),
                         head: avatar.as_ref().is_some_and(|a| a.head_mode.get()),
                         chat_open: avatar.as_ref().and_then(|a| a.chat.as_ref().map(|c| c.is_open())).unwrap_or(false),
                         quiet: avatar.as_ref().is_some_and(|a| a.remembered.borrow().quiet),
@@ -602,13 +602,13 @@ impl Avatar {
             avatar.has_tray.set(tray::install(app, icons, state, move |click| {
                 let Some(avatar) = weak.upgrade() else { return };
                 match click {
-                    tray::Click::Toggle => avatar.set_hidden(avatar.window.is_visible()),
+                    tray::Click::Toggle => avatar.set_hidden(avatar.shown()),
                     tray::Click::NextMonitor => avatar.next_monitor(),
                     tray::Click::Away => avatar.send_away(),
                     tray::Click::Quiet => avatar.body_command(chat::Body::Quiet),
                     tray::Click::Shape => avatar.body_command(if avatar.head_mode.get() { chat::Body::Whole } else { chat::Body::Head }),
                     tray::Click::Chat => {
-                        if !avatar.window.is_visible() {
+                        if !avatar.shown() {
                             avatar.set_hidden(false); // the chat box belongs next to him
                         }
                         avatar.toggle_chat();
@@ -649,6 +649,8 @@ impl Avatar {
                 chat.close();
             }
             self.window.set_visible(false);
+        } else if self.in_studio.get() {
+            // He is in the panel, seen there: his own (empty) window stays away.
         } else {
             self.tucked.set(false); // asked for by name: he comes even over a fullscreen window
             self.window.present();
@@ -798,6 +800,9 @@ impl Avatar {
                 // A moment for the compositor to move the window, so he does not appear at the old place first.
                 let again = gone.clone();
                 glib::timeout_add_local_once(Duration::from_millis(130), move || {
+                    if again.in_studio.get() {
+                        return; // the full panel opened meanwhile: he appears in there instead
+                    }
                     let done = again.clone();
                     again.view.appear(move || {
                         done.moving.set(false);
@@ -893,7 +898,7 @@ impl Avatar {
     fn can_act(&self) -> bool {
         self.options.preview.is_none()
             && !self.head_mode.get()
-            && self.window.is_visible()
+            && self.shown()
             && !self.moving.get()
             && !self.asleep.get()
             && !self.held.get()
@@ -1127,7 +1132,7 @@ impl Avatar {
     /// Once a second: has the pointer moved? Asleep, that wakes him; with no sign of the user for
     /// long enough, he takes a nap.
     fn look_for_the_user(self: &Rc<Self>) {
-        if !self.window.is_visible() {
+        if !self.shown() {
             return;
         }
         let now = self.now();
@@ -1316,6 +1321,9 @@ impl Avatar {
     /// there at once (no effect: the next thing seen is him entering the panel) and tells the panel
     /// how big that monitor is.
     fn summoned(self: &Rc<Self>) {
+        if self.drag_from.get().is_some() {
+            return self.place_chat(); // never a monitor change while he is being dragged
+        }
         let (monitors, all) = (hypr::monitors(), screens());
         if let Some(theirs) = monitors.iter().find(|m| m.focused)
             && let Some(screen) = all.iter().find(|s| s.name == theirs.name)
@@ -1332,7 +1340,14 @@ impl Avatar {
 
     /// Is he sitting on the small panel?
     fn on_panel(&self) -> bool {
-        self.spot.borrow().as_ref().is_some_and(|spot| spot.on.as_deref() == Some(world::PANEL))
+        !self.head_mode.get()
+            && self.chat.as_ref().is_some_and(|chat| chat.top_edge().is_some())
+            && self.spot.borrow().as_ref().is_some_and(|spot| spot.on.as_deref() == Some(world::PANEL))
+    }
+
+    /// Can he be seen: in his own window, or inside the full panel?
+    fn shown(&self) -> bool {
+        self.in_studio.get() || self.window.is_visible()
     }
 
     /// The small panel as a window he can sit on, when it is open on his monitor.
@@ -1349,7 +1364,8 @@ impl Avatar {
         glib::timeout_add_local_once(Duration::from_millis(250), move || {
             let Some(avatar) = weak.upgrade() else { return };
             let (Some(body), Some(chat)) = (avatar.body.get(), avatar.chat.as_ref()) else { return };
-            if avatar.in_studio.get() || avatar.on_panel() || avatar.drag_from.get().is_some() || avatar.options.preview.is_some() {
+            let sent_away = avatar.unwanted.borrow().iter().any(|address| address == world::PANEL);
+            if sent_away || avatar.in_studio.get() || avatar.on_panel() || avatar.drag_from.get().is_some() || avatar.options.preview.is_some() {
                 return;
             }
             let monitors = hypr::monitors();
@@ -1382,6 +1398,14 @@ impl Avatar {
                 timer.remove();
                 self.view.set_mirrored(false);
             }
+            // Whatever move was under way ends here (its own ending is dropped by the effect below),
+            // and he is nowhere in particular on the desktop: he comes back to the floor.
+            self.moving.set(false);
+            self.wave_on_arrival.set(false);
+            let home = self.home();
+            if home.is_some() && !self.head_mode.get() {
+                self.spot.replace(home);
+            }
             // Out of the desktop in his glitch, and into the studio.
             let me = self.clone();
             self.view.vanish(move || {
@@ -1394,6 +1418,7 @@ impl Avatar {
                 me.view.set_valign(gtk::Align::End);
                 me.view.set_vexpand(true);
                 chat.studio().append(&me.view);
+                me.settle(); // standing, whatever he was doing outside
                 me.view.appear(|| {});
             });
             return;
@@ -1453,7 +1478,7 @@ impl Avatar {
                 // The microphone is open (push-to-talk, or his name was said): he shows himself where
                 // the user is, with the chat box open, and a microphone on his screen.
                 self.mood.set(chat::Mood::Listening);
-                if !self.window.is_visible() && !self.tucked.get() {
+                if !self.shown() && !self.tucked.get() {
                     self.set_hidden(false);
                 }
                 self.wake();
@@ -1495,7 +1520,7 @@ impl Avatar {
             chat::Body::Notice => {
                 // Something to tell the user: he shows himself, wakes, lights his tie, and (unless
                 // told not to disturb) comes to the monitor in use and waves.
-                if !self.window.is_visible() && !self.tucked.get() {
+                if !self.shown() && !self.tucked.get() {
                     self.set_hidden(false);
                 }
                 self.wake();

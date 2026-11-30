@@ -1440,7 +1440,14 @@ impl Chat {
                 }
                 self.scroll_down();
             }
+            // A request from outside (the key, a script) never closes the panel under an open
+            // question: closing counts as "no", and only the user at the panel may say that.
             FromCore::Panel { action } => match action.as_str() {
+                "toggle" | "close" if self.pending.borrow().is_some() && self.panel_size.get() != panel::Size::Closed => {
+                    if action == "toggle" && self.panel_size.get() == panel::Size::Small {
+                        self.request(panel::Request::Switch); // the key still makes it big
+                    }
+                }
                 "toggle" => self.request(panel::Request::Toggle),
                 "open" => self.request(panel::Request::Open),
                 "close" => self.request(panel::Request::Close),
