@@ -87,7 +87,7 @@ def fields(message: dict) -> dict:
 
 def test_the_settings_are_listed(world) -> None:
     w = world()
-    assert w.him.hello["protocol"] == PROTOCOL == 5
+    assert w.him.hello["protocol"] == PROTOCOL == 6
     w.him.send({"type": "settings_get"})
     listed = w.him.until("settings")
     by_id = fields(listed)

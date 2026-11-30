@@ -32,7 +32,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from kiri_core import commands, keys, persona, settings
+from kiri_core import commands, keys, pages, persona, settings
 from kiri_core import menus as command_menus
 from kiri_core.brains import AGENT_KINDS
 from kiri_core.agent import Agent, AgentReply
@@ -42,7 +42,7 @@ from kiri_core.tools.base import ConfirmRequest, PermissionLevel
 from kiri_core.text import sanitize
 from kiri_core.tools import system as system_tools
 
-PROTOCOL = 5
+PROTOCOL = 6
 MAX_TYPED_CHARS = 200  # how much typed text a suggestion request may carry
 CONTEXT_SIZE_TTL_S = 30.0
 MAX_LINE_BYTES = 64 * 1024
@@ -162,6 +162,14 @@ class _SettingsGet(_Strict):
     type: Literal["settings_get"]
 
 
+class _PageGet(_Strict):
+    """The panel asks for one of its pages (see pages.py). Reading only."""
+
+    type: Literal["page_get"]
+    page: str = Field(max_length=40)
+    filter: str = Field(default="", max_length=100)
+
+
 class _SettingsSet(_Strict):
     """The user changes one setting (see settings.py). The core decides whether it must ask first."""
 
@@ -202,9 +210,9 @@ class _Watch(_Strict):
 _INCOMING = {"user_message": _UserMessage, "confirm_response": _ConfirmResponse, "reset": _Reset, "command": _Command,
              "complete": _Complete, "notify": _Notify, "voice": _Voice, "session": _SessionEvent,
              "settings_get": _SettingsGet, "settings_set": _SettingsSet, "key_set": _KeySet,
-             "panel": _Panel, "watch": _Watch}  # fmt: skip
+             "panel": _Panel, "watch": _Watch, "page_get": _PageGet}  # fmt: skip
 # What only the avatar's own connection may send; the notice socket refuses these.
-_MAIN_ONLY = (_SettingsGet, _SettingsSet, _KeySet)
+_MAIN_ONLY = (_SettingsGet, _SettingsSet, _KeySet, _PageGet)
 
 
 def _parse(line: bytes) -> _Strict | None:
@@ -271,10 +279,12 @@ class _Link:
 class _IpcConfirmer:
     """Asks the avatar. Anything but a matching ``confirm_response`` with a literal true is a no."""
 
-    def __init__(self, link: _Link, timeout_s: float, watching: Callable[[_Link, bool], None] | None = None) -> None:
+    def __init__(self, link: _Link, timeout_s: float, watching: Callable[[_Link, bool], None] | None = None,
+                 page: Callable[[_Link, _PageGet], None] | None = None) -> None:  # fmt: skip
         self._link = link
         self._timeout_s = timeout_s
         self._watching = watching  # the panel may start or stop watching while a card is open
+        self._page = page  # and a page may be looked at: reading changes nothing
 
     def confirm(self, request: ConfirmRequest) -> bool:
         self._link.send({"type": "state", "value": "confirm_request"})
@@ -300,6 +310,8 @@ class _IpcConfirmer:
                 return message.approved is True
             if isinstance(message, _Watch) and self._watching is not None:
                 self._watching(self._link, message.on)  # the panel's size changed: no question, nothing to refuse
+            elif isinstance(message, _PageGet) and self._page is not None:
+                self._page(self._link, message)
             elif isinstance(message, _ConfirmResponse):
                 self._link.send(_error("nothing_to_confirm", "That is not the confirmation that is open."))
             elif message is None:
@@ -517,7 +529,7 @@ class IpcServer:
                 self._current = conn
                 self._avatar = link
                 self.agent.audit.log("ipc_connect")
-                self.agent.confirmer = _IpcConfirmer(link, self.confirm_timeout_s, self._watching)
+                self.agent.confirmer = _IpcConfirmer(link, self.confirm_timeout_s, self._watching, self._page)
                 self._converse(link)
             finally:
                 self.agent.confirmer = DenyAll()
@@ -563,6 +575,8 @@ class IpcServer:
                 link.send(_error("bad_message", "That message is not valid."))  # it comes over the notice socket
             elif isinstance(message, _Watch):
                 self._watching(link, message.on)
+            elif isinstance(message, _PageGet):
+                self._page(link, message)
             elif isinstance(message, _MAIN_ONLY):
                 self._settings(link, message)
             elif isinstance(message, _Command):
@@ -818,6 +832,15 @@ class IpcServer:
     def _home(self) -> Path:
         return self.agent.policy.home if self.agent.policy is not None else Path.home()
 
+    def _page(self, link: _Link, message: _PageGet) -> None:
+        """One of the panel's pages, as it is now. Nothing is changed by asking."""
+        try:
+            blocks = pages.build(self.agent, self.files, self._home(), message.page, message.filter)
+        except KeyError:
+            link.send(_error("unknown_page", "There is no such page."))
+            return
+        link.send(pages.as_message(message.page, blocks))
+
     def _settings(self, link: _Link, message: _Strict) -> None:
         """The user's own actions on the settings: list them, change one, store a key."""
         if self.files is None:
@@ -877,7 +900,7 @@ class IpcServer:
         log = self.agent.audit.log
         if planned.widens or always_ask:
             request = ConfirmRequest(uuid.uuid4().hex[:12], "setting", PermissionLevel.CHANGE, planned.summary, planned.details)
-            approved = _IpcConfirmer(link, self.confirm_timeout_s, self._watching).confirm(request) is True
+            approved = _IpcConfirmer(link, self.confirm_timeout_s, self._watching, self._page).confirm(request) is True
             link.send({"type": "state", "value": self._at_ease()})
             if not approved:
                 log("setting_refused", field=planned.field, code="declined")

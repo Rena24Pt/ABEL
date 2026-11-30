@@ -1,0 +1,312 @@
+"""The panel's pages, described as data.
+
+The core says what a page shows and what a click on it means; the avatar only draws it. A page is a
+list of blocks: text, rows (each with buttons), and setting fields. Nothing here changes anything:
+
+- a button carries a command line, which the avatar sends as the user's own command, so it runs
+  through the same handler, asks where that command asks, and is logged as it always was;
+- a field is changed with ``settings_set``, which decides by itself whether a card is needed.
+
+Every text is one plain, cut line (``clean``); no key, no file content and no tool parameter is
+ever put on a page.
+"""
+
+from __future__ import annotations
+
+import os
+import stat
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+from kiri_core import guide, settings
+
+PAGES: tuple[str, ...] = ("chats", "memory", "brains", "models", "voice", "behaviour", "privacy", "log", "about")
+MAX_ROWS = 200
+MAX_TEXT = 300
+LOG_ROWS = 150
+LOG_FILTERS = {"cloud": {"cloud_run", "cloud_step"}, "confirmations": {"confirm_request", "confirm_response"},
+               "settings": {"setting_changed", "setting_refused"}, "tools": {"tool_call"}}  # fmt: skip
+# What a log line may show of an event, by kind. Anything else in the event stays in the file.
+_LOG_FIELDS = {
+    "cloud_run": ("brain", "mode", "model", "asked", "ok", "error"),
+    "cloud_step": ("tool", "decision"),
+    "confirm_request": ("tool", "action", "level"),
+    "confirm_response": ("approved",),
+    "setting_changed": ("field", "asked"),
+    "setting_refused": ("field", "error"),
+    "tool_call": ("tool", "outcome", "error_code", "asked"),
+    "memory_add": ("ok", "error"),
+    "memory_forget": ("ok", "error"),
+}
+
+
+def clean(text: object, limit: int = MAX_TEXT) -> str:
+    """One plain line: no control characters, runs of space as one, cut with a mark."""
+    if text is None:
+        return ""
+    plain = "".join(c if c not in "\n\r\t" else " " for c in str(text))
+    plain = "".join(c for c in plain if ord(c) >= 0x20 and ord(c) != 0x7F and not 0x80 <= ord(c) <= 0x9F)
+    plain = " ".join(plain.split())
+    return plain if len(plain) <= limit else plain[: limit - 1] + "…"
+
+
+@dataclass(frozen=True)
+class Action:
+    label: str
+    run: str  # the command line; one that ends in a space takes what the user types after it
+    sure: bool = False  # the avatar asks "sure?" in place first; the command still decides
+
+
+@dataclass(frozen=True)
+class Row:
+    text: str
+    note: str = ""
+    actions: tuple[Action, ...] = ()
+    tone: str = ""  # "", "warn" or "dim"
+
+
+@dataclass(frozen=True)
+class Block:
+    kind: str  # "text", "rows" or "fields"
+    title: str = ""
+    text: str = ""
+    rows: tuple[Row, ...] = ()
+    fields: tuple[settings.Field, ...] = ()
+    entry: Action | None = None  # a one-line input: its text is put after ``entry.run``
+    tone: str = ""
+
+
+def _text(text: str, tone: str = "", title: str = "") -> Block:
+    return Block("text", title=title, text=clean(text, 1000), tone=tone)
+
+
+def as_message(page: str, blocks: list[Block]) -> dict[str, Any]:
+    out = []
+    for block in blocks:
+        rows = [asdict(row) for row in block.rows[:MAX_ROWS]]
+        if len(block.rows) > MAX_ROWS:
+            rows.append(asdict(Row(f"… {len(block.rows) - MAX_ROWS} more", tone="dim")))
+        fields = [{"id": f.id, "label": f.label, "kind": f.kind, "value": f.value, "choices": list(f.choices), "help": f.help, "asks": f.asks}
+                  for f in block.fields]  # fmt: skip
+        out.append({"kind": block.kind, "title": block.title, "text": block.text, "tone": block.tone, "rows": rows, "fields": fields,
+                    "entry": asdict(block.entry) if block.entry else None})  # fmt: skip
+    return {"type": "page", "page": page, "blocks": out}
+
+
+def build(agent: Any, files: settings.Files | None, home: Path, page: str, filter: str = "") -> list[Block]:
+    """The page as it is now. Raises ``KeyError`` for a page that does not exist."""
+    builder = _BUILDERS[page]
+    try:
+        return builder(agent, files, home, clean(filter, 100))
+    except Exception:  # a page is for looking: whatever is broken behind it, the panel still gets an answer
+        return [_text("This page cannot be shown right now.", "warn")]
+
+
+# --- what he keeps ---------------------------------------------------------------------------------
+
+
+def _memory_of(agent: Any) -> Any:
+    session = getattr(agent, "session", None)
+    return session.memory if session is not None else getattr(agent, "memory", None)
+
+
+def _memory(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
+    memory = _memory_of(agent)
+    if memory is None:
+        return [_text("Memory is not set up here.", "warn")]
+    has = (lambda text: wanted.casefold() in text.casefold()) if wanted else (lambda text: True)
+    facts = tuple(Row(clean(f.text), clean(f.created), (Action("Forget", f"/memory forget {f.id}", sure=True),)) for f in memory.facts() if has(f.text))
+    notes = tuple(Row(clean(n.text), clean(n.created), (Action("Forget", f"/memory forget c{n.id}", sure=True),))
+                  for n in reversed(memory.chat_notes()) if has(n.text))  # fmt: skip
+    return [
+        _text("What he knows about you, and his notes about earlier conversations. Only the local brain is ever shown these."),
+        Block("rows", "Facts", "Nothing yet." if not facts else "", facts, entry=Action("Add a fact", "/memory add ")),
+        Block("rows", "Conversation notes", "None yet." if not notes else "", notes),
+    ]
+
+
+def _chat_row(chat: Any) -> Row:
+    turns = f"{chat.turns} turn" + ("" if chat.turns == 1 else "s")
+    note = f"{turns} · {clean(chat.updated)}" + (" · local only" if chat.local_only else "")
+    actions = (Action("Open", f"/chats open {chat.id}"), Action("Move to", f"/chats move {chat.id} "), Action("Delete", f"/chats delete {chat.id}", sure=True))
+    return Row(clean(chat.title), note, actions)
+
+
+def _chats(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
+    store = getattr(agent, "chats", None)
+    if store is None:
+        return [_text("Saved chats are not set up here.", "warn")]
+    blocks = [_text("Conversations you chose to keep. Each has its own context; /save keeps the one you are in.")]
+    saved = getattr(agent, "saved", None)
+    if saved is not None:
+        blocks.append(Block("rows", "Open now", rows=(Row(clean(saved.title), "every turn is kept with it", (Action("Rename to", "/save "),)),)))
+    for folder in store.folders():
+        about = f"Brain: {clean(folder.brain)}. " if folder.brain else ""
+        about += f"Instructions: {clean(folder.instructions, 200)}" if folder.instructions else "No instructions."
+        rows = tuple(_chat_row(c) for c in store.chats(folder.name))
+        rows += (Row("This folder", "", (Action("New chat here", f"/chats new {folder.name}"), Action("Instructions", f"/folder instructions {folder.name} "),
+                                         Action("Brain", f"/folder brain {folder.name} "), Action("Delete folder", f"/folder delete {folder.name}", sure=True)), "dim"),)  # fmt: skip
+        blocks.append(Block("rows", clean(folder.name), about, rows))
+    loose = tuple(_chat_row(c) for c in store.chats(unsorted=True))
+    blocks.append(Block("rows", "Unsorted", "" if loose else "No chats outside a folder.", loose, entry=Action("New folder", "/folder add ")))
+    return blocks
+
+
+# --- settings --------------------------------------------------------------------------------------
+
+
+def _sections(files: settings.Files | None, home: Path) -> dict[str, settings.Section] | None:
+    if files is None:
+        return None
+    return {section.id: section for section in settings.snapshot(files, home)}
+
+
+_NO_SETTINGS = "The settings files cannot be read or changed here."
+
+
+def _fields(sections: dict[str, settings.Section], *names: str) -> list[Block]:
+    return [Block("fields", sections[name].title, fields=sections[name].fields) for name in names if name in sections]
+
+
+def _brains(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
+    sections = _sections(files, home)
+    if sections is None:
+        return [_text(_NO_SETTINGS, "warn")]
+    blocks = [_text("One block per brain. Loosening what a brain may see or do asks first, with a card."), *_fields(sections, "defaults")]
+    for name, section in sections.items():
+        if not name.startswith("brains."):
+            continue
+        brain = name.removeprefix("brains.")
+        rows = (Row("This brain", "", (Action("Set key", f"/brain key {brain}"), Action("Remove", f"/brain remove {brain}")), "dim"),)
+        blocks.append(Block("fields", section.title, fields=section.fields, rows=rows))
+    blocks.append(Block("rows", "More", rows=(Row("Another brain", "a local server, a remote one, Claude Code or Codex", (Action("Add a brain", "/brain add"),)),)))
+    return blocks
+
+
+def _voice(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
+    sections = _sections(files, home)
+    if sections is None:
+        return [_text(_NO_SETTINGS, "warn")]
+    return [_text("How he sounds and when he listens. Changing the wake word or the hearing model needs the voice service restarted."), *_fields(sections, "voice")]
+
+
+def _privacy(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
+    sections = _sections(files, home)
+    if sections is None:
+        return [_text(_NO_SETTINGS, "warn")]
+    places = settings.Section("assistant", sections["assistant"].title, tuple(f for f in sections["assistant"].fields if f.id != "assistant.address"))
+    return [_text("What he may read, what never leaves this machine, what costs money, and what he may do without asking first."),
+            *_fields(sections, "deny", "local_only"), Block("fields", places.title, fields=places.fields), *_fields(sections, "cloud", "dont_ask")]  # fmt: skip
+
+
+def _behaviour(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
+    blocks: list[Block] = []
+    sections = _sections(files, home)
+    if sections is not None and "assistant" in sections:
+        blocks.append(Block("fields", "With you", fields=tuple(f for f in sections["assistant"].fields if f.id == "assistant.address")))
+    rest = getattr(agent, "rest", None)
+    if rest is not None:
+        blocks.append(Block("rows", "Rest mode", clean(rest.describe()), (Row("Rest now, or wake", "", (Action("Rest", "/rest on"), Action("Wake", "/rest off"))),)))
+    return blocks or [_text("Nothing to set here on this side.", "dim")]
+
+
+def _models(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
+    manager = getattr(agent, "models", None)
+    if manager is None:
+        return [_text("No model server is set up for this brain.", "warn")]
+    try:
+        found = list(manager.list())
+    except Exception:
+        return [_text("The model server is not answering. Is it running?", "warn")]
+    rows = []
+    for model in found:
+        parts = [model.status + (", in use" if model.current and model.status == "loaded" else "")]
+        if model.context:
+            parts.append(f"{model.context // 1000}K context")
+        if model.vram_gb:
+            parts.append(f"{model.vram_gb[0]:.1f} to {model.vram_gb[1]:.1f} GB of graphics memory")
+        if model.problem:
+            parts.append(clean(model.problem, 120))
+        loaded = model.status == "loaded"
+        action = Action("Unload", "/unload") if loaded else Action("Load", f"/load {clean(model.id, 120)}")
+        rows.append(Row(clean(model.name), " · ".join(parts), () if model.problem and not loaded else (action,), "warn" if model.problem else ""))
+    return [_text("The models the server has. Loading one takes a few seconds and most of the graphics memory."),
+            Block("rows", "Installed", "" if rows else "The server lists no models.", tuple(rows))]  # fmt: skip
+
+
+# --- the log and the rest ----------------------------------------------------------------------------
+
+
+def _log_row(event: dict[str, Any]) -> Row:
+    kind = str(event.get("event", ""))
+    when = clean(event.get("ts", ""), 19).replace("T", " ")
+    shown = [f"{name}: {clean(event[name], 80)}" for name in _LOG_FIELDS.get(kind, ()) if event.get(name) not in (None, "")]
+    cost = event.get("cost_usd")
+    if kind in ("cloud_run", "model_call") and isinstance(cost, (int, float)) and cost > 0:
+        shown.append(f"about ${cost:.4f}")
+    bad = event.get("ok") is False or event.get("outcome") == "error" or event.get("approved") is False
+    return Row(f"{clean(kind).replace('_', ' ')}  ·  {when}", " · ".join(shown), tone="warn" if bad else "")
+
+
+def _log(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
+    kinds = LOG_FILTERS.get(wanted)
+    events = agent.audit.newest(LOG_ROWS, frozenset(kinds) if kinds else frozenset(_LOG_FIELDS))
+    blocks = []
+    cloud = getattr(agent, "cloud", None)
+    if cloud is not None:
+        try:
+            config = cloud.config
+            blocks.append(_text(f"Today: {config.money(cloud.spent_today())} of {config.money(config.budget_per_day_usd)} (estimates)."))
+        except Exception:
+            pass
+    blocks.append(_text("Filters: cloud, confirmations, settings, tools. The file itself holds more; nothing here can change it.", "dim"))
+    blocks.append(Block("rows", "Newest first", "" if events else "Nothing logged yet.", tuple(_log_row(e) for e in events)))
+    return blocks
+
+
+def _is_socket(path: Path) -> bool:
+    try:
+        return stat.S_ISSOCK(os.lstat(path).st_mode)
+    except OSError:
+        return False
+
+
+def _short(path: Path, home: Path) -> str:
+    try:
+        return "~/" + str(Path(path).relative_to(home))
+    except ValueError:
+        return str(path)
+
+
+def _about(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
+    from importlib.metadata import PackageNotFoundError, version as _version  # noqa: PLC0415
+
+    from kiri_core.ipc import PROTOCOL  # noqa: PLC0415
+
+    try:
+        version = _version("kiri-core")
+    except PackageNotFoundError:
+        version = "(development copy)"
+    runtime = Path(os.environ.get("XDG_RUNTIME_DIR", "/nonexistent"))
+    llm = getattr(agent, "llm", None)
+    try:
+        model = "a model is loaded" if llm is not None and llm.is_loaded() else "no model is loaded"
+    except Exception:
+        model = "not answering"
+    services = (Row("Core", "running (it is answering you)"), Row("Voice", "running" if _is_socket(runtime / "kiri-voice.sock") else "not running"),
+                Row("Local model", model))  # fmt: skip
+    keys = (Row("Open or close this panel", "the key bound to `kiri panel`"), Row("Small and full size", "Ctrl+M"), Row("Pages", "Ctrl+1 to Ctrl+0, Ctrl+Tab"),
+            Row("Close", "Esc"), Row("Talk to him", "the key bound to `kiri listen`"))  # fmt: skip
+    blocks = [_text(f"Mr. Kiri {version}, protocol {PROTOCOL}. A desktop companion with a local brain and cloud brains you choose."),
+              Block("rows", "Services", rows=services), Block("rows", "Keys", rows=keys)]  # fmt: skip
+    if files is not None:
+        where = tuple(Row(label, _short(path, home)) for label, path in (("Permissions and places", files.policy), ("Brains", files.brains),
+                      ("Cloud budgets", files.cloud), ("Voice", files.voice), ("Keys (sealed)", files.keys)))  # fmt: skip
+        blocks.append(Block("rows", "Settings files", rows=where))
+    blocks.append(Block("rows", "Guide", rows=tuple(Row(name.capitalize(), "", (Action("Read", f"/guide {name}"),)) for name in guide.topics())))
+    return blocks
+
+
+_BUILDERS = {"chats": _chats, "memory": _memory, "brains": _brains, "models": _models, "voice": _voice, "behaviour": _behaviour,
+             "privacy": _privacy, "log": _log, "about": _about}  # fmt: skip

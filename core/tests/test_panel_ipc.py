@@ -79,7 +79,7 @@ def quiet_for(him: Client, seconds: float, kind: str = "status") -> bool:
 def test_kiri_panel_reaches_the_avatar(served) -> None:
     server, _, tmp_path = served
     him = Client(tmp_path / "kiri.sock")
-    assert him.hello["protocol"] == PROTOCOL == 5
+    assert him.hello["protocol"] == PROTOCOL == 6
     for action in ("toggle", "open", "close"):
         assert notice(tmp_path, {"type": "panel", "action": action}) == {"type": "panel_done", "shown": True}
         assert him.until("panel") == {"type": "panel", "action": action}

@@ -87,6 +87,25 @@ at once and every two seconds: the brain in use, the loaded local model, the GPU
 resting. A value that cannot be had is null, never an error. `{"type": "watch", "on": false}`, or the avatar
 going away, ends it: while nobody watches nothing is looked up and no thread runs.
 
+## Pages
+
+Since version 6. The full panel's pages are described by the core and drawn by the avatar.
+
+- `{"type": "page_get", "page": NAME, "filter": TEXT}` (the filter is optional, at most 100 characters) is
+  answered with `{"type": "page", "page": NAME, "blocks": [...]}`. The pages are `chats`, `memory`, `brains`,
+  `models`, `voice`, `behaviour`, `privacy`, `log` and `about`; any other name answers `error` with code
+  `unknown_page`. It is accepted on this socket only, and also while a confirmation is open.
+- **Asking for a page changes nothing.** A block is `text`, `rows` or `fields`, with a `title`, a `text`, a
+  `tone` (`""`, `"warn"`, `"dim"`), and:
+  - `rows`: each a `text`, a `note`, a `tone` and `actions`. An action is `{label, run, sure}`: `run` is a
+    command line that the avatar sends as a `command`, exactly as if it had been typed, so it is handled, asked
+    about and logged like that command; `sure` asks the avatar to have the button pressed twice.
+  - `fields`: settings fields as in `settings`; a change is sent with `settings_set`.
+  - `entry`: an optional action whose `run` ends in a space: a one-line input, sent as `run` + what was typed.
+- Every text is one plain line of at most 300 characters; a block has at most 200 rows and says how many more
+  there are. No key, no file content and no tool parameter is on any page; the log page shows a fixed list of
+  fields per kind of event.
+
 ## Settings
 
 Since version 4. These three messages are the user's own actions: they are accepted on this socket only (the

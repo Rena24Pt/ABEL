@@ -75,6 +75,31 @@ class AuditLog:
         finally:
             os.close(fd)
 
+    def newest(self, limit: int, kinds: frozenset[str] | None = None, max_bytes: int = 2_000_000) -> list[dict[str, Any]]:
+        """The newest events first, at most ``limit`` of them, of these kinds only. Reads no more
+        than the last ``max_bytes`` of the file, so a log of any size answers at once."""
+        try:
+            with open(self.path, "rb") as f:
+                size = f.seek(0, os.SEEK_END)
+                f.seek(max(size - max_bytes, 0))
+                data = f.read(max_bytes)
+        except OSError:
+            return []
+        lines = data.split(b"\n")
+        if size > max_bytes:
+            lines = lines[1:]  # the first line is cut somewhere in its middle
+        found: list[dict[str, Any]] = []
+        for line in reversed(lines):
+            if len(found) >= limit:
+                break
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(event, dict) and (kinds is None or event.get("event") in kinds):
+                found.append(event)
+        return found
+
     def read(self) -> Iterator[dict[str, Any]]:
         """Yield the log's events, oldest first. Lines that are not valid JSON objects are skipped."""
         try:

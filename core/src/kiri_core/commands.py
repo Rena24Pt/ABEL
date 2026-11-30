@@ -330,9 +330,22 @@ def _memory_command(agent: Agent, line: str, out: TextIO) -> None:
                 print(sanitize(f"{'c' + str(note.id):>4}  {note.text}  ({note.created})"), file=out)
         print("Remove one with /memory forget N (a fact) or /memory forget cN (a conversation).", file=out)
         return
+    if words[0] == "add":
+        # A fact the user writes themselves: the same rules as one he proposes (short, no secrets),
+        # and no model is involved. The audit line says that it happened, not what it says.
+        text = line.split(None, 2)[2] if len(words) > 1 else ""
+        try:
+            fact = memory.add(text)
+        except MemoryError_ as exc:
+            agent.audit.log("memory_add", ok=False, error=exc.code)
+            print(sanitize(str(exc)), file=out)
+            return
+        agent.audit.log("memory_add", fact=fact.id, ok=True)
+        print(sanitize(f"Remembered: {fact.text}"), file=out)
+        return
     number = words[1][1:] if len(words) == 2 and words[1][:1] == "c" else (words[1] if len(words) == 2 else "")
     if len(words) != 2 or words[0] != "forget" or not number.isascii() or not number.isdigit() or len(number) > 9:
-        print("Usage: /memory  or  /memory forget N  or  /memory forget cN", file=out)
+        print("Usage: /memory  or  /memory add TEXT  or  /memory forget N  or  /memory forget cN", file=out)
         return
     if words[1][:1] == "c":
         try:
@@ -485,7 +498,7 @@ COMMANDS: tuple[tuple[str, str, str], ...] = (
     ("/brain", "/brain [NAME]", "list the brains, or switch the one you talk to"),
     ("/cd", "/cd [PATH]", "show or set the current folder"),
     ("/rest", "/rest [on|off]", "rest (free the GPU for a game) or wake up"),
-    ("/memory", "/memory [forget N]", "what he remembers about you; remove a fact"),
+    ("/memory", "/memory [add TEXT | forget N]", "what he remembers about you; add or remove a fact"),
     ("/save", "/save [TITLE]", "keep this conversation as a saved chat"),
     ("/chats", "/chats [open N]", "saved chats: continue, rename, move or delete one"),
     ("/folder", "/folder [add NAME]", "folders for saved chats, with their own instructions and brain"),

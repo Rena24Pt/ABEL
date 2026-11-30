@@ -472,6 +472,8 @@ What Mr. Kiri remembers about you from one conversation to the next.
   own wording, so it can be imprecise: it is a reminder of the topic, not a record.
 - This is separate from notes: a note is something you wanted written down in your notes file; a fact is
   something he should simply know about you.
+- `/memory add TEXT` writes a fact yourself (one short line, no secrets); the panel's memory page has a line
+  for it.
 
 ## Chats
 
