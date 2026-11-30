@@ -162,3 +162,195 @@ def test_a_cleared_value_leaves_no_key_behind(files, home) -> None:
     settings.write(settings.plan(files, home, "assistant.notes_file", None))
     settings.write(settings.plan(files, home, "dont_ask.open_app", False))
     assert tomllib.loads(files.policy.read_text()) == {"assistant": {"address": "sir"}, "dont_ask": {}}
+
+
+# --- cloud and brain settings; adding and removing a brain ---------------------------------------------
+
+from kiri_core import keys  # noqa: E402
+from kiri_core.brains import Brains  # noqa: E402
+from kiri_core.cloud import CloudConfig  # noqa: E402
+
+BRAINS = {
+    "defaults": {"chat": "local", "cloud": "claude"},
+    "brains.local": {"kind": "tools", "url": "http://127.0.0.1:8080/v1"},
+    "brains.local2": {"kind": "tools", "url": "http://127.0.0.1:1234/v1"},
+    "brains.far": {"kind": "tools", "url": "https://a.example/v1", "location": "remote", "model": "far-1", "key": "farkey", "tools": ["files", "git"]},
+    "brains.claude": {"kind": "claude-code", "model": "sonnet", "budget_per_request": 0.5, "timeout_s": 300.0},
+    "brains.haiku": {"kind": "claude-code", "model": "haiku", "modes": ["read_only"]},
+    "brains.codex": {"kind": "codex"},
+}
+CLOUD = {"cloud": {"currency": "EUR", "usd_per_unit": 1.1, "budget_per_request": 0.5, "budget_per_day": 2.0, "workspace": "~/ws", "allowed_domains": ["a.example"]}}
+
+
+def lay_out(files: Files, field: str | None = None, value=None) -> None:
+    """The usual brains and cloud files, with one field set to ``value`` first."""
+    import copy
+
+    brains, cloud = copy.deepcopy(BRAINS), copy.deepcopy(CLOUD)
+    if field is not None:
+        table, key = field.rsplit(".", 1)
+        target = cloud if table == "cloud" else brains
+        if value is None or value == []:  # "nothing" is written by leaving the key out
+            target[table].pop(key, None)
+        else:
+            target[table][key] = value
+    files.brains.write_text(toml_out.dumps(brains, "x"))
+    files.cloud.write_text(toml_out.dumps(cloud, "x"))
+
+
+@pytest.mark.parametrize(("field", "old", "new", "widens"), [
+    ("brains.claude.ask", "always", "session", True), ("brains.claude.ask", "session", "never", True), ("brains.claude.ask", "never", "always", False),
+    ("brains.claude.modes", ["read_only"], ["read_only", "full"], True), ("brains.claude.modes", ["read_only", "workspace"], ["read_only"], False),
+    ("brains.claude.folders", [], ["~/project"], True), ("brains.claude.folders", ["~/project"], [], False),
+    ("brains.claude.local_only", False, True, True), ("brains.claude.local_only", True, False, False),
+    ("brains.claude.budget_per_request", 0.5, 1.0, True), ("brains.claude.budget_per_request", 1.0, 0.5, False), ("brains.claude.budget_per_request", 0.5, None, True),
+    ("brains.far.url", "https://a.example/v1", "https://b.example/v1", True),
+    ("brains.claude.model", "sonnet", "opus", True), ("brains.far.tools", ["files", "git"], ["files"], True), ("brains.claude.timeout_s", 300.0, 60.0, True),
+    ("brains.far.ask", "always", "never", True), ("brains.far.model", "far-1", "far-2", True),
+    ("cloud.budget_per_day", 2.0, 5.0, True), ("cloud.budget_per_day", 5.0, 2.0, False), ("cloud.budget_per_request", 0.5, 0.25, False),
+    ("cloud.allowed_domains", ["a.example"], ["a.example", "b.example"], True), ("cloud.allowed_domains", ["a.example", "b.example"], ["a.example"], False),
+    ("cloud.workspace", "~/ws", "~/other", True), ("cloud.usd_per_unit", 1.1, 1.2, True), ("cloud.usd_per_unit", 1.2, 1.1, True), ("cloud.currency", "EUR", "GBP", True),
+    ("cloud.timeout_s", 300.0, 100.0, True), ("cloud.default_model", "sonnet", "opus", True),
+    ("defaults.rest", None, "haiku", True), ("defaults.rest", "haiku", None, False), ("defaults.cloud", "claude", "codex", True), ("defaults.chat", "local", "local2", False),
+])  # fmt: skip
+def test_the_table_for_cloud_and_brain_settings(files, home, field, old, new, widens) -> None:
+    lay_out(files, field, old)
+    planned = settings.plan(files, home, field, new)
+    assert planned.widens is widens, (field, old, new)
+    assert planned.old == old and ("This lets" in dict(planned.details)) is widens
+    settings.write(planned)  # and what was planned loads
+    Brains.load(config_path=files.brains, env={})
+    CloudConfig.load(home, config_path=files.cloud)
+    by_id = {f.id: f for s in settings.snapshot(files, home) for f in s.fields}
+    assert by_id[field].value == new
+
+
+def test_the_snapshot_has_a_section_per_brain_with_that_kinds_fields(files, home) -> None:
+    lay_out(files)
+    sections = {s.id: s for s in settings.snapshot(files, home)}
+    assert {"cloud", "defaults", "brains.local", "brains.far", "brains.claude", "brains.codex"} <= set(sections)
+    ids = {s: [f.id.rsplit(".", 1)[1] for f in sections[s].fields] for s in sections}
+    assert "url" in ids["brains.local"] and "ask" not in ids["brains.local"] and "modes" not in ids["brains.local"]  # on this machine: no trust settings
+    assert {"url", "tools", "ask", "folders", "local_only", "key"} <= set(ids["brains.far"]) and "modes" not in ids["brains.far"]
+    assert {"model", "modes", "ask", "folders", "local_only", "budget_per_request", "timeout_s"} <= set(ids["brains.claude"]) and "url" not in ids["brains.claude"]
+    assert "budget_per_request" not in ids["brains.codex"] and "modes" in ids["brains.codex"]
+    by_id = {f.id: f for s in sections.values() for f in s.fields}
+    assert by_id["brains.codex.modes"].choices == ("read_only", "workspace") and by_id["brains.claude.modes"].choices == ("read_only", "workspace", "full")
+    assert by_id["brains.claude.modes"].value == ["read_only", "workspace"] and by_id["brains.claude.ask"].value == "always"  # what applies when not written
+    assert by_id["defaults.chat"].choices == ("local", "local2") and set(by_id["defaults.cloud"].choices) == {"claude", "haiku", "codex"}
+    assert set(by_id["defaults.rest"].choices) == {"far", "claude", "haiku", "codex"} and by_id["defaults.rest"].value is None
+    assert by_id["cloud.budget_per_day"].value == 2.0 and all(f.label and f.help and f.kind in KINDS for f in by_id.values())
+
+
+def test_codex_cannot_be_given_full_mode_and_has_no_budget_field(files, home) -> None:
+    lay_out(files)
+    with pytest.raises(SettingsError) as refused:
+        settings.plan(files, home, "brains.codex.modes", ["read_only", "full"])
+    assert refused.value.code == "bad_value"
+    for field in ["brains.codex.budget_per_request", "brains.local.ask", "brains.claude.url", "brains.claude.kind", "brains.far.location", "brains.nosuch.model"]:
+        with pytest.raises(SettingsError) as unknown:
+            settings.plan(files, home, field, 1.0)
+        assert unknown.value.code == "unknown_setting", field
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("brains.far.url", "http://b.example/v1"),  # it uses a key: https only
+    ("brains.far.url", "not a url"), ("brains.claude.model", "bad model name"), ("brains.claude.ask", "sometimes"), ("brains.claude.modes", ["sideways"]),
+    ("brains.claude.budget_per_request", -1), ("brains.claude.folders", ["relative"]), ("cloud.currency", "euros"), ("cloud.budget_per_day", 0),
+    ("cloud.currency", "USD"),  # a rate is set: the loader says what to do
+    ("defaults.cloud", "local"), ("defaults.rest", "local"), ("defaults.chat", "claude"), ("defaults.chat", None),
+])  # fmt: skip
+def test_bad_cloud_and_brain_values_are_refused(files, home, field, value) -> None:
+    lay_out(files)
+    before = files.brains.read_bytes(), files.cloud.read_bytes()
+    with pytest.raises(SettingsError) as refused:
+        settings.plan(files, home, field, value)
+    assert refused.value.code in ("bad_value", "not_allowed") and str(files.brains.parent) not in str(refused.value)
+    assert (files.brains.read_bytes(), files.cloud.read_bytes()) == before
+
+
+@pytest.mark.parametrize("workspace", ["~", "~/.ssh", "/tmp/elsewhere", "~/.ssh/inner"])
+def test_a_workspace_that_would_not_work_is_refused_before_any_card(files, home, workspace) -> None:
+    lay_out(files)
+    with pytest.raises(SettingsError) as refused:
+        settings.plan(files, home, "cloud.workspace", workspace)
+    assert refused.value.code == "not_allowed"
+
+
+def test_a_default_chat_brain_must_be_on_this_machine(files, home) -> None:
+    lay_out(files)
+    with pytest.raises(SettingsError) as refused:
+        settings.plan(files, home, "defaults.chat", "far")
+    assert refused.value.code == "not_allowed" and "this machine" in str(refused.value)
+
+
+def test_adding_a_brain(files, home) -> None:
+    lay_out(files)
+    local = settings.plan_add_brain(files, home, "qwen", {"kind": "tools", "url": "http://localhost:1234/v1"})
+    assert local.widens is False and local.field == "brains.qwen" and "qwen" in dict(local.details)["Will be written"]
+    for name, values in [("venice", {"kind": "tools", "url": "https://api.venice.example/v1", "location": "remote", "model": "m1", "key": "venice"}),
+                         ("claude2", {"kind": "claude-code"}), ("codex2", {"kind": "codex"})]:  # fmt: skip
+        planned = settings.plan_add_brain(files, home, name, values)
+        assert planned.widens is True and "leave" in dict(planned.details)["This lets"], name
+    before = files.brains.read_bytes()
+    for name, values in [("claude", {"kind": "codex"}), ("Bad Name", {"kind": "codex"}), ("x", {"kind": "codex", "nosuch": 1}), ("add", {"kind": "codex"}),
+                         ("y", {"kind": "tools", "url": "http://far.example/v1", "location": "remote", "model": "m", "key": "k"}), ("z", {"kind": "codex", "modes": ["full"]}),
+                         ("w", {"kind": "tools", "url": "https://far.example/v1"}), ("v", {})]:  # fmt: skip
+        with pytest.raises(SettingsError):
+            settings.plan_add_brain(files, home, name, values)
+    assert files.brains.read_bytes() == before
+    settings.write(settings.plan_add_brain(files, home, "codex2", {"kind": "codex", "model": "gpt-5.5-codex"}))
+    after = Brains.load(config_path=files.brains, env={})
+    assert after.all["codex2"].kind == "codex" and list(after.all)[:-1] == list(Brains.load(config_path=files.brains.with_name("brains.toml.bak"), env={}).all)
+
+
+def test_adding_the_first_brain_when_there_is_no_file_writes_one(files, home) -> None:
+    planned = settings.plan_add_brain(files, home, "codex", {"kind": "codex"})
+    settings.write(planned)
+    assert set(Brains.load(config_path=files.brains, env={}).all) == {"local", "codex"}
+
+
+def test_removing_a_brain_is_refused_for_the_ones_he_depends_on(files, home) -> None:
+    lay_out(files, "defaults.rest", "haiku")
+    for name, role in [("local", "starts"), ("claude", "/cloud"), ("haiku", "rest")]:
+        with pytest.raises(SettingsError) as refused:
+            settings.plan_remove_brain(files, home, name)
+        assert refused.value.code == "not_allowed" and role in str(refused.value), name
+    with pytest.raises(SettingsError) as unknown:
+        settings.plan_remove_brain(files, home, "nosuch")
+    assert unknown.value.code == "unknown_setting"
+    planned = settings.plan_remove_brain(files, home, "codex")
+    assert planned.widens is False and planned.field == "brains.codex"
+    settings.write(planned)
+    left = Brains.load(config_path=files.brains, env={})
+    assert "codex" not in left.all and left.all["far"].tools == ("files", "git") and left.rest == "haiku"  # the others are untouched
+    assert settings.removable(files, home) == ["local2", "far"]
+
+
+def test_the_key_field_says_only_whether_a_key_is_stored(files, home) -> None:
+    lay_out(files)
+    by_id = lambda: {f.id: f for s in settings.snapshot(files, home) for f in s.fields}  # noqa: E731
+    assert by_id()["brains.far.key_stored"].value == "none" and by_id()["brains.far.key_stored"].kind == "secret"
+    keys.save_key("farkey", "sk-not-a-real-key-123", files.keys)
+    assert by_id()["brains.far.key_stored"].value in ("stored, sealed", "stored, not sealed")
+    assert "sk-not-a-real-key-123" not in repr(settings.snapshot(files, home))
+    with pytest.raises(SettingsError) as refused:
+        settings.plan(files, home, "brains.far.key_stored", "sk-something")
+    assert refused.value.code == "not_allowed"
+
+
+def test_a_change_to_one_brain_leaves_every_other_brain_as_it_was(files, home) -> None:
+    lay_out(files)
+    before = Brains.load(config_path=files.brains, env={})
+    settings.write(settings.plan(files, home, "brains.claude.ask", "session"))
+    after = Brains.load(config_path=files.brains, env={})
+    assert after.all["claude"].ask == "session" and (after.chat, after.cloud, after.rest) == (before.chat, before.cloud, before.rest)
+    assert {n: b for n, b in after.all.items() if n != "claude"} == {n: b for n, b in before.all.items() if n != "claude"}
+    assert list(after.all) == list(before.all)
+
+
+def test_without_a_brains_file_brain_settings_are_not_offered(files, home) -> None:
+    sections = {s.id for s in settings.snapshot(files, home)}
+    assert "cloud" in sections and not any(s.startswith("brains.") for s in sections) and "defaults" not in sections
+    with pytest.raises(SettingsError):
+        settings.plan(files, home, "brains.local.model", "x")

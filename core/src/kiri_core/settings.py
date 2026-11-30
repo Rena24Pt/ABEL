@@ -19,6 +19,7 @@ is a tool: a model has no way to reach it.
 from __future__ import annotations
 
 import copy
+import dataclasses
 import re
 import tempfile
 import tomllib
@@ -27,8 +28,21 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from kiri_core import toml_out
+from kiri_core import keys, toml_out
+from kiri_core.brains import (
+    AGENT_KINDS,
+    ASK_CHOICES,
+    CLOUD_MODES,
+    CODEX_MODES,
+    DEFAULT_CLOUD_MODES,
+    TOOL_GROUPS,
+    BrainError,
+    Brains,
+    prepare_brain,
+)
+from kiri_core.cloud import _DEFAULT_BUDGET_PER_DAY, _DEFAULT_BUDGET_PER_REQUEST, DEFAULT_ALLOWED_DOMAINS, CloudConfig, workspace_folder
 from kiri_core.permissions import DONT_ASK_TOOLS, Policy, PolicyError
+from kiri_core.tools import ToolError
 
 
 class SettingsError(PolicyError):
@@ -178,6 +192,18 @@ _LETS = {
     "deny.names": "Files with such names are no longer hidden from him or from cloud brains.",
     "local_only.paths": "That folder may be sent to cloud brains like any other.",
     "dont_ask.*": "He does this without showing you a card first (not right after reading something).",
+    "defaults.cloud": "Tasks sent with /cloud go to this brain when you name none.",
+    "defaults.rest": "While he rests, your questions go to this brain, which is not on this machine.",
+    "cloud.allowed_domains": "Commands of a cloud agent in workspace or full mode can reach that site.",
+    "cloud.budget_per_request": "One cloud task may cost more.",
+    "cloud.budget_per_day": "Cloud tasks may cost more in a day.",
+    "cloud.workspace": "Cloud agents in workspace mode write and run code in that folder.",
+    "brains.*.modes": "This brain may be used in that mode. Full mode works in your real folders, step by step.",
+    "brains.*.folders": "This brain is given that folder with every task, or may read it with its tools.",
+    "brains.*.local_only": "Your local-only folders (the notes vault) may be sent to this brain.",
+    "brains.*.budget_per_request": "One task for this brain may cost more.",
+    "brains.*.ask": "Your own requests to this brain go out without the card that shows what is sent.",
+    "brains.*.url": "Everything this brain is sent goes to that address instead.",
 }
 _LETS_OTHERWISE = "This changes what he or a brain may do or see: check that it is what you want."
 
@@ -203,9 +229,14 @@ class _Spec:
     key: str
     help: str
     choices: tuple[str, ...] = ()
+    default: Any = None  # what applies when the file says nothing (None: see ``empty``)
+    optional: bool = True  # may a choice be "none"?
 
     @property
     def empty(self) -> Any:
+        """The value that is not written to the file: what applies anyway."""
+        if self.default is not None:
+            return self.default
         return {"switch": False, "list": [], "folders": []}.get(self.kind)
 
 
@@ -226,11 +257,92 @@ _POLICY_SPECS: tuple[_Spec, ...] = (
     *(_Spec(f"dont_ask.{tool}", "dont_ask", _DONT_ASK_LABELS[tool], "switch", "policy", "dont_ask", tool, "On: done without a card, and logged.") for tool in DONT_ASK_TOOLS),
 )  # fmt: skip
 
-_ABOUT = {"policy": "What he may and may not touch, his places, and what he does without asking.\nExplained in /guide privacy."}
+_CLOUD_SPECS: tuple[_Spec, ...] = (
+    _Spec("cloud.budget_per_request", "cloud", "Budget for one cloud task", "number", "cloud", "cloud", "budget_per_request", "In your currency. An estimate, not a bill.", default=_DEFAULT_BUDGET_PER_REQUEST),
+    _Spec("cloud.budget_per_day", "cloud", "Budget for a day", "number", "cloud", "cloud", "budget_per_day", "In your currency, counted from the log.", default=_DEFAULT_BUDGET_PER_DAY),
+    _Spec("cloud.currency", "cloud", "Currency", "text", "cloud", "cloud", "currency", "A three-letter code such as EUR. Other than USD needs the rate below.", default="USD"),
+    _Spec("cloud.usd_per_unit", "cloud", "US dollars for one unit of your currency", "number", "cloud", "cloud", "usd_per_unit", "Cloud agents count in dollars; this converts."),
+    _Spec("cloud.workspace", "cloud", "Workspace folder", "text", "cloud", "cloud", "workspace", "Where a cloud agent in workspace mode may write. Inside your home folder."),
+    _Spec("cloud.allowed_domains", "cloud", "Sites a cloud agent's commands may reach", "list", "cloud", "cloud", "allowed_domains", "For workspace and full mode.", default=list(DEFAULT_ALLOWED_DOMAINS)),
+    _Spec("cloud.sandbox_allow_read", "cloud", "Extra folders the sandbox may read", "folders", "cloud", "cloud", "sandbox_allow_read", "Toolchains such as ~/.cargo, for workspace mode."),
+    _Spec("cloud.default_model", "cloud", "Model for Claude Code when a brain names none", "text", "cloud", "cloud", "default_model", "For example sonnet."),
+    _Spec("cloud.timeout_s", "cloud", "Time limit for a cloud task, in seconds", "number", "cloud", "cloud", "timeout_s", "A task that takes longer is ended.", default=300.0),
+)  # fmt: skip
+
+_SECTION_TITLES.update({"cloud": "Cloud tasks: budgets and the workspace", "defaults": "Which brain does what"})
+_ABOUT = {
+    "policy": "What he may and may not touch, his places, and what he does without asking.\nExplained in /guide privacy.",
+    "cloud": "Budgets, the workspace folder and limits for cloud tasks.\nExplained in /guide cloud.",
+    "brains": "The models he can think with, and how far each is trusted.\nExplained in /guide brains.",
+}
+
+
+def _brains(files: Files) -> Brains | None:
+    """The brains as the file has them; None when there is no brains file yet."""
+    if not files.brains.exists():
+        return None
+    try:
+        return Brains.load(config_path=files.brains, env={})
+    except BrainError as exc:
+        raise SettingsError("bad_file", f"The brains file cannot be read as it is: {_plain(exc, files.brains)}") from None
+
+
+def _plain(exc: Exception, *paths: Path) -> str:
+    """An error's text without the name of a file the owner never saw."""
+    text = str(exc)
+    for path in paths:
+        text = text.replace(f"Invalid brains file {path}: ", "").replace(f"Invalid cloud config {path}: ", "").replace(str(path), "the settings file")
+    return text
+
+
+def _brain_specs(brains: Brains) -> list[_Spec]:
+    names = list(brains.all)
+    chat = tuple(n for n in names if brains.all[n].kind == "tools" and brains.all[n].location == "local")
+    agents = tuple(n for n in names if brains.all[n].kind in AGENT_KINDS)
+    away = tuple(n for n in names if brains.all[n].location != "local")
+    specs = [
+        _Spec("defaults.chat", "defaults", "The brain he starts on", "choice", "brains", "defaults", "chat", "A brain on this machine.", chat, default=brains.chat, optional=False),
+        _Spec("defaults.cloud", "defaults", "The brain for /cloud", "choice", "brains", "defaults", "cloud", "Used when a cloud task names no brain.", agents, default=brains.cloud, optional=False),
+        _Spec("defaults.rest", "defaults", "The stand-in while he rests", "choice", "brains", "defaults", "rest", "Answers while a game has the GPU. None: he says he is resting.", away),
+    ]  # fmt: skip
+    for name, brain in brains.all.items():
+        def field(key: str, label: str, kind: str, help_: str, **more: Any) -> _Spec:
+            return _Spec(f"brains.{name}.{key}", f"brains.{name}", label, kind, "brains", f"brains.{name}", key, help_, **more)  # noqa: B023
+
+        fields = [field("model", "Model", "text", "The model's name. Not set: the server's or the agent's own default.")]
+        if brain.kind == "tools":
+            fields += [
+                field("url", "Address", "text", "The server's address (an OpenAI-compatible API)."),
+                field("tools", "Tool groups", "list", "Which of his tools this brain is offered.", choices=TOOL_GROUPS, default=list(TOOL_GROUPS)),
+                field("key", "Name of its API key", "text", "The key itself is stored with /brain key NAME."),
+                field("usd_per_mtok_in", "Price of a million input tokens, in US dollars", "number", "Set both prices, or neither: without them nothing is counted."),
+                field("usd_per_mtok_out", "Price of a million output tokens, in US dollars", "number", "Set both prices, or neither."),
+                field("budget_per_request", "Budget for one request", "number", "In your currency. Not set: the general one."),
+            ]  # fmt: skip
+        else:
+            modes = CODEX_MODES if brain.kind == "codex" else CLOUD_MODES
+            fields.append(field("modes", "Modes it may work in", "list", "read_only, workspace, and for some agents full.", choices=modes, default=list(DEFAULT_CLOUD_MODES)))
+            if brain.kind != "codex":
+                fields.append(field("budget_per_request", "Budget for one task", "number", "In your currency. Not set: the general one."))
+        if brain.location != "local":
+            fields += [
+                field("ask", "How often he asks before sending", "choice", "always, once after each start (session), or never.", choices=ASK_CHOICES, default="always", optional=False),
+                field("local_only", "May be sent your local-only folders", "switch", "Off unless you trust this brain with your notes."),
+            ]  # fmt: skip
+        fields += [
+            field("folders", "Folders it is given", "folders", "A cloud agent gets these with every task; a chat brain's tools see only these."),
+            field("timeout_s", "Time limit, in seconds", "number", "Not set: the general one."),
+        ]
+        if brain.key:
+            fields.append(field("key_stored", f"API key {brain.key!r}", "secret", "Stored with /brain key. Never shown."))
+        specs += fields
+        _SECTION_TITLES[f"brains.{name}"] = f"Brain: {name}"
+    return specs
 
 
 def _specs(files: Files, home: Path) -> tuple[_Spec, ...]:
-    return _POLICY_SPECS
+    brains = _brains(files)
+    return (*_POLICY_SPECS, *_CLOUD_SPECS, *(_brain_specs(brains) if brains is not None else ()))
 
 
 # --- reading and writing the files -------------------------------------------------------------------
@@ -305,7 +417,43 @@ def _load_policy(text: str, home: Path) -> None:
             raise SettingsError("bad_value", str(exc).replace(f"Invalid policy file {candidate}: ", "").replace(str(candidate), "the policy file")) from None
 
 
-_LOADERS: dict[str, Callable[[str, Path], None]] = {"policy": _load_policy}
+def _load_cloud(text: str, home: Path) -> None:
+    with tempfile.TemporaryDirectory(prefix="kiri-settings-") as folder:
+        candidate = Path(folder) / "cloud.toml"
+        candidate.write_text(text, encoding="utf-8")
+        try:
+            CloudConfig.load(home, config_path=candidate)
+        except PolicyError as exc:
+            raise SettingsError("bad_value", _plain(exc, candidate)) from None
+
+
+def _load_brains(text: str, home: Path) -> Brains:
+    with tempfile.TemporaryDirectory(prefix="kiri-settings-") as folder:
+        candidate = Path(folder) / "brains.toml"
+        candidate.write_text(text, encoding="utf-8")
+        try:
+            return Brains.load(config_path=candidate, env={})
+        except PolicyError as exc:
+            raise SettingsError("bad_value", _plain(exc, candidate)) from None
+
+
+_LOADERS: dict[str, Callable[[str, Path], Any]] = {"policy": _load_policy, "cloud": _load_cloud, "brains": _load_brains}
+
+
+def _refuse_what_would_break_him(spec: _Spec, value: Any, files: Files, home: Path) -> None:
+    """Changes the loaders accept but that would leave him unable to work: refused before any card."""
+    if spec.id == "defaults.chat":
+        brains = _brains(files)
+        chosen = brains.all.get(value) if brains is not None and isinstance(value, str) else None
+        if chosen is not None and chosen.location != "local":
+            raise SettingsError("not_allowed", f"He starts on a brain on this machine, and {value} is on another one.")
+    if spec.id == "cloud.workspace" and isinstance(value, str):
+        folder = home if value == "~" else home / value[2:] if value.startswith("~/") else Path(value)
+        try:
+            policy = Policy.load(home=home, config_path=files.policy)
+            workspace_folder(policy, CloudConfig(workspace=folder))
+        except (ToolError, PolicyError) as exc:
+            raise SettingsError("not_allowed", str(exc)) from None
 
 
 def _check_kind(spec: _Spec, value: Any) -> None:
@@ -322,8 +470,8 @@ def _check_kind(spec: _Spec, value: Any) -> None:
         if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))):
             raise bad("this is a number")
     elif spec.kind == "choice":
-        if value is not None and value not in spec.choices:
-            raise bad(f"choose one of: {', '.join(spec.choices)}")
+        if (value is None and not spec.optional) or (value is not None and value not in spec.choices):
+            raise bad(f"choose one of: {', '.join(spec.choices) or 'nothing fits yet'}")
     elif spec.kind == "text":
         if value is not None and (not isinstance(value, str) or not value.strip() or len(value) > 4096):
             raise bad("this is a line of text")
@@ -351,7 +499,13 @@ def snapshot(files: Files, home: Path) -> tuple[Section, ...]:
     for spec in _specs(files, home):
         if spec.file not in raw:
             raw[spec.file] = _read(getattr(files, spec.file))
-        field = Field(spec.id, spec.label, spec.kind, _get(raw[spec.file], spec), spec.choices, spec.help, _ASKS[rule_for(spec.id)])
+        if spec.kind == "secret":  # only whether it is there, never what it is
+            name = _get(raw[spec.file], dataclasses.replace(spec, key="key"))
+            stored = isinstance(name, str) and keys.has_key(name, files.keys)
+            value: Any = ("stored, sealed" if keys.is_sealed(name, files.keys) else "stored, not sealed") if stored else "none"
+            field = Field(spec.id, spec.label, spec.kind, value, (), spec.help, "")
+        else:
+            field = Field(spec.id, spec.label, spec.kind, _get(raw[spec.file], spec), spec.choices, spec.help, _ASKS[rule_for(spec.id)])
         sections.setdefault(spec.section, []).append(field)
     return tuple(Section(name, _SECTION_TITLES.get(name, name), tuple(fields)) for name, fields in sections.items())
 
@@ -361,6 +515,7 @@ def plan(files: Files, home: Path, field: str, value: Any) -> Planned:
     spec = next((s for s in _specs(files, home) if s.id == field), None) if isinstance(field, str) else None
     if spec is None:
         raise SettingsError("unknown_setting", "There is no such setting.")
+    _refuse_what_would_break_him(spec, value, files, home)
     _check_kind(spec, value)
     path = getattr(files, spec.file)
     raw = _read(path)  # the file as it is now: a hand edit made since the last look is kept
@@ -387,3 +542,54 @@ def undo(planned: Planned) -> None:
             toml_out.restore(path)
         else:  # there was no file before this change
             path.unlink(missing_ok=True)
+
+
+# --- adding and removing a brain ---------------------------------------------------------------------
+
+
+def plan_add_brain(files: Files, home: Path, name: str, values: dict[str, Any]) -> Planned:
+    """What adding this brain would do. It widens when the brain is not on this machine."""
+    try:
+        text, block, after = prepare_brain(Brains.load(config_path=files.brains, env={}), name, dict(values))
+    except (BrainError, KeyError, TypeError, AttributeError) as exc:
+        raise SettingsError("bad_value", _plain(exc, files.brains) or "That brain cannot be written.") from None
+    brain = after.all[name]
+    widens = brain.location != "local"
+    details = [("Brain", name), ("Will be written", block.strip())]
+    if widens:
+        details.append(("This lets", "What you send to this brain will leave your machine (it asks first, unless you change that later)."))
+    return Planned(f"brains.{name}", widens, f"Add the brain {name}?", tuple(details), None, block, ((files.brains, text),))
+
+
+def _roles(brains: Brains, name: str) -> list[str]:
+    roles = []
+    if brains.chat == name:
+        roles.append("he starts on it")
+    if brains.cloud == name:
+        roles.append("it is the brain for /cloud")
+    if brains.rest == name:
+        roles.append("it is the stand-in while he rests")
+    return roles
+
+
+def removable(files: Files, home: Path) -> list[str]:
+    """The brains that may be removed: the ones he does not depend on."""
+    brains = _brains(files)
+    return [name for name in brains.all if not _roles(brains, name)] if brains is not None else []
+
+
+def plan_remove_brain(files: Files, home: Path, name: str) -> Planned:
+    brains = _brains(files)
+    if brains is None or not isinstance(name, str) or name not in brains.all:
+        raise SettingsError("unknown_setting", "There is no brain of that name.")
+    roles = _roles(brains, name)
+    if roles:
+        raise SettingsError("not_allowed", f"{name} cannot be removed: {' and '.join(roles)}. Choose another brain for that first.")
+    raw = _read(files.brains)
+    changed = copy.deepcopy(raw)
+    changed.get("brains", {}).pop(name, None)
+    text = _text(changed, "brains")
+    _load_brains(text, home)
+    brain = brains.all[name]
+    details = (("Brain", name), ("Kind", brain.kind), ("Note", "Its stored API key, if it has one, is kept."))
+    return Planned(f"brains.{name}", False, f"Remove the brain {name}?", details, brain.kind, None, ((files.brains, text),))
