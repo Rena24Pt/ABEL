@@ -26,6 +26,7 @@ import json
 import shlex
 import signal
 import sys
+from pathlib import Path
 import threading
 import time
 from collections.abc import Callable
@@ -37,6 +38,7 @@ from kiri_core.audit import AuditLog
 from kiri_core.brains import CLOUD_MODES, TOOL_GROUPS, BrainError, Brains, is_this_machine, prepare_brain, write_brains
 from kiri_core.cloud import ClaudeCodeBackend, CloudConfig, CloudService
 from kiri_core.codex import CodexBackend
+from kiri_core.settings import Files
 from kiri_core.commands import (  # noqa: F401  (HELP and the parser are part of this module's interface)
     CLOUD_USAGE,
     HELP,
@@ -114,8 +116,10 @@ def main(
 def serve(agent: Agent, out: TextIO) -> int:
     """--serve: no terminal; wait for the avatar on the Unix socket until Ctrl-C."""
     try:
+        home = agent.policy.home if agent.policy is not None else Path.home()
         server = IpcServer(agent, default_socket_path(), notify_path=default_notify_path(),
-                           voice_path=default_socket_path().with_name(VOICE_SOCKET_NAME))
+                           voice_path=default_socket_path().with_name(VOICE_SOCKET_NAME),
+                           files=Files.default(home), rebuild=build_agent)  # settings can be changed from the avatar
         server.start()
     except IpcError as exc:
         print(f"[error] {sanitize(str(exc))}", file=out)

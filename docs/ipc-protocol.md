@@ -1,6 +1,6 @@
 # IPC protocol: avatar ↔ core
 
-Version 3. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
+Version 4. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
 user typed or clicked. They talk over a Unix socket.
 
 - **Socket:** `$XDG_RUNTIME_DIR/kiri.sock`, created by the core with mode 600. Start the core with
@@ -19,6 +19,8 @@ user typed or clicked. They talk over a Unix socket.
 | `assistant_message` | `text`, `request_id`, `source` (`local`, `cloud`, ...), `actions`, `cost_usd` (number or null), `context_used` and `context_size` (tokens, or null), `face` (one of his expressions, or null) | the answer, how full the model's context is after it, and the expression he chose for it. With `typing_ms` (a number, or null) the avatar types the text out one character every that many milliseconds, in step with the blips the voice service plays for it; null: shown at once. The core only sends a face from its fixed list; the avatar checks the name against its own list again before it becomes a file name |
 | `command_result` | `text` | what one of Mr. Kiri's own commands had to say |
 | `completions` | `for` (the typed text it answers), `items` (list of `{text, note}`) | suggestions for what is being typed |
+| `settings` | `sections`: list of `{id, title, fields}`; a field is `{id, label, kind, value, choices, help, asks}` | every setting as it is now (see "Settings") |
+| `settings_done` | `field`, `ok` (true), `asked` (was a card shown?) | one change was made; a fresh `settings` follows |
 | `menu` | `for` (the command it answers), `title`, `note`, `items` (list of `{label, detail}` plus exactly one of `run`, `more`, `fill`) | the choices a command still needs (see "Menus") |
 | `confirm_request` | `id`, `action` (tool name), `level` (`change` or `cloud`), `summary`, `details` (list of `[label, value]`) | the user must say yes or no |
 | `error` | `code`, `message`, sometimes `request_id` | a request failed, or a message was not accepted |
@@ -40,6 +42,9 @@ reached.
 | `reset` | | forget the conversation |
 | `command` | `text` (1 to 4000 characters, starts with `/`), `menus` (true or false; may be left out: false) | one of Mr. Kiri's own commands; the core runs it and never shows it to a model. With `menus` true, a command that still needs a choice is answered with `menu` and not run |
 | `complete` | `text` (at most 200 characters) | what is typed so far; answered with `completions` |
+| `settings_get` | | list the settings; answered with `settings` |
+| `settings_set` | `field` (a field's id), `value` (true/false, a number, text, a list of text, or null for "not set") | change one setting (see "Settings") |
+| `key_set` | `name` (lowercase, as in a brain's `key`), `value` (1 to 512 characters, one line) | store an API key; it is sealed and never sent back |
 
 Messages are validated strictly: an unknown type, a missing or extra field or a wrong value type gets
 `error` with code `bad_message`, and nothing else happens.
@@ -67,6 +72,30 @@ A command that is complete, unknown, or whose menu cannot be built is simply run
 core alone knows the choices; the avatar draws what it is sent. A picked item is an ordinary command line: it
 goes through the same handler, checks, confirmations and log as a typed one. A menu has at most 16 items;
 when more exist, `note` says how to reach them.
+
+## Settings
+
+Since version 4. These three messages are the user's own actions: they are accepted on this socket only (the
+notice socket refuses them), and no tool can reach them, so a model cannot change a setting.
+
+- `settings_get` is answered with `settings`. A field's `kind` is `switch`, `choice`, `number`, `text`, `list`,
+  `folders` or `secret`; `asks` says in a few words when changing it shows a card (empty: never). A `secret`
+  field's value is only `"stored, sealed"`, `"stored, not sealed"` or `"none"`.
+- `settings_set` changes one field. The core writes the new file text and reads it back with the loader that
+  runs at start; what that loader refuses is answered with `error` (`bad_value`), and nothing is written. Other
+  refusals: `unknown_setting`, `unchanged`, `not_allowed` (it would leave him unable to work), `bad_file` (the
+  file on disk cannot be read as it is).
+- **A change that widens** what he or a brain may do or see is put to the user first, as a `confirm_request`
+  with `action` `"setting"` and `level` `"change"`, showing the setting, its value now and after, and what it
+  allows. Anything but yes answers `error` with code `declined`, and no file is touched. Which changes widen is
+  a fixed table in the core (`settings.py`); a field it does not name asks for any change.
+- After the write the change is taken into use at once: the agent is rebuilt from the files (the conversation
+  and the current folder carry over), or for a voice setting the voice service is told to read its file again.
+  If that fails, the file is put back and the answer is `error` with code `not_applied`.
+- `key_set` stores a key sealed, as `/brain key` does. The value is never echoed, logged or sent back; a
+  message that is not exactly right is refused as `bad_message` without quoting it.
+- Each change is written to the audit log as `setting_changed` (field, asked, old and new value; for a key the
+  field only), each refusal as `setting_refused`.
 
 ## Confirmations
 

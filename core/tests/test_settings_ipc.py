@@ -1,0 +1,289 @@
+"""Tests for settings over the socket: reading them, changing one (with a card when it widens), storing a key."""
+
+from __future__ import annotations
+
+import json
+import socket
+import threading
+from pathlib import Path
+
+import pytest
+
+from kiri_core import keys, settings
+from kiri_core.agent import Agent, build_registry
+from kiri_core.audit import AuditLog
+from kiri_core.context import Context
+from kiri_core.ipc import PROTOCOL, IpcServer
+from kiri_core.permissions import Policy
+from kiri_core.settings import Files
+
+from fakes import FakeLLM, calls, text
+from test_chat_commands import Client
+
+FAKE_KEY = "sk-not-a-real-key-123"
+
+
+class World:
+    """A core serving settings from files under a temporary folder."""
+
+    def __init__(self, tmp_path: Path, *script, timeout: float = 5.0) -> None:
+        self.tmp, self.home, cfg = tmp_path, tmp_path / "home", tmp_path / "cfg"
+        for folder in (self.home / "docs", cfg, tmp_path / "etc"):
+            folder.mkdir(parents=True)
+        self.files = Files(cfg / "policy.toml", cfg / "cloud.toml", cfg / "brains.toml", cfg / "voice.toml", cfg / "keys.toml")
+        self.files.policy.write_text('# by hand\n[assistant]\nnotes_file = "~/notes.md"\naddress = "sir"\n\n[dont_ask]\nopen_app = true\n')
+        self.llm, self.audit_path, self.context, self.builds, self.fail_rebuild = FakeLLM(*script), tmp_path / "audit.jsonl", Context(), 0, False
+        self.server = IpcServer(self.build(), tmp_path / "kiri.sock", confirm_timeout_s=timeout, notify_path=tmp_path / "kiri-notify.sock",
+                                files=self.files, rebuild=self.build)  # fmt: skip
+        self.server.start()
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.him = Client(tmp_path / "kiri.sock")
+
+    def build(self) -> Agent:
+        self.builds += 1
+        if self.fail_rebuild:
+            raise RuntimeError("cannot start with these settings")
+        policy = Policy.load(home=self.home, etc=self.tmp / "etc", config_path=self.files.policy)
+        return Agent(self.llm, build_registry(policy, assistant=True, context=Context()), AuditLog(self.audit_path), policy=policy, context=Context())
+
+    def events(self, kind: str) -> list[dict]:
+        if not self.audit_path.exists():
+            return []
+        return [e for e in map(json.loads, self.audit_path.read_text().splitlines()) if e.get("event") == kind]
+
+    def set(self, field: str, value, answer: bool | None = None) -> list[dict]:
+        """Send one change; answer a card if one comes. Returns the messages up to the result."""
+        self.him.send({"type": "settings_set", "field": field, "value": value})
+        seen = []
+        while True:
+            message = self.him.read()
+            seen.append(message)
+            if message["type"] == "confirm_request" and answer is not None:
+                self.him.send({"type": "confirm_response", "id": message["id"], "approved": answer})
+            if message["type"] in ("settings_done", "error"):
+                return seen
+
+
+@pytest.fixture
+def world(tmp_path: Path):
+    made = []
+
+    def make(*script, **kw) -> World:
+        made.append(World(tmp_path, *script, **kw))
+        return made[-1]
+
+    yield make
+    for w in made:
+        w.server.close()
+
+
+def fields(message: dict) -> dict:
+    return {f["id"]: f for s in message["sections"] for f in s["fields"]}
+
+
+def test_the_settings_are_listed(world) -> None:
+    w = world()
+    assert w.him.hello["protocol"] == PROTOCOL == 4
+    w.him.send({"type": "settings_get"})
+    listed = w.him.until("settings")
+    by_id = fields(listed)
+    assert by_id["dont_ask.open_app"]["value"] is True and by_id["assistant.address"]["value"] == "sir"
+    assert set(by_id["dont_ask.open_app"]) == {"id", "label", "kind", "value", "choices", "help", "asks"}
+    assert {s["id"] for s in listed["sections"]} >= {"assistant", "deny", "dont_ask", "cloud", "voice"} and all(s["title"] for s in listed["sections"])
+
+
+def test_a_change_that_does_not_widen_is_made_at_once(world) -> None:
+    w = world()
+    seen = w.set("dont_ask.open_app", False)
+    assert [m["type"] for m in seen] == ["settings_done"] and seen[0] == {"type": "settings_done", "field": "dont_ask.open_app", "ok": True, "asked": False}
+    assert fields(w.him.until("settings"))["dont_ask.open_app"]["value"] is False  # a fresh list follows
+    assert "open_app" not in w.files.policy.read_text() and w.files.policy.with_name("policy.toml.by-hand").read_text().startswith("# by hand")
+    changed = w.events("setting_changed")
+    assert len(changed) == 1 and (changed[0]["field"], changed[0]["asked"], changed[0]["old"], changed[0]["new"]) == ("dont_ask.open_app", False, True, False)
+
+
+def test_a_change_that_widens_asks_and_yes_makes_it(world) -> None:
+    w = world()
+    seen = w.set("dont_ask.add_note", True, answer=True)
+    card = next(m for m in seen if m["type"] == "confirm_request")
+    assert card["action"] == "setting" and card["level"] == "change" and "Adding a line" in card["summary"]
+    details = dict(map(tuple, card["details"]))
+    assert (details["Now"], details["After"]) == ("off", "on") and "This lets" in details
+    assert seen[-1] == {"type": "settings_done", "field": "dont_ask.add_note", "ok": True, "asked": True}
+    assert "add_note = true" in w.files.policy.read_text() and w.events("setting_changed")[0]["asked"] is True
+
+
+def test_no_makes_nothing_happen(world) -> None:
+    w = world()
+    before = w.files.policy.read_bytes()
+    seen = w.set("dont_ask.add_note", True, answer=False)
+    assert seen[-1]["type"] == "error" and seen[-1]["code"] == "declined"
+    assert w.files.policy.read_bytes() == before and not w.files.policy.with_name("policy.toml.bak").exists()
+    assert w.events("setting_changed") == [] and w.events("setting_refused")[0]["code"] == "declined" and w.builds == 1
+
+
+def test_no_answer_makes_nothing_happen(world) -> None:
+    w = world(timeout=0.3)
+    before = w.files.policy.read_bytes()
+    seen = w.set("dont_ask.add_note", True, answer=None)  # the card is left unanswered
+    assert seen[-1]["code"] == "declined" and w.files.policy.read_bytes() == before
+
+
+def test_a_lost_connection_while_the_card_is_open_makes_nothing_happen(world) -> None:
+    w = world()
+    before = w.files.policy.read_bytes()
+    w.him.send({"type": "settings_set", "field": "dont_ask.add_note", "value": True})
+    w.him.until("confirm_request")
+    w.him.sock.close()
+    again = None
+    for _ in range(50):  # the server lets go of the old connection, then takes a new one
+        try:
+            again = Client(w.tmp / "kiri.sock")
+            if again.hello.get("type") == "hello":
+                break
+        except OSError:
+            pass
+        threading.Event().wait(0.1)
+    assert again is not None and w.files.policy.read_bytes() == before and w.events("setting_changed") == []
+
+
+def test_the_change_is_in_use_right_away(world) -> None:
+    w = world(calls(("add_note", {"text": "buy milk"})), text("Noted, sir."))
+    w.set("dont_ask.add_note", True, answer=True)
+    w.him.until("settings")
+    w.him.send({"type": "user_message", "text": "note: buy milk"})
+    kinds = []
+    while "assistant_message" not in kinds:
+        kinds.append(w.him.read()["type"])
+    assert "confirm_request" not in kinds and "buy milk" in (w.home / "notes.md").read_text()
+
+
+def test_the_conversation_and_the_current_folder_survive_a_change(world) -> None:
+    w = world(text("Hello, sir."))
+    w.him.send({"type": "user_message", "text": "hi"})
+    w.him.until("assistant_message")
+    w.server.agent.context.change(w.server.agent.policy, str(w.home / "docs"))
+    first = w.server.agent
+    w.set("assistant.address", "boss")
+    assert w.server.agent is not first and w.builds == 2
+    assert w.server.agent.history == [("hi", "Hello, sir.")] and w.server.agent.context.cwd == (w.home / "docs").resolve()
+    assert w.server.agent.rest is first.rest and w.server.agent.policy.address == "boss"
+
+
+def test_a_change_that_cannot_be_taken_into_use_is_put_back(world) -> None:
+    w = world()
+    before, first = w.files.policy.read_bytes(), w.server.agent
+    w.fail_rebuild = True
+    seen = w.set("assistant.address", "boss")
+    assert seen[-1]["type"] == "error" and seen[-1]["code"] == "not_applied" and "cannot start" not in json.dumps(seen)
+    assert w.files.policy.read_bytes() == before and w.server.agent is first
+    assert w.events("setting_refused")[0]["code"] == "not_applied" and w.events("setting_changed") == []
+    w.fail_rebuild = False
+    assert w.set("assistant.address", "boss")[-1]["ok"] is True  # and he keeps serving
+
+
+@pytest.mark.parametrize("message", [
+    {"type": "settings_set", "field": "nosuch.thing", "value": True}, {"type": "settings_set", "field": "dont_ask.open_app", "value": "yes"},
+    {"type": "settings_set", "field": "dont_ask.open_app", "value": True, "extra": 1}, {"type": "settings_set", "field": "dont_ask.open_app"},
+    {"type": "settings_set", "field": "x" * 5000, "value": True}, {"type": "settings_set", "field": "dont_ask.git_push", "value": True},
+    {"type": "settings_set", "field": "dont_ask.open_app", "value": {"a": 1}}, {"type": "settings_get", "extra": 1},
+    {"type": "settings_set", "field": "dont_ask.open_app", "value": True},  # it is on already
+])  # fmt: skip
+def test_bad_requests_are_refused_without_side_effects(world, message) -> None:
+    w = world()
+    before = w.files.policy.read_bytes()
+    w.him.send(message)
+    assert w.him.until("error")["code"] in ("bad_message", "unknown_setting", "bad_value", "unchanged")
+    assert w.files.policy.read_bytes() == before and w.builds == 1
+
+
+def test_a_key_is_stored_and_never_comes_back(world, capfd) -> None:
+    w = world()
+    w.him.send({"type": "key_set", "name": "venice", "value": FAKE_KEY})
+    seen = [w.him.read()]
+    while seen[-1]["type"] not in ("settings_done", "error"):
+        seen.append(w.him.read())
+    assert seen[-1] == {"type": "settings_done", "field": "keys.venice", "ok": True, "asked": False}
+    assert keys.has_key("venice", w.files.keys) and keys.read_key("venice", w.files.keys) == FAKE_KEY
+    w.him.send({"type": "settings_get"})
+    seen.append(w.him.until("settings"))
+    out = capfd.readouterr()
+    assert FAKE_KEY not in json.dumps(seen) and FAKE_KEY not in w.audit_path.read_text() and FAKE_KEY not in out.out + out.err
+    assert [(e["field"], "new" in e, "old" in e) for e in w.events("setting_changed")] == [("keys.venice", False, False)]
+
+
+@pytest.mark.parametrize("bad", [{"name": "venice", "value": ""}, {"name": "venice", "value": "x" * 513}, {"name": "venice", "value": "a\nb" + FAKE_KEY},
+                                 {"name": "Bad Name", "value": FAKE_KEY}, {"name": "venice", "value": FAKE_KEY, "extra": 1}, {"name": "venice"},
+                                 {"name": "../x", "value": FAKE_KEY}, {"name": "venice", "value": FAKE_KEY + "\x00"}, {"name": "venice", "value": 5}])  # fmt: skip
+def test_a_bad_key_message_is_refused_and_the_value_is_not_echoed(world, bad) -> None:
+    w = world()
+    w.him.send({"type": "key_set", **bad})
+    error = w.him.until("error")
+    assert error["code"] == "bad_message"  # refused as a message, before anything looks at the value
+    assert FAKE_KEY not in json.dumps(error) and not keys.has_key("venice", w.files.keys)
+    assert not w.audit_path.exists() or FAKE_KEY not in w.audit_path.read_text()
+
+
+def test_settings_messages_are_refused_on_the_notice_socket(world) -> None:
+    w = world()
+    before = w.files.policy.read_bytes()
+    for message in [{"type": "settings_set", "field": "dont_ask.open_app", "value": False}, {"type": "key_set", "name": "venice", "value": FAKE_KEY}, {"type": "settings_get"}]:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(5)
+            sock.connect(str(w.tmp / "kiri-notify.sock"))
+            sock.sendall(json.dumps(message).encode() + b"\n")
+            assert json.loads(sock.recv(65536).split(b"\n")[0])["type"] == "error"
+    assert w.files.policy.read_bytes() == before and not keys.has_key("venice", w.files.keys)
+
+
+def test_no_tool_can_change_a_setting(tmp_path) -> None:
+    (tmp_path / "home").mkdir()
+    registry = build_registry(Policy.default(home=tmp_path / "home", etc=tmp_path / "etc"), assistant=True)
+    assert not [name for name in registry.names() if "setting" in name or "key" in name or "brain" in name or "policy" in name]
+
+
+def test_without_settings_files_the_messages_say_so(tmp_path) -> None:
+    (tmp_path / "home").mkdir()
+    policy = Policy.default(home=tmp_path / "home", etc=tmp_path / "etc")
+    server = IpcServer(Agent(FakeLLM(), build_registry(policy), AuditLog(tmp_path / "audit.jsonl"), policy=policy), tmp_path / "kiri.sock")
+    server.start()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        him = Client(tmp_path / "kiri.sock")
+        for message in [{"type": "settings_get"}, {"type": "settings_set", "field": "assistant.address", "value": "x"}, {"type": "key_set", "name": "venice", "value": FAKE_KEY}]:
+            him.send(message)
+            assert him.until("error")["code"] == "not_available"
+    finally:
+        server.close()
+
+
+def test_a_voice_change_asks_the_voice_service_to_read_its_file_again(world) -> None:
+    w = world()
+    heard, listener = [], socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    listener.bind(str(w.tmp / "kiri-voice.sock"))
+    listener.listen(1)
+
+    def voice() -> None:
+        conn, _ = listener.accept()
+        heard.append(json.loads(conn.recv(4096)))
+        conn.sendall(b'{"ok": true, "state": "idle", "restart_needed": false}\n')
+        conn.close()
+
+    threading.Thread(target=voice, daemon=True).start()
+    w.server.voice_path = w.tmp / "kiri-voice.sock"
+    assert w.set("voice.volume", 0.7)[-1]["ok"] is True
+    assert heard == [{"type": "reload"}] and w.builds == 1 and "volume = 0.7" in w.files.voice.read_text()  # no rebuild for the voice
+    w.server.voice_path = w.tmp / "nobody-there.sock"
+    assert w.set("voice.volume", 0.5)[-1]["ok"] is True  # a voice service that is not running is not an error
+
+
+def test_after_a_change_he_can_still_ask_for_a_yes(world) -> None:
+    # The rebuilt agent must keep the connection to the person: without it every later change would be refused unseen.
+    w = world(calls(("add_note", {"text": "buy milk"})), text("Very good, sir."))
+    w.set("assistant.address", "boss")
+    w.him.until("settings")
+    w.him.send({"type": "user_message", "text": "note: buy milk"})
+    card = w.him.until("confirm_request")
+    assert card["action"] == "add_note"  # not switched to "don't ask", so it asks, and the card arrives
+    w.him.send({"type": "confirm_response", "id": card["id"], "approved": False})
+    w.him.until("assistant_message")

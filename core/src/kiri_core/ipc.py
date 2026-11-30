@@ -25,20 +25,22 @@ import stat
 import struct
 import threading
 import time
+import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from kiri_core import commands, persona
+from kiri_core import commands, keys, persona, settings
 from kiri_core import menus as command_menus
 from kiri_core.brains import AGENT_KINDS
 from kiri_core.agent import Agent, AgentReply
 from kiri_core.confirm import DenyAll
 from kiri_core.sessions import Sessions
-from kiri_core.tools.base import ConfirmRequest
+from kiri_core.tools.base import ConfirmRequest, PermissionLevel
 
-PROTOCOL = 3
+PROTOCOL = 4
 MAX_TYPED_CHARS = 200  # how much typed text a suggestion request may carry
 CONTEXT_SIZE_TTL_S = 30.0
 MAX_LINE_BYTES = 64 * 1024
@@ -149,8 +151,40 @@ class _SessionEvent(_Strict):
     project: str | None = Field(default=None, max_length=200)
 
 
+class _SettingsGet(_Strict):
+    """The control panel asks what the settings are."""
+
+    type: Literal["settings_get"]
+
+
+class _SettingsSet(_Strict):
+    """The user changes one setting (see settings.py). The core decides whether it must ask first."""
+
+    type: Literal["settings_set"]
+    field: str = Field(min_length=1, max_length=200)
+    value: bool | int | float | str | list[str] | None
+
+
+class _KeySet(_Strict):
+    """An API key the user typed into the avatar's masked field. Stored sealed; never echoed, never logged."""
+
+    type: Literal["key_set"]
+    name: str = Field(pattern=r"^[a-z][a-z0-9_-]{0,31}$")
+    value: str = Field(min_length=1, max_length=512, repr=False)
+
+    @field_validator("value")
+    @classmethod
+    def _one_plain_line(cls, value: str) -> str:
+        if any(ord(c) < 32 or ord(c) == 127 for c in value):
+            raise ValueError("a key is one line of plain characters")  # the value itself is never put in a message
+        return value
+
+
 _INCOMING = {"user_message": _UserMessage, "confirm_response": _ConfirmResponse, "reset": _Reset, "command": _Command,
-             "complete": _Complete, "notify": _Notify, "voice": _Voice, "session": _SessionEvent}  # fmt: skip
+             "complete": _Complete, "notify": _Notify, "voice": _Voice, "session": _SessionEvent,
+             "settings_get": _SettingsGet, "settings_set": _SettingsSet, "key_set": _KeySet}  # fmt: skip
+# What only the avatar's own connection may send; the notice socket refuses these.
+_MAIN_ONLY = (_SettingsGet, _SettingsSet, _KeySet)
 
 
 def _parse(line: bytes) -> _Strict | None:
@@ -268,8 +302,13 @@ class IpcServer:
         allowed_uid: int | None = None,
         notify_path: Path | None = None,
         voice_path: Path | None = None,
+        files: settings.Files | None = None,
+        rebuild: Callable[[], Agent] | None = None,
     ) -> None:
         self.agent = agent
+        # Where the settings live, and how a new agent is made from them after one changed. Without
+        # the files, settings cannot be read or changed from the avatar.
+        self.files, self.rebuild = files, rebuild
         self.path = Path(path)
         self.notify_path = Path(notify_path) if notify_path is not None else None
         self._notify_listener: socket.socket | None = None
@@ -487,6 +526,8 @@ class IpcServer:
                 except Exception:  # suggestions are a convenience: never worth an error
                     items = []
                 link.send({"type": "completions", "for": message.text, "items": items})
+            elif isinstance(message, _MAIN_ONLY):
+                self._settings(link, message)
             elif isinstance(message, _Command):
                 self._command(link, message.text.strip(), menus=message.menus)
             else:
@@ -646,6 +687,102 @@ class IpcServer:
         if isinstance(pace, bool) or not isinstance(pace, (int, float)) or not 1.0 <= pace <= 200.0:
             return None
         return float(pace)
+
+    # --- settings -------------------------------------------------------------------------------
+
+    def _home(self) -> Path:
+        return self.agent.policy.home if self.agent.policy is not None else Path.home()
+
+    def _settings(self, link: _Link, message: _Strict) -> None:
+        """The user's own actions on the settings: list them, change one, store a key."""
+        if self.files is None:
+            link.send(_error("not_available", "Settings cannot be read or changed here."))
+            return
+        try:
+            if isinstance(message, _SettingsGet):
+                self._send_settings(link)
+            elif isinstance(message, _SettingsSet):
+                self._apply(link, settings.plan(self.files, self._home(), message.field, message.value))
+            elif isinstance(message, _KeySet):
+                self._store_key(link, message)
+        except settings.SettingsError as exc:
+            link.send(_error(exc.code, str(exc)))
+
+    def _send_settings(self, link: _Link) -> None:
+        sections = settings.snapshot(self.files, self._home())
+        link.send({"type": "settings", "sections": [
+            {"id": s.id, "title": s.title, "fields": [
+                {"id": f.id, "label": f.label, "kind": f.kind, "value": f.value, "choices": list(f.choices), "help": f.help, "asks": f.asks}
+                for f in s.fields]}
+            for s in sections]})  # fmt: skip
+
+    def _apply(self, link: _Link, planned: settings.Planned) -> bool:
+        """Make one planned change: ask first when it widens, write, take it into use, log. Anything
+        short of all of that leaves the files as they were."""
+        log = self.agent.audit.log
+        if planned.widens:
+            request = ConfirmRequest(uuid.uuid4().hex[:12], "setting", PermissionLevel.CHANGE, planned.summary, planned.details)
+            approved = _IpcConfirmer(link, self.confirm_timeout_s).confirm(request) is True
+            link.send({"type": "state", "value": self._at_ease()})
+            if not approved:
+                log("setting_refused", field=planned.field, code="declined")
+                link.send(_error("declined", "Nothing was changed."))
+                return False
+        try:
+            settings.write(planned)
+        except OSError:
+            log("setting_refused", field=planned.field, code="not_applied")
+            link.send(_error("not_applied", "The settings file could not be written, so nothing was changed."))
+            return False
+        try:
+            self._take_into_use(planned)
+        except Exception:  # the new settings do not make a working Mr. Kiri: back to the old ones
+            settings.undo(planned)
+            log("setting_refused", field=planned.field, code="not_applied")
+            link.send(_error("not_applied", "That change could not be taken into use, so it was put back."))
+            return False
+        log("setting_changed", field=planned.field, asked=planned.widens, old=planned.old, new=planned.new)
+        link.send({"type": "settings_done", "field": planned.field, "ok": True, "asked": planned.widens})
+        self._send_settings(link)
+        return True
+
+    def _take_into_use(self, planned: settings.Planned) -> None:
+        if planned.field.startswith("voice."):
+            self._voice_reload()
+            return
+        if self.rebuild is None:
+            raise RuntimeError("no way to rebuild the agent")
+        old, new = self.agent, self.rebuild()
+        # The same conversation, the same folder, the same rest state: only the settings are new.
+        new.history, new._local_only_seen, new.confirmer, new.about = old.history, old._local_only_seen, old.confirmer, self._about
+        if old.context is not None and new.context is not None:
+            new.context.cwd, new.context._visited = old.context.cwd, old.context._visited
+        new.rest = old.rest  # the object the game watcher and the avatar's state follow
+        self.agent, self._before_rest = new, None
+
+    def _voice_reload(self) -> None:
+        """Tell the voice service to read its settings again. One that is not running reads them when it starts."""
+        if self.voice_path is None:
+            return
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                sock.settimeout(VOICE_ANSWER_TIMEOUT_S)
+                sock.connect(str(self.voice_path))
+                sock.sendall(b'{"type": "reload"}\n')
+                sock.recv(4096)
+        except OSError:
+            pass
+
+    def _store_key(self, link: _Link, message: _KeySet) -> None:
+        try:
+            keys.save_key(message.name, message.value, self.files.keys)
+        except Exception:  # whatever went wrong, the key is not put into a message or the log
+            self.agent.audit.log("setting_refused", field=f"keys.{message.name}", code="not_applied")
+            link.send(_error("not_applied", "The key could not be stored safely, so it was not stored."))
+            return
+        self.agent.audit.log("setting_changed", field=f"keys.{message.name}", asked=False)
+        link.send({"type": "settings_done", "field": f"keys.{message.name}", "ok": True, "asked": False})
+        self._send_settings(link)
 
     # --- rest mode ------------------------------------------------------------------------------
 
