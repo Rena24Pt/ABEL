@@ -511,9 +511,12 @@ Saved chats: conversations you chose to keep, sorted into folders, each with its
 
 The chat box is also his panel. It has two sizes, and it is the same conversation in both.
 
-- **Small:** the box beside him, as before: a click on him opens it, and it opens by itself for a notice or a
-  question that needs an answer. When there is room above it he sits on its top edge. It stays open while you
-  work elsewhere.
+- **Small:** the box beside him, for a quick question: a click on him opens it, and it opens by itself for a
+  notice or a question that needs an answer. It shows only the newest few messages (the whole conversation is
+  at the full size) and puts itself away when nothing happens in it: after about a quarter of a minute when it
+  only showed a notice, about a minute after you used it, a little longer for a long answer. It stays while he
+  is working, while a question waits for your answer, while something is typed and not sent, and while the
+  pointer is on it.
 - **Full:** `kiri panel` (bind it to a key in the compositor) opens it in the middle of the monitor in use, and
   the same key closes it. On the left is his studio: he teleports in and stands there, and under him are the
   readouts (the brain and model in use, graphics memory, how full the conversation's context is, and coding

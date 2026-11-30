@@ -339,9 +339,12 @@ studio column, and one conversation is shown at either size.
 - **GPU renderer rejected:** GTK's default renderer kept 22 to 32 MB after a window of this size was opened
   once; the avatar already forces the CPU renderer.
 - **Where he is:** inside the studio at full size (his picture is moved into the panel, so he is really in it,
-  not floating over it); on the small panel's top edge when there is room, with the panel in front of his
-  legs, like a presenter behind a desk (in front of it his legs covered the header and the first lines);
-  otherwise on the floor.
+  not floating over it); at the small size he stays where he is on the desktop (sitting on the small panel's
+  edge was built and taken out again at the owner's wish).
+- **The small size is for short exchanges:** it shows the newest six entries and closes itself when idle
+  (12 s after showing something by itself, 45 s after being used, plus reading time up to a minute); never
+  while a confirmation is open, since closing counts as "no". The rules are in `panel.rs` (`may_hide`,
+  `stays_seconds`, `entry_shown`).
 - **The key goes through the core:** `kiri panel` uses the notice socket, which only ever shows things; the
   avatar decides what the request leads to (`panel.rs`, plain rules with tests). A burst is limited to 30 a
   minute.

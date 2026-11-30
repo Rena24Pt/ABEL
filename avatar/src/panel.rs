@@ -73,35 +73,41 @@ pub fn next_size(now: Size, request: Request, full_fits: bool) -> Size {
     if wanted == Full && !full_fits { Small } else { wanted }
 }
 
-/// Where he is while the panel has a size.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Place {
-    /// On the desktop, as without a panel (the small panel is then beside him, or by his head).
-    Desktop,
-    /// Seated on the small panel's top edge.
-    OnPanel,
-    /// Inside the full panel.
-    Studio,
+/// How many of its newest entries the small size shows: it is for short exchanges, and the whole
+/// conversation is at the full size.
+pub const SMALL_ENTRIES: usize = 6;
+
+/// Is entry `index` of `count` shown at this size?
+pub fn entry_shown(size: Size, index: usize, count: usize) -> bool {
+    size != Size::Small || index + SMALL_ENTRIES >= count
 }
 
-/// What matters about him for that.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Him {
-    pub head_mode: bool,
-    pub hidden: bool,
-    /// There is room above the small panel for his seated figure.
-    pub room_above: bool,
+/// What keeps the small panel open.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Held {
+    /// A confirmation waits for an answer (hiding would count as "no").
+    pub question_open: bool,
+    /// A picker or the key field is open.
+    pub choosing: bool,
+    /// Something is typed and not sent.
+    pub draft: bool,
+    /// He is thinking, asking, listening or speaking.
+    pub busy: bool,
+    /// The pointer is on the panel.
+    pub pointer_on_it: bool,
 }
 
-/// At full size he is in the studio whatever else (hidden or as a head, he is shown there all the
-/// same and goes back as he was). On the small panel he sits when he is a full, visible body and
-/// there is room.
-pub fn place_for(size: Size, him: Him) -> Place {
-    match size {
-        Size::Full => Place::Studio,
-        Size::Small if !him.head_mode && !him.hidden && him.room_above => Place::OnPanel,
-        _ => Place::Desktop,
-    }
+/// May the panel put itself away now? Only the small size ever does.
+pub fn may_hide(size: Size, held: Held) -> bool {
+    size == Size::Small && held == Held::default()
+}
+
+/// How long the small panel stays after the last thing that happened in it, in seconds: a short
+/// while when it only showed something by itself, longer when the user is using it, and in both
+/// cases more for a longer text to read (up to a minute more).
+pub fn stays_seconds(newest_chars: usize, used: bool) -> u64 {
+    let base = if used { 45 } else { 12 };
+    base + (newest_chars as u64 / 20).min(60)
 }
 
 /// What the core reports while a full panel watches.
@@ -218,16 +224,36 @@ mod tests {
     }
 
     #[test]
-    fn where_he_is() {
-        let him = |head_mode, hidden, room_above| Him { head_mode, hidden, room_above };
-        assert_eq!(place_for(Size::Small, him(false, false, true)), Place::OnPanel);
-        for other in [him(true, false, true), him(false, true, true), him(false, false, false)] {
-            assert_eq!(place_for(Size::Small, other), Place::Desktop, "{other:?}");
+    fn the_small_size_shows_only_the_newest_entries() {
+        assert!((0..40).all(|index| entry_shown(Size::Full, index, 40)));
+        let shown: Vec<usize> = (0..40).filter(|&index| entry_shown(Size::Small, index, 40)).collect();
+        assert_eq!(shown, (34..40).collect::<Vec<_>>());
+        assert!((0..3).all(|index| entry_shown(Size::Small, index, 3))); // fewer than the limit: all of them
+    }
+
+    #[test]
+    fn only_an_idle_small_panel_hides_itself() {
+        let idle = Held::default();
+        assert!(may_hide(Size::Small, idle));
+        assert!(!may_hide(Size::Full, idle) && !may_hide(Size::Closed, idle));
+        for held in [
+            Held { question_open: true, ..idle },
+            Held { choosing: true, ..idle },
+            Held { draft: true, ..idle },
+            Held { busy: true, ..idle },
+            Held { pointer_on_it: true, ..idle },
+        ] {
+            assert!(!may_hide(Size::Small, held), "{held:?}");
         }
-        for anyone in [him(false, false, true), him(true, false, false), him(false, true, false), him(true, true, true)] {
-            assert_eq!(place_for(Size::Full, anyone), Place::Studio, "{anyone:?}"); // hidden or as a head: in the studio all the same
-            assert_eq!(place_for(Size::Closed, anyone), Place::Desktop);
-        }
+    }
+
+    #[test]
+    fn it_stays_longer_when_used_and_for_longer_texts() {
+        assert_eq!(stays_seconds(22, false), 13); // "Claude Code is done": gone in a moment
+        assert_eq!(stays_seconds(0, true), 45);
+        assert_eq!(stays_seconds(600, true), 75);
+        assert_eq!(stays_seconds(1_000_000, false), 72); // never more than a minute extra
+        assert!(stays_seconds(200, true) > stays_seconds(200, false));
     }
 
     #[test]

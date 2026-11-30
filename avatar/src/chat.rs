@@ -191,6 +191,16 @@ pub struct Chat {
     suggestions: RefCell<Vec<Suggestion>>,
     /// The menu the core sent for a command that still needs a choice (drawn where suggestions are).
     picker: RefCell<Picker>,
+    /// Itself, for timers started from plain methods.
+    me: RefCell<std::rc::Weak<Chat>>,
+    /// The small size puts itself away when nothing happens in it: the timer for that, and what it goes by.
+    hide_timer: RefCell<Option<glib::SourceId>>,
+    used: Cell<bool>,
+    busy: Cell<bool>,
+    pointer_on_it: Cell<bool>,
+    newest_chars: Cell<usize>,
+    /// Says that older entries exist (the small size shows only the newest).
+    earlier: gtk::Label,
     /// The typed command whose menu is awaited: its line in the log is taken away when the menu
     /// opens, because the command that really runs is the one picked.
     asked_bubble: RefCell<Option<gtk::Label>>,
@@ -379,6 +389,11 @@ impl Chat {
         panel.append(&rule);
         panel.append(&detail);
         panel.append(&code);
+        let earlier = gtk::Label::new(Some("▴ earlier messages are in the full panel · Ctrl+M"));
+        earlier.add_css_class("kiri-readout");
+        earlier.set_xalign(0.0);
+        earlier.set_visible(false);
+        panel.append(&earlier);
         panel.append(&scroller);
         panel.append(&question);
         panel.append(&suggest);
@@ -416,6 +431,13 @@ impl Chat {
             suggest,
             suggestions: RefCell::new(Vec::new()),
             picker: RefCell::new(Picker::new()),
+            me: RefCell::new(std::rc::Weak::new()),
+            hide_timer: RefCell::new(None),
+            used: Cell::new(false),
+            busy: Cell::new(false),
+            pointer_on_it: Cell::new(false),
+            newest_chars: Cell::new(0),
+            earlier,
             asked_bubble: RefCell::new(None),
             key_for: RefCell::new(None),
             chosen: Cell::new(0),
@@ -444,8 +466,26 @@ impl Chat {
             say_first: RefCell::new(say_first),
             type_first: RefCell::new(type_first),
         });
+        chat.me.replace(Rc::downgrade(&chat));
         chat.apply_size();
         chat.show_grip();
+        // The pointer on the panel keeps it open.
+        let over = gtk::EventControllerMotion::new();
+        let weak = Rc::downgrade(&chat);
+        over.connect_enter(move |_, _, _| {
+            if let Some(chat) = weak.upgrade() {
+                chat.pointer_on_it.set(true);
+                chat.used.set(true);
+            }
+        });
+        let weak = Rc::downgrade(&chat);
+        over.connect_leave(move |_| {
+            if let Some(chat) = weak.upgrade() {
+                chat.pointer_on_it.set(false);
+                chat.stay();
+            }
+        });
+        chat.window.add_controller(over);
         let weak = Rc::downgrade(&chat);
         chat.sizer.connect_clicked(move |_| {
             if let Some(chat) = weak.upgrade() {
@@ -481,6 +521,8 @@ impl Chat {
         let weak = Rc::downgrade(&chat);
         keys.connect_key_pressed(move |_, key, _, modifiers| {
             let Some(chat) = weak.upgrade() else { return glib::Propagation::Proceed };
+            chat.used.set(true);
+            chat.stay();
             if chat.picker.borrow().is_open() {
                 let pressed = match key {
                     gdk::Key::Up => picker::Key::Up,
@@ -557,28 +599,6 @@ impl Chat {
         self.window.is_visible()
     }
 
-    /// The small panel's top edge on its monitor (left, top, width), for him to sit on. None when it
-    /// is not the small size, not shown, or not laid out yet.
-    pub fn top_edge(&self) -> Option<(i32, i32, i32)> {
-        if self.panel_size.get() != panel::Size::Small || !self.window.is_visible() {
-            return None;
-        }
-        let ((monitor_width, monitor_height), (width, height)) = (self.monitor.get(), (self.window.width(), self.window.height()));
-        if width <= 0 || height <= 0 {
-            return None;
-        }
-        Some(match self.place.get() {
-            Place::Corner { right, bottom } => (monitor_width - right - width, monitor_height - bottom - height, width),
-            Place::Above { left, bottom } => (left, monitor_height - bottom - height, width),
-            Place::Below { left, top } => (left, top, width),
-        })
-    }
-
-    /// The panel's size right now.
-    pub fn size(&self) -> panel::Size {
-        self.panel_size.get()
-    }
-
     /// Where his picture is put while the panel has its full size.
     #[allow(clippy::misnamed_getters)] // "the studio" is where he is put: the stage inside the studio column
     pub fn studio(&self) -> &gtk::Box {
@@ -616,6 +636,8 @@ impl Chat {
     /// The window as the full panel: in the middle of the monitor, with the studio, holding the keyboard.
     fn become_full(&self) {
         self.panel_size.set(panel::Size::Full);
+        self.stay(); // the full size never puts itself away: this stops the timer
+        self.show_entries();
         self.outer.add_css_class("kiri-full");
         self.studio.set_visible(true);
         self.sizer.set_label("▫");
@@ -648,6 +670,8 @@ impl Chat {
     fn become_small(&self) {
         self.leave_full();
         self.panel_size.set(panel::Size::Small);
+        self.show_entries();
+        self.stay();
         self.place(self.place.get()); // its own corner again
         self.apply_size();
         self.window.present();
@@ -671,7 +695,10 @@ impl Chat {
     /// The box is about to be shown: closed until now, it is the small panel from here on.
     fn shown_small(&self) {
         if self.panel_size.get() == panel::Size::Closed {
+            self.used.set(false);
             self.panel_size.set(panel::Size::Small);
+            self.show_entries();
+            self.stay();
             self.tell_body(Body::Panel(panel::Size::Small));
         }
     }
@@ -713,8 +740,53 @@ impl Chat {
         }
     }
 
+    /// Something happened in the small panel: it stays for a while from now, then puts itself away
+    /// (unless something holds it open: see panel.rs). The other sizes have no such timer.
+    fn stay(&self) {
+        if let Some(timer) = self.hide_timer.take() {
+            timer.remove();
+        }
+        if self.panel_size.get() != panel::Size::Small {
+            return;
+        }
+        let weak = self.me.borrow().clone();
+        let seconds = panel::stays_seconds(self.newest_chars.get(), self.used.get());
+        let timer = glib::timeout_add_local_once(std::time::Duration::from_secs(seconds), move || {
+            let Some(chat) = weak.upgrade() else { return };
+            chat.hide_timer.take(); // it has run: nothing to remove
+            let held = panel::Held {
+                question_open: chat.pending.borrow().is_some(),
+                choosing: chat.picker.borrow().is_open() || chat.key_for.borrow().is_some(),
+                draft: !chat.entry.text().is_empty(),
+                busy: chat.busy.get(),
+                pointer_on_it: chat.pointer_on_it.get(),
+            };
+            if panel::may_hide(chat.panel_size.get(), held) { chat.close() } else { chat.stay() }
+        });
+        self.hide_timer.replace(Some(timer));
+    }
+
+    /// Which entries are seen: all at full size, the newest few at the small one.
+    fn show_entries(&self) {
+        let (size, mut entries) = (self.panel_size.get(), Vec::new());
+        let mut child = self.log.first_child();
+        while let Some(widget) = child {
+            child = widget.next_sibling();
+            entries.push(widget);
+        }
+        let mut hidden = false;
+        for (index, entry) in entries.iter().enumerate() {
+            let shown = panel::entry_shown(size, index, entries.len());
+            entry.set_visible(shown);
+            hidden |= !shown;
+        }
+        self.earlier.set_visible(hidden);
+    }
+
     pub fn open(&self) {
         self.shown_small();
+        self.used.set(true);
+        self.stay();
         self.window.present();
         self.entry.grab_focus();
         self.scroll_down();
@@ -735,6 +807,7 @@ impl Chat {
         self.drop_picker();
         self.answer(false);
         let was = self.panel_size.replace(panel::Size::Closed);
+        self.stay(); // closed: no timer
         if was == panel::Size::Full {
             self.leave_full();
             self.place(self.place.get());
@@ -904,6 +977,8 @@ impl Chat {
             }
             count -= 1;
         }
+        self.show_entries();
+        self.stay();
         if !reading_up {
             self.scroll_down(); // the user is at the newest entry: stay there
         }
@@ -1307,7 +1382,11 @@ impl Chat {
                     self.entry.set_position(-1);
                 }
             }
-            FromCore::State { value } => match value.as_str() {
+            FromCore::State { value } => {
+                // While he works the small panel does not put itself away; the wait starts when he is done.
+                self.busy.set(matches!(value.as_str(), "thinking" | "confirm_request" | "listening" | "speaking"));
+                self.stay();
+                match value.as_str() {
                 "thinking" => {
                     self.set_tag(Tag::OnAir, "");
                     self.tell_body(Body::Mood(Mood::Thinking));
@@ -1333,7 +1412,8 @@ impl Chat {
                     self.set_tag(Tag::Standby, "");
                     self.tell_body(Body::Mood(Mood::Idle));
                 }
-            },
+                }
+            }
             FromCore::CommandResult { text } => {
                 // The command ran (it had nothing to choose after all): choices still open belong to
                 // a step that is over.
@@ -1351,6 +1431,7 @@ impl Chat {
                 if let Some(face) = face.as_deref().and_then(protocol::face_name) {
                     self.tell_body(Body::Face(face));
                 }
+                self.newest_chars.set(text.chars().count()); // a longer answer stays longer
                 self.meter.set_text(protocol::context_short(context_used, context_size).as_deref().unwrap_or(""));
                 if let (Some(used), Some(size)) = (context_used, context_size) {
                     self.context.set(Some((used, size)));
@@ -1424,6 +1505,7 @@ impl Chat {
                 // Shown as it came (plain text, no markup), under its heading. The body is told
                 // first, so that he comes over before the box opens beside him.
                 self.tell_body(Body::Notice);
+                self.newest_chars.set(text.chars().count());
                 self.drop_picker();
                 let heading = gtk::Label::new(Some(&title.unwrap_or_else(|| "Notice".to_string()).to_uppercase()));
                 heading.set_xalign(0.0);

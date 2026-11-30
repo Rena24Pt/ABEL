@@ -1024,11 +1024,10 @@ impl Avatar {
         if self.options.preview.is_some() || self.moving.get() || self.head_mode.get() || self.drag_from.get().is_some() {
             return;
         }
-        let (mut windows, monitors) = (hypr::windows(), hypr::monitors());
+        let (windows, monitors) = (hypr::windows(), hypr::monitors());
         if monitors.is_empty() {
             return; // Hyprland did not answer: no reason to believe anything changed
         }
-        windows.extend(self.panel_seat(&monitors)); // the small panel is one more thing he can be sitting on
         match world::standing(&here, &windows, &monitors, body) {
             world::Standing::Same => {}
             world::Standing::Shifted(now) => {
@@ -1338,52 +1337,9 @@ impl Avatar {
         self.place_chat();
     }
 
-    /// Is he sitting on the small panel?
-    fn on_panel(&self) -> bool {
-        !self.head_mode.get()
-            && self.chat.as_ref().is_some_and(|chat| chat.top_edge().is_some())
-            && self.spot.borrow().as_ref().is_some_and(|spot| spot.on.as_deref() == Some(world::PANEL))
-    }
-
     /// Can he be seen: in his own window, or inside the full panel?
     fn shown(&self) -> bool {
         self.in_studio.get() || self.window.is_visible()
-    }
-
-    /// The small panel as a window he can sit on, when it is open on his monitor.
-    fn panel_seat(&self, monitors: &[world::Monitor]) -> Option<world::Window> {
-        let edge = self.chat.as_ref()?.top_edge()?;
-        let name = self.remembered.borrow().monitor.clone().or_else(|| self.spot.borrow().as_ref().map(|spot| spot.monitor.clone()))?;
-        monitors.iter().find(|m| m.name == name).map(|monitor| world::panel_window(edge, monitor))
-    }
-
-    /// The small panel was opened: once it has its place and size, he goes and sits on its top edge
-    /// (when he is a full, visible body and there is room above it).
-    fn sit_on_panel_soon(self: &Rc<Self>) {
-        let weak = Rc::downgrade(self);
-        glib::timeout_add_local_once(Duration::from_millis(250), move || {
-            let Some(avatar) = weak.upgrade() else { return };
-            let (Some(body), Some(chat)) = (avatar.body.get(), avatar.chat.as_ref()) else { return };
-            let sent_away = avatar.unwanted.borrow().iter().any(|address| address == world::PANEL);
-            if sent_away || avatar.in_studio.get() || avatar.on_panel() || avatar.drag_from.get().is_some() || avatar.options.preview.is_some() {
-                return;
-            }
-            let monitors = hypr::monitors();
-            let seat = avatar.panel_seat(&monitors);
-            // A third of the way along its edge, so that he does not cover the middle of the header.
-            let spot = seat.as_ref().and_then(|window| {
-                let monitor_left = monitors.iter().find(|m| world::on_screen(window, std::slice::from_ref(*m)))?.area.0;
-                world::perch_at(window, &monitors, body, window.area.0 - monitor_left + window.area.2 / 3 - body.figure.0 - body.figure.2 / 2)
-            });
-            let him = panel::Him { head_mode: avatar.head_mode.get(), hidden: !avatar.window.is_visible(), room_above: spot.is_some() };
-            if panel::place_for(chat.size(), him) == panel::Place::OnPanel
-                && let Some(spot) = spot
-            {
-                // The panel was shown after him, so it is in front: his legs are behind it, like a
-                // presenter behind a desk, and nothing of the panel is covered.
-                avatar.teleport(spot);
-            }
-        });
     }
 
     /// The panel changed its size: at full size he is inside it, otherwise on the desktop.
@@ -1447,11 +1403,6 @@ impl Avatar {
             chat::Body::Summon => return self.summoned(),
             chat::Body::Panel(size) => {
                 self.panel_changed(size);
-                match size {
-                    panel::Size::Small => self.sit_on_panel_soon(),
-                    panel::Size::Closed => self.check_standing(), // if he sat on it, it is gone from under him
-                    panel::Size::Full => {}
-                }
                 return self.refresh_look();
             }
             chat::Body::Away => return self.send_away(),
@@ -1570,9 +1521,6 @@ impl Avatar {
         let Some(chat) = self.chat.as_ref() else { return };
         if let Some((_, _, width, height)) = self.monitor() {
             chat.set_monitor((width, height));
-        }
-        if self.on_panel() {
-            return; // he sits on it: it stays where it is, and he stays with it
         }
         let (own_width, own_height) = self.size.get();
         if !self.head_mode.get() {
