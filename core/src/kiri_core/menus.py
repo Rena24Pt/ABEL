@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 
 from kiri_core import commands, guide
 from kiri_core.brains import AGENT_KINDS
+from kiri_core.chats import Chat, ChatsError
 from kiri_core.models import ModelError
 from kiri_core.tools import ToolError
 from kiri_core.text import sanitize
@@ -94,6 +95,11 @@ def menu(agent: Agent, line: str) -> Menu | None:
         return builder(agent, word)
     if word == "/brain":
         return _brain_steps(agent, " ".join(line.split()))
+    if word in ("/chats", "/folder"):
+        try:
+            return _chats(agent, rest.split()) if word == "/chats" else _folders(agent, rest.split())
+        except ChatsError:
+            return None  # a chat or folder that is not there: the command runs and says so
     if word == "/cloud":
         return _cloud(agent, line)
     if word == "/memory":
@@ -242,7 +248,80 @@ def _cd(agent: Agent, word: str) -> Menu | None:
     return _menu("FOLDER", rows, note=f"now: {now}")
 
 
+def _chat_row(chat: Chat) -> Item:
+    turns = f"{chat.turns} turn" + ("" if chat.turns == 1 else "s")
+    return Item(f"{chat.id}: {chat.title}", f"{chat.updated}, {turns}" + (", local-only" if chat.local_only else ""), more=f"/chats choose {chat.id}")
+
+
+def _chats(agent: Agent, words: list[str]) -> Menu | None:
+    """The steps of ``/chats``: the list, one folder, one chat, and where a chat is moved or deleted.
+    The words "in", "choose", "moving" and "deleting" exist only as steps of the picker."""
+    store = agent.chats
+    if store is None:
+        return None
+    show_all = Item("show all", "the whole list as text", run="/chats")
+    if not words:
+        rows = [Item("new chat", "plain, or in a folder", more="/chats new")]
+        rows += [Item(f"{f.name}/", f"{f.chats} chat{'' if f.chats == 1 else 's'}" if f.chats else "empty", more=f"/chats in {f.name}") for f in store.folders()]
+        rows += [_chat_row(chat) for chat in store.chats(unsorted=True)]
+        fixed = Item("folders", "add, rename, instructions, brain", more="/folder")
+        if len(rows) + 1 > MAX_ITEMS:
+            return _menu("CHATS", rows, last=[show_all], more='choose "show all"')
+        return _menu("CHATS", rows, last=[fixed])
+    step, arguments = words[0], words[1:]
+    if step == "new" and not arguments:
+        return _menu("NEW CHAT · WHERE", [Item("no folder", "a plain new conversation", run="/reset")]
+                     + [Item(f.name, f"uses {f.brain}" if f.brain else "", run=f"/chats new {f.name}") for f in store.folders()])  # fmt: skip
+    if step == "in" and len(arguments) == 1:
+        folder = store.folder(arguments[0])
+        rows = [Item("new chat here", "saved from your first message", run=f"/chats new {folder.name}")] + [_chat_row(c) for c in store.chats(folder.name)]
+        return _menu(f"CHATS · {folder.name}", rows, last=[show_all] if len(rows) > MAX_ITEMS else None, more='choose "show all"')
+    number = int(arguments[0]) if len(arguments) == 1 and arguments[0].isascii() and arguments[0].isdigit() and len(arguments[0]) <= 9 else None
+    if number is None:
+        return None
+    chat = store.get(number)
+    described = f"{chat.turns} turn{'' if chat.turns == 1 else 's'}, {chat.folder or 'unsorted'}, last used {chat.updated}"
+    if step == "choose":
+        rows = [Item("continue it", "pick up where it stopped", run=f"/chats open {number}"), Item("rename", "", fill=f"/chats rename {number} "),
+                Item("move", "to another folder", more=f"/chats moving {number}"), Item("delete", "asks first", more=f"/chats deleting {number}")]  # fmt: skip
+        return _menu(chat.title, rows, note=described)
+    if step == "moving":
+        rows = [Item("unsorted", "no folder", run=f"/chats move {number} unsorted")] + [Item(f.name, "", run=f"/chats move {number} {f.name}") for f in store.folders()]
+        return _menu("MOVE TO", rows, note=chat.title)
+    if step == "deleting":
+        rows = [Item("delete it", "it is gone for good", run=f"/chats delete {number}"), Item("keep it", "back to the chat", more=f"/chats choose {number}")]
+        return _menu("DELETE THIS CHAT?", rows, note=f"{chat.title} ({described})")
+    return None
+
+
+def _folders(agent: Agent, words: list[str]) -> Menu | None:
+    store = agent.chats
+    if store is None:
+        return None
+    if not words:
+        rows = [Item(f.name, f"{f.chats} chat{'' if f.chats == 1 else 's'}", more=f"/folder choose {f.name}") for f in store.folders()]
+        return _menu("FOLDERS", rows, last=[Item("add a folder", "a name is one word", fill="/folder add ")])
+    if len(words) != 2:
+        return None
+    step, folder = words[0], store.folder(words[1])
+    if step == "choose":
+        first = folder.instructions.splitlines()[0] if folder.instructions else "no instructions"
+        rows = [Item("instructions", "how he should help in this folder", fill=f"/folder instructions {folder.name} "), Item("brain", "", more=f"/folder braining {folder.name}"),
+                Item("rename", "", fill=f"/folder rename {folder.name} "), Item("delete", "asks first", more=f"/folder deleting {folder.name}")]  # fmt: skip
+        return _menu(f"FOLDER · {folder.name}", rows, note=f"brain: {folder.brain or 'the one in use'} · {first}")
+    if step == "braining":
+        rows = [Item("none: the brain in use", "", run=f"/folder brain {folder.name} none")]
+        if agent.session is not None:
+            rows += [Item(b.name, "this machine" if b.location == "local" else "another machine: asks when a chat is opened",
+                          run=f"/folder brain {folder.name} {b.name}") for b in agent.session.brains.all.values() if b.kind == "tools"]  # fmt: skip
+        return _menu(f"BRAIN FOR {folder.name}", rows)
+    if step == "deleting":
+        rows = [Item("delete it", "the folder goes, its chats stay", run=f"/folder delete {folder.name}"), Item("keep it", "back to the folder", more=f"/folder choose {folder.name}")]
+        return _menu("DELETE THIS FOLDER?", rows, note=f"{folder.name}: its {folder.chats} chat{'' if folder.chats == 1 else 's'} will move to unsorted.")
+    return None
+
+
 # Commands that open a menu when entered with nothing after them.
 _BARE = {"/model": _models, "/load": _models, "/brain": _brains, "/rest": _rest, "/guide": _guide, "/cd": _cd}
 # Every command that has a menu (the list of all commands leads to it instead of running the command).
-_WITH_MENU = {*_BARE, "/cloud", "/memory"}
+_WITH_MENU = {*_BARE, "/cloud", "/memory", "/chats", "/folder"}

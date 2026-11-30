@@ -454,3 +454,97 @@ def test_brain_menu_ends_with_add_and_remove(with_brains) -> None:
     assert remove.title == "REMOVE A BRAIN" and [(i.label, i.run) for i in remove.items] == [("far", "/brain remove far"), ("codex", "/brain remove codex")]
     # "local" is where he starts and "claude" is the brain for /cloud: not offered
     assert menus.menu(with_brains, "/brain add --kind codex x") is None and menus.menu(with_brains, "/brain remove far") is None
+
+
+# --- saved chats and folders ----------------------------------------------------------------------------
+
+from kiri_core.chats import Chats  # noqa: E402
+
+
+@pytest.fixture
+def chatty(agent, tmp_path) -> Agent:
+    """Two folders (one with instructions and a brain) and three chats."""
+    store = Chats(tmp_path / "state" / "chats.db")
+    store.add_folder("networking")
+    store.set_folder("networking", instructions="You are my teacher.\nQuiz me.", brain="far")
+    store.add_folder("notes")
+    store.create("Subnets", "networking", [("q", "a"), ("q2", "a2")], local_only=False)
+    store.create("Loose talk", None, [("q", "a")], local_only=False)
+    store.create("VLANs; and 'more'", "networking", [("q", "a")], local_only=False)
+    agent.chats = store
+    return agent
+
+
+def rows(agent, line: str) -> list[tuple]:
+    return [(i.label, i.run, i.more, i.fill) for i in menus.menu(agent, line).items]
+
+
+def test_the_chats_menu_lists_folders_and_unsorted_chats(chatty) -> None:
+    m = menus.menu(chatty, "/chats")
+    assert m.title == "CHATS"
+    assert rows(chatty, "/chats") == [("new chat", None, "/chats new", None), ("networking/", None, "/chats in networking", None), ("notes/", None, "/chats in notes", None),
+                                      ("2: Loose talk", None, "/chats choose 2", None), ("folders", None, "/folder", None)]  # fmt: skip
+    assert "2 chats" in m.items[1].detail and "empty" in m.items[2].detail
+    assert rows(chatty, "/chats new") == [("no folder", "/reset", None, None), ("networking", "/chats new networking", None, None), ("notes", "/chats new notes", None, None)]
+    inside = menus.menu(chatty, "/chats in networking")
+    assert inside.title == "CHATS · networking" and rows(chatty, "/chats in networking") == [
+        ("new chat here", "/chats new networking", None, None), ("3: VLANs; and 'more'", None, "/chats choose 3", None), ("1: Subnets", None, "/chats choose 1", None)]  # fmt: skip
+
+
+def test_a_chats_own_menu_and_its_steps(chatty) -> None:
+    one = menus.menu(chatty, "/chats choose 1")
+    assert one.title == "Subnets" and "2 turns" in one.note
+    assert rows(chatty, "/chats choose 1") == [("continue it", "/chats open 1", None, None), ("rename", None, None, "/chats rename 1 "),
+                                               ("move", None, "/chats moving 1", None), ("delete", None, "/chats deleting 1", None)]  # fmt: skip
+    assert rows(chatty, "/chats moving 1") == [("unsorted", "/chats move 1 unsorted", None, None), ("networking", "/chats move 1 networking", None, None), ("notes", "/chats move 1 notes", None, None)]
+    sure = menus.menu(chatty, "/chats deleting 1")
+    assert sure.title == "DELETE THIS CHAT?" and "Subnets" in sure.note and rows(chatty, "/chats deleting 1") == [
+        ("delete it", "/chats delete 1", None, None), ("keep it", None, "/chats choose 1", None)]  # fmt: skip
+    assert "/chats delete 1" not in [r[1] for r in rows(chatty, "/chats choose 1")]  # never one step from the list to gone
+
+
+def test_the_folder_menus(chatty) -> None:
+    assert rows(chatty, "/folder") == [("networking", None, "/folder choose networking", None), ("notes", None, "/folder choose notes", None), ("add a folder", None, None, "/folder add ")]
+    one = menus.menu(chatty, "/folder choose networking")
+    assert one.title == "FOLDER · networking" and "far" in one.note and "You are my teacher." in one.note and "Quiz me" not in one.note
+    assert rows(chatty, "/folder choose networking") == [("instructions", None, None, "/folder instructions networking "), ("brain", None, "/folder braining networking", None),
+                                                         ("rename", None, None, "/folder rename networking "), ("delete", None, "/folder deleting networking", None)]  # fmt: skip
+    sure = menus.menu(chatty, "/folder deleting networking")
+    assert sure.title == "DELETE THIS FOLDER?" and "unsorted" in sure.note and [r[1] or r[2] for r in rows(chatty, "/folder deleting networking")] == ["/folder delete networking", "/folder choose networking"]
+
+
+def test_a_folders_brain_is_chosen_among_the_brains_he_chats_with(with_brains, tmp_path) -> None:
+    with_brains.chats = Chats(tmp_path / "state" / "chats.db")
+    with_brains.chats.add_folder("notes")
+    assert menus.menu(with_brains, "/folder braining notes").title == "BRAIN FOR notes"
+    assert rows(with_brains, "/folder braining notes") == [("none: the brain in use", "/folder brain notes none", None, None), ("local", "/folder brain notes local", None, None),
+                                                           ("far", "/folder brain notes far", None, None)]  # fmt: skip  (the cloud agents are not offered)
+
+
+def test_complete_chat_commands_and_unknown_things_have_no_menu(chatty) -> None:
+    for line in ["/save", "/save A title", "/chats open 1", "/chats new networking", "/chats rename 1 x", "/chats move 1 notes", "/chats delete 1", "/chats choose 99",
+                 "/chats in nosuch", "/chats moving 99", "/chats deleting x", "/folder choose nosuch", "/folder add x", "/folder braining nosuch", "/folder deleting nosuch",
+                 "/chats choose", "/folder choose"]:  # fmt: skip
+        assert menus.menu(chatty, line) is None, line
+    root = {i.label: i for i in menus.menu(chatty, "/").items}
+    assert root["/chats"].more == "/chats" and root["/folder"].more == "/folder" and root["/save"].run == "/save"
+    for step in ["/chats choose 1", "/chats in networking", "/chats moving 1", "/chats deleting 1", "/folder choose notes", "/folder braining notes", "/folder deleting notes"]:
+        assert "usage" in commands.run_text_command(chatty, step).lower(), step  # typed without the picker, a step is not a command
+
+
+def test_with_nothing_saved_the_menus_still_lead_somewhere(agent, tmp_path) -> None:
+    agent.chats = Chats(tmp_path / "state" / "chats.db")
+    assert rows(agent, "/chats") == [("new chat", None, "/chats new", None), ("folders", None, "/folder", None)]
+    assert rows(agent, "/folder") == [("add a folder", None, None, "/folder add ")]
+    assert rows(agent, "/chats new") == [("no folder", "/reset", None, None)]
+    agent.chats = None
+    assert menus.menu(agent, "/chats") is None and menus.menu(agent, "/folder") is None
+
+
+def test_a_long_list_of_chats_is_cut_and_all_of_it_can_be_shown(agent, tmp_path) -> None:
+    agent.chats = Chats(tmp_path / "state" / "chats.db")
+    for n in range(30):
+        agent.chats.create(f"chat {n}", None, [("q", "a")], local_only=False)
+    m = menus.menu(agent, "/chats")
+    assert len(m.items) == menus.MAX_ITEMS and m.items[-1].label == "show all" and m.items[-1].run == "/chats" and "more" in m.note
+    assert m.items[1].label == "30: chat 29"  # the newest first

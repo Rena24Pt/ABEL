@@ -532,6 +532,10 @@ class IpcServer:
                 self._command(link, message.text.strip(), menus=message.menus)
             else:
                 self._answer(link, message.text, spoken=message.spoken)
+            if self.agent.chat_stopped:
+                # Saving a chat had to stop (the file of saved chats failed): said once, and the talk goes on.
+                link.send({"type": "notice", "text": self.agent.chat_stopped, "title": "Saved chats"})
+                self.agent.chat_stopped = None
 
     def _command(self, link: _Link, line: str, menus: bool = False) -> None:
         if menus:
@@ -599,6 +603,8 @@ class IpcServer:
             has_voice = self.voice_path is not None and stat.S_ISSOCK(os.lstat(self.voice_path).st_mode)
         except OSError:
             has_voice = False
+        if self.agent.saved is not None:
+            text += f" This conversation is the saved chat {self.agent.saved.title!r}: every turn is kept with it, and it has its own context."
         if has_voice:
             text += (
                 " You do have a voice: the user can talk to you with a push-to-talk key (or a wake phrase, if "
@@ -797,6 +803,10 @@ class IpcServer:
         if old.context is not None and new.context is not None:
             new.context.cwd, new.context._visited = old.context.cwd, old.context._visited
         new.rest = old.rest  # the object the game watcher and the avatar's state follow
+        # A saved chat that is open stays open: the same chat, the same folder.
+        new.saved, new.chat_folder, new._folder_chat_failed = old.saved, old.chat_folder, old._folder_chat_failed
+        if new.chats is None:
+            new.chats = old.chats
         self.agent, self._before_rest = new, None
 
     def _voice_reload(self) -> None:

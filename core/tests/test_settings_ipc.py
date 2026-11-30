@@ -12,6 +12,7 @@ import pytest
 from kiri_core import keys, settings
 from kiri_core.agent import Agent, build_registry
 from kiri_core.audit import AuditLog
+from kiri_core.chats import Chats
 from kiri_core.context import Context
 from kiri_core.ipc import PROTOCOL, IpcServer
 from kiri_core.permissions import Policy
@@ -33,6 +34,7 @@ class World:
         self.files = Files(cfg / "policy.toml", cfg / "cloud.toml", cfg / "brains.toml", cfg / "voice.toml", cfg / "keys.toml")
         self.files.policy.write_text('# by hand\n[assistant]\nnotes_file = "~/notes.md"\naddress = "sir"\n\n[dont_ask]\nopen_app = true\n')
         self.llm, self.audit_path, self.context, self.builds, self.fail_rebuild = FakeLLM(*script), tmp_path / "audit.jsonl", Context(), 0, False
+        self.store = Chats(tmp_path / "state" / "chats.db")
         self.server = IpcServer(self.build(), tmp_path / "kiri.sock", confirm_timeout_s=timeout, notify_path=tmp_path / "kiri-notify.sock",
                                 files=self.files, rebuild=self.build)  # fmt: skip
         self.server.start()
@@ -44,7 +46,9 @@ class World:
         if self.fail_rebuild:
             raise RuntimeError("cannot start with these settings")
         policy = Policy.load(home=self.home, etc=self.tmp / "etc", config_path=self.files.policy)
-        return Agent(self.llm, build_registry(policy, assistant=True, context=Context()), AuditLog(self.audit_path), policy=policy, context=Context())
+        agent = Agent(self.llm, build_registry(policy, assistant=True, context=Context()), AuditLog(self.audit_path), policy=policy, context=Context())
+        agent.chats = self.store
+        return agent
 
     def events(self, kind: str) -> list[dict]:
         if not self.audit_path.exists():
@@ -357,3 +361,67 @@ def test_a_value_that_cannot_be_encoded_is_refused_and_he_keeps_serving(world) -
     w.him.file.flush()
     assert w.him.until("error")["code"] in ("bad_value", "bad_message")
     assert w.set("assistant.address", "boss")[-1]["ok"] is True
+
+
+# --- saved chats over the socket ------------------------------------------------------------------------
+
+
+def test_a_chat_is_opened_from_the_chat_box_and_the_next_message_is_kept_in_it(world) -> None:
+    w = world(text("As I said, sir."))
+    chat = w.store.create("Subnets", None, [("what is a subnet?", "A range, sir.")], local_only=False)
+    seen = command(w, "/chats")
+    assert seen[-1]["type"] == "menu" and seen[-1]["title"] == "CHATS"
+    assert "Continuing chat 1" in command(w, f"/chats open {chat.id}")[-1]["text"]
+    w.him.send({"type": "user_message", "text": "remind me"})
+    w.him.until("assistant_message")
+    assert [t.question for t in w.store.turns(chat.id)] == ["what is a subnet?", "remind me"]
+
+
+def test_a_settings_change_in_the_middle_of_a_saved_chat_keeps_the_chat(world) -> None:
+    w = world(text("One."), text("Two."))
+    w.him.send({"type": "user_message", "text": "hello there"})
+    w.him.until("assistant_message")
+    assert "Saved as chat 1" in command(w, "/save")[-1]["text"]
+    w.set("assistant.address", "boss")
+    w.him.until("settings")
+    assert w.server.agent.saved is not None and w.server.agent.saved.id == 1
+    w.him.send({"type": "user_message", "text": "and now?"})
+    w.him.until("assistant_message")
+    assert w.store.get(1).turns == 2
+
+
+def test_a_store_that_breaks_is_said_once(world) -> None:
+    import os
+
+    w = world(text("One."), text("Two."), text("Three."))
+    w.him.send({"type": "user_message", "text": "hello there"})
+    w.him.until("assistant_message")
+    command(w, "/save")
+    os.chmod(w.store.path, 0o400)
+    os.chmod(w.store.path.parent, 0o500)
+    try:
+        w.him.send({"type": "user_message", "text": "second"})
+        notice = w.him.until("notice")
+        assert notice["title"] == "Saved chats" and "no longer being saved" in notice["text"]
+        w.him.send({"type": "user_message", "text": "third"})
+        kinds = []
+        while "assistant_message" not in kinds:
+            kinds.append(w.him.read()["type"])
+        w.him.send({"type": "command", "text": "/help"})
+        while "command_result" not in kinds:
+            kinds.append(w.him.read()["type"])  # every message, so that a second notice cannot slip by
+        assert "notice" not in kinds
+    finally:
+        os.chmod(w.store.path.parent, 0o700)
+        os.chmod(w.store.path, 0o600)
+
+
+def test_he_knows_that_the_conversation_is_a_saved_chat(world) -> None:
+    w = world(text("One."), text("Two."))
+    w.him.send({"type": "user_message", "text": "hello there"})
+    w.him.until("assistant_message")
+    assert "saved chat" not in w.llm.calls[-1]["messages"][0]["content"]
+    command(w, "/save My networking chat")
+    w.him.send({"type": "user_message", "text": "is this saved?"})
+    w.him.until("assistant_message")
+    assert "This conversation is the saved chat 'My networking chat'" in w.llm.calls[-1]["messages"][0]["content"]
