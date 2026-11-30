@@ -374,3 +374,25 @@ each page as data (text, rows with buttons, setting fields) and the avatar has o
   the full panel open about 1.5 to 2% of a core on any tab (his animation drawn in a large window).
 - **Left for later:** a copy button on code blocks in the chat; a "say something" test on the voice page; his
   shape and monitor are not changed from the behaviour page, because he stands in the panel while it is open.
+
+## 2026-11-30: A confirmation can be answered by voice, under three conditions
+
+The owner asked for it: clicking Yes after speaking a request breaks the flow. A spoken yes or no now answers
+the question shown in his speech bubble (a `change`-level question asked while answering a spoken request).
+
+- **Only the whole plain word counts** ("yes", "no", "go ahead", "cancel", a short fixed list): a sentence that
+  contains "yes" is not a yes. Decided in the core (`ipc.spoken_answer`).
+- **Only after the owner's own key.** The voice service says what started the listening; what follows his name
+  being heard (which anyone in the room, or a video, can say) never answers anything.
+- **Only from the voice service's own process.** Any program of the owner's can write to the notice socket, so
+  the core compares the sender's process id (from the socket) with the voice service's main process, and
+  ignores a "yes" from anything else. Checked live: a forged one left the question open.
+- Cloud-level questions (something leaves the machine) are still answered in the chat box only, by a click.
+- Each spoken answer the core vouches for is logged as `voice_answer`.
+
+## 2026-11-30: He rests at once when he starts a game himself
+
+Rest mode waited to see a fullscreen window with a busy GPU for twenty seconds, which is about a minute after
+a game is launched; the owner unloaded the model by hand meanwhile (seen in the log, twice). Now `open_app` on
+an entry in the Game category that is not a launcher (Steam itself, Lutris, Heroic) makes him rest as soon as
+his answer is out, and he waits three minutes for the game's window before the usual waking rules apply.

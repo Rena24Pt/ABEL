@@ -78,12 +78,16 @@ class Speaker:
             self.hold.set()
 
 
+origins: list[str | None] = []  # what started each report the last `make` saw (the key, or nothing said)
+
+
 def make(tmp_path: Path, *, mics=(), ears=None, mouth=None, speaker=None, **kw):
     events: list[tuple[str, str | None]] = []
+    origins.clear()
     queue = list(mics)
     files = iter(range(1000))
     voice = Voice(ears=ears or Ears(), mouth=mouth or Mouth(), microphone=lambda: queue.pop(0), speaker=speaker or Speaker(),
-                  report=lambda event, text: events.append((event, text)), sound_file=lambda: tmp_path / f"s{next(files)}.wav", **kw)  # fmt: skip
+                  report=lambda event, text, by=None: (events.append((event, text)), origins.append(by)), sound_file=lambda: tmp_path / f"s{next(files)}.wav", **kw)  # fmt: skip
     return voice, events
 
 
@@ -135,7 +139,7 @@ def test_a_missing_microphone_or_a_failing_model_is_just_silence(tmp_path: Path)
         raise FileNotFoundError("pw-record")
 
     events: list = []
-    voice = Voice(ears=Ears(), mouth=Mouth(), microphone=no_mic, speaker=Speaker(), report=lambda e, t: events.append((e, t)),
+    voice = Voice(ears=Ears(), mouth=Mouth(), microphone=no_mic, speaker=Speaker(), report=lambda e, t, by=None: events.append((e, t)),
                   sound_file=lambda: tmp_path / "s.wav")  # fmt: skip
     voice.listen()
     wait_for(lambda: len(events) == 2)
@@ -159,7 +163,7 @@ def test_a_very_long_transcript_is_cut(tmp_path: Path) -> None:
 
 
 def test_a_core_that_is_not_there_does_not_stop_the_voice(tmp_path: Path) -> None:
-    def gone(event, text):
+    def gone(event, text, by=None):
         raise ConnectionRefusedError
 
     voice = Voice(ears=Ears("hello"), mouth=Mouth(), microphone=lambda: Mic(SPEECH), speaker=Speaker(), report=gone,
@@ -519,3 +523,14 @@ def test_the_reload_request_over_the_socket_protocol(tmp_path: Path) -> None:
     bad, _ = make(tmp_path, reload=broken)
     answer = handle(bad, b'{"type": "reload"}')
     assert answer["ok"] is False and "secret detail" not in answer["error"] and "old" in answer["error"]
+
+
+def test_what_the_key_started_is_reported_as_such_and_his_name_is_not(tmp_path: Path) -> None:
+    voice, events = make(tmp_path, mics=[Mic(SPEECH)], ears=Ears("yes"))
+    voice.listen("start")
+    wait_for(lambda: ("heard", "yes") in events)
+    assert origins[events.index(("heard", "yes"))] == "key"
+    voice, events = make(tmp_path, mics=[Mic(SPEECH)], ears=Ears("yes"))
+    voice.listen("start", by="wake")  # his name was heard first: anyone in the room can do that
+    wait_for(lambda: ("heard", "yes") in events)
+    assert origins[events.index(("heard", "yes"))] is None

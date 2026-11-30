@@ -202,6 +202,8 @@ pub struct Chat {
     /// What the user said aloud, while its answer is awaited with the box closed: the answer goes
     /// to his speech bubble.
     heard: RefCell<Option<String>>,
+    /// The question his speech bubble is showing (its id, and how it was asked).
+    bubble_asks: RefCell<Option<(String, crate::bubble::Say)>>,
     said: RefCell<Option<crate::bubble::Say>>,
     /// The small size puts itself away when nothing happens in it: the timer for that, and what it goes by.
     hide_timer: RefCell<Option<glib::SourceId>>,
@@ -471,6 +473,7 @@ impl Chat {
             picker: RefCell::new(Picker::new()),
             me: RefCell::new(std::rc::Weak::new()),
             heard: RefCell::new(None),
+            bubble_asks: RefCell::new(None),
             said: RefCell::new(None),
             hide_timer: RefCell::new(None),
             used: Cell::new(false),
@@ -1511,6 +1514,7 @@ impl Chat {
 
     /// Answer the open question from the core, if there is one, and take the question away.
     fn answer(&self, approved: bool) {
+        self.bubble_asks.take();
         let Some(id) = self.pending.take() else { return };
         self.send(&ToCore::ConfirmResponse { id, approved });
         self.clear_question();
@@ -1568,7 +1572,11 @@ impl Chat {
         let whole = lines.last().map(String::as_str) != Some(crate::bubble::NOT_WHOLE);
         if level != "cloud" && whole && !self.is_open() && self.heard.borrow().is_some() {
             let (you, ask_id) = (self.heard.borrow().clone(), self.pending.borrow().clone());
-            return self.bubble(crate::bubble::Say { you, text: Some(summary.to_string()), ask: Some(lines), ask_id, ..Default::default() });
+            let say = crate::bubble::Say { you, text: Some(summary.to_string()), ask: Some(lines), ask_id: ask_id.clone(), ..Default::default() };
+            if let Some(id) = ask_id {
+                self.bubble_asks.replace(Some((id, say.clone()))); // so that a spoken yes or no can answer it
+            }
+            return self.bubble(say);
         }
         self.open(); // he needs an answer: the box comes up by itself, the keyboard stays where the user clicks
     }
@@ -1705,7 +1713,23 @@ impl Chat {
                 self.draw_readouts();
                 self.tell_body(Body::Code(working, waiting));
             }
-            FromCore::Heard { text } => {
+            FromCore::Heard { text, answer } => {
+                // A question is open in his speech bubble: what is said now is its answer or
+                // nothing. A plain yes or no that the core vouches for answers it; anything else
+                // leaves it open (it is never sent on as a new request, which could not be taken
+                // while the question waits).
+                let asked = self.bubble_asks.borrow().clone();
+                if let Some((id, say)) = asked.filter(|(id, _)| !self.is_open() && self.pending.borrow().as_deref() == Some(id.as_str())) {
+                    match answer {
+                        Some(approved) => {
+                            self.bubble_asks.take();
+                            self.answer_from_bubble(&id, approved);
+                            self.bubble(crate::bubble::Say { you: Some(text.trim().to_string()), ..Default::default() });
+                        }
+                        None => self.bubble(crate::bubble::Say { you: Some(format!("{} (say yes or no)", text.trim())), ..say }),
+                    }
+                    return;
+                }
                 // What the user said aloud: shown and sent like a typed message, but never run as a
                 // command (a misheard "slash reset" must not do anything).
                 let text = text.trim();

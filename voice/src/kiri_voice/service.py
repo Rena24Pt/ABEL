@@ -52,8 +52,9 @@ class Voice:
 
     # --- listening on request ------------------------------------------------------------------
 
-    def listen(self, action: str = "toggle") -> str:
-        """Start or stop listening (push-to-talk). Returns what it is doing now."""
+    def listen(self, action: str = "toggle", by: str = "key") -> str:
+        """Start or stop listening (push-to-talk). Returns what it is doing now. ``by`` says what
+        started it: the user's key, or his name being heard (which anyone in the room can say)."""
         with self._lock:
             running = self._listening
             if running is not None:
@@ -64,10 +65,10 @@ class Voice:
                 return "speaking" if self._speaking else "idle"
             stop = threading.Event()
             self._listening = stop
-        threading.Thread(target=self._capture_once, args=(stop,), daemon=True).start()
+        threading.Thread(target=self._capture_once, args=(stop,), kwargs={"by": by}, daemon=True).start()
         return "listening"
 
-    def _capture_once(self, stop: threading.Event, give_up_s: float = 6.0) -> None:
+    def _capture_once(self, stop: threading.Event, give_up_s: float = 6.0, by: str = "key") -> None:
         text = ""
         try:
             self._tell("listening")
@@ -90,7 +91,7 @@ class Voice:
             with self._lock:
                 self._listening = None
             self._last_use = self.clock()
-        self._tell("heard", text) if text else self._tell("quiet")
+        self._tell("heard", text, by) if text else self._tell("quiet")
 
     # --- the wake phrase -------------------------------------------------------------------------
 
@@ -123,9 +124,9 @@ class Voice:
                         continue  # other people's talk: heard by nobody, kept nowhere
                     self._last_use = self.clock()
                     if rest:
-                        self._tell("heard", rest[:MAX_HEARD_CHARS])
+                        self._tell("heard", rest[:MAX_HEARD_CHARS], "wake")
                     else:
-                        self.listen("start")  # only his name: now he listens for what you want
+                        self.listen("start", by="wake")  # only his name: now he listens for what you want
             finally:
                 microphone.close()
             if not self._closed:
@@ -207,8 +208,11 @@ class Voice:
         self._closed = True
         self.hush()
 
-    def _tell(self, event: str, text: str | None = None) -> None:
+    def _tell(self, event: str, text: str | None = None, by: str | None = None) -> None:
         try:
-            self._report(event, text)
+            if by == "key":
+                self._report(event, text, by)  # only the key is worth saying: it is what lets a spoken yes count
+            else:
+                self._report(event, text)
         except Exception:  # noqa: BLE001  (the core is not there: the voice works on, unheard)
             pass

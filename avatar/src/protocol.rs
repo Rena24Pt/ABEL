@@ -185,6 +185,10 @@ pub enum FromCore {
     /// What the voice service heard the user say: it goes into the chat as if it had been typed.
     Heard {
         text: String,
+        /// Set by the core when this was a plain yes or no, said after the user's own key and
+        /// reported by the voice service itself: it may answer the question his bubble shows.
+        #[serde(default)]
+        answer: Option<bool>,
     },
     /// Something one of the user's scripts (or a reminder) wants said: shown, never answered.
     Notice {
@@ -435,7 +439,8 @@ pub fn typed(input: &str) -> Typed {
     if text.is_empty() {
         return Typed::Nothing;
     }
-    if text == "/reset" {
+    if text == "/reset" || text == "/clear" {
+        // Both wipe the chat and start a conversation with an empty context.
         return Typed::Send(ToCore::Reset);
     }
     if text.chars().count() > MAX_TEXT_CHARS {
@@ -587,7 +592,9 @@ mod tests {
             Some(FromCore::Notice { text: "The backup is done.".into(), title: Some("Backup".into()) })
         );
         assert_eq!(parse(r#"{"type": "notice", "text": "x", "title": null}"#), Some(FromCore::Notice { text: "x".into(), title: None }));
-        assert_eq!(parse(r#"{"type": "heard", "text": "what time is it"}"#), Some(FromCore::Heard { text: "what time is it".into() }));
+        assert_eq!(parse(r#"{"type": "heard", "text": "what time is it"}"#), Some(FromCore::Heard { text: "what time is it".into(), answer: None }));
+        assert_eq!(parse(r#"{"type": "heard", "text": "Yes.", "answer": true}"#), Some(FromCore::Heard { text: "Yes.".into(), answer: Some(true) }));
+        assert_eq!(parse(r#"{"type": "heard", "text": "Yes.", "answer": "true"}"#), None); // not a yes or a no: the line is not read
         assert_eq!(
             parse(r#"{"type": "code_sessions", "line": "Claude Code is working in demo", "working": 1, "waiting": 0}"#),
             Some(FromCore::CodeSessions { line: "Claude Code is working in demo".into(), working: 1, waiting: 0 })
@@ -681,6 +688,7 @@ mod tests {
         assert_eq!(typed("  where is my config?  "), Typed::Send(ToCore::UserMessage { text: "where is my config?".into(), spoken: false }));
         assert_eq!(typed("   "), Typed::Nothing);
         assert_eq!(typed("/reset"), Typed::Send(ToCore::Reset));
+        assert_eq!(typed("/clear"), Typed::Send(ToCore::Reset));
         // Commands go to the core as commands, never as something for the model to read.
         assert_eq!(typed("/load big-q3"), Typed::Send(ToCore::Command { text: "/load big-q3".into(), menus: true }));
         assert_eq!(typed(" /cloud review this "), Typed::Send(ToCore::Command { text: "/cloud review this".into(), menus: true }));

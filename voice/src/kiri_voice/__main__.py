@@ -43,9 +43,11 @@ def runtime_dir() -> Path:
     return Path(runtime)
 
 
-def report_to_core(event: str, text: str | None) -> None:
+def report_to_core(event: str, text: str | None, by: str | None = None) -> None:
     """Tell Mr. Kiri's core what the voice is doing. Silent when the core is not there."""
     message = {"type": "voice", "event": event, "text": text}
+    if by is not None:
+        message["by"] = by
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
             sock.settimeout(2)

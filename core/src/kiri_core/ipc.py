@@ -20,8 +20,10 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+import shutil
 import socket
 import stat
+import subprocess
 import struct
 import threading
 import time
@@ -143,6 +145,32 @@ class _Voice(_Strict):
     type: Literal["voice"]
     event: Literal["listening", "quiet", "heard", "speaking", "spoken"]
     text: str | None = Field(default=None, max_length=MAX_HEARD_CHARS)
+    by: Literal["key", "wake"] | None = None  # what started the listening: the user's key, or his name
+
+
+_YES_WORDS = frozenset({"yes", "yeah", "yep", "yes please", "yes do it", "do it", "go ahead", "confirm", "sure", "ok", "okay", "yes sir"})
+_NO_WORDS = frozenset({"no", "nope", "no thanks", "no thank you", "cancel", "stop", "dont", "do not", "never mind", "nevermind"})
+
+
+def spoken_answer(text: str) -> bool | None:
+    """Is what was heard a plain yes or a plain no? Only the whole utterance counts ("yes", "No.",
+    "go ahead"): a sentence that merely contains the word is neither, and so is anything unclear."""
+    words = "".join(c for c in text.lower() if c.isalnum() or c == " ")
+    words = " ".join(words.split())
+    return True if words in _YES_WORDS else False if words in _NO_WORDS else None
+
+
+def voice_service_pid() -> int | None:
+    """The process that is the voice service right now (its user unit's main process), or None."""
+    systemctl = shutil.which("systemctl", path="/usr/bin:/bin")
+    if not systemctl:
+        return None
+    try:
+        out = subprocess.run([systemctl, "--user", "show", "-p", "MainPID", "--value", "kiri-voice.service"], capture_output=True, text=True,
+                             timeout=2, check=False, env={"PATH": "/usr/bin:/bin", "XDG_RUNTIME_DIR": os.environ.get("XDG_RUNTIME_DIR", "")}).stdout.strip()  # fmt: skip
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return int(out) if out.isascii() and out.isdigit() and int(out) > 1 else None
 
 
 class _SessionEvent(_Strict):
@@ -364,6 +392,7 @@ class IpcServer:
         agent.rest.on_change = self._rest_changed
         agent.about = self._about
         self.confirm_timeout_s = confirm_timeout_s
+        self.voice_pid: Callable[[], int | None] = voice_service_pid  # who is believed about a spoken yes
         self.allowed_uid = os.geteuid() if allowed_uid is None else allowed_uid
         self._listener: socket.socket | None = None
         self._active = threading.Lock()  # held while an avatar is connected
@@ -435,7 +464,7 @@ class IpcServer:
         else: it is never shown to a model and can start nothing."""
         with conn:
             try:
-                _, uid, _ = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))
+                pid, uid, _ = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))
             except OSError:
                 return
             if uid != self.allowed_uid:
@@ -448,7 +477,7 @@ class IpcServer:
                 return
             message = _parse(line) if line is not None else None
             if isinstance(message, _Voice):
-                link.send(self._voice_event(message))
+                link.send(self._voice_event(message, pid))
                 return
             if isinstance(message, _SessionEvent):
                 link.send(self._session_event(message))
@@ -597,7 +626,7 @@ class IpcServer:
             if menu is not None:
                 link.send(command_menus.as_message(menu, line))
                 return
-        if line == "/reset":
+        if line in ("/reset", "/clear"):
             self.agent.reset()
             link.send({"type": "reset_done"})
             return
@@ -654,6 +683,12 @@ class IpcServer:
             has_voice = self.voice_path is not None and stat.S_ISSOCK(os.lstat(self.voice_path).st_mode)
         except OSError:
             has_voice = False
+        brain = self.agent.brain
+        if brain is not None:
+            where = "runs on this machine" if brain.location == "local" else "is a cloud brain, on another machine"
+            model = f", model {sanitize(brain.model)}" if brain.model else ""
+            text += (f" Right now you are thinking with the brain named {sanitize(brain.name)!r}{model}; it {where}."
+                     " If the user asks which brain or model you are, say exactly that.")  # fmt: skip
         if self.agent.saved is not None:
             text += f" This conversation is the saved chat {self.agent.saved.title!r}: every turn is kept with it, and it has its own context."
         if has_voice:
@@ -699,7 +734,7 @@ class IpcServer:
 
     # --- voice ----------------------------------------------------------------------------------
 
-    def _voice_event(self, message: _Voice) -> dict[str, Any]:
+    def _voice_event(self, message: _Voice, pid: int = 0) -> dict[str, Any]:
         """The voice service says what it is doing. The avatar shows it; what was heard goes into the
         chat box as the user's own words (the avatar sends it back as an ordinary message, so it is
         confirmed, logged and answered exactly like a typed one)."""
@@ -722,6 +757,14 @@ class IpcServer:
             "spoken": {"type": "state", "value": self._at_ease()},
             "heard": {"type": "heard", "text": heard},
         }[message.event]
+        if message.event == "heard" and message.by == "key":
+            # A plain yes or no, said after the user's own key, and reported by the voice service's
+            # own process (any program of the user's can write to this socket; only that one is
+            # believed about a yes): the avatar may take it as the answer to the question it shows.
+            answer = spoken_answer(heard)
+            if answer is not None and pid > 1 and pid == self.voice_pid():
+                out["answer"] = answer
+                self.agent.audit.log("voice_answer", answer=answer)
         try:
             avatar.send(out)
         except OSError:

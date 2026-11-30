@@ -209,6 +209,10 @@ run as a command. After answering, the core hands the answer to the voice servic
 (`kiri-voice.sock`: `{"type": "speak", "text": ..., "spoken": true|false}`), which decides by its settings
 whether to say it. `Not in this version yet` no longer lists the `listening` and `speaking` states.
 
+- Since version 6, `heard` may carry `"answer": true|false`: the core adds it only for a plain yes or no that was
+  said after the user's key and reported by the voice service's own process. The avatar applies it only to the
+  question its speech bubble is showing; otherwise it is ignored. A `voice` event may say `"by": "key"|"wake"`.
+
 ## Notices
 
 A second socket, `$XDG_RUNTIME_DIR/kiri-notify.sock` (mode 600, same owner check), takes short messages from

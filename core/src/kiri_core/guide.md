@@ -56,6 +56,7 @@ works exactly as before, and a picked command is the same command: same checks, 
 | `/rest`, `/rest on`, `/rest off` | is he resting? Rest now (the model leaves the GPU), or wake him. He rests by himself while a game runs: see `/guide rest` |
 | `/cloud [options] TASK` | send a task straight to a cloud agent (see `/guide cloud`) |
 | `/reset` | forget the conversation, including the cloud one |
+| `/clear` | the same as `/reset`: the chat is wiped and the next message starts with an empty context |
 | `/quit` | leave (Ctrl-D works too) |
 
 Ctrl-C cancels the question that is running. It does not close the terminal.
@@ -519,7 +520,9 @@ The chat box is also his panel. It has two sizes, and it is the same conversatio
   longer; a very long answer is cut short there and is whole in the chat). A click on it puts it away at
   once. All of it is in the conversation too. With the chat open, these appear in the chat instead.
   When something you asked by voice needs your yes ("open the hyprland config"), the question is asked in
-  the bubble too, with its details in short lines and a Yes and a No button; no answer in a minute and a half
+  the bubble too, with its details in short lines and a Yes and a No button. You can also answer by voice:
+  press the talk key and say "yes" or "no" (only those plain words count, only after the key, never after
+  his name); no answer in a minute and a half
   is a no, and a click on him opens the chat with the whole card. A question about sending something off
   the machine is always asked in the chat box, in full.
 - **Small:** the box beside him, for a quick typed question: a click on him opens it, and it opens by itself

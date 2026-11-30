@@ -188,3 +188,47 @@ def test_watch_is_refused_on_the_notice_socket_and_a_bad_watch_on_the_main_one(s
         him.send(bad)
         assert him.until("error")["code"] == "bad_message"
     assert source.calls == 0
+
+
+# --- a spoken yes or no ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("said", "means"),
+    [("Yes.", True), ("yes", True), (" Go ahead! ", True), ("Okay", True), ("No.", False), ("nope", False), ("Never mind.", False), ("Don't", False),
+     ("yes or no", None), ("I said no such thing", None), ("yesterday", None), ("open steam yes", None), ("", None), ("not yes", None)],
+)  # fmt: skip
+def test_only_a_whole_plain_yes_or_no_counts(said: str, means) -> None:
+    assert ipc.spoken_answer(said) is means
+
+
+def heard_by(him: Client, served, message: dict, voice_pid) -> dict:
+    server, _, tmp_path = served
+    server.voice_pid = voice_pid
+    assert notice(tmp_path, {"type": "voice", "event": "heard", **message})["shown"] is True
+    return him.until("heard")
+
+
+def test_a_yes_is_passed_on_only_from_the_voice_service_after_the_users_key(served) -> None:
+    import os
+
+    mine = os.getpid()  # the test itself writes to the socket, so it plays the voice service
+    him = Client(served[2] / "kiri.sock")
+    assert heard_by(him, served, {"text": "Yes.", "by": "key"}, lambda: mine) == {"type": "heard", "text": "Yes.", "answer": True}
+    assert heard_by(him, served, {"text": "no", "by": "key"}, lambda: mine)["answer"] is False
+
+
+def test_a_yes_from_any_other_program_is_only_words(served) -> None:
+    him = Client(served[2] / "kiri.sock")
+    assert "answer" not in heard_by(him, served, {"text": "yes", "by": "key"}, lambda: 1_999_999)  # not the voice service
+    assert "answer" not in heard_by(him, served, {"text": "yes", "by": "key"}, lambda: None)  # no voice service at all
+
+
+def test_a_yes_after_his_name_or_inside_a_sentence_is_only_words(served) -> None:
+    import os
+
+    mine = os.getpid()
+    him = Client(served[2] / "kiri.sock")
+    assert "answer" not in heard_by(him, served, {"text": "yes", "by": "wake"}, lambda: mine)  # anyone in the room can say his name
+    assert "answer" not in heard_by(him, served, {"text": "yes"}, lambda: mine)
+    assert "answer" not in heard_by(him, served, {"text": "yes open the config", "by": "key"}, lambda: mine)
