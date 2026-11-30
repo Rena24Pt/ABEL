@@ -469,6 +469,7 @@ class Agent:
         budget = self.tool_budget_chars
         tool_calls = 0
         self._actions = []
+        self._tools_run = 0  # tool results the model has been given in this request
         for round_no in range(1, self.max_rounds + 1):
             last_round = round_no == self.max_rounds
             tools: list[dict] | None = self.registry.schemas()
@@ -636,9 +637,14 @@ class Agent:
                 "This conversation has read local-only notes, so nothing from it can be sent out (to the "
                 "cloud, or in a link). The user can do it themselves, or start over with /reset.",
             ), None  # fmt: skip
+        # "Don't ask" holds only for the first thing he does in a request: once any tool result has
+        # reached the model, a change could be something it read speaking, so it asks (principle 6).
+        first = getattr(self, "_tools_run", 0) == 0
+        self._tools_run = getattr(self, "_tools_run", 0) + 1
+        unasked = first and self.policy is not None and call.name in self.policy.dont_ask
         try:
             result = self.audit.call_tool(
-                self.registry, request_id, call.name, call.arguments, confirm=self.confirmer
+                self.registry, request_id, call.name, call.arguments, confirm=self.confirmer, unasked=unasked
             )
         except ToolError as exc:
             self._actions.append(ToolAction(call.name, call.arguments, "error", exc.code))
@@ -661,7 +667,10 @@ class Agent:
         self._actions.append(ToolAction(call.name, call.arguments, "ok"))
         if self._touches_local_only(result):
             self._local_only_seen = True
-        return {"tool": call.name, "ok": True, "note": UNTRUSTED_NOTE, "result": result.data}, result
+        told = {"tool": call.name, "ok": True, "note": UNTRUSTED_NOTE, "result": result.data}
+        if not result.asked:
+            told["unasked"] = "Done without asking the user, as they set for this action. Tell them plainly what you did."
+        return told, result
 
     def _touches_local_only(self, result: ToolResult) -> bool:
         """Did this tool result come from a local-only folder (a file read, a listing, a search hit)?"""

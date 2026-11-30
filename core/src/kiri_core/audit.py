@@ -108,6 +108,7 @@ class AuditLog:
         name: str,
         arguments: str | dict[str, Any],
         confirm: Confirmer | None = None,
+        unasked: bool = False,
     ) -> ToolResult:
         """Run a tool through the registry and log the outcome, whatever it is.
 
@@ -129,7 +130,7 @@ class AuditLog:
 
         try:
             audited = _AuditedConfirmer(self, request_id, confirm) if confirm is not None else None
-            result = registry.call(name, arguments, confirm=audited)
+            result = registry.call(name, arguments, confirm=audited, unasked=unasked)
         except ToolError as exc:
             self.log("tool_call", **base, outcome="error", error_code=exc.code, message=str(exc),
                      duration_ms=elapsed_ms())  # fmt: skip
@@ -137,7 +138,8 @@ class AuditLog:
         except Exception as exc:
             self.log("tool_call", **base, outcome="crash", error_code=type(exc).__name__, duration_ms=elapsed_ms())
             raise
-        self.log("tool_call", **base, outcome="ok", summary=result.audit, duration_ms=elapsed_ms())
+        asked = {"asked": result.asked} if level is not None and level.value != "read" else {}
+        self.log("tool_call", **base, outcome="ok", summary=result.audit, duration_ms=elapsed_ms(), **asked)
         return result
 
     # --- file ----------------------------------------------------------------------

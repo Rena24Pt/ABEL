@@ -23,11 +23,14 @@ import json
 import re
 import uuid
 from abc import ABC, abstractmethod
+import dataclasses
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, ClassVar, Protocol
 
 from pydantic import BaseModel, ValidationError
+
+from kiri_core.permissions import DONT_ASK_TOOLS
 
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 
@@ -57,6 +60,8 @@ class ToolResult:
     # Set when the result itself is local-only knowledge (the system map): from then on the
     # conversation cannot be sent out by the model, as after reading a local-only folder.
     local_only: bool = False
+    # False when a change ran without the question, because the owner set that tool to "don't ask".
+    asked: bool = True
 
 
 @dataclass(frozen=True)
@@ -147,7 +152,7 @@ class ToolRegistry:
         ]
 
     def call(
-        self, name: str, arguments: str | dict[str, Any], confirm: Confirmer | None = None
+        self, name: str, arguments: str | dict[str, Any], confirm: Confirmer | None = None, unasked: bool = False
     ) -> ToolResult:
         tool = self._tools.get(name)
         if tool is None:
@@ -158,9 +163,13 @@ class ToolRegistry:
         summary, details = tool.describe(params)  # the tool's own pre-checks run here
         # A tool may say that this one call needs no question (the user's own request to a brain they
         # marked as trusted). The checks above ran all the same; only the question is left out.
-        unasked = getattr(tool, "preapproved", None)
-        if unasked is not None and unasked(params) is True:
+        preapproved = getattr(tool, "preapproved", None)
+        if preapproved is not None and preapproved(params) is True:
             return tool.run(params)
+        # The owner set this tool to "don't ask" and the caller says the moment allows it. Only the
+        # low-risk tools can be set so, whatever the caller says; the tool's own checks ran above.
+        if unasked and tool.level is PermissionLevel.CHANGE and tool.name in DONT_ASK_TOOLS:
+            return dataclasses.replace(tool.run(params), asked=False)
         if confirm is None:
             raise ToolError("needs_confirmation", "That action needs your confirmation, and nobody can be asked.")
         request = ConfirmRequest(

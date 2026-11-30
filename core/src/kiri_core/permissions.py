@@ -67,6 +67,10 @@ DEFAULT_DENY_IN_HOME: tuple[str, ...] = (
     ".local/share/kiri",
 )
 
+# The low-risk actions the owner may set to "don't ask" (policy.toml, [dont_ask]). Nothing else can
+# be: pushing, committing, editing the vault and anything sent to a cloud brain always ask.
+DONT_ASK_TOOLS: tuple[str, ...] = ("open_app", "open_path", "open_url", "add_reminder", "cancel_reminder", "add_note", "remember", "forget")
+
 # Files and folders under /etc that are never readable (most are root-only anyway;
 # denying them here gives a clear audit entry instead of a permission error).
 DEFAULT_DENY_IN_ETC: tuple[str, ...] = (
@@ -151,6 +155,7 @@ class Policy:
     notes_file: Path | None = None  # the one file add_note appends to
     editable_paths: tuple[Path, ...] = ()  # folders where the note-editing tools may write (after asking)
     address: str | None = None  # how Mr. Kiri addresses the user ("sir" when not set)
+    dont_ask: frozenset[str] = frozenset()  # tools that may run without the question (see DONT_ASK_TOOLS)
     max_results: int = DEFAULT_MAX_RESULTS
     max_read_bytes: int = DEFAULT_MAX_READ_BYTES
     subprocess_timeout_s: float = DEFAULT_SUBPROCESS_TIMEOUT_S
@@ -330,9 +335,17 @@ def _parse_config(
     def fail(why: str) -> PolicyError:
         return PolicyError(f"Invalid policy file {path}: {why}")
 
-    unknown = set(data) - {"deny", "local_only", "assistant"}
+    unknown = set(data) - {"deny", "local_only", "assistant", "dont_ask"}
     if unknown:
-        raise fail(f"unknown section(s) {sorted(unknown)}; only [deny], [local_only] and [assistant] are supported")
+        raise fail(f"unknown section(s) {sorted(unknown)}; only [deny], [local_only], [assistant] and [dont_ask] are supported")
+    switches = data.get("dont_ask", {})
+    if not isinstance(switches, dict):
+        raise fail("[dont_ask] must be a table")
+    for name, on in switches.items():
+        if name not in DONT_ASK_TOOLS:
+            raise fail(f"{name} cannot be set to don't ask; only these can: {', '.join(DONT_ASK_TOOLS)}")
+        if on is not True and on is not False:
+            raise fail(f"dont_ask.{name} must be true or false")
     deny = data.get("deny", {})
     local_only = data.get("local_only", {})
     assistant = data.get("assistant", {})
@@ -386,4 +399,5 @@ def _parse_config(
     names = str_list(deny, "deny", "names")
     if any("/" in n for n in names):
         raise fail("deny.names are file or folder names, not paths (no '/')")
+    places["dont_ask"] = frozenset(name for name, on in switches.items() if on is True)
     return folders(deny, "deny"), tuple(n.casefold() for n in names), folders(local_only, "local_only"), places
