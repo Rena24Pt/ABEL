@@ -144,7 +144,12 @@ def SET(old: Any, new: Any) -> bool:  # noqa: N802
     return new is not None and new != old
 
 
-_ASKS = {NEVER: "", BOTH: "asks for any change", ADDED: "asks when you add one", REMOVED: "asks when you remove one",
+def ONLINE_VOICE(old: Any, new: Any) -> bool:  # noqa: N802
+    """The voice that is made on another machine: choosing it asks; going back does not."""
+    return new == "elevenlabs" and new != old
+
+
+_ASKS = {ONLINE_VOICE: "asks when you choose the online voice", NEVER: "", BOTH: "asks for any change", ADDED: "asks when you add one", REMOVED: "asks when you remove one",
          TURNED_ON: "asks when you switch it on", RAISED: "asks when you raise it or take the limit away",
          LESS_ASKING: "asks when he would ask you less often", SET: "asks when you set or move it"}  # fmt: skip
 
@@ -171,6 +176,8 @@ WIDENS: dict[str, Rule] = {
     "brains.*.budget_per_request": RAISED,
     "brains.*.ask": LESS_ASKING,
     "brains.*.url": SET,
+    "voice.sound": ONLINE_VOICE,
+    "voice.eleven_monthly_chars": RAISED,
     "voice.*": NEVER,
 }
 _NAME = r"[A-Za-z0-9_-]+"
@@ -204,6 +211,8 @@ _LETS = {
     "brains.*.budget_per_request": "One task for this brain may cost more.",
     "brains.*.ask": "Your own requests to this brain go out without the card that shows what is sent.",
     "brains.*.url": "Everything this brain is sent goes to that address instead.",
+    "voice.sound": "The text of answers he says aloud is sent to ElevenLabs, which makes the voice and keeps the text. It is billed by the character.",
+    "voice.eleven_monthly_chars": "More text may be sent to ElevenLabs in a month, which costs more.",
 }
 _LETS_OTHERWISE = "This changes what he or a brain may do or see: check that it is what you want."
 
@@ -284,6 +293,8 @@ _ABOUT = {
 # The voice service's own settings (voice/src/kiri_voice/engines.py). The core does not import that
 # package, so the keys and limits are repeated here; a test keeps the two in step.
 _VOICE_NAME = re.compile(r"^[A-Za-z]{2}_[A-Za-z]{2}-[A-Za-z0-9_]+-(x_low|low|medium|high)$")
+_ELEVEN_ID = re.compile(r"^[A-Za-z0-9]{8,64}$")
+_ELEVEN_MODEL = re.compile(r"^[a-z0-9_]{3,40}$")
 _SOURCE_NAME = re.compile(r"^[A-Za-z0-9_.:+-]{1,200}$")
 
 
@@ -292,7 +303,10 @@ def _voice(key: str, label: str, kind: str, help_: str, **more: Any) -> _Spec:
 
 
 _VOICE_SPECS: tuple[_Spec, ...] = (
-    _voice("sound", "How he talks", "choice", "Blips in step with the text, or a spoken voice.", choices=("blips", "voice"), default="blips"),
+    _voice("sound", "How he talks", "choice", "Blips in step with the text, or a spoken voice.", choices=("blips", "voice", "elevenlabs"), default="blips"),
+    _voice("eleven_voice", "Online voice: which one", "text", "The voice's id at ElevenLabs (from its voice library). Needed for the online voice.", optional=True, pattern=_ELEVEN_ID),
+    _voice("eleven_model", "Online voice: model", "text", "ElevenLabs' model id. The fast ones cost less.", default="eleven_flash_v2_5", pattern=_ELEVEN_MODEL),
+    _voice("eleven_monthly_chars", "Online voice: characters a month", "number", "After this many he uses the local voice until next month.", default=20000, limits=(0, 2_000_000)),
     _voice("blip_pitch", "How high the blips are", "number", "In hertz: 150 (low) to 800 (high).", default=300.0, limits=(150, 800)),
     _voice("voice", "His spoken voice", "text", "An installed Piper voice, such as en_GB-alan-medium.", default="en_GB-alan-medium", pattern=_VOICE_NAME),
     _voice("volume", "How loud he is", "number", "0.05 to 1.0 (1.0 is as loud as the system volume allows).", default=0.4, limits=(0.05, 1.0)),

@@ -27,6 +27,7 @@ import subprocess
 import struct
 import threading
 import time
+import tomllib
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -34,7 +35,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from kiri_core import commands, keys, pages, persona, settings
+from kiri_core import commands, keys, pages, persona, settings, speech
 from kiri_core import menus as command_menus
 from kiri_core.brains import AGENT_KINDS
 from kiri_core.agent import Agent, AgentReply
@@ -392,6 +393,7 @@ class IpcServer:
         agent.rest.on_change = self._rest_changed
         agent.about = self._about
         self.confirm_timeout_s = confirm_timeout_s
+        self._voice_told: set[str] = set()  # kinds of trouble with the online voice already told
         self.voice_pid: Callable[[], int | None] = voice_service_pid  # who is believed about a spoken yes
         self.allowed_uid = os.geteuid() if allowed_uid is None else allowed_uid
         self._listener: socket.socket | None = None
@@ -778,18 +780,82 @@ class IpcServer:
         the sound: that number is returned (milliseconds), else None. No voice service is no error."""
         if self.voice_path is None:
             return None
-        try:
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-                sock.settimeout(VOICE_ANSWER_TIMEOUT_S)
-                sock.connect(str(self.voice_path))
-                sock.sendall(json.dumps({"type": "speak", "text": text[:8000], "spoken": spoken}).encode("utf-8") + b"\n")
-                reply = json.loads(sock.recv(4096).split(b"\n", 1)[0].decode("utf-8"))
-        except (OSError, ValueError):
-            return None
+        reply = self._speak_online(text, spoken)  # the online voice, when it is chosen and this answer may go out
+        if reply is None:
+            reply = self._ask_voice({"type": "speak", "text": text[:8000], "spoken": spoken})
         pace = reply.get("typing_ms") if isinstance(reply, dict) else None
         if isinstance(pace, bool) or not isinstance(pace, (int, float)) or not 1.0 <= pace <= 200.0:
             return None
         return float(pace)
+
+    def _ask_voice(self, request: dict[str, Any]) -> dict[str, Any] | None:
+        """One request to the voice service and its answer; None when it is not there."""
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                sock.settimeout(VOICE_ANSWER_TIMEOUT_S)
+                sock.connect(str(self.voice_path))
+                sock.sendall(json.dumps(request).encode("utf-8") + b"\n")
+                reply = json.loads(sock.recv(4096).split(b"\n", 1)[0].decode("utf-8"))
+        except (OSError, ValueError):
+            return None
+        return reply if isinstance(reply, dict) else None
+
+    def _speak_online(self, text: str, spoken: bool) -> dict[str, Any] | None:
+        """Say this answer with the online voice (see speech.py): fetch the sound, hand the file to
+        the voice service. None whenever that is not to be or did not work: the caller then asks
+        the voice service to say it itself, with the voice that is on this machine."""
+        if self.files is None:
+            return None
+        try:
+            chosen = tomllib.loads(self.files.voice.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if chosen.get("sound") != "elevenlabs":
+            return None
+        usage = speech.Usage(self.agent.audit.path.parent / "speech-usage.json")
+        why = speech.why_not(chosen, text=text, spoken=spoken, has_key=keys.has_key(speech.KEY_NAME, self.files.keys),
+                             local_only=bool(getattr(self.agent, "_local_only_seen", False)), used=usage.used())  # fmt: skip
+        if why is not None:
+            self._voice_trouble(why)
+            return None
+        words = speech.spoken_text(text)
+        path = None
+        try:
+            sound = speech.fetch(keys.read_key(speech.KEY_NAME, self.files.keys), chosen["eleven_voice"], chosen.get("eleven_model", "eleven_flash_v2_5"), words)
+            usage.add(len(words))  # billed once it was made, whether or not it is then heard
+            self.agent.audit.log("voice_run", chars=len(words), model=chosen.get("eleven_model", "eleven_flash_v2_5"), ok=True)
+            path = speech.save(sound, self.voice_path.parent / "kiri-speech")
+            reply = self._ask_voice({"type": "play", "file": str(path), "chars": len(words)})
+        except speech.SpeechError as exc:
+            self.agent.audit.log("voice_run", chars=0, ok=False, error_code=exc.code)
+            self._voice_trouble(exc.code, str(exc))
+            return None
+        except Exception:  # noqa: BLE001  (no key after all, no room for the file: the local voice says it)
+            reply = None
+        if (reply is None or reply.get("ok") is not True) and path is not None:
+            path.unlink(missing_ok=True)  # nobody will play it
+            return None
+        return reply
+
+    _VOICE_TROUBLES = {
+        "no_key": "The online voice has no key yet (/brain key elevenlabs), so I am using my local voice.",
+        "no_voice": "The online voice has no voice chosen yet (the VOICE page), so I am using my local voice.",
+        "over_limit": "This month's characters for the online voice are used up, so I am using my local voice.",
+    }
+
+    def _voice_trouble(self, code: str, message: str | None = None) -> None:
+        """Tell the user, once per kind of trouble, why the local voice is speaking instead. The
+        quiet reasons (this answer stays on the machine, nothing to say) are not trouble."""
+        text = message or self._VOICE_TROUBLES.get(code)
+        if text is None or code in self._voice_told:
+            return
+        self._voice_told.add(code)
+        avatar = self._avatar
+        if avatar is not None:
+            try:
+                avatar.send({"type": "notice", "title": "Voice", "text": sanitize(text)})
+            except OSError:
+                pass
 
     # --- the panel ------------------------------------------------------------------------------
 

@@ -534,3 +534,65 @@ def test_what_the_key_started_is_reported_as_such_and_his_name_is_not(tmp_path: 
     voice.listen("start", by="wake")  # his name was heard first: anyone in the room can do that
     wait_for(lambda: ("heard", "yes") in events)
     assert origins[events.index(("heard", "yes"))] is None
+
+
+# --- speech the core made (the online voice) ------------------------------------------------------
+
+
+def speech(folder: Path, name: str = "a.wav", seconds: float = 2.0) -> Path:
+    import wave
+
+    folder.mkdir(mode=0o700, exist_ok=True)
+    path = folder / name
+    with wave.open(str(path), "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(24000)
+        out.writeframes(b"\x00\x01" * int(24000 * seconds))
+    return path
+
+
+def test_a_speech_file_from_the_core_is_played_removed_and_paced(tmp_path: Path, monkeypatch) -> None:
+    import json
+
+    from kiri_voice.__main__ import answer
+
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    speaker = Speaker()
+    voice, events = make(tmp_path, speaker=speaker)
+    path = speech(tmp_path / "kiri-speech")
+    reply = answer(voice, json.dumps({"type": "play", "file": str(path), "chars": 40}).encode())
+    assert reply["ok"] is True and reply["typing_ms"] == 50.0  # two seconds for forty characters
+    wait_for(lambda: speaker.played == [True] and not path.exists())  # it was there when played, and is gone after
+    assert events == [("speaking", None), ("spoken", None)]
+
+
+def test_only_a_real_speech_file_in_the_private_folder_is_played(tmp_path: Path, monkeypatch) -> None:
+    import json
+
+    from kiri_voice.__main__ import answer
+
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    speaker = Speaker()
+    voice, _ = make(tmp_path, speaker=speaker)
+    folder = tmp_path / "kiri-speech"
+    good = speech(folder)
+    outside = speech(tmp_path / "elsewhere")
+    (folder / "notes.txt").write_text("not a sound")
+    (folder / "fake.wav").write_text("RIFF but not really a wav file at all, only words that are long enough")
+    (folder / "link.wav").symlink_to(outside)
+    (folder / "deep").mkdir()
+    nested = speech(folder / "deep")
+    for file in [str(outside), str(folder / "notes.txt"), str(folder / "fake.wav"), str(folder / "link.wav"), str(nested), str(folder / "../kiri-speech/../elsewhere/a.wav"),
+                 "/etc/passwd", "", 5, None, str(folder / "missing.wav")]:  # fmt: skip
+        assert answer(voice, json.dumps({"type": "play", "file": file, "chars": 10}).encode()) == {"ok": False, "error": "not a speech file"}, file
+    for chars in [0, -1, 10**9, "10", True, None]:
+        assert answer(voice, json.dumps({"type": "play", "file": str(good), "chars": chars}).encode())["ok"] is False
+    assert answer(voice, json.dumps({"type": "play", "file": str(good), "chars": 10, "volume": 9}).encode())["ok"] is False
+    assert speaker.played == [] and good.exists()
+
+
+def test_the_online_voices_settings_may_be_in_the_file(tmp_path: Path) -> None:
+    path = tmp_path / "voice.toml"
+    path.write_text('sound = "elevenlabs"\neleven_voice = "Abc123Def456Ghi789Jk"\neleven_model = "eleven_flash_v2_5"\neleven_monthly_chars = 5000\n')
+    assert Config.load(path).sound == "elevenlabs"

@@ -213,6 +213,10 @@ whether to say it. `Not in this version yet` no longer lists the `listening` and
   said after the user's key and reported by the voice service's own process. The avatar applies it only to the
   question its speech bubble is showing; otherwise it is ignored. A `voice` event may say `"by": "key"|"wake"`.
 
+- The core may hand the voice service speech it fetched itself (the online voice): `{"type": "play", "file": PATH,
+  "chars": N}` on the voice socket. The file must be a real WAV file directly inside `$XDG_RUNTIME_DIR/kiri-speech/`;
+  anything else is refused. The answer carries `typing_ms` (the sound's length divided by the characters).
+
 ## Notices
 
 A second socket, `$XDG_RUNTIME_DIR/kiri-notify.sock` (mode 600, same owner check), takes short messages from

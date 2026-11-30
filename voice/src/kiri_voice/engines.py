@@ -30,7 +30,7 @@ _VOICE_RE = re.compile(r"^[A-Za-z]{2}_[A-Za-z]{2}-[A-Za-z0-9_]+-(x_low|low|mediu
 _SOURCE_RE = re.compile(r"^[A-Za-z0-9_.:+-]{1,200}$")
 _WHISPER_MODELS = ("tiny.en", "base.en", "small.en")
 SPEAK_CHOICES = ("spoken", "all", "none")
-SOUND_CHOICES = ("blips", "voice")
+SOUND_CHOICES = ("blips", "voice", "elevenlabs")  # the last: the core fetches the speech online and hands over a file
 
 
 def data_dir() -> Path:
@@ -54,6 +54,11 @@ class Config:
     blip_pitch: float = 300.0  # how high the blips are, in Hz: 150 (low) to 800 (high)
     pace: float = 1.0  # how slowly he speaks: 0.7 (fast) to 1.5 (slow)
     expression: float = 0.667  # how much his tone varies: 0.2 (flat, steady) to 1.2 (lively, less even)
+    # The online voice (sound = "elevenlabs") is the core's business: it reads these three itself.
+    # Here they are only allowed to be in the file.
+    eleven_voice: str = ""
+    eleven_model: str = "eleven_flash_v2_5"
+    eleven_monthly_chars: int = 20000
 
     @classmethod
     def load(cls, path: Path | None = None) -> Config:
@@ -66,7 +71,8 @@ class Config:
             data = tomllib.loads(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
             raise ConfigError(f"Cannot read {path}: {exc}") from exc
-        unknown = set(data) - {"voice", "wake_word", "speak", "microphone", "model", "volume", "pace", "expression", "sound", "blip_pitch"}
+        unknown = set(data) - {"voice", "wake_word", "speak", "microphone", "model", "volume", "pace", "expression", "sound", "blip_pitch",
+                               "eleven_voice", "eleven_model", "eleven_monthly_chars"}
         if unknown:
             raise ConfigError(f"{path}: unknown key(s) {sorted(unknown)}")
         config = cls(**data)

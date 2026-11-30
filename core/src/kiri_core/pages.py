@@ -235,7 +235,20 @@ def _voice(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     sections = _sections(files, home)
     if sections is None:
         return [_text(_NO_SETTINGS, "warn")]
-    return [_text("How he sounds and when he listens. Changing the wake word or the hearing model needs the voice service restarted."), *_fields(sections, "voice")]
+    blocks = [_text("How he sounds and when he listens. Changing the wake word or the hearing model needs the voice service restarted."), *_fields(sections, "voice")]
+    # The online voice: whether its key is stored (never the key), and how much of this month is used.
+    from kiri_core import keys, speech  # noqa: PLC0415
+
+    values = {f.id.removeprefix("voice."): f.value for f in sections["voice"].fields} if "voice" in sections else {}
+    stored = keys.has_key(speech.KEY_NAME, files.keys)
+    state = ("stored, sealed" if keys.is_sealed(speech.KEY_NAME, files.keys) else "stored, not sealed") if stored else "none"
+    used = speech.Usage(agent.audit.path.parent / "speech-usage.json").used()
+    chosen = "in use" if values.get("sound") == "elevenlabs" else "not chosen (set \"How he talks\" to elevenlabs)"
+    rows = (Row("ElevenLabs", f"{chosen} · key: {state}", (Action("Set key", f"/brain key {speech.KEY_NAME}"),)),
+            Row("This month", f"{used} of {values.get('eleven_monthly_chars', 20000)} characters sent", tone="dim"),
+            Row("What is sent", "only answers you asked for by voice, as plain words, at most 600 characters each; never one from your local-only notes", tone="dim"))  # fmt: skip
+    blocks.append(Block("rows", "Online voice", rows=rows))
+    return blocks
 
 
 def _privacy(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:

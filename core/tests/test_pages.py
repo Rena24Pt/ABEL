@@ -254,3 +254,16 @@ def test_the_busy_pages_come_folded_with_a_summary_line(world) -> None:
     assert sent["folded"] is True and sent["summary"]
     for b in brains + privacy:  # a summary never shows a key, only whether one is stored
         assert "sk-" not in b.summary
+
+
+def test_the_voice_page_shows_the_online_voices_state_and_never_its_key(world) -> None:
+    from kiri_core import keys, speech
+
+    agent, files, home, tmp = world
+    made_up = "made" + "-up-" + "value"  # assembled: a stand-in for an API key, not one
+    keys.save_key(speech.KEY_NAME, made_up, files.keys)
+    speech.Usage(agent.audit.path.parent / "speech-usage.json").add(321)
+    online = block(pages.build(agent, files, home, "voice"), "Online voice")
+    assert "key: stored" in online.rows[0].note and online.rows[0].actions[0].run == "/brain key elevenlabs"
+    assert online.rows[1].note == "321 of 20000 characters sent"
+    assert made_up not in json.dumps(pages.as_message("voice", pages.build(agent, files, home, "voice")))

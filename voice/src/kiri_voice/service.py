@@ -147,6 +147,28 @@ class Voice:
             return {"sound": "blips", "typing_ms": slot_ms(text)} if blip_times(text) else {"sound": None, "typing_ms": None}
         return {"sound": "voice", "typing_ms": None} if speakable(text) else {"sound": None, "typing_ms": None}
 
+    def play_file(self, path) -> bool:
+        """Play speech the core made (the online voice). The file is removed afterwards. True when played."""
+        with self._lock:
+            if self._speaking:
+                return False
+            self._speaking = True
+        try:
+            self._tell("speaking")
+            self.speaker.play(path)
+            return True
+        except Exception:  # noqa: BLE001  (no loudspeaker: he stays silent)
+            return False
+        finally:
+            with self._lock:
+                self._speaking = False
+            self._last_use = self.clock()
+            self._tell("spoken")
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
     def say(self, text: str, *, spoken_question: bool = False, force: bool = False, voice: str | None = None) -> bool:
         """Say an answer (in blips or aloud), if the settings say this one is to be said. True when it was."""
         kind = self.plan(text, spoken_question=spoken_question, force=force, voice=voice)["sound"]

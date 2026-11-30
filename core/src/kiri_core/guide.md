@@ -437,6 +437,23 @@ expression = 0.667            # 0.2 (flat, steady) to 1.2 (lively, less even)
   better where a voice has it and is a little slower to make.
 - If he hears nothing, check that the microphone is not muted (many have a button) and is the default input.
 
+### The online voice (ElevenLabs)
+
+Instead of the voice made on this machine, his spoken answers can be made by ElevenLabs. That sends the
+answer's text to them and is billed by the character, so it is off until you choose it:
+
+1. Store the key: `/brain key elevenlabs` (typed hidden, kept sealed, never shown).
+2. On the VOICE page, set "Online voice: which one" to the voice's id from your ElevenLabs voice library.
+3. Set "How he talks" to `elevenlabs`. This asks with a card, once.
+
+What is sent: only answers he says aloud (with "those you asked by voice", only push-to-talk answers), as
+plain words without code blocks, at most the first 600 characters. What is never sent: an answer from a
+conversation that read your local-only folders, or one that carries something that looks like a secret; he
+says those with the local voice. The same happens when the key is missing or refused, when ElevenLabs does
+not answer within a few seconds, and when the month's characters (a setting, 20,000 unless you change it) are
+used up: he tells you once and carries on with the local voice. The VOICE page shows how much of the month
+is used. ElevenLabs keeps the text it is sent unless you are on a plan with its zero-retention mode.
+
 ## Rest
 
 Rest mode: while you play, Mr. Kiri gives the graphics card back.

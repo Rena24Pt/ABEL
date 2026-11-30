@@ -368,11 +368,14 @@ def voice_fields(files, home) -> dict:
 def test_every_voice_setting_is_listed_with_its_value_and_never_asks(files, home) -> None:
     files.voice.write_text("# mine\n" + VOICE_TOML)
     fields = voice_fields(files, home)
-    assert set(fields) == {f"voice.{k}" for k in ("sound", "blip_pitch", "voice", "volume", "pace", "expression", "speak", "wake_word", "microphone", "model")}
+    assert set(fields) == {f"voice.{k}" for k in ("sound", "blip_pitch", "voice", "volume", "pace", "expression", "speak", "wake_word", "microphone", "model",
+                                                    "eleven_voice", "eleven_model", "eleven_monthly_chars")}  # fmt: skip
     assert (fields["voice.sound"].value, fields["voice.volume"].value, fields["voice.speak"].value) == ("blips", 0.4, "all")
     assert fields["voice.pace"].value == 1.0 and fields["voice.wake_word"].value is False and fields["voice.microphone"].value is None  # what applies when not written
-    assert fields["voice.sound"].choices == ("blips", "voice") and fields["voice.speak"].choices == ("spoken", "all", "none")
-    assert all(f.asks == "" and f.label and f.help for f in fields.values())
+    assert fields["voice.sound"].choices == ("blips", "voice", "elevenlabs") and fields["voice.speak"].choices == ("spoken", "all", "none")
+    asking = {name for name, f in fields.items() if f.asks}
+    assert asking == {"voice.sound", "voice.eleven_monthly_chars"}  # only what sends text out, or lets more of it out
+    assert all(f.label and f.help for f in fields.values())
 
 
 @pytest.mark.parametrize(("field", "new"), [("voice.volume", 0.7), ("voice.sound", "voice"), ("voice.wake_word", True), ("voice.speak", "none"),
@@ -403,7 +406,7 @@ def test_the_core_and_the_voice_service_agree_on_the_keys() -> None:
 
     source = (Path(__file__).parents[2] / "voice/src/kiri_voice/engines.py").read_text()
     known = set(re.findall(r'"([a-z_]+)"', re.search(r"unknown = set\(data\) - \{([^}]*)\}", source).group(1)))
-    assert known == {spec.key for spec in settings._VOICE_SPECS} and len(known) == 10
+    assert known == {spec.key for spec in settings._VOICE_SPECS} and len(known) == 13
     for name, pattern in [("_VOICE_RE", settings._VOICE_NAME), ("_SOURCE_RE", settings._SOURCE_NAME)]:
         assert re.search(rf'^{name} = re\.compile\(r"(.*)"\)$', source, re.M).group(1) == pattern.pattern, name
 
@@ -458,3 +461,17 @@ def test_text_that_cannot_be_written_is_a_bad_value_not_a_crash(files, home, val
     with pytest.raises(SettingsError) as refused:
         settings.plan(files, home, "assistant.notes_file", value)
     assert refused.value.code == "bad_value" and not files.policy.exists()
+
+
+def test_choosing_the_online_voice_asks_and_going_back_does_not(files, home) -> None:
+    files.voice.write_text(VOICE_TOML)
+    chosen = settings.plan(files, home, "voice.sound", "elevenlabs")
+    assert chosen.widens and "ElevenLabs" in dict(chosen.details).get("This allows", "") + chosen.summary + str(chosen.details)
+    settings.write(chosen)
+    assert not settings.plan(files, home, "voice.sound", "blips").widens
+    assert settings.plan(files, home, "voice.eleven_monthly_chars", 50000).widens  # more text out
+    assert not settings.plan(files, home, "voice.eleven_monthly_chars", 1000).widens
+    assert not settings.plan(files, home, "voice.eleven_voice", "Abc123Def456Ghi789Jk").widens
+    for field, bad in [("voice.eleven_voice", "../x"), ("voice.eleven_voice", "has space"), ("voice.eleven_model", "Bad-Model"), ("voice.eleven_monthly_chars", -1)]:
+        with pytest.raises(settings.SettingsError):
+            settings.plan(files, home, field, bad)

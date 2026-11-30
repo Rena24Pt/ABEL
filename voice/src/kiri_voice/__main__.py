@@ -43,6 +43,30 @@ def runtime_dir() -> Path:
     return Path(runtime)
 
 
+SPEECH_FOLDER = "kiri-speech"
+MAX_SPEECH_BYTES = 20 * 1024 * 1024
+
+
+def speech_file(name: object) -> tuple[Path, float] | None:
+    """The file to play and how long it is, or None when it is not one of the core's speech files:
+    a real WAV file of ours, of sane size, directly inside the private speech folder."""
+    import wave
+
+    if not isinstance(name, str) or len(name) > 400:
+        return None
+    try:
+        folder = (runtime_dir() / SPEECH_FOLDER).resolve(strict=True)
+        path = Path(name).resolve(strict=True)
+        info = path.lstat()
+        if path.parent != folder or path.suffix != ".wav" or not path.is_file() or info.st_uid != os.getuid() or not 44 < info.st_size <= MAX_SPEECH_BYTES:
+            return None
+        with wave.open(str(path), "rb") as sound:
+            seconds = sound.getnframes() / float(sound.getframerate() or 1)
+    except (OSError, wave.Error, EOFError, SystemExit, ValueError):
+        return None
+    return (path, seconds) if 0.05 <= seconds <= 600 else None
+
+
 def report_to_core(event: str, text: str | None, by: str | None = None) -> None:
     """Tell Mr. Kiri's core what the voice is doing. Silent when the core is not there."""
     message = {"type": "voice", "event": event, "text": text}
@@ -78,6 +102,15 @@ def answer(voice: Voice, line: bytes) -> dict:
         plan = voice.plan(text, spoken_question=spoken, force=force, voice=other)  # told back, so the chat can type in step
         threading.Thread(target=voice.say, args=(text,), kwargs={"spoken_question": spoken, "force": force, "voice": other}, daemon=True).start()
         return {"ok": True, "state": voice.status(), **plan}
+    if kind == "play" and set(request) <= {"type", "file", "chars"}:
+        # Speech the core fetched for him: one WAV file in the private speech folder, nothing else.
+        found = speech_file(request.get("file"))
+        chars = request.get("chars")
+        if found is None or isinstance(chars, bool) or not isinstance(chars, int) or not 1 <= chars <= MAX_SPEAK_CHARS:
+            return {"ok": False, "error": "not a speech file"}
+        path, seconds = found
+        threading.Thread(target=voice.play_file, args=(path,), daemon=True).start()
+        return {"ok": True, "state": voice.status(), "sound": "voice", "typing_ms": min(200.0, max(1.0, seconds * 1000.0 / chars))}
     if kind == "voices" and set(request) == {"type"}:
         return {"ok": True, "voices": voice.mouth.installed(), "current": voice.mouth.voice_name}
     if kind == "hush" and set(request) == {"type"}:

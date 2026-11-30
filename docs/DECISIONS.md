@@ -411,3 +411,20 @@ brain's name; offered only when there is a second chat brain.
 - **Made after the answer:** the brain that is answering cannot be replaced while it answers, so the tool only
   notes the wish and the interface switches once the answer is out, without asking a second time.
 - He is also told, in the line about himself, which brain and model he is using right now.
+
+## 2026-11-30: An online voice (ElevenLabs), under the cloud rules
+
+The owner wants a better voice for push-to-talk answers and has an ElevenLabs key.
+
+- **The core decides and fetches; the voice service only plays.** Sending text out is a security decision, and
+  the key belongs in the core with the other sealed keys. The core asks ElevenLabs for the speech
+  (`speech.py`, standard library HTTP, HTTPS, no redirects, 8 s, size cap), writes one WAV file into a private
+  folder in the runtime directory, and the voice service plays exactly such a file and nothing else.
+- **What may go out is a pure rule** (`speech.why_not`): the voice must be chosen (a setting whose choosing
+  shows a card), the answer wanted aloud, a key stored, the conversation not one that read a local-only folder,
+  the text free of secret-shaped strings, and the month's character limit not reached. Otherwise the local
+  voice says it. Only plain words go (no code, no addresses), at most 600 characters.
+- **Money:** characters are counted per month in a small private file and logged as `voice_run` (a count, never
+  the text); raising the monthly limit asks.
+- **Not verified yet:** the real service's answers to a bad key or a used-up quota (its documentation does not
+  list them): any answer but 200 is treated as a failure and the local voice takes over.
