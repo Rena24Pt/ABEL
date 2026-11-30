@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The protocol version this avatar speaks.
-pub const VERSION: u32 = 6;
+pub const VERSION: u32 = 7;
 /// The longest API key the core accepts.
 pub const MAX_KEY_CHARS: usize = 512;
 /// The longest typed text a request for suggestions may carry.
@@ -160,6 +160,11 @@ pub enum FromCore {
         #[serde(default)]
         resting: bool,
     },
+    /// The images that wait to go with the user's next message (an empty list: none).
+    Attached {
+        #[serde(default)]
+        images: Vec<Waiting>,
+    },
     /// One of the panel's pages (see pages.rs): blocks of text, rows with buttons, and setting fields.
     Page {
         page: String,
@@ -202,6 +207,30 @@ pub enum FromCore {
 /// never guessed at.
 pub fn parse(line: &str) -> Option<FromCore> {
     serde_json::from_str(line).ok()
+}
+
+/// An image that waits to go with the next message.
+#[derive(Debug, Clone, PartialEq, Deserialize, Default)]
+pub struct Waiting {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub kb: u64,
+}
+
+/// The largest image that is sent on at all (the core has the same limit and checks it again).
+pub const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
+/// How many bytes of an image go in one part (as base64 it stays well under a line's limit).
+pub const IMAGE_PART_BYTES: usize = 30_000;
+
+/// An image as the parts that are sent, each encoded by itself. None when it is empty or too big.
+pub fn image_parts(id: &str, image: &[u8]) -> Option<Vec<ToCore>> {
+    if image.is_empty() || image.len() > MAX_IMAGE_BYTES {
+        return None;
+    }
+    let pieces: Vec<&[u8]> = image.chunks(IMAGE_PART_BYTES).collect();
+    let count = pieces.len();
+    Some(pieces.into_iter().enumerate().map(|(index, piece)| ToCore::AttachPart { id: id.to_string(), index: index as u32, last: index + 1 == count, data: gtk4::glib::base64_encode(piece).to_string() }).collect())
 }
 
 /// A button on a page: a command line the avatar sends as the user's own command.
@@ -301,6 +330,9 @@ pub enum ToCore {
         #[serde(skip_serializing_if = "String::is_empty")]
         filter: String,
     },
+    /// One part of an image pasted into the chat (a line carries only so much): the core puts the
+    /// parts together, checks that it is an image, and keeps it for the next message.
+    AttachPart { id: String, index: u32, last: bool, data: String },
     /// The user changed one setting on a page. The core decides whether a card comes first.
     SettingsSet { field: String, value: serde_json::Value },
 }
@@ -548,7 +580,7 @@ mod tests {
         );
         assert_eq!(parse(r#"{"type":"settings_done","field":"x"}"#), Some(FromCore::SettingsDone { field: "x".into(), ok: false }));
         assert_eq!(parse(r#"{"type":"settings","sections":[]}"#), None); // the list of settings is for the panel, which does not exist yet
-        assert_eq!(VERSION, 6);
+        assert_eq!(VERSION, 7);
     }
 
     #[test]
@@ -568,6 +600,29 @@ mod tests {
         assert_eq!(parse(r#"{"type":"status","gpu_used_mb":-5}"#), None); // not a number of megabytes: the whole line is skipped
         assert_eq!(ToCore::Watch { on: true }.line(), "{\"type\":\"watch\",\"on\":true}\n");
         assert_eq!(ToCore::Watch { on: false }.line(), "{\"type\":\"watch\",\"on\":false}\n");
+    }
+
+    #[test]
+    fn a_pasted_image_is_sent_in_parts_that_each_stand_alone() {
+        let image: Vec<u8> = (0..70_001u32).map(|n| (n % 251) as u8).collect();
+        let parts = image_parts("p7", &image).unwrap();
+        assert_eq!(parts.len(), 3);
+        let mut whole = Vec::new();
+        for (at, part) in parts.iter().enumerate() {
+            let ToCore::AttachPart { id, index, last, data } = part else { panic!("not a part") };
+            assert_eq!((id.as_str(), *index as usize, *last), ("p7", at, at == 2));
+            assert!(part.line().len() < 60_000); // well under what one line may be
+            whole.extend(gtk4::glib::base64_decode(data));
+        }
+        assert_eq!(whole, image);
+        assert_eq!(image_parts("p", &[]), None);
+        assert_eq!(image_parts("p", &vec![0u8; MAX_IMAGE_BYTES + 1]), None); // too big: nothing is sent
+        assert_eq!(image_parts("p", &[1, 2, 3]).unwrap().len(), 1);
+        assert_eq!(
+            parse(r#"{"type":"attached","images":[{"name":"pasted image","kb":212}]}"#),
+            Some(FromCore::Attached { images: vec![Waiting { name: "pasted image".into(), kb: 212 }] })
+        );
+        assert_eq!(parse(r#"{"type":"attached"}"#), Some(FromCore::Attached { images: vec![] }));
     }
 
     #[test]

@@ -39,6 +39,7 @@ const RETRY_SECONDS: u32 = 3;
 
 const CSS: &str = "
 window.kiri-chat { background: none; }
+.kiri-waiting { padding: 2px 6px; border-left: 2px solid #2fb8b8; margin: 2px 0; }
 .kiri-code { background-color: #0b0b0e; border: 1px solid #2c2c31; border-left: 2px solid #2fb8b8; border-radius: 4px; margin: 2px 0; }
 .kiri-code-name { color: #8f8f98; font-family: monospace; font-size: 10px; letter-spacing: 1px; padding: 2px 8px; }
 .kiri-code-copy { background: none; border: none; box-shadow: none; color: #2fb8b8; font-family: monospace; font-size: 10px; padding: 1px 8px; min-height: 0; }
@@ -192,6 +193,8 @@ pub struct Chat {
     detail: gtk::Label,
     /// Who is at work elsewhere (Claude Code, Codex): shown under the header while there is anyone.
     code: gtk::Label,
+    waiting: gtk::Box,
+    pastes: Cell<u32>,
     /// "CTX 22%": how full the model's memory of the conversation is.
     meter: gtk::Label,
     log: gtk::Box,
@@ -443,6 +446,11 @@ impl Chat {
         panel.append(&filter);
         panel.append(&page);
         panel.append(&question);
+        // The images that wait to go with the next message: a line of names, and a way to drop them.
+        let waiting = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        waiting.add_css_class("kiri-waiting");
+        waiting.set_visible(false);
+        panel.append(&waiting);
         panel.append(&suggest);
         panel.append(&footer);
         // The studio: only at full size. His picture is put on the stage; the readouts are under it.
@@ -471,6 +479,8 @@ impl Chat {
             tag,
             detail,
             code,
+            waiting,
+            pastes: Cell::new(0),
             meter,
             log,
             scroller,
@@ -641,6 +651,9 @@ impl Chat {
                     chat.show_tab(tab);
                     return glib::Propagation::Stop;
                 }
+            }
+            if modifiers.contains(gdk::ModifierType::CONTROL_MASK) && matches!(key, gdk::Key::v | gdk::Key::V) && chat.key_for.borrow().is_none() && chat.paste_image() {
+                return glib::Propagation::Stop; // a picture: taken for the next message (text pastes as always)
             }
             if modifiers.contains(gdk::ModifierType::CONTROL_MASK) && matches!(key, gdk::Key::m | gdk::Key::M) {
                 chat.request(panel::Request::Switch); // small and full size, back and forth
@@ -1153,6 +1166,59 @@ impl Chat {
         label
     }
 
+    /// The line of images that wait to go with the next message.
+    fn show_waiting(&self, images: &[protocol::Waiting]) {
+        while let Some(child) = self.waiting.first_child() {
+            self.waiting.remove(&child);
+        }
+        self.waiting.set_visible(!images.is_empty());
+        if images.is_empty() {
+            return;
+        }
+        let names: Vec<String> = images.iter().map(|image| format!("{} ({} KB)", image.name, image.kb)).collect();
+        let label = gtk::Label::new(Some(&format!("With your next message: {}", names.join(", ")))); // plain text
+        label.add_css_class("kiri-readout");
+        label.set_xalign(0.0);
+        label.set_hexpand(true);
+        label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        let drop = gtk::Button::with_label("drop");
+        drop.add_css_class("kiri-code-copy");
+        drop.set_focus_on_click(false);
+        let weak = self.me.borrow().clone();
+        drop.connect_clicked(move |_| {
+            if let Some(chat) = weak.upgrade() {
+                chat.send(&ToCore::Command { text: "/attach clear".to_string(), menus: false });
+            }
+        });
+        self.waiting.append(&label);
+        self.waiting.append(&drop);
+        self.stay();
+    }
+
+    /// Ctrl+V with a picture on the clipboard: it is sent to the core in parts, to go with the next
+    /// message. True when the clipboard held a picture (text is pasted as always).
+    fn paste_image(&self) -> bool {
+        let Some(display) = gdk::Display::default() else { return false };
+        let clipboard = display.clipboard();
+        if !clipboard.formats().contains_type(gdk::Texture::static_type()) {
+            return false;
+        }
+        let weak = self.me.borrow().clone();
+        clipboard.read_texture_async(gio::Cancellable::NONE, move |found| {
+            let (Some(chat), Ok(Some(texture))) = (weak.upgrade(), found) else { return };
+            if chat.connection.borrow().is_none() {
+                return chat.note("Mr. Kiri's core is not running, so the image went nowhere.");
+            }
+            chat.pastes.set(chat.pastes.get().wrapping_add(1));
+            let image = texture.save_to_png_bytes();
+            match protocol::image_parts(&format!("p{}", chat.pastes.get()), &image) {
+                Some(parts) => parts.iter().for_each(|part| chat.send(part)),
+                None => chat.note("That image is larger than 5 MB, so it was not taken."),
+            }
+        });
+        true
+    }
+
     /// Where an answer came from and what it cost, when that is worth a line.
     fn cost_note(&self, source: &str, cost_usd: Option<f64>) {
         match (source, cost_usd) {
@@ -1351,6 +1417,13 @@ impl Chat {
             self.entry.set_visibility(false);
             self.entry.set_placeholder_text(Some(&format!("Paste the key for {name} · Enter stores it · Esc cancels")));
             self.key_for.replace(Some(name));
+            return;
+        }
+        if text == "/paste" {
+            // The same as Ctrl+V with a picture on the clipboard, for when the key is not at hand.
+            if !self.paste_image() {
+                self.note("There is no picture on the clipboard.");
+            }
             return;
         }
         // His body's own commands are carried out here; they are not the core's business.
@@ -1661,8 +1734,14 @@ impl Chat {
                 if let Some(text) = self.say_first.take() {
                     // Each line is typed and sent in turn (for trying things that take two lines,
                     // like a key and its value, without a keyboard).
-                    for line in text.lines() {
-                        self.typed(line);
+                    // (A little apart, as a person would send them.)
+                    for (at, line) in text.lines().enumerate() {
+                        let (weak, line) = (self.me.borrow().clone(), line.to_string());
+                        glib::timeout_add_local_once(std::time::Duration::from_millis(1200 * at as u64), move || {
+                            if let Some(chat) = weak.upgrade() {
+                                chat.typed(&line);
+                            }
+                        });
                     }
                 }
                 if let Some(text) = self.type_first.take() {
@@ -1793,6 +1872,7 @@ impl Chat {
                 }
                 self.tell_body(Body::Mood(Mood::Trouble));
             }
+            FromCore::Attached { images } => self.show_waiting(&images),
             FromCore::CodeSessions { line, working, waiting } => {
                 self.code.set_text(&line);
                 self.code.set_visible(!line.is_empty());

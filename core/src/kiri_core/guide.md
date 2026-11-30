@@ -292,6 +292,24 @@ A brain with a key but without prices is not counted at all, and `/brain` says s
   variables). It runs everyday requests on a made-up home folder, so none of your files are sent, and
   writes a report. On a paid brain it costs a little: about 40 short requests.
 
+### Showing him an image
+
+A brain whose model takes images can be shown one. Switch "Can look at images" on for that brain (the BRAINS
+page; it asks once). Then, in the chat:
+
+- **Ctrl+V** with a picture on the clipboard (a screenshot, a copied image), or `/paste`;
+- `/attach PATH` for an image file; `/attach` says what is waiting, `/attach clear` drops it.
+
+What waits is shown above the entry line and goes with your next message. PNG, JPEG and WebP, up to 5 MB each,
+up to four at a time. He still sees them for your next three questions, then they are let go; `/clear` lets
+them go at once.
+
+To a brain on another machine they are sent only after your yes, on a card that names each image and where it
+goes (as often as that brain asks for anything). A file from one of the private places is refused, and one
+from a local-only folder stays here unless that brain's profile opens those folders. A brain that cannot look
+at images is not sent any: he says so, and the images keep waiting while you change brain. Images are not
+kept in saved chats or notes.
+
 ## Cloud
 
 For tasks that are too big for the local model, Mr. Kiri can use a cloud agent (Claude Code, with your

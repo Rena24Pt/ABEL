@@ -428,3 +428,20 @@ The owner wants a better voice for push-to-talk answers and has an ElevenLabs ke
   the text); raising the monthly limit asks.
 - **Not verified yet:** the real service's answers to a bad key or a used-up quota (its documentation does not
   list them): any answer but 200 is treated as a failure and the local voice takes over.
+
+## 2026-11-30: Images for a brain that can look at them
+
+The owner wanted to paste or attach an image for a model to look at. The local model is not multimodal, so in
+practice this is for cloud chat brains.
+
+- **Per brain, off by default:** `images = true` in a chat brain's profile; switching it on asks.
+- **Two ways in, both checked in the core:** a paste comes from the avatar in parts (a protocol line is 64 KB)
+  and is put together and checked whole; a file is read through the permission engine like any file he reads.
+  Only real PNG, JPEG or WebP data counts, by its first bytes, up to 5 MB, four at a time.
+- **Leaving the machine:** a card that names each image and the destination, as often as that brain's profile
+  asks; a file from a local-only folder does not go unless the profile opens those folders; the audit log
+  records a count and a size, never the image.
+- **Kept for three more questions**, then dropped, so that follow-up questions work without the images being
+  resent (and paid for) through a whole long conversation. Not stored in saved chats or notes.
+- **Not verified yet:** that the owner's cloud brain accepts images in the OpenAI-style form the core sends
+  (`image_url` with a data address). The first real use shows it.

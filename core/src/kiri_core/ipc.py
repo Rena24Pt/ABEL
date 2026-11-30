@@ -1264,12 +1264,18 @@ class IpcServer:
         if self.agent.rest.active and not chat_stand_in:
             return self._answer_resting(link, text, spoken)
         link.send({"type": "state", "value": "thinking"})
-        if self._attached:
+        taken = self._attached
+        if taken:
             # The images that were waiting go with this message (and the list is empty again).
-            self.agent.pending_images, self._attached = self._attached, []
+            self.agent.pending_images, self._attached = taken, []
             link.send(self._attached_message())
         try:
             reply = self.agent.handle(text)
+            if taken and reply.error_code == "no_images":
+                # This brain cannot see them: they wait on, so that after changing brain the same
+                # message can simply be sent again.
+                self._attached = taken
+                link.send(self._attached_message())
         except Exception:  # a bug in the core: say so, stay up
             link.send(_error("internal_error", "Something went wrong inside Mr. Kiri."))
             link.send({"type": "state", "value": self._at_ease()})

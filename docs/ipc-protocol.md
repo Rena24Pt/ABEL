@@ -106,6 +106,19 @@ Since version 6. The full panel's pages are described by the core and drawn by t
   there are. No key, no file content and no tool parameter is on any page; the log page shows a fixed list of
   fields per kind of event.
 
+## Images
+
+Since version 7. An image for the brain to look at waits in the core until the user's next message.
+
+- A pasted image is sent as `{"type": "attach_part", "id": ID, "index": N, "last": BOOL, "data": BASE64}`, each
+  part encoded by itself, in order. When the last part is in, the core checks the whole (PNG, JPEG or WebP by
+  its first bytes, at most 5 MB). Accepted on this socket only.
+- A file is attached with the command `/attach PATH` (read through the permission engine); `/attach clear`
+  drops what waits.
+- The core answers with `{"type": "attached", "images": [{"name", "kb"}, ...]}`: everything that waits now (an
+  empty list: nothing). It is sent again, empty, when the images go with a message. Refusals are `error` with
+  `not_an_image`, `too_big`, `too_many`, `bad_part`, or the permission engine's own code.
+
 ## Settings
 
 Since version 4. These three messages are the user's own actions: they are accepted on this socket only (the
