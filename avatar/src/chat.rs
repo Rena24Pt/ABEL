@@ -25,6 +25,7 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use crate::head;
 use crate::hypr;
+use crate::panel;
 use crate::picker::{self, Picker};
 use crate::protocol::{self, FromCore, Suggestion, ToCore, Typed};
 
@@ -36,6 +37,23 @@ const RETRY_SECONDS: u32 = 3;
 
 const CSS: &str = "
 window.kiri-chat { background: none; }
+.kiri-outer.kiri-full { border-left: 1px solid #2fb8b8; border-right: 1px solid #ff3b47; border-radius: 7px; }
+.kiri-studio {
+  background-color: #0c0c0f;
+  background-image: repeating-linear-gradient(to bottom, rgba(255,255,255,0.03) 0px, rgba(255,255,255,0.03) 1px, rgba(255,255,255,0) 1px, rgba(255,255,255,0) 3px);
+  border: 2px solid #2c2c31; border-right: none; border-radius: 7px 0 0 7px;
+}
+.kiri-full .kiri-panel { border-radius: 0 7px 7px 0; }
+.kiri-stage { border-bottom: 1px solid #2b2b33; padding-bottom: 14px; }
+.kiri-readouts { padding: 10px 12px 12px 12px; background-color: #141418; border-radius: 0 0 0 5px; }
+.kiri-readout { color: #8f8f98; font-family: monospace; font-size: 10px; letter-spacing: 1px; }
+.kiri-readout.value { color: #ececec; letter-spacing: 0; font-size: 11px; }
+.kiri-readout.warn { color: #ff3b47; }
+.kiri-bar { background-color: #24242b; margin-bottom: 4px; }
+.kiri-bar-fill { background-color: #2fb8b8; }
+.kiri-bar-warn { background-color: #ff3b47; }
+.kiri-sizer { background: none; border: none; box-shadow: none; color: #8f8f98; padding: 0 4px; min-height: 0; min-width: 0; font-size: 12px; }
+.kiri-sizer:hover { color: #ececec; }
 .kiri-panel {
   background-color: #101013;
   background-image: repeating-linear-gradient(to bottom, rgba(255,255,255,0.028) 0px, rgba(255,255,255,0.028) 1px, rgba(255,255,255,0) 1px, rgba(255,255,255,0) 3px);
@@ -101,6 +119,10 @@ pub enum Body {
     NextMonitor,
     Head,
     Whole,
+    /// The panel got this size (closed, small, or full): he moves to where he belongs for it.
+    Panel(panel::Size),
+    /// The full panel is about to open: he comes to the monitor in use first (and says how big it is).
+    Summon,
     /// The box was resized to this width and list height.
     Resized(i32, i32),
     /// What he is doing changed (for his face and his tie).
@@ -188,6 +210,20 @@ pub struct Chat {
     inputs: RefCell<Vec<String>>,
     input_at: Cell<Option<usize>>,
     body: RefCell<Option<BodyHandler>>,
+    /// The panel's size: the chat box is the panel, small or full (see panel.rs).
+    panel_size: Cell<panel::Size>,
+    /// Everything in the window: the studio column (full size only) and the chat.
+    outer: gtk::Box,
+    studio: gtk::Box,
+    /// Where his picture is put at full size.
+    stage: gtk::Box,
+    readouts: gtk::Box,
+    sizer: gtk::Button,
+    /// The monitor's size, as the avatar last told it: where the full size goes depends on it.
+    monitor: Cell<(i32, i32)>,
+    status: RefCell<panel::Status>,
+    context: Cell<Option<(u64, u64)>>,
+    elsewhere: RefCell<String>,
     connection: RefCell<Option<gio::SocketConnection>>,
     /// The id of the confirmation the core is waiting for, if any.
     pending: RefCell<Option<String>>,
@@ -207,6 +243,9 @@ fn socket_path() -> Option<PathBuf> {
 fn chars_for(width: i32) -> i32 {
     ((width - 44) as f32 / 7.4) as i32
 }
+
+/// How long a readout's bar is, in pixels (the studio's width less its padding).
+const READOUT_BAR: i32 = panel::STUDIO_WIDTH - 28;
 
 /// What the empty entry line says.
 const ENTRY_HINT: &str = "Ask Mr. Kiri…   / for commands";
@@ -266,6 +305,11 @@ impl Chat {
         header.append(&grips[0]);
         header.append(&tag);
         header.append(&meter);
+        let sizer = gtk::Button::with_label("▢");
+        sizer.add_css_class("kiri-sizer");
+        sizer.set_focus_on_click(false);
+        sizer.set_tooltip_text(Some("Full size · Ctrl+M"));
+        header.append(&sizer);
         header.append(&grips[1]);
         let rule = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         rule.add_css_class("kiri-rule");
@@ -339,7 +383,25 @@ impl Chat {
         panel.append(&question);
         panel.append(&suggest);
         panel.append(&footer);
-        window.set_child(Some(&panel));
+        // The studio: only at full size. His picture is put on the stage; the readouts are under it.
+        let stage = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        stage.add_css_class("kiri-stage");
+        stage.set_vexpand(true);
+        stage.set_valign(gtk::Align::Fill);
+        let readouts = gtk::Box::new(gtk::Orientation::Vertical, 3);
+        readouts.add_css_class("kiri-readouts");
+        let studio = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        studio.add_css_class("kiri-studio");
+        studio.set_size_request(panel::STUDIO_WIDTH, -1);
+        studio.append(&stage);
+        studio.append(&readouts);
+        studio.set_visible(false);
+        panel.set_hexpand(true);
+        let outer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        outer.add_css_class("kiri-outer");
+        outer.append(&studio);
+        outer.append(&panel);
+        window.set_child(Some(&outer));
 
         let chat = Rc::new(Chat {
             window,
@@ -366,6 +428,16 @@ impl Chat {
             inputs: RefCell::new(Vec::new()),
             input_at: Cell::new(None),
             body: RefCell::new(None),
+            panel_size: Cell::new(panel::Size::Closed),
+            outer,
+            studio,
+            stage,
+            readouts,
+            sizer,
+            monitor: Cell::new((1920, 1080)),
+            status: RefCell::new(panel::Status::default()),
+            context: Cell::new(None),
+            elsewhere: RefCell::new(String::new()),
             connection: RefCell::new(None),
             pending: RefCell::new(None),
             retrying: Cell::new(false),
@@ -374,6 +446,12 @@ impl Chat {
         });
         chat.apply_size();
         chat.show_grip();
+        let weak = Rc::downgrade(&chat);
+        chat.sizer.connect_clicked(move |_| {
+            if let Some(chat) = weak.upgrade() {
+                chat.request(panel::Request::Switch);
+            }
+        });
 
         let weak = Rc::downgrade(&chat);
         chat.entry.connect_activate(move |entry| {
@@ -401,7 +479,7 @@ impl Chat {
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture); // before the entry handles Tab and the arrows itself
         let weak = Rc::downgrade(&chat);
-        keys.connect_key_pressed(move |_, key, _, _| {
+        keys.connect_key_pressed(move |_, key, _, modifiers| {
             let Some(chat) = weak.upgrade() else { return glib::Propagation::Proceed };
             if chat.picker.borrow().is_open() {
                 let pressed = match key {
@@ -428,9 +506,13 @@ impl Chat {
                     _ => glib::Propagation::Proceed,
                 };
             }
+            if modifiers.contains(gdk::ModifierType::CONTROL_MASK) && matches!(key, gdk::Key::m | gdk::Key::M) {
+                chat.request(panel::Request::Switch); // small and full size, back and forth
+                return glib::Propagation::Stop;
+            }
             let offered = chat.suggestions.borrow().len();
             match key {
-                gdk::Key::Escape => chat.close(),
+                gdk::Key::Escape => chat.request(panel::Request::Escape),
                 gdk::Key::Tab | gdk::Key::ISO_Left_Tab if offered > 0 => chat.take_suggestion(chat.chosen.get()),
                 gdk::Key::Down if offered > 0 => chat.choose((chat.chosen.get() + 1) % offered),
                 gdk::Key::Up if offered > 0 => chat.choose((chat.chosen.get() + offered - 1) % offered),
@@ -475,7 +557,147 @@ impl Chat {
         self.window.is_visible()
     }
 
+    /// The panel's size right now.
+    #[allow(dead_code)] // used from the next commit
+    pub fn size(&self) -> panel::Size {
+        self.panel_size.get()
+    }
+
+    /// Where his picture is put while the panel has its full size.
+    pub fn studio(&self) -> &gtk::Box {
+        &self.stage
+    }
+
+    /// How big the monitor is (the avatar tells it whenever he is placed).
+    pub fn set_monitor(&self, size: (i32, i32)) {
+        if self.monitor.replace(size) != size && self.panel_size.get() == panel::Size::Full {
+            self.lay_out_full();
+        }
+    }
+
+    /// The one way the panel's size changes on request: the key, the corner button, Escape, or
+    /// something that needs the user. What the request leads to is decided in panel.rs.
+    pub fn request(&self, request: panel::Request) {
+        let now = self.panel_size.get();
+        let mut next = panel::next_size(now, request, panel::full_fits(self.monitor.get()));
+        if next == panel::Size::Full && now != panel::Size::Full {
+            // He comes to the monitor in use first, and says how big it is: the panel opens there.
+            self.tell_body(Body::Summon);
+            next = panel::next_size(now, request, panel::full_fits(self.monitor.get()));
+        }
+        match (now, next) {
+            _ if now == next => {}
+            (_, panel::Size::Closed) => self.close(),
+            (_, panel::Size::Full) => self.become_full(),
+            (panel::Size::Full, panel::Size::Small) => self.become_small(),
+            (_, panel::Size::Small) => {
+                if request == panel::Request::Needed { self.show_without_focus() } else { self.open() }
+            }
+        }
+    }
+
+    /// The window as the full panel: in the middle of the monitor, with the studio, holding the keyboard.
+    fn become_full(&self) {
+        self.panel_size.set(panel::Size::Full);
+        self.outer.add_css_class("kiri-full");
+        self.studio.set_visible(true);
+        self.sizer.set_label("▫");
+        self.sizer.set_tooltip_text(Some("Small size · Ctrl+M"));
+        for grip in &self.grips {
+            grip.set_visible(false); // the full size is not resized by hand
+        }
+        self.window.set_keyboard_mode(KeyboardMode::Exclusive);
+        self.lay_out_full();
+        self.draw_readouts();
+        self.window.present();
+        self.entry.grab_focus();
+        self.scroll_down();
+        self.send(&ToCore::Watch { on: true });
+        self.tell_body(Body::Panel(panel::Size::Full));
+        self.tell_body(Body::Shown(true));
+    }
+
+    fn lay_out_full(&self) {
+        let (left, top, width, height) = panel::full_area(self.monitor.get());
+        for (edge, margin) in [(Edge::Left, Some(left)), (Edge::Top, Some(top)), (Edge::Right, None), (Edge::Bottom, None)] {
+            self.window.set_anchor(edge, margin.is_some());
+            self.window.set_margin(edge, margin.unwrap_or(0).max(0));
+        }
+        self.outer.set_size_request(width, height);
+        self.apply_size();
+    }
+
+    /// Back from the full size to the box beside him.
+    fn become_small(&self) {
+        self.leave_full();
+        self.panel_size.set(panel::Size::Small);
+        self.place(self.place.get()); // its own corner again
+        self.apply_size();
+        self.window.present();
+        self.entry.grab_focus();
+        self.scroll_down();
+        self.tell_body(Body::Panel(panel::Size::Small));
+    }
+
+    /// Undo what only the full size has (called before the size changes away from it).
+    fn leave_full(&self) {
+        self.send(&ToCore::Watch { on: false });
+        self.outer.remove_css_class("kiri-full");
+        self.outer.set_size_request(-1, -1);
+        self.studio.set_visible(false);
+        self.sizer.set_label("▢");
+        self.sizer.set_tooltip_text(Some("Full size · Ctrl+M"));
+        self.window.set_keyboard_mode(KeyboardMode::OnDemand);
+        self.status.replace(panel::Status::default());
+    }
+
+    /// The box is about to be shown: closed until now, it is the small panel from here on.
+    fn shown_small(&self) {
+        if self.panel_size.get() == panel::Size::Closed {
+            self.panel_size.set(panel::Size::Small);
+            self.tell_body(Body::Panel(panel::Size::Small));
+        }
+    }
+
+    /// The readouts under him in the studio, from what is known right now.
+    fn draw_readouts(&self) {
+        while let Some(child) = self.readouts.first_child() {
+            self.readouts.remove(&child);
+        }
+        if self.panel_size.get() != panel::Size::Full {
+            return;
+        }
+        for line in panel::readouts(&self.status.borrow(), self.context.get(), &self.elsewhere.borrow()) {
+            let label = gtk::Label::new(Some(line.label));
+            label.set_xalign(0.0);
+            label.add_css_class("kiri-readout");
+            let value = gtk::Label::new(Some(&line.value)); // plain text: nothing in it is interpreted
+            value.set_xalign(0.0);
+            value.set_wrap(true);
+            value.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+            value.set_max_width_chars(30);
+            value.add_css_class("kiri-readout");
+            value.add_css_class(if line.warn { "warn" } else { "value" });
+            self.readouts.append(&label);
+            self.readouts.append(&value);
+            if let Some(full) = line.bar {
+                // A plain bar: a dark track with a coloured piece as long as the share says.
+                let filled = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+                filled.add_css_class(if line.warn { "kiri-bar-warn" } else { "kiri-bar-fill" });
+                filled.set_size_request((f64::from(READOUT_BAR) * full).round() as i32, 3);
+                filled.set_halign(gtk::Align::Start);
+                let bar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+                bar.add_css_class("kiri-bar");
+                bar.set_size_request(READOUT_BAR, 3);
+                bar.set_halign(gtk::Align::Start);
+                bar.append(&filled);
+                self.readouts.append(&bar);
+            }
+        }
+    }
+
     pub fn open(&self) {
+        self.shown_small();
         self.window.present();
         self.entry.grab_focus();
         self.scroll_down();
@@ -484,6 +706,7 @@ impl Chat {
 
     /// Show the box without taking the keyboard: for what he does by himself (listening, a notice).
     pub fn show_without_focus(&self) {
+        self.shown_small();
         self.window.present();
         self.scroll_down();
         self.tell_body(Body::Shown(true));
@@ -494,7 +717,16 @@ impl Chat {
         self.end_key_entry();
         self.drop_picker();
         self.answer(false);
+        let was = self.panel_size.replace(panel::Size::Closed);
+        if was == panel::Size::Full {
+            self.leave_full();
+            self.place(self.place.get());
+            self.apply_size();
+        }
         self.window.set_visible(false);
+        if was != panel::Size::Closed {
+            self.tell_body(Body::Panel(panel::Size::Closed));
+        }
         self.tell_body(Body::Shown(false));
     }
 
@@ -503,6 +735,10 @@ impl Chat {
     }
 
     pub fn place(&self, place: Place) {
+        if self.panel_size.get() == panel::Size::Full {
+            self.place.set(place); // kept for when it is small again; the full size has its own place
+            return;
+        }
         let set = |edge: Edge, margin: Option<i32>| {
             self.window.set_anchor(edge, margin.is_some());
             self.window.set_margin(edge, margin.unwrap_or(0).max(0));
@@ -518,6 +754,9 @@ impl Chat {
 
     /// The grip sits in the corner that is free to move: opposite the one the box is anchored by.
     fn show_grip(&self) {
+        if self.panel_size.get() == panel::Size::Full {
+            return;
+        }
         let free = match self.place.get() {
             Place::Corner { .. } => 0, // anchored bottom-right: grows up and to the left
             Place::Above { .. } => 1,  // anchored bottom-left: grows up and to the right
@@ -528,12 +767,30 @@ impl Chat {
         }
     }
 
+    /// How wide the chat itself is right now: its remembered width, or at full size what the studio leaves.
+    fn text_width(&self) -> i32 {
+        if self.panel_size.get() == panel::Size::Full { panel::full_area(self.monitor.get()).2 - panel::STUDIO_WIDTH } else { self.size.get().0 }
+    }
+
     fn apply_size(&self) {
         let (width, height) = self.size.get();
-        self.panel.set_size_request(width, -1);
-        self.scroller.set_max_content_height(height);
-        self.window.set_default_size(width, -1);
-        let chars = chars_for(width);
+        if self.panel_size.get() == panel::Size::Full {
+            let (_, _, full_width, full_height) = panel::full_area(self.monitor.get());
+            self.panel.set_size_request(full_width - panel::STUDIO_WIDTH, full_height);
+            self.scroller.set_max_content_height(-1);
+            self.scroller.set_propagate_natural_height(false);
+            self.scroller.set_vexpand(true); // the list fills what is there
+            self.scroller.set_visible(true);
+            self.window.set_default_size(full_width, full_height);
+        } else {
+            self.panel.set_size_request(width, -1);
+            self.scroller.set_vexpand(false);
+            self.scroller.set_propagate_natural_height(true);
+            self.scroller.set_max_content_height(height);
+            self.scroller.set_visible(self.log.first_child().is_some());
+            self.window.set_default_size(width, -1);
+        }
+        let chars = chars_for(self.text_width());
         self.detail.set_max_width_chars(chars);
         let mut child = self.log.first_child();
         while let Some(widget) = child {
@@ -591,7 +848,7 @@ impl Chat {
         label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
         label.set_xalign(0.0);
         label.set_selectable(true);
-        label.set_max_width_chars(chars_for(self.size.get().0));
+        label.set_max_width_chars(chars_for(self.text_width()));
         label.add_css_class(class);
         label
     }
@@ -1078,6 +1335,10 @@ impl Chat {
                     self.tell_body(Body::Face(face));
                 }
                 self.meter.set_text(protocol::context_short(context_used, context_size).as_deref().unwrap_or(""));
+                if let (Some(used), Some(size)) = (context_used, context_size) {
+                    self.context.set(Some((used, size)));
+                    self.draw_readouts();
+                }
                 self.meter.set_tooltip_text(protocol::context_meter(context_used, context_size).as_deref());
                 self.tell_body(Body::Answered(text.chars().count()));
                 if !actions.is_empty() {
@@ -1118,6 +1379,8 @@ impl Chat {
             FromCore::CodeSessions { line, working, waiting } => {
                 self.code.set_text(&line);
                 self.code.set_visible(!line.is_empty());
+                self.elsewhere.replace(line.clone());
+                self.draw_readouts();
                 self.tell_body(Body::Code(working, waiting));
             }
             FromCore::Heard { text } => {
@@ -1128,6 +1391,7 @@ impl Chat {
                     return;
                 }
                 if !self.is_open() {
+                    self.shown_small();
                     self.window.present();
                     self.tell_body(Body::Shown(true));
                 }
@@ -1153,12 +1417,22 @@ impl Chat {
                 card.append(&self.text_label(&text, "kiri-notice-text"));
                 self.add(&card);
                 if !self.is_open() {
+                    self.shown_small();
                     self.window.present(); // shown, but the keyboard stays where the user is typing
                     self.tell_body(Body::Shown(true));
                 }
                 self.scroll_down();
             }
-            FromCore::Panel { .. } | FromCore::Status { .. } => {} // the panel (next commit)
+            FromCore::Panel { action } => match action.as_str() {
+                "toggle" => self.request(panel::Request::Toggle),
+                "open" => self.request(panel::Request::Open),
+                "close" => self.request(panel::Request::Close),
+                _ => {} // a word this avatar does not know: nothing happens
+            },
+            FromCore::Status { brain, model, gpu_used_mb, gpu_total_mb, resting } => {
+                self.status.replace(panel::Status { brain, model, gpu_used_mb, gpu_total_mb, resting });
+                self.draw_readouts();
+            }
             FromCore::SettingsDone { field, ok } => {
                 if let Some(name) = field.strip_prefix("keys.").filter(|_| ok) {
                     self.note(&format!("Key {name}: stored."));

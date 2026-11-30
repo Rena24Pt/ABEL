@@ -391,6 +391,8 @@ struct Avatar {
     pointer_timer: RefCell<Option<glib::SourceId>>,
     /// While the head is dragged: where the pointer and the head were when the drag began.
     drag_from: Cell<Option<DragStart>>,
+    /// He is inside the full panel: his picture is on its stage, and nothing moves him about.
+    in_studio: Cell<bool>,
     /// His full body's measurements, once its picture is loaded.
     body: Cell<Option<world::Body>>,
     /// Where his full body is: on a window, or on a monitor's floor. None when Hyprland cannot
@@ -490,6 +492,7 @@ impl Avatar {
             has_tray: Cell::new(false),
             pointer_timer: RefCell::new(None),
             drag_from: Cell::new(None),
+            in_studio: Cell::new(false),
             body: Cell::new(None),
             spot: RefCell::new(None),
             unwanted: RefCell::new(Vec::new()),
@@ -756,6 +759,9 @@ impl Avatar {
 
     /// Go to a spot the way he travels: vanish in a big glitch, reappear there.
     fn teleport(self: &Rc<Self>, to: world::Spot) {
+        if self.in_studio.get() {
+            return; // in the full panel he stays where he is, whoever calls
+        }
         self.last_move.set(Some(Instant::now()));
         if let Some(timer) = self.walk_timer.take() {
             timer.remove(); // a walk under way is cut short
@@ -939,6 +945,7 @@ impl Avatar {
     /// a whim of his, so it also happens when he was put somewhere by hand or told to be quiet.
     fn may_follow(&self) -> bool {
         self.options.preview.is_none()
+            && !self.in_studio.get()
             && !self.head_mode.get()
             && !self.moving.get()
             && !self.asleep.get()
@@ -1033,6 +1040,9 @@ impl Avatar {
 
     /// Go to a spot: on foot when it is a short stretch on the same level, by teleport otherwise.
     fn go(self: &Rc<Self>, to: world::Spot) {
+        if self.in_studio.get() {
+            return;
+        }
         let on_foot = self.spot.borrow().as_ref().and_then(|here| world::walk(here, &to));
         let on_the_floor = to.on.is_none() && self.spot.borrow().as_ref().is_some_and(|here| here.on.is_none());
         match on_foot {
@@ -1301,9 +1311,78 @@ impl Avatar {
         }
     }
 
+    /// The full panel is about to open: it opens on the monitor the user is working on, so he goes
+    /// there at once (no effect: the next thing seen is him entering the panel) and tells the panel
+    /// how big that monitor is.
+    fn summoned(self: &Rc<Self>) {
+        let (monitors, all) = (hypr::monitors(), screens());
+        if let Some(theirs) = monitors.iter().find(|m| m.focused)
+            && let Some(screen) = all.iter().find(|s| s.name == theirs.name)
+            && self.remembered.borrow().monitor.as_deref() != Some(screen.name.as_str())
+        {
+            match self.body.get().filter(|_| !self.head_mode.get()) {
+                Some(body) => self.place_body(&world::floor(theirs, body, MARGIN)),
+                None => self.move_to_screen(screen),
+            }
+            self.remember();
+        }
+        self.place_chat();
+    }
+
+    /// The panel changed its size: at full size he is inside it, otherwise on the desktop.
+    fn panel_changed(self: &Rc<Self>, size: panel::Size) {
+        let inside = size == panel::Size::Full;
+        let Some(chat) = self.chat.clone() else { return };
+        if inside == self.in_studio.replace(inside) {
+            return;
+        }
+        if inside {
+            if let Some(timer) = self.walk_timer.take() {
+                timer.remove();
+                self.view.set_mirrored(false);
+            }
+            // Out of the desktop in his glitch, and into the studio.
+            let me = self.clone();
+            self.view.vanish(move || {
+                if !me.in_studio.get() {
+                    return; // the panel was closed again meanwhile: he never left
+                }
+                me.window.set_child(gtk::Widget::NONE);
+                me.window.set_visible(false);
+                me.view.set_halign(gtk::Align::Center);
+                me.view.set_valign(gtk::Align::End);
+                me.view.set_vexpand(true);
+                chat.studio().append(&me.view);
+                me.view.appear(|| {});
+            });
+            return;
+        }
+        // Back onto the desktop: his picture into his own window, on the floor, as he was before.
+        if self.view.parent().is_some_and(|parent| parent == *chat.studio().upcast_ref::<gtk::Widget>()) {
+            chat.studio().remove(&self.view);
+            self.view.set_halign(gtk::Align::Fill);
+            self.view.set_valign(gtk::Align::Fill);
+            self.view.set_vexpand(false);
+            self.window.set_child(Some(&self.view));
+        }
+        self.window.set_visible(!self.remembered.borrow().hidden);
+        if !self.head_mode.get()
+            && let Some(home) = self.home()
+        {
+            self.place_body(&home);
+        }
+        self.view.appear(|| {});
+        self.settle();
+    }
+
     /// Something typed in the chat box (or done to it) that concerns his body.
     fn body_command(self: &Rc<Self>, what: chat::Body) {
         let switched = match what {
+            chat::Body::Summon => return self.summoned(),
+            chat::Body::Panel(size) => {
+                self.panel_changed(size);
+                return self.refresh_look();
+            }
             chat::Body::Away => return self.send_away(),
             chat::Body::Hide => return self.set_hidden(true),
             chat::Body::NextMonitor => return self.next_monitor(),
@@ -1418,6 +1497,9 @@ impl Avatar {
     /// Put the chat box next to him: beside the full body, under (or above) the head.
     fn place_chat(&self) {
         let Some(chat) = self.chat.as_ref() else { return };
+        if let Some((_, _, width, height)) = self.monitor() {
+            chat.set_monitor((width, height));
+        }
         let (own_width, own_height) = self.size.get();
         if !self.head_mode.get() {
             // Beside his full body, its lower edge level with his: on his left when there is room, else on his right.
@@ -1444,7 +1526,7 @@ impl Avatar {
     }
 
     fn toggle_chat(&self) {
-        if let Some(chat) = self.chat.as_ref() {
+        if let Some(chat) = self.chat.as_ref().filter(|_| !self.in_studio.get()) {
             self.place_chat();
             chat.toggle();
         }
@@ -1613,7 +1695,7 @@ impl Avatar {
         let weak = Rc::downgrade(self);
         switch.connect_pressed(move |_, _, _, _| {
             let Some(avatar) = weak.upgrade() else { return };
-            if avatar.options.preview.is_none() {
+            if avatar.options.preview.is_none() && !avatar.in_studio.get() {
                 avatar.body_command(if avatar.head_mode.get() { chat::Body::Whole } else { chat::Body::Head });
             }
         });
@@ -1627,7 +1709,7 @@ impl Avatar {
         let weak = Rc::downgrade(self);
         drag.connect_drag_begin(move |_, _, _| {
             let Some(avatar) = weak.upgrade() else { return };
-            if avatar.options.preview.is_some() || avatar.moving.get() {
+            if avatar.options.preview.is_some() || avatar.moving.get() || avatar.in_studio.get() {
                 return;
             }
             let origin = avatar.monitor().map_or((0, 0), |(mx, my, _, _)| (mx, my));

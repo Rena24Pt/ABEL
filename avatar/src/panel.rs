@@ -6,8 +6,6 @@
 //! code in it, so all of it is unit tested: which size a request leads to, where the full size goes
 //! on a monitor, where he is, and what the readouts under him say.
 
-#![allow(dead_code)] // the window starts using this in the next commit
-
 /// Room for his 240-pixel picture and a margin.
 pub const STUDIO_WIDTH: i32 = 264;
 /// The full size is never smaller than this (a smaller monitor gets the small size only) ...
@@ -56,11 +54,6 @@ pub fn full_fits(monitor: (i32, i32)) -> bool {
     monitor.0 - 2 * EDGE >= FULL_MIN.0 && monitor.1 - 2 * EDGE >= FULL_MIN.1
 }
 
-/// The studio shows him standing when his picture fits above the readouts, else seated.
-pub fn stands_in_studio(panel_height: i32, readouts_height: i32, figure: i32) -> bool {
-    panel_height - readouts_height >= figure
-}
-
 /// The size a request leads to, from the size the panel has now. Where the full size does not fit,
 /// the key opens and closes the small one, and nothing leads to the full size.
 pub fn next_size(now: Size, request: Request, full_fits: bool) -> Size {
@@ -81,6 +74,7 @@ pub fn next_size(now: Size, request: Request, full_fits: bool) -> Size {
 }
 
 /// Where he is while the panel has a size.
+#[allow(dead_code)] // used from the next commit (him on the small panel)
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Place {
     /// On the desktop, as without a panel (the small panel is then beside him, or by his head).
@@ -92,6 +86,7 @@ pub enum Place {
 }
 
 /// What matters about him for that.
+#[allow(dead_code)] // used from the next commit (him on the small panel)
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Him {
     pub head_mode: bool,
@@ -103,6 +98,7 @@ pub struct Him {
 /// At full size he is in the studio whatever else (hidden or as a head, he is shown there all the
 /// same and goes back as he was). On the small panel he sits when he is a full, visible body and
 /// there is room.
+#[allow(dead_code)] // used from the next commit (him on the small panel)
 pub fn place_for(size: Size, him: Him) -> Place {
     match size {
         Size::Full => Place::Studio,
@@ -183,6 +179,7 @@ mod tests {
         for monitor in [(1100, 700), (1048, 668), (3440, 1440), (1000, 3000), (640, 480), (1, 1), (0, 0)] {
             let (left, top, width, height) = full_area(monitor);
             assert!(width >= 1 && height >= 1, "{monitor:?}");
+            assert!(width <= (monitor.0 - 2 * EDGE).max(1) && height <= (monitor.1 - 2 * EDGE).max(1), "{monitor:?}"); // never larger than the monitor less its edge
             if full_fits(monitor) {
                 assert!(left >= EDGE && top >= EDGE && left + width <= monitor.0 - EDGE && top + height <= monitor.1 - EDGE, "{monitor:?}");
                 assert!(width >= FULL_MIN.0 && height >= FULL_MIN.1 && width <= FULL_MAX.0 && height <= FULL_MAX.1, "{monitor:?}");
@@ -234,12 +231,6 @@ mod tests {
             assert_eq!(place_for(Size::Full, anyone), Place::Studio, "{anyone:?}"); // hidden or as a head: in the studio all the same
             assert_eq!(place_for(Size::Closed, anyone), Place::Desktop);
         }
-    }
-
-    #[test]
-    fn he_stands_in_the_studio_when_he_fits() {
-        assert!(stands_in_studio(864, 120, 384) && stands_in_studio(504, 120, 384));
-        assert!(!stands_in_studio(620, 260, 384) && !stands_in_studio(503, 120, 384));
     }
 
     #[test]

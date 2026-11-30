@@ -795,7 +795,8 @@ class IpcServer:
             model = None
             try:
                 if agent.models is not None:
-                    model = next((m.id for m in agent.models.list() if m.current), None)
+                    # Only a model that is really in memory: the server also names the one it would load.
+                    model = next((m.id for m in agent.models.list() if m.current and m.status == "loaded"), None)
             except Exception:
                 model = None
             self._status_model = (time.monotonic(), model)
