@@ -1158,6 +1158,7 @@ impl Chat {
                 }
                 self.scroll_down();
             }
+            FromCore::Panel { .. } | FromCore::Status { .. } => {} // the panel (next commit)
             FromCore::SettingsDone { field, ok } => {
                 if let Some(name) = field.strip_prefix("keys.").filter(|_| ok) {
                     self.note(&format!("Key {name}: stored."));

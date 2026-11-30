@@ -1,4 +1,4 @@
-//! The messages between the avatar and the core (see `docs/ipc-protocol.md`, version 4).
+//! The messages between the avatar and the core (see `docs/ipc-protocol.md`, version 5).
 //!
 //! One JSON object per line. The avatar shows what the core sends and passes on what the user
 //! typed or clicked; it decides nothing. Everything here is plain data and is unit tested.
@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The protocol version this avatar speaks.
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 /// The longest API key the core accepts.
 pub const MAX_KEY_CHARS: usize = 512;
 /// The longest typed text a request for suggestions may carry.
@@ -143,6 +143,23 @@ pub enum FromCore {
         message: String,
     },
     ResetDone,
+    /// The user asked for the panel (`kiri panel`, bound to a key): "toggle", "open" or "close".
+    Panel {
+        action: String,
+    },
+    /// The readouts for the panel's studio, sent while the avatar watches.
+    Status {
+        #[serde(default)]
+        brain: Option<String>,
+        #[serde(default)]
+        model: Option<String>,
+        #[serde(default)]
+        gpu_used_mb: Option<u64>,
+        #[serde(default)]
+        gpu_total_mb: Option<u64>,
+        #[serde(default)]
+        resting: bool,
+    },
     /// One setting was changed, or a key stored (`field` is then `keys.NAME`).
     SettingsDone {
         field: String,
@@ -196,6 +213,8 @@ pub enum ToCore {
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         menus: bool,
     },
+    /// The full panel is open (or closed again): send the readouts meanwhile.
+    Watch { on: bool },
     /// An API key typed into the masked field. The core seals it; it is never shown or sent back.
     KeySet { name: String, value: String },
     /// "This is what is typed so far: what could it become?"
@@ -444,7 +463,26 @@ mod tests {
         );
         assert_eq!(parse(r#"{"type":"settings_done","field":"x"}"#), Some(FromCore::SettingsDone { field: "x".into(), ok: false }));
         assert_eq!(parse(r#"{"type":"settings","sections":[]}"#), None); // the list of settings is for the panel, which does not exist yet
-        assert_eq!(VERSION, 4);
+        assert_eq!(VERSION, 5);
+    }
+
+    #[test]
+    fn panel_and_status_are_read_and_watch_is_written() {
+        assert_eq!(parse(r#"{"type":"panel","action":"toggle"}"#), Some(FromCore::Panel { action: "toggle".into() }));
+        assert_eq!(parse(r#"{"type":"panel","action":"explode"}"#), Some(FromCore::Panel { action: "explode".into() })); // kept as text: the chat box ignores what it does not know
+        assert_eq!(parse(r#"{"type":"panel"}"#), None);
+        assert_eq!(
+            parse(r#"{"type":"status","brain":"local","model":"inkling","gpu_used_mb":12800,"gpu_total_mb":16300,"resting":false}"#),
+            Some(FromCore::Status { brain: Some("local".into()), model: Some("inkling".into()), gpu_used_mb: Some(12800), gpu_total_mb: Some(16300), resting: false })
+        );
+        assert_eq!(
+            parse(r#"{"type":"status","brain":null,"model":null,"gpu_used_mb":null,"gpu_total_mb":null}"#),
+            Some(FromCore::Status { brain: None, model: None, gpu_used_mb: None, gpu_total_mb: None, resting: false })
+        );
+        assert_eq!(parse(r#"{"type":"status"}"#), Some(FromCore::Status { brain: None, model: None, gpu_used_mb: None, gpu_total_mb: None, resting: false }));
+        assert_eq!(parse(r#"{"type":"status","gpu_used_mb":-5}"#), None); // not a number of megabytes: the whole line is skipped
+        assert_eq!(ToCore::Watch { on: true }.line(), "{\"type\":\"watch\",\"on\":true}\n");
+        assert_eq!(ToCore::Watch { on: false }.line(), "{\"type\":\"watch\",\"on\":false}\n");
     }
 
     #[test]
@@ -459,7 +497,7 @@ mod tests {
 
     #[test]
     fn every_message_of_the_core_is_understood() {
-        assert_eq!(parse(r#"{"type": "hello", "protocol": 4, "state": "idle", "commands": [{"name": "/help"}]}"#), Some(FromCore::Hello { protocol: 4 }));
+        assert_eq!(parse(r#"{"type": "hello", "protocol": 5, "state": "idle", "commands": [{"name": "/help"}]}"#), Some(FromCore::Hello { protocol: 5 }));
         assert_eq!(parse(r#"{"type": "command_result", "text": "Model unloaded."}"#), Some(FromCore::CommandResult { text: "Model unloaded.".into() }));
         assert_eq!(
             parse(r#"{"type": "completions", "for": "/lo", "items": [{"text": "/load", "note": "load a model"}]}"#),

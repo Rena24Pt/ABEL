@@ -183,11 +183,13 @@ pub struct Remembered {
     pub quiet: bool,
     /// Where along the floor the user put his full body (his picture's left edge on the monitor).
     pub body_x: Option<i32>,
+    /// The panel had its full size when the user last chose a size themselves.
+    pub panel_full: bool,
 }
 
 impl Default for Remembered {
     fn default() -> Self {
-        Remembered { head_mode: false, head_x: 40, head_y: 40, hidden: false, monitor: None, chat_width: 380, chat_height: 340, quiet: false, body_x: None }
+        Remembered { head_mode: false, head_x: 40, head_y: 40, hidden: false, monitor: None, chat_width: 380, chat_height: 340, quiet: false, body_x: None, panel_full: false }
     }
 }
 
@@ -215,6 +217,14 @@ impl Remembered {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_old_memory_file_reads_with_the_panel_small() {
+        assert!(!Remembered::parse(r#"{"head_mode": true, "chat_width": 400}"#).panel_full); // written before the panel existed
+        let full = Remembered { panel_full: true, ..Remembered::default() };
+        assert!(Remembered::parse(&full.to_json()).panel_full);
+        assert!(!Remembered::parse(r#"{"panel_full": "yes"}"#).panel_full); // odd: nothing remembered
+    }
 
     #[test]
     fn a_region_is_cut_out_row_by_row() {
@@ -347,7 +357,7 @@ mod tests {
 
     #[test]
     fn what_is_remembered_survives_saving_and_bad_files_mean_defaults() {
-        let state = Remembered { head_mode: true, head_x: 300, head_y: 120, hidden: true, monitor: Some("HDMI-A-2".into()), chat_width: 500, chat_height: 420, quiet: true, body_x: Some(640) };
+        let state = Remembered { head_mode: true, head_x: 300, head_y: 120, hidden: true, monitor: Some("HDMI-A-2".into()), chat_width: 500, chat_height: 420, quiet: true, panel_full: false, body_x: Some(640) };
         assert_eq!(Remembered::parse(&state.to_json()), state);
         // A file from before these settings existed still reads, with the defaults for the new ones.
         assert_eq!(Remembered::parse(r#"{"head_mode": true, "head_x": 5, "head_y": 6}"#), Remembered { head_mode: true, head_x: 5, head_y: 6, ..Remembered::default() });
