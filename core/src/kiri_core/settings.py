@@ -83,7 +83,7 @@ class Files:
 
     @classmethod
     def default(cls, home: Path) -> Files:
-        folder = Path(home) / ".config" / "kiri"
+        folder = keys.keys_path(Path(home)).parent  # XDG_CONFIG_HOME when set, as every loader reads it
         return cls(folder / "policy.toml", folder / "cloud.toml", folder / "brains.toml", folder / "voice.toml", folder / "keys.toml")
 
 
@@ -231,6 +231,7 @@ class _Spec:
     choices: tuple[str, ...] = ()
     default: Any = None  # what applies when the file says nothing (None: see ``empty``)
     optional: bool = True  # may it be "not set"?
+    rule: Any = None  # this field's own rule, when the table's rule for its id does not fit it
     limits: tuple[float, float] | None = None  # for a number: lowest and highest
     pattern: re.Pattern | None = None  # for text: what it must look like
 
@@ -368,8 +369,12 @@ def _brain_specs(brains: Brains) -> list[_Spec]:
                 field("ask", "How often he asks before sending", "choice", "always, once after each start (session), or never.", choices=ASK_CHOICES, default="always", optional=False),
                 field("local_only", "May be sent your local-only folders", "switch", "Off unless you trust this brain with your notes."),
             ]  # fmt: skip
+        # For a cloud agent the list is what it is handed: more is more. For a chat brain it is a fence
+        # around its tools: with the list gone they read the whole allowed home folder. So there any
+        # change asks.
+        fence = BOTH if brain.kind == "tools" else None
         fields += [
-            field("folders", "Folders it is given", "folders", "A cloud agent gets these with every task; a chat brain's tools see only these."),
+            field("folders", "Folders it is given", "folders", "A cloud agent gets these with every task; a chat brain's tools see only these.", rule=fence),
             field("timeout_s", "Time limit, in seconds", "number", "Not set: the general one."),
         ]
         if brain.key:
@@ -444,7 +449,9 @@ def _tables(raw: dict) -> dict[str, dict]:
 
 def _text(raw: dict, file: str) -> str:
     try:
-        return toml_out.dumps(_tables(raw), _ABOUT.get(file, "Mr. Kiri's settings."))
+        text = toml_out.dumps(_tables(raw), _ABOUT.get(file, "Mr. Kiri's settings."))
+        text.encode("utf-8")  # a lone surrogate, for one, is text that no file can hold
+        return text
     except (ValueError, AttributeError, TypeError):
         raise SettingsError("bad_value", "That value cannot be written into a settings file.") from None
 
@@ -563,7 +570,7 @@ def snapshot(files: Files, home: Path) -> tuple[Section, ...]:
             value: Any = ("stored, sealed" if keys.is_sealed(name, files.keys) else "stored, not sealed") if stored else "none"
             field = Field(spec.id, spec.label, spec.kind, value, (), spec.help, "")
         else:
-            field = Field(spec.id, spec.label, spec.kind, _get(raw[spec.file], spec), spec.choices, spec.help, _ASKS[rule_for(spec.id)])
+            field = Field(spec.id, spec.label, spec.kind, _get(raw[spec.file], spec), spec.choices, spec.help, _ASKS[spec.rule or rule_for(spec.id)])
         sections.setdefault(spec.section, []).append(field)
     return tuple(Section(name, _SECTION_TITLES.get(name, name), tuple(fields)) for name, fields in sections.items())
 
@@ -582,7 +589,7 @@ def plan(files: Files, home: Path, field: str, value: Any) -> Planned:
         raise SettingsError("unchanged", f"{spec.label} is already set to that.")
     text = _text(_with(raw, spec, value), spec.file)
     _LOADERS[spec.file](text, home)
-    widens = rule_for(spec.id)(old, value) is True
+    widens = (spec.rule or rule_for(spec.id))(old, value) is True
     details = [("Setting", spec.label), ("Now", _shown(old)), ("After", _shown(value))]
     if widens:
         details.append(("This lets", _lets(spec.id)))
@@ -591,6 +598,10 @@ def plan(files: Files, home: Path, field: str, value: Any) -> Planned:
 
 def write(planned: Planned) -> None:
     for path, text in planned.files:
+        if not path.exists():
+            # A new file: a backup lying there from long ago is not "the version before this change",
+            # and must not be what ``undo`` puts back.
+            path.with_name(path.name + ".bak").unlink(missing_ok=True)
         toml_out.write(path, text)
 
 

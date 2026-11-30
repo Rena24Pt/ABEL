@@ -391,6 +391,7 @@ class Agent:
         noted in the memory first (see ``end_conversation``)."""
         self.end_conversation()
         self.history.clear()
+        self._tools_run_conversation = 0  # a new conversation: nothing has been read in it
         self._noted = 0
         self._last_turn_at = None
         self._local_only_seen = False
@@ -641,7 +642,12 @@ class Agent:
         # reached the model, a change could be something it read speaking, so it asks (principle 6).
         first = getattr(self, "_tools_run", 0) == 0
         self._tools_run = getattr(self, "_tools_run", 0) + 1
-        unasked = first and self.policy is not None and call.name in self.policy.dont_ask
+        # A tool that sends something out (opening a link) is held to the whole conversation: what an
+        # earlier answer repeated from a file must not be able to send data away in a later request.
+        fresh = first and not (self.registry.sends_out(call.name) and getattr(self, "_tools_run_conversation", 0) > 0)
+        self._tools_run_conversation = getattr(self, "_tools_run_conversation", 0) + 1
+        # And never for a brain on another machine: there a less trusted model chooses the action.
+        unasked = fresh and not self.off_machine and self.policy is not None and call.name in self.policy.dont_ask
         try:
             result = self.audit.call_tool(
                 self.registry, request_id, call.name, call.arguments, confirm=self.confirmer, unasked=unasked

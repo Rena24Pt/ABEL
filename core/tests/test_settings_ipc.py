@@ -349,3 +349,11 @@ def test_bad_add_and_remove_lines_explain_themselves_and_change_nothing(world, l
     seen = command(w, line, answer=True)
     assert seen[-1]["type"] == "command_result" and seen[-1]["text"] and not any(m["type"] == "confirm_request" for m in seen)
     assert w.files.brains.read_text() == BRAINS_FILE
+
+
+def test_a_value_that_cannot_be_encoded_is_refused_and_he_keeps_serving(world) -> None:
+    w = world()
+    w.him.file.write(b'{"type": "settings_set", "field": "assistant.notes_file", "value": "~/a\\ud800.md"}\n')
+    w.him.file.flush()
+    assert w.him.until("error")["code"] in ("bad_value", "bad_message")
+    assert w.set("assistant.address", "boss")[-1]["ok"] is True

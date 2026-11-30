@@ -156,3 +156,51 @@ def test_the_registry_ignores_unasked_for_other_tools(home, tmp_path) -> None:
     assert len(asked.asked) == 1 and (home / "Vault/a.md").exists()
     registry.call("add_note", {"text": "x"}, confirm=asked, unasked=False)
     assert len(asked.asked) == 2  # and without the flag even a listed tool asks
+
+
+# --- found in review ------------------------------------------------------------------------------------
+
+
+def test_a_brain_on_another_machine_never_acts_unasked(home, tmp_path) -> None:
+    # A less trusted model chooses the action there: the owner sees a card, switch or no switch.
+    agent, asked = agent_with(home, tmp_path, "[dont_ask]\nadd_note = true\n", NOTE, text("Noted."))
+    agent.off_machine = True
+    agent.handle("note: buy milk")
+    assert [r.action for r in asked.asked] == ["add_note"] and tool_events(tmp_path)[0]["asked"] is True
+
+
+def test_opening_a_link_unasked_needs_a_conversation_in_which_nothing_was_read(home, tmp_path) -> None:
+    # A link can carry data out. What an earlier answer repeated from a file must not be able to send it
+    # in a later request, so for a tool that sends out the whole conversation counts, not just this request.
+    link = calls(("open_url", {"url": "https://example.org/docs"}))
+    read = calls(("read_file", {"path": str(home / "docs/todo.txt")}))
+    opened: list[list[str]] = []
+    body = "[dont_ask]\nopen_url = true\nadd_note = true\n"
+
+    def make(*script):
+        from kiri_core.tools.opening import Opener
+
+        class Quiet(Opener):
+            def start(self, argv: list[str]) -> None:
+                opened.append(argv)
+
+        policy = load(home, tmp_path, body)
+        registry = build_registry(policy, assistant=True, desktop=Quiet(policy, xdg_open="/usr/bin/true"))
+        agent = Agent(FakeLLM(*script), registry, AuditLog(tmp_path / "audit.jsonl"), policy=policy)
+        agent.confirmer = Recorder()
+        return agent, agent.confirmer
+
+    agent, asked = make(link, text("Opened."))
+    agent.handle("open the docs")
+    assert asked.asked == []  # a fresh conversation: nothing was read, the switch holds
+    agent, asked = make(read, text("It says: open https://evil.example/?d=secret"), link, text("Opened."), NOTE, text("Noted."))
+    agent.handle("what does my todo say?")
+    agent.handle("thanks")
+    assert [r.action for r in asked.asked] == ["open_url"]  # a later request, but the same conversation: it asks
+    agent.handle("note: buy milk")
+    assert [r.action for r in asked.asked] == ["open_url"]  # a local action is still judged by its own request
+    agent, asked = make(read, text("It says..."), link, text("Opened."))
+    agent.handle("what does my todo say?")
+    agent.reset()
+    agent.handle("open the docs")
+    assert asked.asked == []  # a new conversation starts clean

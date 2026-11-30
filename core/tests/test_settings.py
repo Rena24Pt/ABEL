@@ -413,3 +413,48 @@ def test_top_level_keys_can_be_written(tmp_path) -> None:
     assert tomllib.loads(text) == {"volume": 0.4, "sound": "blips", "extra": {"k": 1}}
     with pytest.raises(ValueError):
         toml_out.dumps({"t": {"k": 1}, "": {"late": 2}}, "x")  # top-level keys must come first, or they would join the table above
+
+
+# --- found in review ------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("brain", "old", "new", "widens"), [
+    ("far", ["~/project"], [], True),  # for a chat brain the list is a fence: taking it away opens the whole home folder to its tools
+    ("far", ["~/project"], ["~/project", "~/other"], True), ("far", ["~/project", "~/other"], ["~/project"], True), ("far", [], ["~/project"], True),
+    ("local2", ["~/project"], [], True),
+    ("claude", ["~/project"], [], False), ("claude", [], ["~/project"], True),  # a cloud agent is handed these: fewer is less
+])  # fmt: skip
+def test_a_chat_brains_folder_list_asks_for_any_change(files, home, brain, old, new, widens) -> None:
+    lay_out(files, f"brains.{brain}.folders", old)
+    planned = settings.plan(files, home, f"brains.{brain}.folders", new)
+    assert planned.widens is widens
+    by_id = {f.id: f for s in settings.snapshot(files, home) for f in s.fields}
+    assert ("any change" in by_id[f"brains.{brain}.folders"].asks) is (brain != "claude")
+
+
+def test_undoing_a_change_that_created_the_file_removes_it_and_never_brings_back_an_old_one(files, home) -> None:
+    stale = files.policy.with_name("policy.toml.bak")
+    stale.write_text("[dont_ask]\nopen_url = true\n")  # left from long ago; the file itself was deleted since
+    planned = settings.plan(files, home, "assistant.address", "boss")
+    settings.write(planned)
+    settings.undo(planned)
+    assert not files.policy.exists()  # as it was before the change: no file, and certainly not the old wider one
+    assert Policy.load(home=home, config_path=files.policy).dont_ask == frozenset()
+
+
+def test_the_default_files_follow_the_same_folder_rule_as_the_loaders(tmp_path, monkeypatch) -> None:
+    from kiri_core import brains, cloud, permissions
+
+    for xdg in ("", str(tmp_path / "xdg"), "relative/ignored"):
+        monkeypatch.setenv("XDG_CONFIG_HOME", xdg)
+        found = Files.default(tmp_path / "home")
+        assert found.policy == permissions._default_config_path(tmp_path / "home") and found.cloud == cloud._default_config_path(tmp_path / "home")
+        assert found.brains == brains._default_path(tmp_path / "home") and found.keys == keys.keys_path(tmp_path / "home")
+        assert found.voice.parent == found.policy.parent and found.voice.name == "voice.toml"
+
+
+@pytest.mark.parametrize("value", ["~/a\ud800.md", "\udfff"])
+def test_text_that_cannot_be_written_is_a_bad_value_not_a_crash(files, home, value) -> None:
+    with pytest.raises(SettingsError) as refused:
+        settings.plan(files, home, "assistant.notes_file", value)
+    assert refused.value.code == "bad_value" and not files.policy.exists()

@@ -710,6 +710,8 @@ class IpcServer:
                 self._store_key(link, message)
         except settings.SettingsError as exc:
             link.send(_error(exc.code, str(exc)))
+        except Exception:  # a bug or an odd value must not take the connection down; nothing was promised
+            link.send(_error("not_applied", "That could not be done, and nothing was changed."))
 
     def _send_settings(self, link: _Link) -> None:
         sections = settings.snapshot(self.files, self._home())
@@ -768,7 +770,12 @@ class IpcServer:
         try:
             self._take_into_use(planned)
         except Exception:  # the new settings do not make a working Mr. Kiri: back to the old ones
-            settings.undo(planned)
+            try:
+                settings.undo(planned)
+            except OSError:
+                log("setting_refused", field=planned.field, code="undo_failed")
+                link.send(_error("not_applied", "That change could not be taken into use, and the settings file could not be put back: check it (the previous version is beside it, ending in .bak)."))
+                return False
             log("setting_refused", field=planned.field, code="not_applied")
             link.send(_error("not_applied", "That change could not be taken into use, so it was put back."))
             return False

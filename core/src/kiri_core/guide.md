@@ -531,6 +531,10 @@ One exception, on purpose: once he has used any tool in the same request (read a
 something up), he asks again, switch or no switch. What a file says must never be able to make a change by
 itself. So "remind me in 20 minutes" just happens, and "read my todo and add what it says" shows a card.
 
+Two things are stricter still. Opening a link can carry data out, so with that switch on he still asks once
+anything was read anywhere in the conversation (`/reset` starts a clean one). And a brain that is not on this
+machine never acts without the card: there a model you trust less chooses the action.
+
 ### Changing settings from the avatar
 
 The avatar can list every setting and change one at a time (the control panel will use this). A change that
