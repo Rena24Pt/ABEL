@@ -287,3 +287,65 @@ def test_after_a_change_he_can_still_ask_for_a_yes(world) -> None:
     assert card["action"] == "add_note"  # not switched to "don't ask", so it asks, and the card arrives
     w.him.send({"type": "confirm_response", "id": card["id"], "approved": False})
     w.him.until("assistant_message")
+
+
+# --- /brain add and /brain remove from the chat box -----------------------------------------------------
+
+BRAINS_FILE = ('[defaults]\nchat = "local"\ncloud = "claude"\n\n[brains.local]\nkind = "tools"\nurl = "http://127.0.0.1:8080/v1"\n\n'
+               '[brains.claude]\nkind = "claude-code"\n\n[brains.spare]\nkind = "claude-code"\nmodel = "haiku"\n')  # fmt: skip
+
+
+def command(w: World, line: str, answer: bool | None = None) -> list[dict]:
+    w.him.send({"type": "command", "text": line, "menus": True})
+    seen = []
+    while True:
+        message = w.him.read()
+        seen.append(message)
+        if message["type"] == "confirm_request" and answer is not None:
+            w.him.send({"type": "confirm_response", "id": message["id"], "approved": answer})
+        if message["type"] in ("command_result", "error", "menu"):
+            return seen
+
+
+def test_a_brain_is_added_from_the_chat_box_after_a_yes(world) -> None:
+    from kiri_core.brains import Brains
+
+    w = world()
+    w.files.brains.write_text(BRAINS_FILE)
+    seen = command(w, "/brain add --kind codex --model gpt-5.5-codex mycodex", answer=True)
+    card = next(m for m in seen if m["type"] == "confirm_request")
+    details = dict(map(tuple, card["details"]))
+    assert "mycodex" in card["summary"] and 'kind = "codex"' in details["Will be written"] and "leave" in details["This lets"]
+    assert seen[-1]["type"] == "command_result" and "mycodex" in seen[-1]["text"] and "/cloud --brain mycodex" in seen[-1]["text"]
+    after = Brains.load(config_path=w.files.brains, env={})
+    assert after.all["mycodex"].model == "gpt-5.5-codex" and w.events("setting_changed")[0]["field"] == "brains.mycodex" and w.builds == 2
+
+
+def test_a_no_adds_nothing_and_even_a_local_brain_asks(world) -> None:
+    w = world()
+    w.files.brains.write_text(BRAINS_FILE)
+    seen = command(w, "/brain add --kind tools --url http://localhost:1234/v1 qwen", answer=False)
+    assert any(m["type"] == "confirm_request" for m in seen) and seen[-1]["type"] == "error" and seen[-1]["code"] == "declined"
+    assert w.files.brains.read_text() == BRAINS_FILE and w.builds == 1
+
+
+def test_a_brain_is_removed_after_a_yes_and_the_ones_he_needs_cannot_be(world) -> None:
+    from kiri_core.brains import Brains
+
+    w = world()
+    w.files.brains.write_text(BRAINS_FILE)
+    refused = command(w, "/brain remove local", answer=True)
+    assert [m["type"] for m in refused if m["type"] != "state"] == ["command_result"] and "starts" in refused[-1]["text"]  # no card for what is refused anyway
+    seen = command(w, "/brain remove spare", answer=True)
+    assert any(m["type"] == "confirm_request" for m in seen) and "spare" in seen[-1]["text"]
+    assert set(Brains.load(config_path=w.files.brains, env={}).all) == {"local", "claude"}
+
+
+@pytest.mark.parametrize("line", ["/brain add --kind codex", "/brain add --kind sideways x", "/brain add --kind codex claude", "/brain remove", "/brain remove nosuch",
+                                  "/brain add --kind tools --url ftp://x y"])  # fmt: skip
+def test_bad_add_and_remove_lines_explain_themselves_and_change_nothing(world, line) -> None:
+    w = world()
+    w.files.brains.write_text(BRAINS_FILE)
+    seen = command(w, line, answer=True)
+    assert seen[-1]["type"] == "command_result" and seen[-1]["text"] and not any(m["type"] == "confirm_request" for m in seen)
+    assert w.files.brains.read_text() == BRAINS_FILE

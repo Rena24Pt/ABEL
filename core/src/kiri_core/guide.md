@@ -142,6 +142,20 @@ file, your comments included, stays as it is, and the new brain can be used at o
 By hand: copy a block, give it a new name (lowercase letters, digits, `-` and `_`), change the values,
 and start Mr. Kiri again. `/brain` then lists it and `/brain NAME` switches to it.
 
+**From the chat box.** Enter on `/brain`, then "add a brain", and pick the kind; or write it in one line, the
+name last:
+
+```
+/brain add --kind tools --url http://localhost:1234/v1 qwen
+/brain add --kind tools --url https://api.example.com/v1 --model big-1 --key example bigone
+/brain add --kind claude-code --model opus --modes read_only strong
+/brain add --kind codex mycodex
+```
+
+He shows what will be written and adds it after your yes. `/brain remove NAME` takes one away, also after a
+yes; the brain he starts on, the one for `/cloud` and the rest stand-in cannot be removed until you choose
+another for that. An API key is stored with `/brain key NAME`: the line you type it in is masked.
+
 ### Tool groups
 
 `tools = [...]` chooses what a `tools` brain is offered. A tool that is not offered cannot be called.

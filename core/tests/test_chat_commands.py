@@ -154,10 +154,16 @@ def test_reset_as_a_command(start) -> None:
     assert client.until("reset_done") and agent.history == []
 
 
-@pytest.mark.parametrize("line", ["/brain add", "/brain add qwen", "/brain key venice", "/quit"])
+@pytest.mark.parametrize("line", ["/brain key venice", "/quit"])
 def test_commands_that_need_the_terminal_say_so(start, line: str) -> None:
     client, _, _ = start()
     assert "terminal" in client.command(line).lower()
+
+
+@pytest.mark.parametrize("line", ["/brain add", "/brain add qwen", "/brain remove"])
+def test_an_incomplete_brain_add_or_remove_shows_how_it_is_written(start, line: str) -> None:
+    client, _, _ = start()
+    assert "usage: /brain" in client.command(line).lower()  # since the chat box can add and remove brains
 
 
 def test_a_command_never_reaches_the_model(start) -> None:

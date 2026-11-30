@@ -348,6 +348,41 @@ def _memory_command(agent: Agent, line: str, out: TextIO) -> None:
     print(sanitize(f"Forgotten: {fact.text}"), file=out)
 
 
+BRAIN_ADD_USAGE = (
+    "Usage: /brain add --kind tools --url URL [--model M] [--key KEYNAME] NAME\n"
+    "       /brain add --kind claude-code [--model M] [--modes read_only,workspace] NAME\n"
+    "       /brain add --kind codex [--model M] NAME\n"
+    "The name comes last. Enter on /brain add alone shows the kinds."
+)
+
+
+def parse_brain_add(line: str) -> tuple[str, dict] | None:
+    """The name and settings of a one-line ``/brain add``, or None when the line is not one.
+    Options first, the name last. A server that is not on this machine is marked remote, as the
+    terminal's question-by-question version does."""
+    try:
+        tokens = shlex.split(line)
+    except ValueError:
+        return None
+    if tokens[:2] != ["/brain", "add"]:
+        return None
+    tokens, values = tokens[2:], {}
+    while len(tokens) >= 2 and tokens[0].startswith("--"):
+        flag, value, tokens = tokens[0][2:], tokens[1], tokens[2:]
+        if flag not in ("kind", "url", "model", "key", "modes") or flag in values:
+            return None
+        values[flag] = [m.replace("-", "_") for m in value.split(",") if m] if flag == "modes" else value
+    if len(tokens) != 1 or tokens[0].startswith("--") or values.get("kind") not in ("tools", "claude-code", "codex"):
+        return None
+    settings: dict = {"kind": values["kind"]}
+    if "url" in values:
+        settings["url"] = values["url"]
+        if not is_this_machine(values["url"]):
+            settings["location"] = "remote"
+    settings.update({key: values[key] for key in ("model", "key", "modes") if key in values})
+    return tokens[0], settings
+
+
 def cloud_options(line: str) -> tuple[dict, str] | None:
     """The options of a ``/cloud`` line and the task after them (which may be empty), or None when an
     option is not valid. Options come first; everything after them is the task, so a task may contain dashes.
@@ -467,7 +502,9 @@ def run_text_command(agent: Agent, line: str) -> str:
     out = io.StringIO()
     if not line.startswith("/"):
         return "Commands start with /."
-    if word in ("/quit", "/exit") or (word == "/brain" and rest.split()[:1] in (["add"], ["key"])):
+    if word == "/brain" and rest.split()[:1] in (["add"], ["remove"]):
+        return BRAIN_ADD_USAGE if rest.split()[:1] == ["add"] else "Usage: /brain remove NAME"
+    if word in ("/quit", "/exit") or (word == "/brain" and rest.split()[:1] == ["key"]):
         return "That one only works in the terminal (python -m kiri_core)."
     if word == "/help":
         return HELP

@@ -546,6 +546,9 @@ class IpcServer:
             self.agent.reset()
             link.send({"type": "reset_done"})
             return
+        if self.files is not None and line.split()[:2] in (["/brain", "add"], ["/brain", "remove"]) and len(line.split()) > 2:
+            self._brain_change(link, line)
+            return
         if line == "/cloud" or line.startswith("/cloud "):
             options = commands.parse_cloud_command(line)
             if options is None:
@@ -716,11 +719,39 @@ class IpcServer:
                 for f in s.fields]}
             for s in sections]})  # fmt: skip
 
-    def _apply(self, link: _Link, planned: settings.Planned) -> bool:
+    def _brain_change(self, link: _Link, line: str) -> None:
+        """``/brain add ...`` and ``/brain remove NAME`` from the chat box: always with a card that shows
+        what will be written or removed."""
+        try:
+            if line.split()[1] == "add":
+                parsed = commands.parse_brain_add(line)
+                if parsed is None:
+                    link.send({"type": "command_result", "text": commands.BRAIN_ADD_USAGE})
+                    return
+                name = parsed[0]
+                planned = settings.plan_add_brain(self.files, self._home(), name, parsed[1])
+                kind = parsed[1]["kind"]
+                done = f"Added the brain {name}. " + (f"Talk to it with /brain {name}." if kind == "tools" else f"Send it a task with /cloud --brain {name} TASK.")
+                if parsed[1].get("key"):
+                    done += f" Store its key with /brain key {parsed[1]['key']}."
+            else:
+                words = line.split()
+                if len(words) != 3:
+                    link.send({"type": "command_result", "text": "Usage: /brain remove NAME"})
+                    return
+                planned = settings.plan_remove_brain(self.files, self._home(), words[2])
+                done = f"Removed the brain {words[2]}."
+        except settings.SettingsError as exc:
+            link.send({"type": "command_result", "text": str(exc)})
+            return
+        if self._apply(link, planned, always_ask=True):
+            link.send({"type": "command_result", "text": done})
+
+    def _apply(self, link: _Link, planned: settings.Planned, always_ask: bool = False) -> bool:
         """Make one planned change: ask first when it widens, write, take it into use, log. Anything
         short of all of that leaves the files as they were."""
         log = self.agent.audit.log
-        if planned.widens:
+        if planned.widens or always_ask:
             request = ConfirmRequest(uuid.uuid4().hex[:12], "setting", PermissionLevel.CHANGE, planned.summary, planned.details)
             approved = _IpcConfirmer(link, self.confirm_timeout_s).confirm(request) is True
             link.send({"type": "state", "value": self._at_ease()})
@@ -741,8 +772,9 @@ class IpcServer:
             log("setting_refused", field=planned.field, code="not_applied")
             link.send(_error("not_applied", "That change could not be taken into use, so it was put back."))
             return False
-        log("setting_changed", field=planned.field, asked=planned.widens, old=planned.old, new=planned.new)
-        link.send({"type": "settings_done", "field": planned.field, "ok": True, "asked": planned.widens})
+        asked = planned.widens or always_ask
+        log("setting_changed", field=planned.field, asked=asked, old=planned.old, new=planned.new)
+        link.send({"type": "settings_done", "field": planned.field, "ok": True, "asked": asked})
         self._send_settings(link)
         return True
 

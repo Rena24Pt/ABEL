@@ -136,7 +136,7 @@ def test_a_long_list_is_cut_and_says_so(tmp_path) -> None:
 def test_brain_menu_switches_chat_brains_and_leads_cloud_agents_to_cloud(with_brains) -> None:
     m = menus.menu(with_brains, "/brain")
     by = {i.label: i for i in m.items}
-    assert m.title == "BRAIN" and list(by) == ["local", "far", "claude", "codex"]
+    assert m.title == "BRAIN" and list(by) == ["local", "far", "claude", "codex", "add a brain", "remove a brain"]
     assert by["local"].run == "/brain local" and by["far"].run == "/brain far"
     assert by["claude"].more == "/cloud --brain claude" and by["codex"].more == "/cloud --brain codex"
     assert "talking to it now" in by["local"].detail and "this machine" in by["local"].detail
@@ -426,3 +426,31 @@ def test_every_guide_topic_fits_in_its_menu(agent) -> None:
 
     g = menus.menu(agent, "/guide")
     assert g.note == "" and len(g.items) == len(guide.topics()) + 1  # found live: two topics were cut off at 12 rows
+
+
+# --- adding and removing a brain from the chat box ------------------------------------------------------
+
+
+def test_the_one_line_form_of_brain_add_is_read() -> None:
+    parse = commands.parse_brain_add
+    assert parse("/brain add --kind codex mycodex") == ("mycodex", {"kind": "codex"})
+    assert parse("/brain add --kind codex --model gpt-5.5-codex cx") == ("cx", {"kind": "codex", "model": "gpt-5.5-codex"})
+    assert parse("/brain add --kind claude-code --model opus --modes read_only,workspace strong") == ("strong", {"kind": "claude-code", "model": "opus", "modes": ["read_only", "workspace"]})
+    assert parse("/brain add --kind tools --url http://localhost:1234/v1 qwen") == ("qwen", {"kind": "tools", "url": "http://localhost:1234/v1"})
+    assert parse("/brain add --kind tools --url https://api.venice.example/v1 --model m-1 --key venice venice") == (
+        "venice", {"kind": "tools", "url": "https://api.venice.example/v1", "location": "remote", "model": "m-1", "key": "venice"})
+    for bad in ["/brain add", "/brain add --kind codex", "/brain add mycodex", "/brain add --kind codex a b", "/brain add --kind", "/brain add --nosuch x --kind codex n",
+                "/brain add --kind codex --kind tools n", "/brain add --kind sideways n", "/brain add --kind codex 'unclosed", "/brain add --kind codex --model", "/brain remove x"]:  # fmt: skip
+        assert parse(bad) is None, bad
+
+
+def test_brain_menu_ends_with_add_and_remove(with_brains) -> None:
+    rows = menus.menu(with_brains, "/brain").items
+    assert [(i.label, i.more) for i in rows[-2:]] == [("add a brain", "/brain add"), ("remove a brain", "/brain remove")]
+    add = menus.menu(with_brains, "/brain add")
+    assert add.title == "ADD A BRAIN" and [i.fill for i in add.items] == ["/brain add --kind tools --url ", "/brain add --kind claude-code ", "/brain add --kind codex "]
+    assert all(i.detail for i in add.items) and "name" in add.note
+    remove = menus.menu(with_brains, "/brain remove")
+    assert remove.title == "REMOVE A BRAIN" and [(i.label, i.run) for i in remove.items] == [("far", "/brain remove far"), ("codex", "/brain remove codex")]
+    # "local" is where he starts and "claude" is the brain for /cloud: not offered
+    assert menus.menu(with_brains, "/brain add --kind codex x") is None and menus.menu(with_brains, "/brain remove far") is None

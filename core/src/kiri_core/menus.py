@@ -58,11 +58,12 @@ class Menu:
     note: str = ""
 
 
-def _menu(title: str, items: list[Item], note: str = "", last: Item | None = None, more: str = "type the name instead") -> Menu | None:
-    """A menu of at most MAX_ITEMS rows; ``last`` is a fixed row that is always kept. No rows: no menu."""
-    room = MAX_ITEMS - (1 if last is not None else 0)
+def _menu(title: str, items: list[Item], note: str = "", last: Item | list[Item] | None = None, more: str = "type the name instead") -> Menu | None:
+    """A menu of at most MAX_ITEMS rows; ``last`` is a fixed row (or rows) always kept. No rows: no menu."""
+    fixed = [] if last is None else last if isinstance(last, list) else [last]
+    room = MAX_ITEMS - len(fixed)
     left_out = max(0, len(items) - room)
-    rows = items[:room] + ([last] if last is not None else [])
+    rows = items[:room] + fixed
     if not rows:
         return None
     if left_out:
@@ -91,6 +92,8 @@ def menu(agent: Agent, line: str) -> Menu | None:
     builder = _BARE.get(word)
     if builder is not None and not rest:
         return builder(agent, word)
+    if word == "/brain":
+        return _brain_steps(agent, " ".join(line.split()))
     if word == "/cloud":
         return _cloud(agent, line)
     if word == "/memory":
@@ -129,7 +132,25 @@ def _brains(agent: Agent, word: str) -> Menu | None:
             rows.append(Item(brain.name, ", ".join(x for x in (now, where, brain.model or "") if x), run=f"/brain {brain.name}"))
         else:
             rows.append(Item(brain.name, "cloud agent: send it a task", more=f"/cloud --brain {brain.name}"))
-    return _menu("BRAIN", rows)
+    fixed = [Item("add a brain", "a model server, Claude Code or Codex", more="/brain add"), Item("remove a brain", "", more="/brain remove")]
+    return _menu("BRAIN", rows, last=fixed)
+
+
+def _brain_steps(agent: Agent, line: str) -> Menu | None:
+    """The steps after "add a brain" and "remove a brain". With anything more typed, the command runs."""
+    if agent.session is None:
+        return None
+    if line == "/brain add":
+        rows = [Item("a model server", "OpenAI-compatible: PolyStrata, LM Studio, Ollama, or one on the net", fill="/brain add --kind tools --url "),
+                Item("Claude Code", "a cloud agent you send tasks to", fill="/brain add --kind claude-code "),
+                Item("Codex", "a cloud agent on your ChatGPT login: read-only and workspace", fill="/brain add --kind codex ")]  # fmt: skip
+        return _menu("ADD A BRAIN", rows, note="Then type what is left; the name you give it comes last.")
+    if line == "/brain remove":
+        brains = agent.session.brains
+        keep = {brains.chat, brains.cloud, brains.rest}
+        rows = [Item(name, brain.kind, run=f"/brain remove {name}") for name, brain in brains.all.items() if name not in keep]
+        return _menu("REMOVE A BRAIN", rows, note="The brains he depends on are not listed.")
+    return None
 
 
 def _rest(agent: Agent, word: str) -> Menu | None:
