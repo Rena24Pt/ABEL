@@ -184,6 +184,16 @@ pub fn monitor_of(area: Area, monitors: &[Monitor]) -> Option<&Monitor> {
 }
 
 /// Can the user see this window right now: shown, and on the workspace its monitor displays.
+/// The address the small panel has among the windows he can sit on (no real window has it).
+pub const PANEL: &str = "kiri-panel";
+
+/// The small panel as a window to sit on: `edge` is its top edge on that monitor (left, top,
+/// width). Only the edge matters, so it is one pixel high; it is always on the workspace shown.
+pub fn panel_window(edge: (i32, i32, i32), monitor: &Monitor) -> Window {
+    let area = (monitor.area.0 + edge.0, monitor.area.1 + edge.1, edge.2, 1);
+    Window { address: PANEL.into(), class: "kiri-panel".into(), area, floating: true, fullscreen: false, workspace: monitor.workspace, shown: true }
+}
+
 pub fn on_screen(window: &Window, monitors: &[Monitor]) -> bool {
     window.shown && monitor_of(window.area, monitors).is_some_and(|m| m.workspace == window.workspace || m.special == Some(window.workspace))
 }
@@ -548,6 +558,35 @@ mod tests {
     fn tiled(address: &str, workspace: i64) -> Window {
         let x = if workspace >= 10 { 1942 } else { 22 };
         window(address, (x, 46, 1876, 1012), false, workspace)
+    }
+
+    #[test]
+    fn he_can_sit_on_the_small_panel_as_on_a_window() {
+        let all = monitors();
+        // The small panel on the second monitor: 474 wide, its top edge 700 pixels down, 1100 from the left.
+        let panel = panel_window((1100, 700, 474), &all[1]);
+        assert_eq!((panel.address.as_str(), panel.area), (PANEL, (1920 + 1100, 700, 474, 1)));
+        assert!(panel.floating && !panel.fullscreen && on_screen(&panel, &all));
+        let spot = perch_at(&panel, &all, SITTER, 1100 + 474 / 3).expect("there is room above it");
+        assert_eq!(spot.on.as_deref(), Some(PANEL));
+        assert_eq!(spot.monitor, "HDMI-A-2");
+        assert_eq!(picture_top(&spot, SITTER) + 217, 700); // his seat row rests on the panel's top edge
+        assert!(spot.x + SITTER.figure.0 >= 1100 && spot.x + SITTER.figure.0 + SITTER.figure.2 <= 1100 + 474); // on the edge, not hanging off it
+        // He is still there when asked again, moves with it when it grows upwards, and is lost when it goes.
+        assert_eq!(standing(&spot, std::slice::from_ref(&panel), &all, SITTER), Standing::Same);
+        let taller = panel_window((1100, 620, 474), &all[1]);
+        let Standing::Shifted(moved) = standing(&spot, &[taller], &all, SITTER) else { panic!("he should move with the edge") };
+        assert_eq!((picture_top(&moved, SITTER) + 217, moved.x), (620, spot.x));
+        assert_eq!(standing(&spot, &[], &all, SITTER), Standing::Lost);
+    }
+
+    #[test]
+    fn no_room_above_the_panel_means_he_does_not_sit_on_it() {
+        let all = monitors();
+        assert_eq!(perch_at(&panel_window((1100, 216, 474), &all[1]), &all, SITTER, 1200), None); // one pixel short: his head would be off the top
+        assert!(perch_at(&panel_window((1100, 217, 474), &all[1]), &all, SITTER, 1200).is_some()); // exactly his seated height from the top
+        assert_eq!(perch_at(&panel_window((1100, 700, 90), &all[1]), &all, SITTER, 1100), None); // narrower than he is
+        assert_eq!(perch_at(&panel_window((2400, 700, 474), &all[1]), &all, SITTER, 2400), None); // not on that monitor at all
     }
 
     fn floor_of(name: &str) -> Spot {

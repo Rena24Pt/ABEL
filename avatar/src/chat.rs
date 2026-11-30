@@ -557,13 +557,30 @@ impl Chat {
         self.window.is_visible()
     }
 
+    /// The small panel's top edge on its monitor (left, top, width), for him to sit on. None when it
+    /// is not the small size, not shown, or not laid out yet.
+    pub fn top_edge(&self) -> Option<(i32, i32, i32)> {
+        if self.panel_size.get() != panel::Size::Small || !self.window.is_visible() {
+            return None;
+        }
+        let ((monitor_width, monitor_height), (width, height)) = (self.monitor.get(), (self.window.width(), self.window.height()));
+        if width <= 0 || height <= 0 {
+            return None;
+        }
+        Some(match self.place.get() {
+            Place::Corner { right, bottom } => (monitor_width - right - width, monitor_height - bottom - height, width),
+            Place::Above { left, bottom } => (left, monitor_height - bottom - height, width),
+            Place::Below { left, top } => (left, top, width),
+        })
+    }
+
     /// The panel's size right now.
-    #[allow(dead_code)] // used from the next commit
     pub fn size(&self) -> panel::Size {
         self.panel_size.get()
     }
 
     /// Where his picture is put while the panel has its full size.
+    #[allow(clippy::misnamed_getters)] // "the studio" is where he is put: the stage inside the studio column
     pub fn studio(&self) -> &gtk::Box {
         &self.stage
     }

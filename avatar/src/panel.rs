@@ -74,7 +74,6 @@ pub fn next_size(now: Size, request: Request, full_fits: bool) -> Size {
 }
 
 /// Where he is while the panel has a size.
-#[allow(dead_code)] // used from the next commit (him on the small panel)
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Place {
     /// On the desktop, as without a panel (the small panel is then beside him, or by his head).
@@ -86,7 +85,6 @@ pub enum Place {
 }
 
 /// What matters about him for that.
-#[allow(dead_code)] // used from the next commit (him on the small panel)
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Him {
     pub head_mode: bool,
@@ -98,7 +96,6 @@ pub struct Him {
 /// At full size he is in the studio whatever else (hidden or as a head, he is shown there all the
 /// same and goes back as he was). On the small panel he sits when he is a full, visible body and
 /// there is room.
-#[allow(dead_code)] // used from the next commit (him on the small panel)
 pub fn place_for(size: Size, him: Him) -> Place {
     match size {
         Size::Full => Place::Studio,
