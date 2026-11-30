@@ -23,6 +23,7 @@ The loop never crashes on a model or tool problem: it returns an ``AgentReply`` 
 from __future__ import annotations
 
 import json
+import uuid
 import re
 import time
 from collections.abc import Callable, Collection
@@ -31,6 +32,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
 
+from kiri_core import attachments
 from kiri_core.brains import Brain
 from kiri_core.chats import Chat, Chats, ChatsError, Folder
 from kiri_core.audit import AuditError, AuditLog, new_request_id
@@ -42,6 +44,7 @@ from kiri_core.outgoing import blank_secrets, find_secrets
 from kiri_core.permissions import Policy
 from kiri_core.reminders import Reminders
 from kiri_core.tools import Confirmer, ToolError, ToolRegistry, ToolResult
+from kiri_core.tools.base import ConfirmRequest, PermissionLevel
 from kiri_core.tools.brain import SwitchBrain
 from kiri_core.tools.cloud import CloudCommand, EscalateToCloud
 from kiri_core.tools.files import ListDir, ReadFile
@@ -125,6 +128,7 @@ DEFAULT_MAX_HISTORY_CHARS = 12_000
 # (see end_conversation) and no longer sent along.
 CONVERSATION_PAUSE_S = 60 * 60
 NOTE_TURNS = 10  # how much of a conversation the note is written from
+IMAGE_TURNS = 3  # how many following questions the images he was shown go along with
 NOTE_TURN_CHARS = 400
 NOTHING_TO_NOTE = "NOTHING"  # the model's answer for a conversation not worth remembering
 NOTE_INSTRUCTIONS = (
@@ -285,6 +289,12 @@ class Agent:
         self.persona: str | None = None
         self.rest = RestMode()  # resting while the user plays (see rest.py); the interface listens to it
         self.game_opened = False  # he started a game in this turn: the model's memory is wanted back
+        # Images the user gave him to look at (see attachments.py): the ones for the next message,
+        # and the ones he was last shown, which go along with the next few questions too.
+        self.pending_images: list[attachments.Attachment] = []
+        self._kept_images: list[attachments.Attachment] = []
+        self._kept_for = 0
+        self._images_asked: set[str] = set()  # brains the user said yes to for images, since the start
         # Saved chats (see chats.py). ``saved``: the saved chat this conversation is, if it is one;
         # ``chat_folder``: the folder it is in, whose instructions apply. While either is set the
         # conversation keeps to itself: no general conversation notes go in or come out.
@@ -380,6 +390,51 @@ class Agent:
             return AgentReply(f"I can't write my audit log, so I won't do anything. ({exc})", request_id,
                               "audit_unavailable")  # fmt: skip
 
+    def _images_for_turn(self, request_id: str) -> tuple[list[attachments.Attachment], tuple[str, str] | None]:
+        """The images that go with this message, or why the message is not sent at all.
+
+        New ones are for a brain that can look at images. To one on another machine they go only
+        after the user's yes (as often as that brain's profile says), and never from a local-only
+        folder unless the profile opens those. The ones he was shown last go along with the next
+        few questions, so that "and what is in the corner?" works; nothing is asked again for them.
+        """
+        new, self.pending_images = self.pending_images, []
+        brain = self.brain
+        sees = brain is not None and getattr(brain, "images", False)
+        if not new:
+            if self._kept_images and self._kept_for > 0 and sees:
+                self._kept_for -= 1
+                return self._kept_images, None
+            self._kept_images, self._kept_for = [], 0
+            return [], None
+        if not sees:
+            return [], ("no_images", "The brain I am thinking with cannot look at images. Switch to one that can "
+                                     "(ask me to change brain, or /brain), then send it again.")  # fmt: skip
+        new = new[: attachments.MAX_IMAGES]
+        asked = False
+        if self.off_machine:
+            why = attachments.may_leave(new, opens_local_only=brain.local_only)
+            if why is not None:
+                return [], ("local_only", why)
+            if brain.ask == "always" or (brain.ask == "session" and brain.name not in self._images_asked):
+                asked = True
+                host = (brain.url or "").split("://", 1)[-1].split("/", 1)[0].split("@")[-1]
+                details = [("Brain", brain.name), ("Where", f"another machine: {host}")]
+                details += [(f"Image {n}", f"{image.name} ({max(1, len(image.data) // 1024)} KB)") for n, image in enumerate(new, 1)]
+                details.append(("Kept by them", "as that service keeps what it is sent"))
+                request = ConfirmRequest(id=uuid.uuid4().hex[:8], action="send_images", level=PermissionLevel.CLOUD,
+                                         summary=f"Send {'this image' if len(new) == 1 else f'these {len(new)} images'} to {brain.name}?", details=tuple(details))  # fmt: skip
+                self.audit.log("confirm_request", request_id=request_id, confirm_id=request.id, tool="send_images", level="cloud", summary=request.summary)
+                approved = self.confirmer is not None and self.confirmer.confirm(request) is True
+                self.audit.log("confirm_response", request_id=request_id, confirm_id=request.id, approved=approved)
+                if not approved:
+                    return [], ("declined", "Not sent: the images stay here.")
+                self._images_asked.add(brain.name)
+        self.audit.log("images_sent", request_id=request_id, count=len(new), bytes=sum(len(i.data) for i in new),
+                       brain=brain.name, off_machine=self.off_machine, asked=asked)  # fmt: skip
+        self._kept_images, self._kept_for = new, IMAGE_TURNS
+        return new, None
+
     def end_conversation(self) -> bool:
         """Write a note about the conversation so far into the memory, if there is one to write.
 
@@ -429,6 +484,7 @@ class Agent:
         self._noted = 0
         self._last_turn_at = None
         self._local_only_seen = False
+        self.pending_images, self._kept_images, self._kept_for = [], [], 0
         if self.cloud is not None:
             self.cloud.forget()
 
@@ -626,13 +682,16 @@ class Agent:
                 "That message looks like it contains a secret, and this brain runs on another machine, so "
                 "I did not send it. Remove the secret, or switch to a brain on this machine with /brain.", 0, 0,
             )  # fmt: skip
+        images, refused = self._images_for_turn(request_id)
+        if refused is not None:
+            return self._fail(request_id, refused[0], refused[1], 0, 0)
         self._cost = 0.0
         if self._priced:
             self._day_spent = self.cloud.spent_today() if self.cloud is not None else 0.0
         messages: list[dict[str, Any]] = [{"role": "system", "content": self.system_prompt}]
         for question, answer in self._recent_history():
             messages += [{"role": "user", "content": question}, {"role": "assistant", "content": answer}]
-        messages.append({"role": "user", "content": user_text})
+        messages.append({"role": "user", "content": attachments.as_content(user_text, images)})
 
         budget = self.tool_budget_chars
         tool_calls = 0

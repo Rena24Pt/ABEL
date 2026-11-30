@@ -492,6 +492,7 @@ COMMANDS: tuple[tuple[str, str, str], ...] = (
     ("/help", "/help", "show the commands"),
     ("/guide", "/guide [TOPIC]", "the user guide, or one topic of it"),
     ("/reset", "/reset", "forget the conversation"),
+    ("/attach", "/attach [PATH | clear]", "give him an image file to look at with your next message (or paste one into the chat)"),
     ("/clear", "/clear", "wipe the chat and start fresh, with an empty context (the same as /reset)"),
     ("/load", "/load [NAME]", "load a local model; without a name, list them"),
     ("/unload", "/unload", "free the model's memory"),

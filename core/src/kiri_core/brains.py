@@ -75,7 +75,7 @@ MAX_BRAIN_FOLDERS = 8
 _TRUST_KEYS = {"ask", "folders", "local_only"}
 _KEYS = {
     "tools": {"kind", "url", "model", "timeout_s", "tools", "location", "key", "budget_per_request",
-              "usd_per_mtok_in", "usd_per_mtok_out"} | _TRUST_KEYS,
+              "usd_per_mtok_in", "usd_per_mtok_out", "images"} | _TRUST_KEYS,
     "claude-code": {"kind", "model", "modes", "budget_per_request", "timeout_s"} | _TRUST_KEYS,
     "codex": {"kind", "model", "modes", "timeout_s"} | _TRUST_KEYS,  # no budget: it reports tokens, not money
 }
@@ -114,6 +114,7 @@ class Brain:
     folders: tuple[str, ...] = ()
     # May it be given local-only folders (the notes vault)? Off unless the user says so here.
     local_only: bool = False
+    images: bool = False  # this brain's model can look at images (pasted or attached ones are sent to it)
 
 
 def is_this_machine(url: str) -> bool:
@@ -227,6 +228,10 @@ def _parse(data: dict, path: Path) -> Brains:
                     raise fail(f"brains.{name} uses a key, so its address must be https")
                 values["key"] = table["key"]
             values["tools"] = _choices(table, "tools", TOOL_GROUPS, name, fail)
+            if "images" in table:
+                if table["images"] not in (True, False):
+                    raise fail(f"brains.{name}.images must be true or false")
+                values["images"] = table["images"]
         else:
             values["location"] = "remote"  # a cloud agent is never on this machine
             allowed = CODEX_MODES if kind == "codex" else CLOUD_MODES

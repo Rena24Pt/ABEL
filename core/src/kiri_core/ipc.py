@@ -35,7 +35,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from kiri_core import commands, keys, pages, persona, settings, speech
+from kiri_core import attachments, commands, keys, pages, persona, settings, speech
 from kiri_core import menus as command_menus
 from kiri_core.brains import AGENT_KINDS
 from kiri_core.agent import Agent, AgentReply
@@ -45,7 +45,7 @@ from kiri_core.tools.base import ConfirmRequest, PermissionLevel
 from kiri_core.text import sanitize
 from kiri_core.tools import system as system_tools
 
-PROTOCOL = 6
+PROTOCOL = 7
 MAX_TYPED_CHARS = 200  # how much typed text a suggestion request may carry
 CONTEXT_SIZE_TTL_S = 30.0
 MAX_LINE_BYTES = 64 * 1024
@@ -230,6 +230,16 @@ class _Panel(_Strict):
     action: Literal["toggle", "open", "close"]
 
 
+class _AttachPart(_Strict):
+    """One part of an image the user pasted into the chat (see attachments.py)."""
+
+    type: Literal["attach_part"]
+    id: str = Field(pattern=r"^[a-z0-9]{1,16}$")
+    index: int = Field(ge=0, le=1000)
+    last: bool
+    data: str = Field(max_length=64_000)
+
+
 class _Watch(_Strict):
     """The avatar's full panel is open (or closed again): send it the readouts meanwhile."""
 
@@ -240,9 +250,9 @@ class _Watch(_Strict):
 _INCOMING = {"user_message": _UserMessage, "confirm_response": _ConfirmResponse, "reset": _Reset, "command": _Command,
              "complete": _Complete, "notify": _Notify, "voice": _Voice, "session": _SessionEvent,
              "settings_get": _SettingsGet, "settings_set": _SettingsSet, "key_set": _KeySet,
-             "panel": _Panel, "watch": _Watch, "page_get": _PageGet}  # fmt: skip
+             "panel": _Panel, "watch": _Watch, "page_get": _PageGet, "attach_part": _AttachPart}  # fmt: skip
 # What only the avatar's own connection may send; the notice socket refuses these.
-_MAIN_ONLY = (_SettingsGet, _SettingsSet, _KeySet, _PageGet)
+_MAIN_ONLY = (_SettingsGet, _SettingsSet, _KeySet, _PageGet, _AttachPart)
 
 
 def _parse(line: bytes) -> _Strict | None:
@@ -394,6 +404,8 @@ class IpcServer:
         agent.rest.on_change = self._rest_changed
         agent.about = self._about
         self.confirm_timeout_s = confirm_timeout_s
+        self._attached: list[attachments.Attachment] = []  # images waiting for the user's next message
+        self._pastes = attachments.Pending()
         self._voice_told: set[str] = set()  # kinds of trouble with the online voice already told
         self.voice_pid: Callable[[], int | None] = voice_service_pid  # who is believed about a spoken yes
         self.allowed_uid = os.geteuid() if allowed_uid is None else allowed_uid
@@ -609,6 +621,8 @@ class IpcServer:
                 self._watching(link, message.on)
             elif isinstance(message, _PageGet):
                 self._page(link, message)
+            elif isinstance(message, _AttachPart):
+                self._attach_part(link, message)
             elif isinstance(message, _MAIN_ONLY):
                 self._settings(link, message)
             elif isinstance(message, _Command):
@@ -630,8 +644,12 @@ class IpcServer:
                 link.send(command_menus.as_message(menu, line))
                 return
         if line in ("/reset", "/clear"):
+            self._attached = []
             self.agent.reset()
             link.send({"type": "reset_done"})
+            return
+        if line == "/attach" or line.startswith("/attach "):
+            self._attach_command(link, line[len("/attach"):].strip())
             return
         if self.files is not None and line.split()[:2] in (["/brain", "add"], ["/brain", "remove"]) and len(line.split()) > 2:
             self._brain_change(link, line)
@@ -950,6 +968,52 @@ class IpcServer:
     def _home(self) -> Path:
         return self.agent.policy.home if self.agent.policy is not None else Path.home()
 
+    # --- images to look at -----------------------------------------------------------------------
+
+    def _attached_message(self) -> dict[str, Any]:
+        return {"type": "attached", "images": [{"name": sanitize(image.name), "kb": max(1, len(image.data) // 1024)} for image in self._attached]}
+
+    def _take(self, link: _Link, image: attachments.Attachment) -> None:
+        if len(self._attached) >= attachments.MAX_IMAGES:
+            link.send(_error("too_many", f"At most {attachments.MAX_IMAGES} images go with one message."))
+            return
+        self._attached.append(image)
+        link.send(self._attached_message())
+
+    def _attach_part(self, link: _Link, message: _AttachPart) -> None:
+        """A part of a pasted image. When the last part is in, the image waits for the next message."""
+        try:
+            image = self._pastes.part(message.id, message.index, message.last, message.data)
+        except attachments.AttachError as exc:
+            link.send(_error(exc.code, str(exc)))
+            return
+        if image is not None:
+            self._take(link, image)
+
+    def _attach_command(self, link: _Link, rest: str) -> None:
+        """``/attach PATH`` adds an image file to the next message; ``/attach clear`` drops them;
+        ``/attach`` says what is waiting. The file is read as he reads any file: the private places
+        are refused."""
+        if rest == "clear":
+            self._attached = []
+            link.send(self._attached_message())
+            return
+        if rest:
+            path = rest[1:-1] if len(rest) > 1 and rest[0] == rest[-1] and rest[0] in "\"'" else rest
+            policy = self.agent.policy
+            try:
+                if policy is None:
+                    raise attachments.AttachError("not_available", "Files cannot be attached here.")
+                image = attachments.from_path(policy, path)
+            except attachments.AttachError as exc:
+                link.send(_error(exc.code, str(exc)))
+                return
+            self._take(link, image)
+            return
+        waiting = ", ".join(f"{image.name} ({max(1, len(image.data) // 1024)} KB)" for image in self._attached)
+        link.send({"type": "command_result", "text": sanitize(f"Waiting to go with your next message: {waiting}." if waiting
+                   else "No image is waiting. Paste one into the chat, or /attach PATH. /attach clear drops them.")})  # fmt: skip
+
     def _page(self, link: _Link, message: _PageGet) -> None:
         """One of the panel's pages, as it is now. Nothing is changed by asking."""
         try:
@@ -1200,6 +1264,10 @@ class IpcServer:
         if self.agent.rest.active and not chat_stand_in:
             return self._answer_resting(link, text, spoken)
         link.send({"type": "state", "value": "thinking"})
+        if self._attached:
+            # The images that were waiting go with this message (and the list is empty again).
+            self.agent.pending_images, self._attached = self._attached, []
+            link.send(self._attached_message())
         try:
             reply = self.agent.handle(text)
         except Exception:  # a bug in the core: say so, stay up

@@ -173,6 +173,7 @@ WIDENS: dict[str, Rule] = {
     "brains.*.modes": ADDED,
     "brains.*.folders": ADDED,
     "brains.*.local_only": TURNED_ON,
+    "brains.*.images": TURNED_ON,
     "brains.*.budget_per_request": RAISED,
     "brains.*.ask": LESS_ASKING,
     "brains.*.url": SET,
@@ -208,6 +209,7 @@ _LETS = {
     "brains.*.modes": "This brain may be used in that mode. Full mode works in your real folders, step by step.",
     "brains.*.folders": "This brain is given that folder with every task, or may read it with its tools.",
     "brains.*.local_only": "Your local-only folders (the notes vault) may be sent to this brain.",
+    "brains.*.images": "Images you paste or attach are sent to this brain (asked first, as often as it asks for anything).",
     "brains.*.budget_per_request": "One task for this brain may cost more.",
     "brains.*.ask": "Your own requests to this brain go out without the card that shows what is sent.",
     "brains.*.url": "Everything this brain is sent goes to that address instead.",
@@ -372,6 +374,7 @@ def _brain_specs(brains: Brains) -> list[_Spec]:
                 field("usd_per_mtok_in", "Price of a million input tokens, in US dollars", "number", "Set both prices, or neither: without them nothing is counted."),
                 field("usd_per_mtok_out", "Price of a million output tokens, in US dollars", "number", "Set both prices, or neither."),
                 field("budget_per_request", "Budget for one request", "number", "In your currency. Not set: the general one."),
+                field("images", "Can look at images", "switch", "On when its model takes images: what you paste or attach is then sent to it."),
             ]  # fmt: skip
         else:
             modes = CODEX_MODES if brain.kind == "codex" else CLOUD_MODES
