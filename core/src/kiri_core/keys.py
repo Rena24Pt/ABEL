@@ -6,10 +6,10 @@ or shared without a secret in it. The keys themselves are kept **sealed**:
 - each key is one file, ``$XDG_CONFIG_HOME/kiri/keys/NAME.cred``, encrypted by systemd
   (``systemd-creds --user``) with a secret of this machine (its TPM chip where there is one) and
   bound to this user. Such a file is useless on another machine, on a copied or stolen disk, or
-  in a backup: it can only be opened here, by this user. Opening needs no password, so Abel
-  can start by himself;
+  in a backup: it can only be opened here, by this user. Opening needs no password, so ABEL
+  can start by herself;
 - what this does *not* do: stop a program that already runs as this user on this machine. No
-  scheme that lets him use the key unattended can;
+  scheme that lets her use the key unattended can;
 - where systemd cannot seal (another system), keys fall back to the plain file
   ``keys.toml`` (``[keys]`` section, mode 600), and ``/brain`` says that they are not sealed;
 - a key found in the plain file on a machine that can seal is moved into sealed storage
@@ -150,7 +150,7 @@ def _write_plain(path: Path, keys: dict[str, str]) -> None:
         except OSError:
             raise BrainError("bad_key_file", f"The keys file {path} could not be removed.") from None
         return
-    text = "# Abel's API keys. Keep this file private (mode 600). Managed by /brain key.\n\n[keys]\n"
+    text = "# ABEL's API keys. Keep this file private (mode 600). Managed by /brain key.\n\n[keys]\n"
     text += "".join(f"{key} = {json.dumps(secret)}\n" for key, secret in keys.items())
     write_brains(path, text)
 

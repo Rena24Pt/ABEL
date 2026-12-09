@@ -1,13 +1,13 @@
-"""Rest mode: while the user plays a game, Abel gives the GPU back and rests.
+"""Rest mode: while the user plays a game, ABEL gives the GPU back and rests.
 
 A game is taken to be running when a window is fullscreen on a monitor **and** the GPU is busy,
 for a short while (two looks, ten seconds apart). Then the local model is unloaded (its video
 memory is what a game needs) and stays unloaded: a question asked meanwhile is offered to the
 cloud brain, with the usual confirmation, instead of loading the model again. When no window is
-fullscreen any more for half a minute, he is back; the model returns with the next question.
+fullscreen any more for half a minute, she is back; the model returns with the next question.
 
-The user has the last word: ``/rest on`` rests until ``/rest off``; ``/rest off`` wakes him, and
-if that was a false alarm (a film, a fullscreen editor) he does not rest again until that
+The user has the last word: ``/rest on`` rests until ``/rest off``; ``/rest off`` wakes her, and
+if that was a false alarm (a film, a fullscreen editor) she does not rest again until that
 fullscreen window is gone.
 
 Everything here only *reads* the system (``hyprctl`` for windows, ``nvidia-smi`` for the GPU),
@@ -28,14 +28,14 @@ from collections.abc import Callable
 SAFE_PATH = "/usr/bin:/bin"
 LOOK_EVERY_S = 10.0
 GPU_BUSY_PERCENT = 50  # a film in fullscreen stays well under this; a game does not
-LOOKS_TO_REST = 2  # busy fullscreen looks in a row before he rests (20 s)
-LOOKS_TO_WAKE = 3  # looks in a row without a fullscreen window before he is back (30 s)
-GAME_STARTS_WITHIN_S = 180.0  # after he started a game himself: how long it may take to appear
+LOOKS_TO_REST = 2  # busy fullscreen looks in a row before she rests (20 s)
+LOOKS_TO_WAKE = 3  # looks in a row without a fullscreen window before she is back (30 s)
+GAME_STARTS_WITHIN_S = 180.0  # after she started a game herself: how long it may take to appear
 _PROBE_TIMEOUT_S = 3.0
 
 
 class RestMode:
-    """Whether he is resting, and why. ``on_change(active)`` is called on every change."""
+    """Whether she is resting, and why. ``on_change(active)`` is called on every change."""
 
     def __init__(self, on_change: Callable[[bool], None] | None = None) -> None:
         self.on_change = on_change
@@ -43,15 +43,15 @@ class RestMode:
         self.forced = False  # resting because the user said so, until they say otherwise
         self._busy = 0
         self._calm = 0
-        self._not_a_game = False  # the user woke him during this fullscreen window: leave it be
+        self._not_a_game = False  # the user woke her during this fullscreen window: leave it be
         self._fullscreen = False  # what the last look saw
-        self._expecting_until = 0.0  # he started a game himself: until then, no window is no reason to wake
+        self._expecting_until = 0.0  # she started a game herself: until then, no window is no reason to wake
         self._lock = threading.Lock()
 
     def game_started(self, now: float | None = None) -> None:
-        """He himself just started a game for the user: he rests at once, without waiting to see it
+        """She herself just started a game for the user: she rests at once, without waiting to see it
         (a game takes a minute to open, and its memory is needed before that). If no fullscreen
-        window ever comes, he is back when the wait is over, as after any game."""
+        window ever comes, she is back when the wait is over, as after any game."""
         with self._lock:
             self._expecting_until = (time.monotonic() if now is None else now) + GAME_STARTS_WITHIN_S
             self._not_a_game = False
@@ -93,7 +93,7 @@ class RestMode:
             self._tell(True)
 
     def wake(self) -> None:
-        """The user: be awake. A fullscreen window that is open right now is not a game to him."""
+        """The user: be awake. A fullscreen window that is open right now is not a game to her."""
         with self._lock:
             self._expecting_until = 0.0
             changed = self.active

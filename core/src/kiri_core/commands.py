@@ -1,4 +1,4 @@
-"""Abel's own commands (everything that starts with "/"): never sent to a model.
+"""ABEL's own commands (everything that starts with "/"): never sent to a model.
 
 Used by the dev terminal and, through the IPC server, by the avatar's chat box. A command writes
 what it has to say to ``out``; the ones that need a typed answer (``/brain add``) or a hidden
@@ -32,7 +32,7 @@ _CLOUD_MODES = {"read-only": "read_only", "read_only": "read_only", "workspace":
 HELP = f"""\
 Commands:
   /help    show this help
-  /guide   the user guide: how to use and set up Abel; /guide TOPIC shows one topic
+  /guide   the user guide: how to use and set up ABEL; /guide TOPIC shows one topic
   /reset   forget the conversation so far (the cloud one too)
   /cloud   send a task straight to the cloud brain; you confirm before anything is sent
            {CLOUD_USAGE}
@@ -46,20 +46,20 @@ Commands:
   /brain   list the brains (models with their own settings and tools); /brain NAME switches;
            /brain add creates a new one: it asks a few questions and writes it after your yes
            /brain key NAME stores an API key (you type it hidden; it is never shown or logged)
-  /memory  what Abel remembers about you and of earlier conversations;
+  /memory  what ABEL remembers about you and of earlier conversations;
            /memory forget N removes fact N, /memory forget cN removes conversation note cN
   /save    keep this conversation as a saved chat (and every turn after); /save TITLE names it
   /chats   the saved chats: /chats open N continues one; /chats new FOLDER starts one in a folder;
            /chats rename N TITLE, /chats move N FOLDER, /chats delete N
   /folder  folders for saved chats: /folder add NAME; each can have its own instructions
            (/folder instructions NAME TEXT) and brain (/folder brain NAME BRAIN)
-  /rest    is he resting (he does by himself while a game runs)? /rest on rests now,
-           /rest off wakes him
+  /rest    is she resting (she does by herself while a game runs)? /rest on rests now,
+           /rest off wakes her
   /load    load a local model: /load NAME; without a name it lists them
   /unload  free the model's memory; your next question (or /load) loads a model again
   /model   list the local models; /model NAME switches; /model unload frees the memory
   /quit    leave (Ctrl-D works too)
-Anything else is sent to Abel. Ctrl-C cancels the current question."""
+Anything else is sent to ABEL. Ctrl-C cancels the current question."""
 
 
 def _guide_command(line: str, out: TextIO) -> None:
@@ -297,7 +297,7 @@ def _model_command(agent: Agent, line: str, out: TextIO) -> None:
 
 
 def _rest_command(agent: Agent, line: str, out: TextIO) -> None:
-    """``/rest`` says whether he rests; ``/rest on`` rests now; ``/rest off`` wakes him."""
+    """``/rest`` says whether she rests; ``/rest on`` rests now; ``/rest off`` wakes her."""
     words = line.split()[1:]
     if words == ["on"]:
         agent.rest.rest()
@@ -331,7 +331,7 @@ def _memory_command(agent: Agent, line: str, out: TextIO) -> None:
         print("Remove one with /memory forget N (a fact) or /memory forget cN (a conversation).", file=out)
         return
     if words[0] == "add":
-        # A fact the user writes themselves: the same rules as one he proposes (short, no secrets),
+        # A fact the user writes themselves: the same rules as one she proposes (short, no secrets),
         # and no model is involved. The audit line says that it happened, not what it says.
         text = line.split(None, 2)[2] if len(words) > 1 else ""
         try:
@@ -492,7 +492,7 @@ COMMANDS: tuple[tuple[str, str, str], ...] = (
     ("/help", "/help", "show the commands"),
     ("/guide", "/guide [TOPIC]", "the user guide, or one topic of it"),
     ("/reset", "/reset", "forget the conversation"),
-    ("/attach", "/attach [PATH | clear]", "give him an image file to look at with your next message (or paste one into the chat)"),
+    ("/attach", "/attach [PATH | clear]", "give her an image file to look at with your next message (or paste one into the chat)"),
     ("/clear", "/clear", "wipe the chat and start fresh, with an empty context (the same as /reset)"),
     ("/load", "/load [NAME]", "load a local model; without a name, list them"),
     ("/unload", "/unload", "free the model's memory"),
@@ -500,7 +500,7 @@ COMMANDS: tuple[tuple[str, str, str], ...] = (
     ("/brain", "/brain [NAME]", "list the brains, or switch the one you talk to"),
     ("/cd", "/cd [PATH]", "show or set the current folder"),
     ("/rest", "/rest [on|off]", "rest (free the GPU for a game) or wake up"),
-    ("/memory", "/memory [add TEXT | forget N]", "what he remembers about you; add or remove a fact"),
+    ("/memory", "/memory [add TEXT | forget N]", "what she remembers about you; add or remove a fact"),
     ("/save", "/save [TITLE]", "keep this conversation as a saved chat"),
     ("/chats", "/chats [open N]", "saved chats: continue, rename, move or delete one"),
     ("/folder", "/folder [add NAME]", "folders for saved chats, with their own instructions and brain"),

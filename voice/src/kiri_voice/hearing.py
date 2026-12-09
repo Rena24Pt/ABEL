@@ -99,7 +99,7 @@ def after_wake(heard: str) -> str | None:
     """If what was heard starts with "Mr. Kiri" (as a recogniser might spell it), the rest of it
     (possibly empty: only the name was said). None when it does not start with the name.
 
-    "Mister" is required: the bare name alone is too close to ordinary words to wake him by."""
+    "Mister" is required: the bare name alone is too close to ordinary words to wake her by."""
     match = _WAKE_RE.match(heard)
     if match is None:
         return None
@@ -119,7 +119,7 @@ def speakable(text: str) -> str:
     text = re.sub(r"[*_`#>|]+", "", text)
     text = re.sub(r"^\s*[-•]\s+", "", text, flags=re.MULTILINE)
     text = re.sub(r"(?<=\w)/(?=\w)", " slash ", text) if text.count("/") <= 4 else re.sub(r"\S*/\S*/\S*", "a path, shown in the chat,", text)
-    text = " ".join(text.split())
+    text = " ".join(text.split()).replace("ABEL", "Abel")  # her name is said as a word, not spelled out
     if len(text) > MAX_SPOKEN_CHARS:
         cut = text[:MAX_SPOKEN_CHARS]
         end = max(cut.rfind(". "), cut.rfind("! "), cut.rfind("? "))

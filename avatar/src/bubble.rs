@@ -1,6 +1,6 @@
-//! His speech bubble: a small box with a tail that points at him. It is how he says something
+//! Her speech bubble: a small box with a tail that points at her. It is how she says something
 //! without the chat box: a notice ("Claude Code is done"), and a spoken exchange (what was heard,
-//! and his answer typed out in step with his voice). It takes no keyboard, goes away by itself a
+//! and her answer typed out in step with her voice). It takes no keyboard, goes away by itself a
 //! few seconds after the text is complete, and a click on it puts it away at once.
 //!
 //! The rules (how long, how much text, where it goes) are plain functions with tests; the window
@@ -32,9 +32,9 @@ pub struct Say {
     pub you: Option<String>,
     /// A notice's heading.
     pub heading: Option<String>,
-    /// What he says; None while he is still thinking about what was heard.
+    /// What she says; None while she is still thinking about what was heard.
     pub text: Option<String>,
-    /// Milliseconds per character when the text is typed out with his voice.
+    /// Milliseconds per character when the text is typed out with her voice.
     pub pace: Option<f64>,
     /// A question that needs a yes or a no: its details, short (see `ask_lines`). The text is the question.
     pub ask: Option<Vec<String>>,
@@ -73,7 +73,7 @@ pub fn ask_lines(details: &[(String, String)]) -> Vec<String> {
 
 /// The last line of details that did not fit: such a question is asked in the chat box instead,
 /// where all of it is shown, because a yes must be given to what was read.
-pub const NOT_WHOLE: &str = "all of it: click him";
+pub const NOT_WHOLE: &str = "all of it: click her";
 
 /// How long the bubble stays once its text is complete: 10 to 15 seconds, by length.
 pub fn stays_seconds(chars: usize) -> u64 {
@@ -101,7 +101,7 @@ pub struct Bubble {
     you: gtk::Label,
     heading: gtk::Label,
     text: gtk::Label,
-    tails: [gtk::DrawingArea; 2], // above the box (it is under him), below the box (it is over him)
+    tails: [gtk::DrawingArea; 2], // above the box (it is under her), below the box (it is over her)
     tail_at: Rc<Cell<f64>>,
     leaving: RefCell<Option<glib::SourceId>>,
     typing: RefCell<Option<glib::SourceId>>,
@@ -176,7 +176,7 @@ impl Bubble {
             area.set_visible(false);
             let at = tail_at.clone();
             area.set_draw_func(move |_, cr: &cairo::Context, _, _| {
-                // A triangle in the box's colour with the box's edge, its point towards him.
+                // A triangle in the box's colour with the box's edge, its point towards her.
                 let (x, half, tall) = (at.get(), TAIL.0 / 2.0, TAIL.1);
                 let (base, point) = if down { (-1.0, tall - 1.0) } else { (tall + 1.0, 1.0) };
                 cr.move_to(x - half, base);
@@ -260,7 +260,7 @@ impl Bubble {
         self.tails[0].queue_draw();
     }
 
-    /// Show this. Everything in it is plain text; only his own words get bold and code marks.
+    /// Show this. Everything in it is plain text; only her own words get bold and code marks.
     /// Who is told when it has gone by itself.
     pub fn on_gone(&self, tell: impl Fn() + 'static) {
         self.gone.replace(Some(Box::new(tell)));
@@ -325,7 +325,7 @@ impl Bubble {
                 self.read_and_go(chars.len());
             }
             Some(pace) => {
-                // Typed out by the clock, in step with his voice; whole and formatted at the end.
+                // Typed out by the clock, in step with her voice; whole and formatted at the end.
                 self.text.set_text("");
                 let (weak, began) = (Rc::downgrade(self), Instant::now());
                 let timer = glib::timeout_add_local(Duration::from_millis(30), move || {
@@ -414,11 +414,11 @@ mod tests {
         let lines = ask_lines(&long);
         assert!(lines[0].starts_with("path  ~/Notes/xxx") && lines[0].ends_with('…') && lines[0].chars().count() == ASK_LINE_CHARS);
         assert_eq!(lines[1], "note  one Yes really two");
-        assert_eq!(lines.last().unwrap(), "all of it: click him");
+        assert_eq!(lines.last().unwrap(), "all of it: click her");
         // More details than fit: the first ones, and the pointer to the rest.
         let many: Vec<_> = (0..9).map(|n| pair(&format!("K{n}"), "v")).collect();
         let lines = ask_lines(&many);
-        assert_eq!((lines.len(), lines[5].as_str(), lines[6].as_str()), (ASK_LINES + 1, "k5  v", "all of it: click him"));
+        assert_eq!((lines.len(), lines[5].as_str(), lines[6].as_str()), (ASK_LINES + 1, "k5  v", "all of it: click her"));
     }
 
 }

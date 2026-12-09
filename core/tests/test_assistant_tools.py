@@ -232,7 +232,7 @@ def test_notes_are_appended_and_existing_text_is_kept(registry, home) -> None:
 
 def test_a_new_notes_file_gets_a_heading(registry, home) -> None:
     registry.call("add_note", {"text": "hello"}, confirm=Recorder())
-    assert notes(home).read_text().startswith("# Abel notes\n")
+    assert notes(home).read_text().startswith("# ABEL notes\n")
 
 
 @pytest.mark.parametrize("confirmer", [None, Recorder(False)])

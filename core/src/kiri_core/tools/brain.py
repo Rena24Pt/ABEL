@@ -1,4 +1,4 @@
-"""Changing which brain he thinks with, when the user asks for it in plain words.
+"""Changing which brain she thinks with, when the user asks for it in plain words.
 
 "Switch to the cloud", "go back to the local model": the model calls ``switch_brain``. The user is
 shown where the brain is and asked first, always (it is the model that proposes it). Nothing is

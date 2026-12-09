@@ -1,4 +1,4 @@
-//! The chat box: a small window next to Abel where the user types and reads, and where the
+//! The chat box: a small window next to ABEL where the user types and reads, and where the
 //! core's questions ("may I do this?") are answered.
 //!
 //! It is one window at two sizes. Small, it is a box under her for a quick question. Full, it has a
@@ -134,17 +134,17 @@ pub enum Body {
     Word,
     /// How loaded the machine is, for her readout.
     Load(overlay::Load),
-    /// The panel got this size (closed, small, or full): he moves to where he belongs for it.
+    /// The panel got this size (closed, small, or full): she moves to where she belongs for it.
     Panel(panel::Size),
-    /// The full panel is about to open: he comes to the monitor in use first (and says how big it is).
+    /// The full panel is about to open: she comes to the monitor in use first (and says how big it is).
     Summon,
-    /// Something to say without the chat box: his speech bubble shows it.
+    /// Something to say without the chat box: her speech bubble shows it.
     Bubble,
     /// The box was resized to this width and list height.
     Resized(i32, i32),
     /// The conversation's text size changed (percent): to be remembered.
     Zoom(i32),
-    /// What he is doing changed (for his face and his tie).
+    /// What she is doing changed (for her face and her tie).
     Mood(Mood),
     /// The box was opened (true) or closed.
     Shown(bool),
@@ -152,15 +152,15 @@ pub enum Body {
     Greeting,
     /// An answer of this many characters arrived.
     Answered(usize),
-    /// The expression he chose for his answer (one of his faces).
+    /// The expression she chose for her answer (one of her faces).
     Face(&'static str),
-    /// A notice from a script or a reminder arrived: he comes over to say it.
+    /// A notice from a script or a reminder arrived: she comes over to say it.
     Notice,
     /// Coding agents elsewhere on this PC: how many are working, how many wait for the user.
     Code(u32, u32),
 }
 
-/// What he is doing, as far as the chat box knows.
+/// What she is doing, as far as the chat box knows.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum Mood {
     #[default]
@@ -174,9 +174,9 @@ pub enum Mood {
     NoSignal,
     /// Resting while the user plays: the model is off the GPU.
     Resting,
-    /// The microphone is open: he is listening to the user.
+    /// The microphone is open: she is listening to the user.
     Listening,
-    /// He is saying his answer aloud.
+    /// She is saying her answer aloud.
     Talking,
 }
 
@@ -216,9 +216,9 @@ pub struct Chat {
     /// Itself, for timers started from plain methods.
     me: RefCell<std::rc::Weak<Chat>>,
     /// What the user said aloud, while its answer is awaited with the box closed: the answer goes
-    /// to his speech bubble.
+    /// to her speech bubble.
     heard: RefCell<Option<String>>,
-    /// The question his speech bubble is showing (its id, and how it was asked).
+    /// The question her speech bubble is showing (its id, and how it was asked).
     bubble_asks: RefCell<Option<(String, crate::bubble::Say)>>,
     said: RefCell<Option<crate::bubble::Say>>,
     /// The small size puts itself away when nothing happens in it: the timer for that, and what it goes by.
@@ -273,7 +273,7 @@ pub struct Chat {
     /// Everything in the window: the studio column (full size only) and the chat.
     outer: gtk::Box,
     studio: gtk::Box,
-    /// Where his picture is put at full size.
+    /// Where her picture is put at full size.
     stage: gtk::Box,
     readouts: gtk::Box,
     readouts_shown: RefCell<Vec<panel::Readout>>,
@@ -306,6 +306,9 @@ fn chars_for(width: i32) -> i32 {
 /// How long a readout's bar is, in pixels (the studio's width less its padding).
 const READOUT_BAR: i32 = panel::STUDIO_WIDTH - 30;
 
+/// How wide the name of a detail is on a question's card, when its value sits beside it.
+const DETAIL_NAME_WIDTH: i32 = 96;
+
 /// The accent colour as a style: every other style names it, so one line recolours the window.
 fn accent_style(colour: overlay::Colour) -> String {
     let (red, green, blue) = colour.rgb();
@@ -314,9 +317,9 @@ fn accent_style(colour: overlay::Colour) -> String {
 }
 
 /// What the empty entry line says.
-const ENTRY_HINT: &str = "Ask Abel…   / for commands";
+const ENTRY_HINT: &str = "Ask ABEL…   / for commands";
 
-/// His body's own commands: carried out by the avatar, never sent to the core.
+/// Her body's own commands: carried out by the avatar, never sent to the core.
 fn body_command(text: &str) -> Option<Body> {
     match text {
         "/hide" => Some(Body::Hide),
@@ -364,7 +367,7 @@ impl Chat {
 
         let tag = gtk::Label::new(Some("READY"));
         tag.add_css_class("kiri-tag");
-        let name = gtk::Label::new(Some("Abel"));
+        let name = gtk::Label::new(Some("ABEL"));
         name.add_css_class("kiri-name");
         let sections = gtk::Box::new(gtk::Orientation::Horizontal, 2);
         sections.add_css_class("kiri-sections");
@@ -456,7 +459,7 @@ impl Chat {
         let plus = gtk::Button::with_label("+");
         plus.add_css_class("kiri-plus");
         plus.set_focus_on_click(false);
-        plus.set_tooltip_text(Some("Show him an image (or paste one with Ctrl+V)"));
+        plus.set_tooltip_text(Some("Show her an image (or paste one with Ctrl+V)"));
         footer.append(&plus);
         footer.append(&entry);
         footer.append(&grips[2]);
@@ -780,7 +783,7 @@ impl Chat {
             chat.connect_grip(grip, index);
         }
 
-        chat.set_tag(Tag::NoSignal, "looking for Abel's core…");
+        chat.set_tag(Tag::NoSignal, "looking for ABEL's core…");
         chat.connect();
         chat
     }
@@ -806,13 +809,13 @@ impl Chat {
         self.window.is_visible()
     }
 
-    /// Where his picture is put while the panel has its full size.
-    #[allow(clippy::misnamed_getters)] // "the studio" is where he is put: the stage inside the studio column
+    /// Where her picture is put while the panel has its full size.
+    #[allow(clippy::misnamed_getters)] // "the studio" is where she is put: the stage inside the studio column
     pub fn studio(&self) -> &gtk::Box {
         &self.stage
     }
 
-    /// How big the monitor is (the avatar tells it whenever he is placed).
+    /// How big the monitor is (the avatar tells it whenever she is placed).
     pub fn set_monitor(&self, size: (i32, i32)) {
         if self.monitor.replace(size) != size && self.panel_size.get() == panel::Size::Full {
             self.lay_out_full();
@@ -825,7 +828,7 @@ impl Chat {
         let now = self.panel_size.get();
         let mut next = panel::next_size(now, request, panel::full_fits(self.monitor.get()));
         if next == panel::Size::Full && now != panel::Size::Full {
-            // He comes to the monitor in use first, and says how big it is: the panel opens there.
+            // She comes to the monitor in use first, and says how big it is: the panel opens there.
             self.tell_body(Body::Summon);
             next = panel::next_size(now, request, panel::full_fits(self.monitor.get()));
         }
@@ -876,7 +879,7 @@ impl Chat {
         self.apply_size();
     }
 
-    /// Back from the full size to the box beside him.
+    /// Back from the full size to the box beside her.
     fn become_small(&self) {
         self.leave_full();
         self.panel_size.set(panel::Size::Small);
@@ -999,7 +1002,7 @@ impl Chat {
                     self.show_tab(Tab::Chat);
                 }
                 self.typed(&line);
-                self.refresh_page(); // his own commands (do not disturb) answer nothing: look again
+                self.refresh_page(); // her own commands (do not disturb) answer nothing: look again
             }
             page_view::Act::Fill(start) => {
                 self.entry.set_text(&start);
@@ -1038,7 +1041,7 @@ impl Chat {
         }
     }
 
-    /// The readouts under him in the studio, from what is known right now.
+    /// The readouts under her in the studio, from what is known right now.
     fn draw_readouts(&self) {
         let lines = if self.panel_size.get() == panel::Size::Full { panel::readouts(&self.status.borrow(), self.context.get(), &self.elsewhere.borrow()) } else { Vec::new() };
         if *self.readouts_shown.borrow() == lines {
@@ -1120,7 +1123,7 @@ impl Chat {
         self.zoom_to(state::zoomed(self.zoom.get(), steps));
     }
 
-    /// Have this said in his speech bubble.
+    /// Have this said in her speech bubble.
     fn bubble(&self, say: crate::bubble::Say) {
         self.said.replace(Some(say));
         self.tell_body(Body::Bubble);
@@ -1184,7 +1187,7 @@ impl Chat {
         self.tell_body(Body::Shown(true));
     }
 
-    /// Show the box without taking the keyboard: for what he does by himself (listening, a notice).
+    /// Show the box without taking the keyboard: for what she does by herself (listening, a notice).
     pub fn show_without_focus(&self) {
         self.shown_small();
         self.window.present();
@@ -1374,7 +1377,7 @@ impl Chat {
         }
         let filters = gio::ListStore::new::<gtk::FileFilter>();
         filters.append(&images);
-        let dialog = gtk::FileDialog::builder().title("An image for Abel").modal(false).filters(&filters).build();
+        let dialog = gtk::FileDialog::builder().title("An image for ABEL").modal(false).filters(&filters).build();
         if let Some(pictures) = glib::user_special_dir(glib::UserDirectory::Pictures).filter(|folder| folder.is_dir()) {
             dialog.set_initial_folder(Some(&gio::File::for_path(pictures)));
         }
@@ -1425,7 +1428,7 @@ impl Chat {
         clipboard.read_texture_async(gio::Cancellable::NONE, move |found| {
             let (Some(chat), Ok(Some(texture))) = (weak.upgrade(), found) else { return };
             if chat.connection.borrow().is_none() {
-                return chat.note("Abel's core is not running, so the image went nowhere.");
+                return chat.note("ABEL's core is not running, so the image went nowhere.");
             }
             chat.pastes.set(chat.pastes.get().wrapping_add(1));
             let image = texture.save_to_png_bytes();
@@ -1610,7 +1613,7 @@ impl Chat {
             self.end_key_entry();
             match protocol::key_value(input) {
                 Some(value) if self.connection.borrow().is_some() => self.send(&ToCore::KeySet { name, value }),
-                Some(_) => self.note("Abel's core is not running, so the key was not stored."),
+                Some(_) => self.note("ABEL's core is not running, so the key was not stored."),
                 None => self.note("That is not a key I can store (empty, too long, or more than one line). Nothing was stored."),
             }
             return;
@@ -1647,7 +1650,7 @@ impl Chat {
             }
             return;
         }
-        // His body's own commands are carried out here; they are not the core's business.
+        // Her body's own commands are carried out here; they are not the core's business.
         if let Some(body) = body_command(text) {
             self.tell_body(body);
             return;
@@ -1657,7 +1660,7 @@ impl Chat {
             Typed::Notice(text) => self.note(text),
             Typed::Send(message) => {
                 if self.connection.borrow().is_none() {
-                    self.note("Abel's core is not running, so nobody is there to answer.");
+                    self.note("ABEL's core is not running, so nobody is there to answer.");
                     return;
                 }
                 if let ToCore::UserMessage { text, .. } = &message
@@ -1705,7 +1708,7 @@ impl Chat {
         }
         let mut menu = menu;
         if menu.typed == "/" {
-            // The list of all commands also has his body's own, which the core knows nothing about.
+            // The list of all commands also has her body's own, which the core knows nothing about.
             menu.items.extend(protocol::BODY_COMMANDS.iter().map(|(name, what)| protocol::MenuItem {
                 label: name.to_string(),
                 detail: what.to_string(),
@@ -1780,7 +1783,7 @@ impl Chat {
             picker::Action::Run(text) => {
                 self.draw_picker();
                 if let Some(body) = body_command(&text) {
-                    self.tell_body(body); // one of his body's own: carried out here, never sent
+                    self.tell_body(body); // one of her body's own: carried out here, never sent
                     return;
                 }
                 // What was picked is a command line like a typed one: it is shown and sent as one.
@@ -1882,7 +1885,7 @@ impl Chat {
         self.note(if approved { "You said yes." } else { "You said no." });
     }
 
-    /// The answer given in his speech bubble.
+    /// The answer given in her speech bubble.
     pub fn answer_from_bubble(&self, id: &str, approved: bool) {
         if self.pending.borrow().as_deref() == Some(id) {
             self.answer(approved); // only for the question that bubble showed
@@ -1904,8 +1907,20 @@ impl Chat {
         }
         card.append(&self.text_label(summary, "title"));
         for (key, value) in details {
-            card.append(&self.text_label(&key.to_uppercase(), "key"));
-            card.append(&self.text_label(value, "value"));
+            let name = self.text_label(&key.to_uppercase(), "key");
+            let what = self.text_label(value, "value");
+            if panel::fits_beside(key, value, self.text_width()) {
+                // A short detail sits beside its name: the card is as low as it can be.
+                name.set_size_request(DETAIL_NAME_WIDTH, -1);
+                name.set_valign(gtk::Align::Center);
+                let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                row.append(&name);
+                row.append(&what);
+                card.append(&row);
+            } else {
+                card.append(&name);
+                card.append(&what);
+            }
         }
         let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         buttons.set_halign(gtk::Align::End);
@@ -1926,7 +1941,7 @@ impl Chat {
         card.append(&buttons);
         self.question.append(&card);
         self.pending.replace(Some(id));
-        // Asked while answering something said aloud, the box closed: the question goes into his
+        // Asked while answering something said aloud, the box closed: the question goes into her
         // speech bubble, short, with its two buttons (the whole card is here when the box is
         // opened). Anything that sends data off the machine is always asked here, in full.
         let lines = crate::bubble::ask_lines(details);
@@ -1954,7 +1969,7 @@ impl Chat {
     fn handle(self: &Rc<Self>, message: FromCore) {
         match message {
             FromCore::Hello { protocol } if protocol != protocol::VERSION => {
-                self.set_tag(Tag::NoSignal, "Abel's core speaks another version of the protocol: restart both.");
+                self.set_tag(Tag::NoSignal, "ABEL's core speaks another version of the protocol: restart both.");
             }
             FromCore::Hello { .. } => {
                 // A new connection knows nothing: if something shows the readouts, ask for them again.
@@ -1981,7 +1996,7 @@ impl Chat {
                 }
             }
             FromCore::State { value } => {
-                // While he works the small panel does not put itself away; the wait starts when he is done.
+                // While she works the small panel does not put itself away; the wait starts when she is done.
                 self.busy.set(matches!(value.as_str(), "thinking" | "confirm_request" | "listening" | "speaking"));
                 self.stay();
                 match value.as_str() {
@@ -2040,7 +2055,7 @@ impl Chat {
                 self.meter.set_tooltip_text(protocol::context_meter(context_used, context_size).as_deref());
                 self.tell_body(Body::Answered(text.chars().count()));
                 if let Some(you) = self.heard.take().filter(|_| !self.is_open()) {
-                    // The answer to something said aloud, the box closed: typed out in his bubble.
+                    // The answer to something said aloud, the box closed: typed out in her bubble.
                     self.bubble(crate::bubble::Say { you: Some(you), heading: None, text: Some(text.clone()), pace: protocol::typing_pace(typing_ms), ask: None, ask_id: None, stay: false });
                 }
                 if !actions.is_empty() {
@@ -2075,7 +2090,7 @@ impl Chat {
                 let marked = crate::text::markup(&text);
                 let marked = gtk::pango::parse_markup(&marked, '\0').is_ok().then_some(marked);
                 match protocol::typing_pace(typing_ms) {
-                    // He "talks" in blips: the text is typed out in step with them, then shown whole.
+                    // She "talks" in blips: the text is typed out in step with them, then shown whole.
                     Some(pace) => self.type_out(&answer, text.clone(), marked, pace),
                     None => {
                         if let Some(marked) = marked.as_deref() {
@@ -2113,7 +2128,7 @@ impl Chat {
                 self.tell_body(Body::Code(working, waiting));
             }
             FromCore::Heard { text, answer } => {
-                // A question is open in his speech bubble: what is said now is its answer or
+                // A question is open in her speech bubble: what is said now is its answer or
                 // nothing. A plain yes or no that the core vouches for answers it; anything else
                 // leaves it open (it is never sent on as a new request, which could not be taken
                 // while the question waits).
@@ -2135,7 +2150,7 @@ impl Chat {
                 if text.is_empty() || text.chars().count() > protocol::MAX_TEXT_CHARS || self.connection.borrow().is_none() {
                     return;
                 }
-                // With the box closed the exchange is shown in his speech bubble; it is in the
+                // With the box closed the exchange is shown in her speech bubble; it is in the
                 // conversation all the same.
                 if !self.is_open() {
                     self.heard.replace(Some(text.to_string()));
@@ -2151,7 +2166,7 @@ impl Chat {
             }
             FromCore::Notice { text, title } => {
                 // Shown as it came (plain text, no markup), under its heading. The body is told
-                // first, so that he comes over before the box opens beside him.
+                // first, so that she comes over before the box opens beside her.
                 self.tell_body(Body::Notice);
                 self.newest_chars.set(text.chars().count());
                 self.drop_picker();
@@ -2167,7 +2182,7 @@ impl Chat {
                 if !self.is_open() && self.pending.borrow().is_some() {
                     self.show_without_focus(); // a question waits on her card: it must not be covered, so the box takes both (and no keyboard)
                 } else if !self.is_open() {
-                    // Said in his speech bubble; the card is in the conversation for later.
+                    // Said in her speech bubble; the card is in the conversation for later.
                     self.bubble(crate::bubble::Say { heading: Some(shown_heading), text: Some(text), stay: true, ..Default::default() }); // a notice stays until she is put away
                 }
                 self.scroll_down();
@@ -2228,7 +2243,7 @@ impl Chat {
 
     fn connect(self: &Rc<Self>) {
         let Some(path) = socket_path().filter(|p| p.exists()) else {
-            self.lost("Abel's core is not running.");
+            self.lost("ABEL's core is not running.");
             return;
         };
         let weak = Rc::downgrade(self);
@@ -2240,7 +2255,7 @@ impl Chat {
                     chat.connection.replace(Some(connection));
                     chat.read_next(lines);
                 }
-                Err(_) => chat.lost("Abel's core is not answering."),
+                Err(_) => chat.lost("ABEL's core is not answering."),
             }
         });
     }
@@ -2257,7 +2272,7 @@ impl Chat {
                     }
                     chat.read_next(stream);
                 }
-                _ => chat.lost("Abel's core went away."),
+                _ => chat.lost("ABEL's core went away."),
             }
         });
     }

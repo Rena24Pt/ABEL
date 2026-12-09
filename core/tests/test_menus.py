@@ -316,7 +316,7 @@ def folders_in(tmp_path: Path, *names: str) -> list[Path]:
 def test_cd_offers_recent_folders_home_and_typing_a_path(agent, tmp_path) -> None:
     a, b, cd = folders_in(tmp_path, "a", "b", "c d")
     agent.context = Context()
-    for folder in (b, cd, a):  # a is where he is now; "c d" was before it, b before that
+    for folder in (b, cd, a):  # a is where she is now; "c d" was before it, b before that
         agent.context.change(agent.policy, str(folder))
     m = menus.menu(agent, "/cd")
     assert m.title == "FOLDER" and m.note == "now: ~/a"
@@ -335,7 +335,7 @@ def test_recent_folders_are_kept_newest_first_without_repeats_and_survive_a_rest
     made = folders_in(tmp_path, *[f"f{n}" for n in range(10)])
     kept = tmp_path / "state" / "recent-folders"
     context = Context(recent_file=kept)
-    for folder in [*made, made[3], made[9]]:  # two of them twice; f9 is where he ends
+    for folder in [*made, made[3], made[9]]:  # two of them twice; f9 is where she ends
         context.change(policy, str(folder))
     recent = context.recent_folders(policy)
     assert len(recent) == MAX_RECENT_FOLDERS == 8 and context.cwd == made[9] and made[9] not in recent
@@ -372,53 +372,53 @@ def served(agent, tmp_path):
 
 
 def test_a_command_that_needs_a_choice_is_answered_with_a_menu_and_nothing_runs(served) -> None:
-    him, agent = served
-    him.send({"type": "command", "text": "/rest", "menus": True})
-    answer = him.read()
+    her, agent = served
+    her.send({"type": "command", "text": "/rest", "menus": True})
+    answer = her.read()
     assert answer["type"] == "menu" and answer["for"] == "/rest" and answer["title"] == "REST"
     assert [i["run"] for i in answer["items"]] == ["/rest on", "/rest off"]
-    him.send({"type": "command", "text": "/help"})  # the very next message is this one's answer: the menu sent nothing more
-    assert him.read() == {"type": "state", "value": "thinking"}
-    result = him.read()
+    her.send({"type": "command", "text": "/help"})  # the very next message is this one's answer: the menu sent nothing more
+    assert her.read() == {"type": "state", "value": "thinking"}
+    result = her.read()
     assert result["type"] == "command_result" and "/load" in result["text"]  # the help text, not what /rest would have said
     assert agent.rest.active is False
 
 
 def test_without_the_flag_and_for_a_complete_command_nothing_changes(served) -> None:
-    him, agent = served
-    him.send({"type": "command", "text": "/rest"})
-    assert [him.read()["type"] for _ in range(3)] == ["state", "command_result", "state"]
-    him.send({"type": "command", "text": "/rest", "menus": False})
-    assert [him.read()["type"] for _ in range(3)] == ["state", "command_result", "state"]
-    him.send({"type": "command", "text": "/rest on", "menus": True})  # complete: it runs
+    her, agent = served
+    her.send({"type": "command", "text": "/rest"})
+    assert [her.read()["type"] for _ in range(3)] == ["state", "command_result", "state"]
+    her.send({"type": "command", "text": "/rest", "menus": False})
+    assert [her.read()["type"] for _ in range(3)] == ["state", "command_result", "state"]
+    her.send({"type": "command", "text": "/rest on", "menus": True})  # complete: it runs
     kinds = []
     while kinds[-2:] != ["command_result", "state"]:
-        kinds.append(him.read()["type"])
+        kinds.append(her.read()["type"])
     assert "menu" not in kinds and agent.rest.active is True
 
 
 def test_a_menu_that_fails_to_build_falls_back_to_running_the_command(served, monkeypatch) -> None:
-    him, _ = served
+    her, _ = served
     monkeypatch.setattr(menus, "menu", lambda *a: 1 / 0)
-    him.send({"type": "command", "text": "/rest", "menus": True})
-    assert [him.read()["type"] for _ in range(3)] == ["state", "command_result", "state"]
-    assert "/load" in him.command("/help")  # and the server keeps serving
+    her.send({"type": "command", "text": "/rest", "menus": True})
+    assert [her.read()["type"] for _ in range(3)] == ["state", "command_result", "state"]
+    assert "/load" in her.command("/help")  # and the server keeps serving
 
 
 def test_hello_says_the_version_and_a_menus_value_that_is_not_a_boolean_is_refused(served) -> None:
-    him, _ = served
-    assert him.hello["protocol"] == PROTOCOL == 8
+    her, _ = served
+    assert her.hello["protocol"] == PROTOCOL == 8
     for bad in ["yes", 1, None, [True]]:
-        him.send({"type": "command", "text": "/rest", "menus": bad})
-        assert him.until("error")["code"] == "bad_message"
+        her.send({"type": "command", "text": "/rest", "menus": bad})
+        assert her.until("error")["code"] == "bad_message"
 
 
 def test_reset_and_cloud_lines_still_take_their_own_paths_with_the_flag(served) -> None:
-    him, _ = served
-    him.send({"type": "command", "text": "/reset", "menus": True})
-    assert him.read() == {"type": "reset_done"}
-    him.send({"type": "command", "text": "/cloud", "menus": True})  # no cloud here: no menu, the usage line as always
-    assert him.read()["type"] == "command_result"
+    her, _ = served
+    her.send({"type": "command", "text": "/reset", "menus": True})
+    assert her.read() == {"type": "reset_done"}
+    her.send({"type": "command", "text": "/cloud", "menus": True})  # no cloud here: no menu, the usage line as always
+    assert her.read()["type"] == "command_result"
 
 
 def test_every_guide_topic_fits_in_its_menu(agent) -> None:
@@ -452,7 +452,7 @@ def test_brain_menu_ends_with_add_and_remove(with_brains) -> None:
     assert all(i.detail for i in add.items) and "name" in add.note
     remove = menus.menu(with_brains, "/brain remove")
     assert remove.title == "REMOVE A BRAIN" and [(i.label, i.run) for i in remove.items] == [("far", "/brain remove far"), ("codex", "/brain remove codex")]
-    # "local" is where he starts and "claude" is the brain for /cloud: not offered
+    # "local" is where she starts and "claude" is the brain for /cloud: not offered
     assert menus.menu(with_brains, "/brain add --kind codex x") is None and menus.menu(with_brains, "/brain remove far") is None
 
 

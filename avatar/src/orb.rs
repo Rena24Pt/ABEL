@@ -1,4 +1,4 @@
-//! Abel's orb: a soft, drifting mist with an edge that is never a circle, drawn by code.
+//! ABEL's orb: a soft, drifting mist with an edge that is never a circle, drawn by code.
 //!
 //! It is computed on the CPU, per pixel, at a small size and scaled up: that needs no video
 //! memory (which the local model fills), no new library, and costs a percent or two of one core

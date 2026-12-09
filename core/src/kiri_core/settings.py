@@ -1,4 +1,4 @@
-"""Abel's settings as described fields, changed one at a time.
+"""ABEL's settings as described fields, changed one at a time.
 
 The avatar's control panel draws what this module tells it and holds no knowledge of the files:
 ``snapshot`` lists every setting (a label, a kind, its value, its choices, a line of help), and
@@ -6,8 +6,8 @@ The avatar's control panel draws what this module tells it and holds no knowledg
 else:
 
 - **Is the new value valid?** The whole new file is written as text and read back by the same strict
-  loader that reads it when Abel starts. What that loader would refuse cannot be written.
-- **Does the change widen** what he, or a brain, may do or see? A fixed table (``WIDENS``) says so
+  loader that reads it when ABEL starts. What that loader would refuse cannot be written.
+- **Does the change widen** what she, or a brain, may do or see? A fixed table (``WIDENS``) says so
   for every field. A field the table does not name asks in both directions.
 - **What is written.** ``plan`` writes nothing; ``write`` replaces the file in one step and keeps the
   previous version, and ``undo`` puts it back.
@@ -152,7 +152,7 @@ def ONLINE_VOICE(old: Any, new: Any) -> bool:  # noqa: N802
 
 _ASKS = {ONLINE_VOICE: "asks when you choose the online voice", NEVER: "", BOTH: "asks for any change", ADDED: "asks when you add one", REMOVED: "asks when you remove one",
          TURNED_ON: "asks when you switch it on", RAISED: "asks when you raise it or take the limit away",
-         LESS_ASKING: "asks when he would ask you less often", SET: "asks when you set or move it"}  # fmt: skip
+         LESS_ASKING: "asks when she would ask you less often", SET: "asks when you set or move it"}  # fmt: skip
 
 # Field id -> rule. "*" stands for one name (a brain's, a tool's, a voice setting's). Anything not
 # found here is BOTH: a setting nobody thought about asks whichever way it changes.
@@ -197,15 +197,15 @@ def rule_for(field: str) -> Rule:
 
 # What a widening change allows, for the card. Matched like the table; the last line is the fallback.
 _LETS = {
-    "assistant.editable": "He may write notes in that folder (after asking each time).",
+    "assistant.editable": "She may write notes in that folder (after asking each time).",
     "assistant.notes_file": "Quick notes are added to that file.",
     "assistant.tunnel": "She may turn that VPN tunnel on and off when you ask (asking each time), and say whether it is on.",
-    "deny.paths": "He, and any brain you share a parent folder with, can read what was private until now.",
-    "deny.names": "Files with such names are no longer hidden from him or from cloud brains.",
+    "deny.paths": "She, and any brain you share a parent folder with, can read what was private until now.",
+    "deny.names": "Files with such names are no longer hidden from her or from cloud brains.",
     "local_only.paths": "That folder may be sent to cloud brains like any other.",
-    "dont_ask.*": "He does this without showing you a card first (not right after reading something).",
+    "dont_ask.*": "She does this without showing you a card first (not right after reading something).",
     "defaults.cloud": "Tasks sent with /cloud go to this brain when you name none.",
-    "defaults.rest": "While he rests, your questions go to this brain, which is not on this machine.",
+    "defaults.rest": "While she rests, your questions go to this brain, which is not on this machine.",
     "cloud.allowed_domains": "Commands of a cloud agent in workspace or full mode can reach that site.",
     "cloud.budget_per_request": "One cloud task may cost more.",
     "cloud.budget_per_day": "Cloud tasks may cost more in a day.",
@@ -217,10 +217,10 @@ _LETS = {
     "brains.*.budget_per_request": "One task for this brain may cost more.",
     "brains.*.ask": "Your own requests to this brain go out without the card that shows what is sent.",
     "brains.*.url": "Everything this brain is sent goes to that address instead.",
-    "voice.sound": "The text of answers he says aloud is sent to ElevenLabs, which makes the voice and keeps the text. It is billed by the character.",
+    "voice.sound": "The text of answers she says aloud is sent to ElevenLabs, which makes the voice and keeps the text. It is billed by the character.",
     "voice.eleven_monthly_chars": "More text may be sent to ElevenLabs in a month, which costs more.",
 }
-_LETS_OTHERWISE = "This changes what he or a brain may do or see: check that it is what you want."
+_LETS_OTHERWISE = "This changes what she or a brain may do or see: check that it is what you want."
 
 
 def _lets(field: str) -> str:
@@ -258,21 +258,21 @@ class _Spec:
         return {"switch": False, "list": [], "folders": []}.get(self.kind)
 
 
-_SECTION_TITLES = {"assistant": "Him and his places", "deny": "Private: never readable", "local_only": "Local only: never sent out",
+_SECTION_TITLES = {"assistant": "Her and her places", "deny": "Private: never readable", "local_only": "Local only: never sent out",
                    "dont_ask": "Don't ask first"}  # fmt: skip
 _DONT_ASK_LABELS = {"open_app": "Opening an app", "open_path": "Opening a file or folder", "open_note": "Opening a note in Obsidian",
                     "add_reminder": "Adding a reminder", "cancel_reminder": "Cancelling a reminder", "add_note": "Adding a line to your notes file",
                     "remember": "Remembering a fact about you", "forget": "Forgetting a fact"}  # fmt: skip
 
 _POLICY_SPECS: tuple[_Spec, ...] = (
-    _Spec("assistant.address", "assistant", "How he addresses you", "text", "policy", "assistant", "address", 'A word such as "sir" or your name. Not set: "sir".'),
+    _Spec("assistant.address", "assistant", "How she addresses you", "text", "policy", "assistant", "address", 'A word such as "sir" or your name. Not set: "sir".'),
     _Spec("assistant.notes_file", "assistant", "Notes file", "text", "policy", "assistant", "notes_file", "The one file quick notes are added to."),
-    _Spec("assistant.editable", "assistant", "Folders he may write notes in", "folders", "policy", "assistant", "editable", "Only .md and .txt files, and only after a yes."),
-    _Spec("assistant.system_map", "assistant", "Documents about this machine", "text", "policy", "assistant", "system_map", "A folder of notes about this PC that he may consult."),
+    _Spec("assistant.editable", "assistant", "Folders she may write notes in", "folders", "policy", "assistant", "editable", "Only .md and .txt files, and only after a yes."),
+    _Spec("assistant.system_map", "assistant", "Documents about this machine", "text", "policy", "assistant", "system_map", "A folder of notes about this PC that she may consult."),
     _Spec("assistant.tunnel", "assistant", "VPN tunnel she may switch", "text", "policy", "assistant", "tunnel", "The name of your WireGuard connection in NetworkManager. Not set: she cannot touch the network."),
     _Spec("deny.paths", "deny", "Extra private folders and files", "folders", "policy", "deny", "paths", "Added to the built-in private places, which cannot be changed."),
     _Spec("deny.names", "deny", "Extra private file names", "list", "policy", "deny", "names", 'Name patterns such as "*.secret", private wherever they are.'),
-    _Spec("local_only.paths", "local_only", "Local-only folders", "folders", "policy", "local_only", "paths", "He may read these; they are never sent to a cloud brain unless you share them."),
+    _Spec("local_only.paths", "local_only", "Local-only folders", "folders", "policy", "local_only", "paths", "She may read these; they are never sent to a cloud brain unless you share them."),
     *(_Spec(f"dont_ask.{tool}", "dont_ask", _DONT_ASK_LABELS[tool], "switch", "policy", "dont_ask", tool, "On: done without a card, and logged.",
             default=True if tool in DONT_ASK_BY_DEFAULT else None) for tool in DONT_ASK_TOOLS),
 )  # fmt: skip
@@ -291,10 +291,10 @@ _CLOUD_SPECS: tuple[_Spec, ...] = (
 
 _SECTION_TITLES.update({"cloud": "Cloud tasks: budgets and the workspace", "defaults": "Which brain does what"})
 _ABOUT = {
-    "policy": "What he may and may not touch, his places, and what he does without asking.\nExplained in /guide privacy.",
+    "policy": "What she may and may not touch, her places, and what she does without asking.\nExplained in /guide privacy.",
     "cloud": "Budgets, the workspace folder and limits for cloud tasks.\nExplained in /guide cloud.",
-    "brains": "The models he can think with, and how far each is trusted.\nExplained in /guide brains.",
-    "voice": "How he sounds and when he listens.\nExplained in /guide voice.",
+    "brains": "The models she can think with, and how far each is trusted.\nExplained in /guide brains.",
+    "voice": "How she sounds and when she listens.\nExplained in /guide voice.",
 }
 
 
@@ -311,21 +311,21 @@ def _voice(key: str, label: str, kind: str, help_: str, **more: Any) -> _Spec:
 
 
 _VOICE_SPECS: tuple[_Spec, ...] = (
-    _voice("sound", "How he talks", "choice", "Blips in step with the text, or a spoken voice.", choices=("blips", "voice", "elevenlabs"), default="blips"),
+    _voice("sound", "How she talks", "choice", "Blips in step with the text, or a spoken voice.", choices=("blips", "voice", "elevenlabs"), default="blips"),
     _voice("eleven_voice", "Online voice: which one", "text", "The voice's id at ElevenLabs (from its voice library). Needed for the online voice.", optional=True, pattern=_ELEVEN_ID),
     _voice("eleven_model", "Online voice: model", "text", "ElevenLabs' model id. The fast ones cost less.", default="eleven_flash_v2_5", pattern=_ELEVEN_MODEL),
-    _voice("eleven_monthly_chars", "Online voice: characters a month", "number", "After this many he uses the local voice until next month.", default=20000, limits=(0, 2_000_000)),
+    _voice("eleven_monthly_chars", "Online voice: characters a month", "number", "After this many she uses the local voice until next month.", default=20000, limits=(0, 2_000_000)),
     _voice("blip_pitch", "How high the blips are", "number", "In hertz: 150 (low) to 800 (high).", default=300.0, limits=(150, 800)),
-    _voice("voice", "His spoken voice", "text", "An installed Piper voice, such as en_GB-alan-medium.", default="en_GB-alan-medium", pattern=_VOICE_NAME),
-    _voice("volume", "How loud he is", "number", "0.05 to 1.0 (1.0 is as loud as the system volume allows).", default=0.4, limits=(0.05, 1.0)),
-    _voice("pace", "How slowly he speaks", "number", "0.7 (fast) to 1.5 (slow). For the spoken voice.", default=1.0, limits=(0.7, 1.5)),
-    _voice("expression", "How much his tone varies", "number", "0.2 (flat) to 1.2 (lively). For the spoken voice.", default=0.667, limits=(0.2, 1.2)),
-    _voice("speak", "Which answers he says aloud", "choice", "Those you asked by voice, all of them, or none.", choices=("spoken", "all", "none"), default="spoken"),
-    _voice("wake_word", "Listen all the time for his name", "switch", "Off: he listens only when you press the key. Takes effect when the voice service restarts."),
+    _voice("voice", "Her spoken voice", "text", "An installed Piper voice, such as en_GB-alan-medium.", default="en_GB-alan-medium", pattern=_VOICE_NAME),
+    _voice("volume", "How loud she is", "number", "0.05 to 1.0 (1.0 is as loud as the system volume allows).", default=0.4, limits=(0.05, 1.0)),
+    _voice("pace", "How slowly she speaks", "number", "0.7 (fast) to 1.5 (slow). For the spoken voice.", default=1.0, limits=(0.7, 1.5)),
+    _voice("expression", "How much her tone varies", "number", "0.2 (flat) to 1.2 (lively). For the spoken voice.", default=0.667, limits=(0.2, 1.2)),
+    _voice("speak", "Which answers she says aloud", "choice", "Those you asked by voice, all of them, or none.", choices=("spoken", "all", "none"), default="spoken"),
+    _voice("wake_word", "Listen all the time for her name", "switch", "Off: she listens only when you press the key. Takes effect when the voice service restarts."),
     _voice("microphone", "Microphone", "text", "A PipeWire source name. Not set: the default microphone.", optional=True, pattern=_SOURCE_NAME),
     _voice("model", "Hearing model", "choice", "Bigger hears better and is slower. Takes effect when the voice service restarts.", choices=("tiny.en", "base.en", "small.en"), default="base.en"),
 )  # fmt: skip
-_SECTION_TITLES["voice"] = "His voice"
+_SECTION_TITLES["voice"] = "Her voice"
 
 
 def _voice_specs(home: Path) -> tuple[_Spec, ...]:
@@ -363,9 +363,9 @@ def _brain_specs(brains: Brains) -> list[_Spec]:
     agents = tuple(n for n in names if brains.all[n].kind in AGENT_KINDS)
     away = tuple(n for n in names if brains.all[n].location != "local")
     specs = [
-        _Spec("defaults.chat", "defaults", "The brain he starts on", "choice", "brains", "defaults", "chat", "A brain on this machine.", chat, default=brains.chat, optional=False),
+        _Spec("defaults.chat", "defaults", "The brain she starts on", "choice", "brains", "defaults", "chat", "A brain on this machine.", chat, default=brains.chat, optional=False),
         _Spec("defaults.cloud", "defaults", "The brain for /cloud", "choice", "brains", "defaults", "cloud", "Used when a cloud task names no brain.", agents, default=brains.cloud, optional=False),
-        _Spec("defaults.rest", "defaults", "The stand-in while he rests", "choice", "brains", "defaults", "rest", "Answers while a game has the GPU. None: he says he is resting.", away),
+        _Spec("defaults.rest", "defaults", "The stand-in while she rests", "choice", "brains", "defaults", "rest", "Answers while a game has the GPU. None: she says she is resting.", away),
     ]  # fmt: skip
     for name, brain in brains.all.items():
         def field(key: str, label: str, kind: str, help_: str, **more: Any) -> _Spec:
@@ -376,7 +376,7 @@ def _brain_specs(brains: Brains) -> list[_Spec]:
         if brain.kind == "tools":
             fields += [
                 field("url", "Address", "text", "The server's address (an OpenAI-compatible API)."),
-                field("tools", "Tool groups", "list", "Which of his tools this brain is offered.", choices=TOOL_GROUPS, default=list(TOOL_GROUPS)),
+                field("tools", "Tool groups", "list", "Which of her tools this brain is offered.", choices=TOOL_GROUPS, default=list(TOOL_GROUPS)),
                 field("key", "Name of its API key", "text", "The key itself is stored with /brain key NAME."),
                 field("usd_per_mtok_in", "Price of a million input tokens, in US dollars", "number", "Set both prices, or neither: without them nothing is counted."),
                 field("usd_per_mtok_out", "Price of a million output tokens, in US dollars", "number", "Set both prices, or neither."),
@@ -390,7 +390,7 @@ def _brain_specs(brains: Brains) -> list[_Spec]:
                 fields.append(field("budget_per_request", "Budget for one task", "number", "In your currency. Not set: the general one."))
         if brain.location != "local":
             fields += [
-                field("ask", "How often he asks before sending", "choice", "always, once after each start (session), or never.", choices=ASK_CHOICES, default="always", optional=False),
+                field("ask", "How often she asks before sending", "choice", "always, once after each start (session), or never.", choices=ASK_CHOICES, default="always", optional=False),
                 field("local_only", "May be sent your local-only folders", "switch", "Off unless you trust this brain with your notes."),
             ]  # fmt: skip
         # For a cloud agent the list is what it is handed: more is more. For a chat brain it is a fence
@@ -473,7 +473,7 @@ def _tables(raw: dict) -> dict[str, dict]:
 
 def _text(raw: dict, file: str) -> str:
     try:
-        text = toml_out.dumps(_tables(raw), _ABOUT.get(file, "Abel's settings."))
+        text = toml_out.dumps(_tables(raw), _ABOUT.get(file, "ABEL's settings."))
         text.encode("utf-8")  # a lone surrogate, for one, is text that no file can hold
         return text
     except (ValueError, AttributeError, TypeError):
@@ -524,12 +524,12 @@ _LOADERS: dict[str, Callable[[str, Path], Any]] = {"policy": _load_policy, "clou
 
 
 def _refuse_what_would_break_him(spec: _Spec, value: Any, files: Files, home: Path) -> None:
-    """Changes the loaders accept but that would leave him unable to work: refused before any card."""
+    """Changes the loaders accept but that would leave her unable to work: refused before any card."""
     if spec.id == "defaults.chat":
         brains = _brains(files)
         chosen = brains.all.get(value) if brains is not None and isinstance(value, str) else None
         if chosen is not None and chosen.location != "local":
-            raise SettingsError("not_allowed", f"He starts on a brain on this machine, and {value} is on another one.")
+            raise SettingsError("not_allowed", f"She starts on a brain on this machine, and {value} is on another one.")
     if spec.id == "cloud.workspace" and isinstance(value, str):
         folder = home if value == "~" else home / value[2:] if value.startswith("~/") else Path(value)
         try:
@@ -657,16 +657,16 @@ def plan_add_brain(files: Files, home: Path, name: str, values: dict[str, Any]) 
 def _roles(brains: Brains, name: str) -> list[str]:
     roles = []
     if brains.chat == name:
-        roles.append("he starts on it")
+        roles.append("she starts on it")
     if brains.cloud == name:
         roles.append("it is the brain for /cloud")
     if brains.rest == name:
-        roles.append("it is the stand-in while he rests")
+        roles.append("it is the stand-in while she rests")
     return roles
 
 
 def removable(files: Files, home: Path) -> list[str]:
-    """The brains that may be removed: the ones he does not depend on."""
+    """The brains that may be removed: the ones she does not depend on."""
     brains = _brains(files)
     return [name for name in brains.all if not _roles(brains, name)] if brains is not None else []
 

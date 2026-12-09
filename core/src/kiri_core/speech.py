@@ -1,4 +1,4 @@
-"""The online voice: an answer's text is sent to ElevenLabs, which sends back his voice.
+"""The online voice: an answer's text is sent to ElevenLabs, which sends back her voice.
 
 This is text leaving the machine and it is billed by the character, so the rules of a cloud brain
 apply, decided here in the core (the voice service only plays the file it is handed):
@@ -33,7 +33,7 @@ KEY_NAME = "elevenlabs"  # stored with /brain key elevenlabs
 MAX_SPOKEN = 600  # characters of one answer that are said online; the text itself is on screen
 MAX_SOUND_BYTES = 12 * 1024 * 1024  # about four minutes at 24 kHz, 16 bit, one channel
 RATE = 24000
-TIMEOUT_S = 8.0  # longer than this and he says it with the local voice instead of keeping the answer waiting
+TIMEOUT_S = 8.0  # longer than this and she says it with the local voice instead of keeping the answer waiting
 _VOICE_ID = re.compile(r"^[A-Za-z0-9]{8,64}$")
 _MODEL = re.compile(r"^[a-z0-9_]{3,40}$")
 _CODE = re.compile(r"```.*?(```|\Z)", re.S)
@@ -53,6 +53,7 @@ def spoken_text(text: str) -> str:
     link", marks of bold and code go, and a long answer is cut at the end of a sentence."""
     words = _LINK.sub("the link", _CODE.sub(" ", text))
     words = " ".join(words.replace("**", "").replace("`", "").replace("#", "").split())
+    words = words.replace("ABEL", "Abel")  # her name is written in capitals and said as a word, not spelled out
     if len(words) <= MAX_SPOKEN:
         return words
     cut = words[:MAX_SPOKEN]

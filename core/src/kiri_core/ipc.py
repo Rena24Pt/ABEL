@@ -116,7 +116,7 @@ class _Reset(_Strict):
 
 
 class _Command(_Strict):
-    """One of Abel's own commands ("/load ..."), typed in the chat box. Never sent to a model."""
+    """One of ABEL's own commands ("/load ..."), typed in the chat box. Never sent to a model."""
 
     type: Literal["command"]
     text: str = Field(min_length=1, max_length=MAX_TEXT_CHARS)
@@ -147,7 +147,7 @@ class _Voice(_Strict):
     type: Literal["voice"]
     event: Literal["listening", "quiet", "heard", "speaking", "spoken"]
     text: str | None = Field(default=None, max_length=MAX_HEARD_CHARS)
-    by: Literal["key", "wake"] | None = None  # what started the listening: the user's key, or his name
+    by: Literal["key", "wake"] | None = None  # what started the listening: the user's key, or her name
 
 
 _YES_WORDS = frozenset({"yes", "yeah", "yep", "yes please", "yes do it", "do it", "go ahead", "confirm", "sure", "ok", "okay", "yes sir"})
@@ -467,7 +467,7 @@ class IpcServer:
         self._session_times: list[float] = []
         self._notice_times: list[float] = []
         self._notice_lock = threading.Lock()
-        self._before_rest: str | None = None  # the brain he had before a chat brain stood in for his rest
+        self._before_rest: str | None = None  # the brain she had before a chat brain stood in for her rest
         agent.rest.on_change = self._rest_changed
         agent.about = self._about
         self.confirm_timeout_s = confirm_timeout_s
@@ -528,7 +528,7 @@ class IpcServer:
         except OSError as exc:
             raise IpcError(f"Cannot tell whether {path} is in use: {exc}") from exc
         else:
-            raise IpcError(f"Abel is already running (something is listening on {path}).")
+            raise IpcError(f"ABEL is already running (something is listening on {path}).")
         finally:
             probe.close()
         os.unlink(path)
@@ -740,7 +740,7 @@ class IpcServer:
             try:
                 reply = self.agent.handle_cloud(task, **options)
             except Exception:
-                link.send(_error("internal_error", "Something went wrong inside Abel."))
+                link.send(_error("internal_error", "Something went wrong inside ABEL."))
                 link.send({"type": "state", "value": self._at_ease()})
                 return
             self._send_reply(link, reply)
@@ -1096,7 +1096,7 @@ class IpcServer:
 
     def _attach_command(self, link: _Link, rest: str) -> None:
         """``/attach PATH`` adds an image file to the next message; ``/attach clear`` drops them;
-        ``/attach`` says what is waiting. The file is read as he reads any file: the private places
+        ``/attach`` says what is waiting. The file is read as she reads any file: the private places
         are refused."""
         if rest == "clear":
             self._attached = []
@@ -1200,7 +1200,7 @@ class IpcServer:
             return False
         try:
             self._take_into_use(planned)
-        except Exception:  # the new settings do not make a working Abel: back to the old ones
+        except Exception:  # the new settings do not make a working ABEL: back to the old ones
             try:
                 settings.undo(planned)
             except OSError:
@@ -1262,19 +1262,19 @@ class IpcServer:
     # --- rest mode ------------------------------------------------------------------------------
 
     def _at_ease(self) -> str:
-        """The state he is in when nothing is being asked of him."""
+        """The state she is in when nothing is being asked of her."""
         return "resting" if self.agent.rest.active else "idle"
 
     def _rest_brain(self):
-        """The brain that answers while he rests, if the user named one (``[defaults] rest``)."""
+        """The brain that answers while she rests, if the user named one (``[defaults] rest``)."""
         session = self.agent.session
         name = session.brains.rest if session is not None else None
         return session.brains.all.get(name) if name else None
 
     def _rest_changed(self, active: bool) -> None:
-        """He starts or stops resting. Resting, the local model leaves the GPU; the avatar is told.
-        With a rest brain that is a chat brain, he thinks with that one meanwhile and with the one
-        he had before again afterwards."""
+        """She starts or stops resting. Resting, the local model leaves the GPU; the avatar is told.
+        With a rest brain that is a chat brain, she thinks with that one meanwhile and with the one
+        she had before again afterwards."""
         unloaded = False
         if active and self.agent.models is not None and not self.agent.off_machine:
             try:
@@ -1282,7 +1282,7 @@ class IpcServer:
                 if ready is None or ready():
                     self.agent.models.unload()
                     unloaded = True
-            except Exception:  # noqa: BLE001  (a server that cannot unload: he rests all the same)
+            except Exception:  # noqa: BLE001  (a server that cannot unload: she rests all the same)
                 unloaded = False
         stand_in = self._rest_brain()
         session = self.agent.session
@@ -1294,7 +1294,7 @@ class IpcServer:
             elif not active and self._before_rest is not None and session is not None:
                 before, self._before_rest = self._before_rest, None
                 session.switch(self.agent, before)
-        except Exception:  # noqa: BLE001  (no yes, no key, no such brain: he rests without a stand-in)
+        except Exception:  # noqa: BLE001  (no yes, no key, no such brain: she rests without a stand-in)
             pass
         try:
             self.agent.audit.log("rest", active=active, forced=self.agent.rest.forced, model_unloaded=unloaded,
@@ -1310,7 +1310,7 @@ class IpcServer:
                 pass
 
     def _rest_note(self) -> str:
-        """How a cloud agent standing in for him is told to answer: in his manner, and plainly."""
+        """How a cloud agent standing in for her is told to answer: in her manner, and plainly."""
         manner = self.agent.persona or ""
         return (manner + "\n\n" if manner else "") + (
             "You are answering in place of the local model, which is resting while the user plays a game. "
@@ -1319,16 +1319,16 @@ class IpcServer:
         )
 
     def _answer_resting(self, link: _Link, text: str, spoken: bool = False) -> None:
-        """A question while he rests: the local model stays unloaded. It goes to the cloud brain, which
-        asks for a yes and shows what would be sent, as always; without one, he says he is resting."""
+        """A question while she rests: the local model stays unloaded. It goes to the cloud brain, which
+        asks for a yes and shows what would be sent, as always; without one, she says she is resting."""
         stand_in = self._rest_brain()
         if stand_in is not None and stand_in.kind in AGENT_KINDS and self.agent.cloud is not None:
-            # The rest brain is a cloud agent: it answers in his manner, asked or not as its profile says.
+            # The rest brain is a cloud agent: it answers in her manner, asked or not as its profile says.
             link.send({"type": "state", "value": "thinking"})
             try:
                 reply = self.agent.handle_cloud(text, brain=stand_in.name, note=self._rest_note())
             except Exception:
-                link.send(_error("internal_error", "Something went wrong inside Abel."))
+                link.send(_error("internal_error", "Something went wrong inside ABEL."))
                 link.send({"type": "state", "value": self._at_ease()})
                 return
             if not reply.error_code:
@@ -1356,7 +1356,7 @@ class IpcServer:
         try:
             reply = self.agent.handle_cloud(text)
         except Exception:
-            link.send(_error("internal_error", "Something went wrong inside Abel."))
+            link.send(_error("internal_error", "Something went wrong inside ABEL."))
             link.send({"type": "state", "value": self._at_ease()})
             return
         if reply.error_code == "declined":
@@ -1382,7 +1382,7 @@ class IpcServer:
                 self._attached = taken
                 link.send(self._attached_message())
         except Exception:  # a bug in the core: say so, stay up
-            link.send(_error("internal_error", "Something went wrong inside Abel."))
+            link.send(_error("internal_error", "Something went wrong inside ABEL."))
             link.send({"type": "state", "value": self._at_ease()})
             return
         typing_ms = self._speak(reply.text, spoken) if not reply.error_code else None
@@ -1392,8 +1392,8 @@ class IpcServer:
         session = self.agent.session
         wanted = session.switch_wanted if session is not None else None
         if wanted is not None:
-            # He was asked to think with another brain, and the user said yes to the card: done now
-            # that his answer is out. The conversation starts fresh on the new one.
+            # She was asked to think with another brain, and the user said yes to the card: done now
+            # that her answer is out. The conversation starts fresh on the new one.
             session.switch_wanted = None
             try:
                 brain = session.switch(self.agent, wanted, asked=True)
@@ -1401,11 +1401,11 @@ class IpcServer:
                 link.send({"type": "reset_done"})
                 link.send({"type": "command_result", "text": sanitize(f"Now thinking with {brain.name} ({where}). A fresh conversation.")})
                 self._tell_brain(link)
-            except Exception as exc:  # no key, no such brain any more: he stays as he is, and says so
+            except Exception as exc:  # no key, no such brain any more: she stays as she is, and says so
                 link.send(_error("not_switched", sanitize(f"I could not switch: {exc}")))
         if self.agent.game_opened:
-            # He just started a game for the user: its memory is wanted now, so he rests at once
-            # (after his answer, so that the model is not loaded again to say it).
+            # She just started a game for the user: its memory is wanted now, so she rests at once
+            # (after her answer, so that the model is not loaded again to say it).
             self.agent.game_opened = False
             self.agent.rest.game_started()
 

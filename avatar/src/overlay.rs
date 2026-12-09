@@ -1,4 +1,4 @@
-//! Abel's overlay, as plain rules: when she is on the screen, what her readout says, which colour
+//! ABEL's overlay, as plain rules: when she is on the screen, what her readout says, which colour
 //! she is. The window itself (main.rs) and her orb (orb.rs) only draw what these say.
 //!
 //! She is hidden until called. She appears for three things: the user's key, a notice, and a

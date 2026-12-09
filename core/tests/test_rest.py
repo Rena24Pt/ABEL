@@ -63,7 +63,7 @@ def test_the_user_can_send_him_to_rest_and_wake_him() -> None:
     m.rest()
     assert m.active and m.forced and changes == [True]
     for _ in range(10):
-        m.look(False, None)  # nothing is running: he rests anyway, because he was told to
+        m.look(False, None)  # nothing is running: she rests anyway, because she was told to
     assert m.active
     m.rest()
     assert changes == [True]
@@ -92,7 +92,7 @@ def test_woken_with_nothing_fullscreen_there_is_no_window_to_leave_alone() -> No
     m.wake()
     assert "rest by myself" in m.describe() and "will not rest" not in m.describe()
     m.look(True, 90), m.look(True, 90)
-    assert m.active  # the next game still sends him to rest
+    assert m.active  # the next game still sends her to rest
 
 
 def test_a_failing_listener_does_not_stop_the_rules() -> None:
@@ -161,7 +161,7 @@ def test_the_gpu_is_only_asked_when_a_window_is_fullscreen(monkeypatch, tmp_path
     monkeypatch.setattr(rest, "_run", lambda argv: {"clients": clients({"fullscreen": 2, "workspace": {"id": 1}}), "monitors": MONITORS}.get(argv[-1], "80\n"))
     assert rest.look() == (True, 80)
     monkeypatch.setattr(rest.shutil, "which", lambda name, path=None: None)
-    assert rest.look() == (False, None)  # no Hyprland: he simply never rests by himself
+    assert rest.look() == (False, None)  # no Hyprland: she simply never rests by herself
 
 
 def test_the_watcher_looks_until_stopped_and_survives_a_failed_look() -> None:
@@ -244,18 +244,18 @@ def running(tmp_path: Path):
 
 def test_going_to_rest_unloads_the_model_and_tells_the_avatar(running, tmp_path: Path) -> None:
     server, agent, llm, models, _ = running()
-    him = Client(server.path)
-    assert him.until("hello")["state"] == "idle"
+    her = Client(server.path)
+    assert her.until("hello")["state"] == "idle"
     agent.rest.look(True, 90), agent.rest.look(True, 90)
-    assert him.until("state")["value"] == "resting"
+    assert her.until("state")["value"] == "resting"
     assert models.unloads == 1
     for _ in range(LOOKS_TO_WAKE):
         agent.rest.look(False, None)
-    assert him.until("state")["value"] == "idle"
+    assert her.until("state")["value"] == "idle"
     assert models.unloads == 1 and llm.calls == []  # waking loads nothing by itself
     log = (tmp_path / "audit.jsonl").read_text()
     assert '"event":"rest","active":true' in log and '"model_unloaded":true' in log and '"active":false' in log
-    him.close()
+    her.close()
 
 
 def test_a_model_that_is_not_loaded_is_not_unloaded_again(running) -> None:
@@ -268,62 +268,62 @@ def test_a_model_that_is_not_loaded_is_not_unloaded_again(running) -> None:
 def test_an_avatar_that_connects_while_he_rests_is_told_so(running) -> None:
     server, agent, *_ = running()
     agent.rest.rest()
-    him = Client(server.path)
-    assert him.until("hello")["state"] == "resting"
-    him.close()
+    her = Client(server.path)
+    assert her.until("hello")["state"] == "resting"
+    her.close()
 
 
 def test_a_question_while_resting_never_reaches_the_local_model(running) -> None:
     server, agent, llm, models, _ = running(text("should never be said"))
     agent.rest.rest()
-    him = Client(server.path)
-    him.until("hello")
-    him.send({"type": "user_message", "text": "What is on my disk?"})
-    answer = him.until("assistant_message")
+    her = Client(server.path)
+    her.until("hello")
+    her.send({"type": "user_message", "text": "What is on my disk?"})
+    answer = her.until("assistant_message")
     assert "resting" in answer["text"] and "/rest off" in answer["text"]
-    assert him.until("state")["value"] == "resting"
+    assert her.until("state")["value"] == "resting"
     assert llm.calls == []  # the model stays where it is: unloaded
-    him.close()
+    her.close()
 
 
 def test_with_a_cloud_brain_the_question_is_offered_to_it_after_a_yes(running) -> None:
     server, agent, llm, models, backend = running(cloud=True)
     agent.rest.rest()
-    him = Client(server.path)
-    him.until("hello")
-    him.send({"type": "user_message", "text": "Explain what a mutex is."})
-    card = him.until("confirm_request")
+    her = Client(server.path)
+    her.until("hello")
+    her.send({"type": "user_message", "text": "Explain what a mutex is."})
+    card = her.until("confirm_request")
     assert card["level"] == "cloud" and "Explain what a mutex is." in json.dumps(card["details"])
     assert backend.requests == []  # nothing left the machine before the yes
-    him.send({"type": "confirm_response", "id": card["id"], "approved": True})
-    answer = him.until("assistant_message")
+    her.send({"type": "confirm_response", "id": card["id"], "approved": True})
+    answer = her.until("assistant_message")
     assert answer["text"] == "From the cloud: 42." and answer["source"] != "local"
-    assert him.until("state")["value"] == "resting" and llm.calls == []
-    him.close()
+    assert her.until("state")["value"] == "resting" and llm.calls == []
+    her.close()
 
 
 def test_a_no_to_the_cloud_keeps_it_here(running) -> None:
     server, agent, llm, models, backend = running(cloud=True)
     agent.rest.rest()
-    him = Client(server.path)
-    him.until("hello")
-    him.send({"type": "user_message", "text": "Explain what a mutex is."})
-    card = him.until("confirm_request")
-    him.send({"type": "confirm_response", "id": card["id"], "approved": False})
-    answer = him.until("assistant_message")
+    her = Client(server.path)
+    her.until("hello")
+    her.send({"type": "user_message", "text": "Explain what a mutex is."})
+    card = her.until("confirm_request")
+    her.send({"type": "confirm_response", "id": card["id"], "approved": False})
+    answer = her.until("assistant_message")
     assert "resting" in answer["text"] and backend.requests == [] and llm.calls == []
-    him.close()
+    her.close()
 
 
 def test_awake_again_questions_go_to_the_local_model(running) -> None:
     server, agent, llm, *_ = running(text("Here I am."))
     agent.rest.rest()
     agent.rest.wake()
-    him = Client(server.path)
-    assert him.until("hello")["state"] == "idle"
-    him.send({"type": "user_message", "text": "hello"})
-    assert him.until("assistant_message")["text"] == "Here I am."
-    him.close()
+    her = Client(server.path)
+    assert her.until("hello")["state"] == "idle"
+    her.send({"type": "user_message", "text": "hello"})
+    assert her.until("assistant_message")["text"] == "Here I am."
+    her.close()
 
 
 def test_the_rest_command(running) -> None:
@@ -344,7 +344,7 @@ def test_a_game_he_started_himself_sends_him_to_rest_at_once_and_is_waited_for()
     for second in range(0, 170, 10):
         m.look(False, None, now=1000.0 + second)
     assert m.active and changes == [True]
-    # It appeared: he stays resting while it is there, and wakes as usual when it is gone.
+    # It appeared: she stays resting while it is there, and wakes as usual when it is gone.
     m.look(True, 90, now=1100.0)
     for second in (1300.0, 1310.0, 1320.0):
         m.look(False, None, now=second)

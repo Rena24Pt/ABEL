@@ -39,7 +39,7 @@ class World:
                                 files=self.files, rebuild=self.build)  # fmt: skip
         self.server.start()
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
-        self.him = Client(tmp_path / "kiri.sock")
+        self.her = Client(tmp_path / "kiri.sock")
 
     def build(self) -> Agent:
         self.builds += 1
@@ -57,13 +57,13 @@ class World:
 
     def set(self, field: str, value, answer: bool | None = None) -> list[dict]:
         """Send one change; answer a card if one comes. Returns the messages up to the result."""
-        self.him.send({"type": "settings_set", "field": field, "value": value})
+        self.her.send({"type": "settings_set", "field": field, "value": value})
         seen = []
         while True:
-            message = self.him.read()
+            message = self.her.read()
             seen.append(message)
             if message["type"] == "confirm_request" and answer is not None:
-                self.him.send({"type": "confirm_response", "id": message["id"], "approved": answer})
+                self.her.send({"type": "confirm_response", "id": message["id"], "approved": answer})
             if message["type"] in ("settings_done", "error"):
                 return seen
 
@@ -87,9 +87,9 @@ def fields(message: dict) -> dict:
 
 def test_the_settings_are_listed(world) -> None:
     w = world()
-    assert w.him.hello["protocol"] == PROTOCOL == 8
-    w.him.send({"type": "settings_get"})
-    listed = w.him.until("settings")
+    assert w.her.hello["protocol"] == PROTOCOL == 8
+    w.her.send({"type": "settings_get"})
+    listed = w.her.until("settings")
     by_id = fields(listed)
     assert by_id["dont_ask.open_app"]["value"] is True and by_id["assistant.address"]["value"] == "sir"
     assert set(by_id["dont_ask.open_app"]) == {"id", "label", "kind", "value", "choices", "help", "asks"}
@@ -100,7 +100,7 @@ def test_a_change_that_does_not_widen_is_made_at_once(world) -> None:
     w = world()
     seen = w.set("dont_ask.open_app", False)
     assert [m["type"] for m in seen] == ["settings_done"] and seen[0] == {"type": "settings_done", "field": "dont_ask.open_app", "ok": True, "asked": False}
-    assert fields(w.him.until("settings"))["dont_ask.open_app"]["value"] is False  # a fresh list follows
+    assert fields(w.her.until("settings"))["dont_ask.open_app"]["value"] is False  # a fresh list follows
     assert "open_app = false" in w.files.policy.read_text() and w.files.policy.with_name("policy.toml.by-hand").read_text().startswith("# by hand")
     changed = w.events("setting_changed")
     assert len(changed) == 1 and (changed[0]["field"], changed[0]["asked"], changed[0]["old"], changed[0]["new"]) == ("dont_ask.open_app", False, True, False)
@@ -136,10 +136,10 @@ def test_no_answer_makes_nothing_happen(world) -> None:
 def test_a_lost_connection_while_the_card_is_open_makes_nothing_happen(world) -> None:
     w = world()
     before = w.files.policy.read_bytes()
-    w.him.send({"type": "settings_set", "field": "dont_ask.add_note", "value": True})
-    w.him.until("confirm_request")
-    w.him.file.close()  # both: a socket with a file object on it stays open until the file is closed too
-    w.him.sock.close()
+    w.her.send({"type": "settings_set", "field": "dont_ask.add_note", "value": True})
+    w.her.until("confirm_request")
+    w.her.file.close()  # both: a socket with a file object on it stays open until the file is closed too
+    w.her.sock.close()
     again = None
     for _ in range(50):  # the server lets go of the old connection, then takes a new one
         try:
@@ -155,18 +155,18 @@ def test_a_lost_connection_while_the_card_is_open_makes_nothing_happen(world) ->
 def test_the_change_is_in_use_right_away(world) -> None:
     w = world(calls(("add_note", {"text": "buy milk"})), text("Noted, sir."))
     w.set("dont_ask.add_note", True, answer=True)
-    w.him.until("settings")
-    w.him.send({"type": "user_message", "text": "note: buy milk"})
+    w.her.until("settings")
+    w.her.send({"type": "user_message", "text": "note: buy milk"})
     kinds = []
     while "assistant_message" not in kinds:
-        kinds.append(w.him.read()["type"])
+        kinds.append(w.her.read()["type"])
     assert "confirm_request" not in kinds and "buy milk" in (w.home / "notes.md").read_text()
 
 
 def test_the_conversation_and_the_current_folder_survive_a_change(world) -> None:
     w = world(text("Hello, sir."))
-    w.him.send({"type": "user_message", "text": "hi"})
-    w.him.until("assistant_message")
+    w.her.send({"type": "user_message", "text": "hi"})
+    w.her.until("assistant_message")
     w.server.agent.context.change(w.server.agent.policy, str(w.home / "docs"))
     first = w.server.agent
     w.set("assistant.address", "boss")
@@ -184,7 +184,7 @@ def test_a_change_that_cannot_be_taken_into_use_is_put_back(world) -> None:
     assert w.files.policy.read_bytes() == before and w.server.agent is first
     assert w.events("setting_refused")[0]["code"] == "not_applied" and w.events("setting_changed") == []
     w.fail_rebuild = False
-    assert w.set("assistant.address", "boss")[-1]["ok"] is True  # and he keeps serving
+    assert w.set("assistant.address", "boss")[-1]["ok"] is True  # and she keeps serving
 
 
 @pytest.mark.parametrize("message", [
@@ -197,21 +197,21 @@ def test_a_change_that_cannot_be_taken_into_use_is_put_back(world) -> None:
 def test_bad_requests_are_refused_without_side_effects(world, message) -> None:
     w = world()
     before = w.files.policy.read_bytes()
-    w.him.send(message)
-    assert w.him.until("error")["code"] in ("bad_message", "unknown_setting", "bad_value", "unchanged")
+    w.her.send(message)
+    assert w.her.until("error")["code"] in ("bad_message", "unknown_setting", "bad_value", "unchanged")
     assert w.files.policy.read_bytes() == before and w.builds == 1
 
 
 def test_a_key_is_stored_and_never_comes_back(world, capfd) -> None:
     w = world()
-    w.him.send({"type": "key_set", "name": "venice", "value": FAKE_KEY})
-    seen = [w.him.read()]
+    w.her.send({"type": "key_set", "name": "venice", "value": FAKE_KEY})
+    seen = [w.her.read()]
     while seen[-1]["type"] not in ("settings_done", "error"):
-        seen.append(w.him.read())
+        seen.append(w.her.read())
     assert seen[-1] == {"type": "settings_done", "field": "keys.venice", "ok": True, "asked": False}
     assert keys.has_key("venice", w.files.keys) and keys.read_key("venice", w.files.keys) == FAKE_KEY
-    w.him.send({"type": "settings_get"})
-    seen.append(w.him.until("settings"))
+    w.her.send({"type": "settings_get"})
+    seen.append(w.her.until("settings"))
     out = capfd.readouterr()
     assert FAKE_KEY not in json.dumps(seen) and FAKE_KEY not in w.audit_path.read_text() and FAKE_KEY not in out.out + out.err
     assert [(e["field"], "new" in e, "old" in e) for e in w.events("setting_changed")] == [("keys.venice", False, False)]
@@ -222,8 +222,8 @@ def test_a_key_is_stored_and_never_comes_back(world, capfd) -> None:
                                  {"name": "../x", "value": FAKE_KEY}, {"name": "venice", "value": FAKE_KEY + "\x00"}, {"name": "venice", "value": 5}])  # fmt: skip
 def test_a_bad_key_message_is_refused_and_the_value_is_not_echoed(world, bad) -> None:
     w = world()
-    w.him.send({"type": "key_set", **bad})
-    error = w.him.until("error")
+    w.her.send({"type": "key_set", **bad})
+    error = w.her.until("error")
     assert error["code"] == "bad_message"  # refused as a message, before anything looks at the value
     assert FAKE_KEY not in json.dumps(error) and not keys.has_key("venice", w.files.keys)
     assert not w.audit_path.exists() or FAKE_KEY not in w.audit_path.read_text()
@@ -254,10 +254,10 @@ def test_without_settings_files_the_messages_say_so(tmp_path) -> None:
     server.start()
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        him = Client(tmp_path / "kiri.sock")
+        her = Client(tmp_path / "kiri.sock")
         for message in [{"type": "settings_get"}, {"type": "settings_set", "field": "assistant.address", "value": "x"}, {"type": "key_set", "name": "venice", "value": FAKE_KEY}]:
-            him.send(message)
-            assert him.until("error")["code"] == "not_available"
+            her.send(message)
+            assert her.until("error")["code"] == "not_available"
     finally:
         server.close()
 
@@ -286,12 +286,12 @@ def test_after_a_change_he_can_still_ask_for_a_yes(world) -> None:
     # The rebuilt agent must keep the connection to the person: without it every later change would be refused unseen.
     w = world(calls(("add_note", {"text": "buy milk"})), text("Very good, sir."))
     w.set("assistant.address", "boss")
-    w.him.until("settings")
-    w.him.send({"type": "user_message", "text": "note: buy milk"})
-    card = w.him.until("confirm_request")
+    w.her.until("settings")
+    w.her.send({"type": "user_message", "text": "note: buy milk"})
+    card = w.her.until("confirm_request")
     assert card["action"] == "add_note"  # not switched to "don't ask", so it asks, and the card arrives
-    w.him.send({"type": "confirm_response", "id": card["id"], "approved": False})
-    w.him.until("assistant_message")
+    w.her.send({"type": "confirm_response", "id": card["id"], "approved": False})
+    w.her.until("assistant_message")
 
 
 # --- /brain add and /brain remove from the chat box -----------------------------------------------------
@@ -301,13 +301,13 @@ BRAINS_FILE = ('[defaults]\nchat = "local"\ncloud = "claude"\n\n[brains.local]\n
 
 
 def command(w: World, line: str, answer: bool | None = None) -> list[dict]:
-    w.him.send({"type": "command", "text": line, "menus": True})
+    w.her.send({"type": "command", "text": line, "menus": True})
     seen = []
     while True:
-        message = w.him.read()
+        message = w.her.read()
         seen.append(message)
         if message["type"] == "confirm_request" and answer is not None:
-            w.him.send({"type": "confirm_response", "id": message["id"], "approved": answer})
+            w.her.send({"type": "confirm_response", "id": message["id"], "approved": answer})
         if message["type"] in ("command_result", "error", "menu"):
             return seen
 
@@ -358,9 +358,9 @@ def test_bad_add_and_remove_lines_explain_themselves_and_change_nothing(world, l
 
 def test_a_value_that_cannot_be_encoded_is_refused_and_he_keeps_serving(world) -> None:
     w = world()
-    w.him.file.write(b'{"type": "settings_set", "field": "assistant.notes_file", "value": "~/a\\ud800.md"}\n')
-    w.him.file.flush()
-    assert w.him.until("error")["code"] in ("bad_value", "bad_message")
+    w.her.file.write(b'{"type": "settings_set", "field": "assistant.notes_file", "value": "~/a\\ud800.md"}\n')
+    w.her.file.flush()
+    assert w.her.until("error")["code"] in ("bad_value", "bad_message")
     assert w.set("assistant.address", "boss")[-1]["ok"] is True
 
 
@@ -373,21 +373,21 @@ def test_a_chat_is_opened_from_the_chat_box_and_the_next_message_is_kept_in_it(w
     seen = command(w, "/chats")
     assert seen[-1]["type"] == "menu" and seen[-1]["title"] == "CHATS"
     assert "Continuing chat 1" in command(w, f"/chats open {chat.id}")[-1]["text"]
-    w.him.send({"type": "user_message", "text": "remind me"})
-    w.him.until("assistant_message")
+    w.her.send({"type": "user_message", "text": "remind me"})
+    w.her.until("assistant_message")
     assert [t.question for t in w.store.turns(chat.id)] == ["what is a subnet?", "remind me"]
 
 
 def test_a_settings_change_in_the_middle_of_a_saved_chat_keeps_the_chat(world) -> None:
     w = world(text("One."), text("Two."))
-    w.him.send({"type": "user_message", "text": "hello there"})
-    w.him.until("assistant_message")
+    w.her.send({"type": "user_message", "text": "hello there"})
+    w.her.until("assistant_message")
     assert "Saved as chat 1" in command(w, "/save")[-1]["text"]
     w.set("assistant.address", "boss")
-    w.him.until("settings")
+    w.her.until("settings")
     assert w.server.agent.saved is not None and w.server.agent.saved.id == 1
-    w.him.send({"type": "user_message", "text": "and now?"})
-    w.him.until("assistant_message")
+    w.her.send({"type": "user_message", "text": "and now?"})
+    w.her.until("assistant_message")
     assert w.store.get(1).turns == 2
 
 
@@ -395,22 +395,22 @@ def test_a_store_that_breaks_is_said_once(world) -> None:
     import os
 
     w = world(text("One."), text("Two."), text("Three."))
-    w.him.send({"type": "user_message", "text": "hello there"})
-    w.him.until("assistant_message")
+    w.her.send({"type": "user_message", "text": "hello there"})
+    w.her.until("assistant_message")
     command(w, "/save")
     os.chmod(w.store.path, 0o400)
     os.chmod(w.store.path.parent, 0o500)
     try:
-        w.him.send({"type": "user_message", "text": "second"})
-        notice = w.him.until("notice")
+        w.her.send({"type": "user_message", "text": "second"})
+        notice = w.her.until("notice")
         assert notice["title"] == "Saved chats" and "no longer being saved" in notice["text"]
-        w.him.send({"type": "user_message", "text": "third"})
+        w.her.send({"type": "user_message", "text": "third"})
         kinds = []
         while "assistant_message" not in kinds:
-            kinds.append(w.him.read()["type"])
-        w.him.send({"type": "command", "text": "/help"})
+            kinds.append(w.her.read()["type"])
+        w.her.send({"type": "command", "text": "/help"})
         while "command_result" not in kinds:
-            kinds.append(w.him.read()["type"])  # every message, so that a second notice cannot slip by
+            kinds.append(w.her.read()["type"])  # every message, so that a second notice cannot slip by
         assert "notice" not in kinds
     finally:
         os.chmod(w.store.path.parent, 0o700)
@@ -419,10 +419,10 @@ def test_a_store_that_breaks_is_said_once(world) -> None:
 
 def test_he_knows_that_the_conversation_is_a_saved_chat(world) -> None:
     w = world(text("One."), text("Two."))
-    w.him.send({"type": "user_message", "text": "hello there"})
-    w.him.until("assistant_message")
+    w.her.send({"type": "user_message", "text": "hello there"})
+    w.her.until("assistant_message")
     assert "saved chat" not in w.llm.calls[-1]["messages"][0]["content"]
     command(w, "/save My networking chat")
-    w.him.send({"type": "user_message", "text": "is this saved?"})
-    w.him.until("assistant_message")
+    w.her.send({"type": "user_message", "text": "is this saved?"})
+    w.her.until("assistant_message")
     assert "This conversation is the saved chat 'My networking chat'" in w.llm.calls[-1]["messages"][0]["content"]

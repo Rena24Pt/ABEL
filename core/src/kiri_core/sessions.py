@@ -1,5 +1,5 @@
-"""Other agents' sessions that Abel mirrors: a coding agent (Claude Code, Codex) at work somewhere
-on this PC reports what it is doing, and he shows it.
+"""Other agents' sessions that ABEL mirrors: a coding agent (Claude Code, Codex) at work somewhere
+on this PC reports what it is doing, and she shows it.
 
 Only a *state* is reported, by the agent's own hooks through ``kiri session EVENT``: that it is
 working, that it waits for the user, that it is done, that it failed, that it is gone. Never what

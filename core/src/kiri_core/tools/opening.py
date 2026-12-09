@@ -18,7 +18,7 @@
 - ``list_apps`` (read-only) lists what can be started.
 
 Programs are started detached, with the desktop session's environment (they need it to show
-a window) and nothing else from Abel's own environment.
+a window) and nothing else from ABEL's own environment.
 """
 
 from __future__ import annotations
@@ -104,7 +104,7 @@ class Opener:
     # --- starting programs ---------------------------------------------------------
 
     def start(self, argv: list[str]) -> None:
-        """Start a program detached from Abel. Raises ``ToolError`` if it fails right away."""
+        """Start a program detached from ABEL. Raises ``ToolError`` if it fails right away."""
         env = {"HOME": str(self.policy.home), "PATH": f"{self.policy.home}/.local/bin:{SAFE_PATH}"}
         env.update({k: os.environ[k] for k in _SESSION_ENV if k in os.environ})
         try:

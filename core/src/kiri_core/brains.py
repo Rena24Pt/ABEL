@@ -1,4 +1,4 @@
-"""Brain profiles: every model Abel can think with has a name, its own settings and its own tools.
+"""Brain profiles: every model ABEL can think with has a name, its own settings and its own tools.
 
 ``$XDG_CONFIG_HOME/kiri/brains.toml``::
 
@@ -6,7 +6,7 @@
     chat = "local"                      # the brain you talk to
 
     [brains.local]
-    kind = "tools"                      # an OpenAI-compatible server; it uses Abel's typed tools
+    kind = "tools"                      # an OpenAI-compatible server; it uses ABEL's typed tools
     url = "http://127.0.0.1:8080/v1"
     tools = ["files", "git", "system"]  # tool groups this brain is offered (default: all)
 
@@ -15,7 +15,7 @@
     model = "sonnet"
 
 Without the file there is one brain, ``local``, taken from the ``KIRI_LLM_*`` environment
-variables, with every tool group: what Abel did before profiles existed.
+variables, with every tool group: what ABEL did before profiles existed.
 
 **Trust is set per brain** (for brains that are not on this machine):
 
@@ -29,7 +29,7 @@ variables, with every tool group: what Abel did before profiles existed.
     local_only = true                   # it may be given your local-only folders (default: false)
 
     [defaults]
-    rest = "haiku"                      # the brain that answers while Abel rests (a game runs)
+    rest = "haiku"                      # the brain that answers while ABEL rests (a game runs)
 
 ``ask`` covers only *sending the question out*. Whatever a brain is trusted with, the denylist
 holds, changes still show their own confirmation, every request is logged, and budgets apply.
@@ -64,7 +64,7 @@ CLOUD_MODES = ("read_only", "workspace", "full")
 # What a cloud agent may be used for when its profile does not say: full mode (it works in a real
 # folder of the user's) is never a default, it has to be written into the profile.
 DEFAULT_CLOUD_MODES = ("read_only", "workspace")
-CODEX_MODES = ("read_only", "workspace")  # Codex cannot hand its permission prompts to Abel: no full mode
+CODEX_MODES = ("read_only", "workspace")  # Codex cannot hand its permission prompts to ABEL: no full mode
 DEFAULT_URL = "http://localhost:1234/v1"
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 _MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:\[\]/-]{0,95}$")
@@ -108,7 +108,7 @@ class Brain:
     usd_per_mtok_out: float | None = None
     # Trust, for a brain that is not on this machine. How often the user is asked before something
     # is sent to it: "always" (every cloud task; every switch to a remote chat brain), "session"
-    # (the first time after Abel starts) or "never".
+    # (the first time after ABEL starts) or "never".
     ask: str = "always"
     # What it may read. A cloud agent is given these folders with every read-only task; a "tools"
     # brain's tools see only these (empty: the usual allowed folders). Written as typed ("~/x").
@@ -143,7 +143,7 @@ class Brains:
     all: dict[str, Brain]
     chat: str  # the default brain to talk to (a "tools" brain)
     cloud: str | None = None  # the default cloud agent, if any
-    rest: str | None = None  # the brain that answers while he rests (a game runs), if any
+    rest: str | None = None  # the brain that answers while she rests (a game runs), if any
     path: Path | None = None  # the brains file these came from (or would be written to)
 
     @classmethod
@@ -363,7 +363,7 @@ def prepare_brain(brains: Brains, name: str, settings: Mapping[str, Any]) -> tup
     else:  # no file yet: write down the brains in use first, so they stay as they are
         defaults = [f"chat = {_toml(brains.chat)}"] + ([f"cloud = {_toml(brains.cloud)}"] if brains.cloud else [])
         base = (
-            "# Abel's brains: the models he can think with. Explained in /guide brains.\n\n"
+            "# ABEL's brains: the models she can think with. Explained in /guide brains.\n\n"
             "[defaults]\n" + "\n".join(defaults) + "\n\n"
             + "\n".join(_block(b.name, _settings_of(b)) for b in brains.all.values())
         )  # fmt: skip

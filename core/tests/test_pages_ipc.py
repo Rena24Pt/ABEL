@@ -13,22 +13,22 @@ from test_settings_ipc import world  # noqa: F401  (the fixture)
 
 def test_a_page_is_sent_when_asked_for(world) -> None:  # noqa: F811
     w = world()
-    w.him.send({"type": "page_get", "page": "privacy"})
-    page = w.him.until("page")
+    w.her.send({"type": "page_get", "page": "privacy"})
+    page = w.her.until("page")
     assert page["page"] == "privacy" and any(f["id"] == "deny.paths" for b in page["blocks"] for f in b["fields"])
     for name in pages.PAGES:
-        w.him.send({"type": "page_get", "page": name})
-        assert w.him.until("page")["page"] == name
+        w.her.send({"type": "page_get", "page": name})
+        assert w.her.until("page")["page"] == name
 
 
 def test_an_unknown_page_and_a_bad_request_are_refused(world) -> None:  # noqa: F811
     w = world()
-    w.him.send({"type": "page_get", "page": "../../etc"})
-    assert w.him.until("error")["code"] == "unknown_page"
-    w.him.send({"type": "page_get", "page": "log", "filter": "x" * 500})
-    assert w.him.until("error")["code"] == "bad_message"
-    w.him.send({"type": "page_get", "page": "log", "extra": 1})
-    assert w.him.until("error")["code"] == "bad_message"
+    w.her.send({"type": "page_get", "page": "../../etc"})
+    assert w.her.until("error")["code"] == "unknown_page"
+    w.her.send({"type": "page_get", "page": "log", "filter": "x" * 500})
+    assert w.her.until("error")["code"] == "bad_message"
+    w.her.send({"type": "page_get", "page": "log", "extra": 1})
+    assert w.her.until("error")["code"] == "bad_message"
 
 
 def test_pages_are_not_given_over_the_notice_socket(world) -> None:  # noqa: F811
@@ -43,19 +43,19 @@ def test_pages_are_not_given_over_the_notice_socket(world) -> None:  # noqa: F81
 
 def test_a_page_can_be_read_while_a_card_is_open_and_the_card_stays(world) -> None:  # noqa: F811
     w = world(*ADD_NOTE)
-    w.him.send({"type": "user_message", "text": "note that the dentist is on Monday"})
-    request = w.him.until("confirm_request")
-    w.him.send({"type": "page_get", "page": "about"})
-    assert w.him.until("page")["page"] == "about"
-    w.him.send({"type": "confirm_response", "id": request["id"], "approved": False})
-    assert w.him.until("assistant_message")
+    w.her.send({"type": "user_message", "text": "note that the dentist is on Monday"})
+    request = w.her.until("confirm_request")
+    w.her.send({"type": "page_get", "page": "about"})
+    assert w.her.until("page")["page"] == "about"
+    w.her.send({"type": "confirm_response", "id": request["id"], "approved": False})
+    assert w.her.until("assistant_message")
     assert w.events("confirm_response")[-1]["approved"] is False
 
 
 def test_a_hostile_chat_title_arrives_plain_and_cut(world) -> None:  # noqa: F811
     w = world()
     w.store.create("<b>x</b>\x07\x1b[2J" + "y" * 5000, None, [("q", "a")], False)
-    w.him.send({"type": "page_get", "page": "chats"})
-    rows = [r for b in w.him.until("page")["blocks"] for r in b["rows"]]
+    w.her.send({"type": "page_get", "page": "chats"})
+    rows = [r for b in w.her.until("page")["blocks"] for r in b["rows"]]
     title = next(r["text"] for r in rows if r["text"].startswith("<b>x</b>"))
     assert len(title) <= pages.MAX_TEXT and not any(ord(c) < 0x20 for c in title)

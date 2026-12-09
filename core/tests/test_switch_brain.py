@@ -1,4 +1,4 @@
-"""Changing brains by asking him: the model proposes, the user is asked, the change comes after the answer."""
+"""Changing brains by asking her: the model proposes, the user is asked, the change comes after the answer."""
 
 from __future__ import annotations
 
@@ -34,17 +34,17 @@ def test_the_card_says_where_the_brain_is_and_what_goes_there(tmp_path, policy) 
     assert shown["Where"] == "another machine: 192.0.2.5:8080" and shown["Connection"] == "NOT encrypted"
     assert shown["Sent there"] == "what you type and what its tools read"
     assert dict(found.describe(SwitchBrainParams(brain="tunnel"))[1])["Connection"] == "encrypted"
-    assert all(len(f"{key}  {value}") <= 64 for key, value in details)  # short enough for his speech bubble
+    assert all(len(f"{key}  {value}") <= 64 for key, value in details)  # short enough for her speech bubble
 
 
 def test_words_and_names_find_their_brain_and_the_rest_is_refused_before_asking(tmp_path, policy) -> None:  # noqa: F811
     s, _, recorder, found = tool(tmp_path, policy)
     assert found._find("HomeLab").name == "homelab"
     with pytest.raises(ToolError) as several:
-        found._find("cloud")  # two cloud brains and no stand-in named: he has to ask which
+        found._find("cloud")  # two cloud brains and no stand-in named: she has to ask which
     assert several.value.code == "ambiguous" and "homelab" in str(several.value)
     with pytest.raises(ToolError) as same:
-        found._find("local")  # he is on it already
+        found._find("local")  # she is on it already
     assert same.value.code == "unchanged"
     with pytest.raises(ToolError) as unknown:
         found._find("gpt")

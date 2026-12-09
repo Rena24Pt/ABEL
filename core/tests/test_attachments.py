@@ -1,4 +1,4 @@
-"""Images given to him to look at: what counts as one, where it may come from, and how it arrives."""
+"""Images given to her to look at: what counts as one, where it may come from, and how it arrives."""
 
 from __future__ import annotations
 
@@ -232,24 +232,24 @@ def test_a_trusted_brain_is_not_asked_and_at_most_four_go(tmp_path, policy) -> N
 from test_settings_ipc import world  # noqa: E402, F401  (the fixture)
 
 
-def paste(him, data: bytes, paste_id: str = "p1", size: int = 30) -> None:
+def paste(her, data: bytes, paste_id: str = "p1", size: int = 30) -> None:
     parts = [data[i : i + size] for i in range(0, len(data), size)]  # cut as bytes; each part is encoded by itself
     for index, part in enumerate(parts):
-        him.send({"type": "attach_part", "id": paste_id, "index": index, "last": index == len(parts) - 1, "data": base64.b64encode(part).decode()})
+        her.send({"type": "attach_part", "id": paste_id, "index": index, "last": index == len(parts) - 1, "data": base64.b64encode(part).decode()})
 
 
 def test_a_pasted_image_waits_for_the_next_message_and_then_goes_with_it(world) -> None:  # noqa: F811
     from fakes import text
 
     w = world(text("I cannot see that."))
-    paste(w.him, PNG)
-    assert w.him.until("attached")["images"] == [{"name": "pasted image", "kb": 1}]
+    paste(w.her, PNG)
+    assert w.her.until("attached")["images"] == [{"name": "pasted image", "kb": 1}]
     assert w.server._attached and w.server.agent.pending_images == []
-    w.him.send({"type": "user_message", "text": "what is this?"})
-    assert w.him.until("attached")["images"] == []  # taken along: nothing waits any more
-    # This brain does not see: nothing was sent to it, the images wait on for one that does, and he says so.
-    assert w.him.until("attached")["images"] == [{"name": "pasted image", "kb": 1}] and len(w.server._attached) == 1
-    reply = w.him.until("error")
+    w.her.send({"type": "user_message", "text": "what is this?"})
+    assert w.her.until("attached")["images"] == []  # taken along: nothing waits any more
+    # This brain does not see: nothing was sent to it, the images wait on for one that does, and she says so.
+    assert w.her.until("attached")["images"] == [{"name": "pasted image", "kb": 1}] and len(w.server._attached) == 1
+    reply = w.her.until("error")
     assert reply["code"] == "no_images" and "cannot look at images" in reply["message"]
     assert w.llm.calls == []
 
@@ -258,23 +258,23 @@ def test_attach_by_path_clear_and_what_is_refused(world) -> None:  # noqa: F811
     w = world()
     (w.home / "cat.png").write_bytes(PNG)
     (w.home / "notes.txt").write_text("words")
-    w.him.send({"type": "command", "text": "/attach ~/cat.png"})
-    assert w.him.until("attached")["images"] == [{"name": "cat.png", "kb": 1}]
-    w.him.send({"type": "command", "text": '/attach "~/notes.txt"'})
-    assert w.him.until("error")["code"] == "not_an_image"
-    w.him.send({"type": "command", "text": "/attach ~/.ssh/id_ed25519"})
-    assert w.him.until("error")["code"] not in ("not_an_image", "not_found")  # refused as private, not looked at
+    w.her.send({"type": "command", "text": "/attach ~/cat.png"})
+    assert w.her.until("attached")["images"] == [{"name": "cat.png", "kb": 1}]
+    w.her.send({"type": "command", "text": '/attach "~/notes.txt"'})
+    assert w.her.until("error")["code"] == "not_an_image"
+    w.her.send({"type": "command", "text": "/attach ~/.ssh/id_ed25519"})
+    assert w.her.until("error")["code"] not in ("not_an_image", "not_found")  # refused as private, not looked at
     for _ in range(3):
-        w.him.send({"type": "command", "text": "/attach ~/cat.png"})
-        w.him.until("attached")
-    w.him.send({"type": "command", "text": "/attach ~/cat.png"})
-    assert w.him.until("error")["code"] == "too_many"
-    w.him.send({"type": "command", "text": "/attach clear"})
-    assert w.him.until("attached")["images"] == []
-    paste(w.him, b"not an image at all, only words that are long enough to count")
-    assert w.him.until("error")["code"] == "not_an_image"
-    w.him.send({"type": "attach_part", "id": "x", "index": 5, "last": False, "data": "AAAA"})
-    assert w.him.until("error")["code"] == "bad_part"
+        w.her.send({"type": "command", "text": "/attach ~/cat.png"})
+        w.her.until("attached")
+    w.her.send({"type": "command", "text": "/attach ~/cat.png"})
+    assert w.her.until("error")["code"] == "too_many"
+    w.her.send({"type": "command", "text": "/attach clear"})
+    assert w.her.until("attached")["images"] == []
+    paste(w.her, b"not an image at all, only words that are long enough to count")
+    assert w.her.until("error")["code"] == "not_an_image"
+    w.her.send({"type": "attach_part", "id": "x", "index": 5, "last": False, "data": "AAAA"})
+    assert w.her.until("error")["code"] == "bad_part"
 
 
 def test_images_cannot_be_put_in_over_the_notice_socket(world) -> None:  # noqa: F811

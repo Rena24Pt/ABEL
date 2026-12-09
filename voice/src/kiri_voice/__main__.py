@@ -5,7 +5,7 @@ and from Mr. Kiri's core) and tells the core what it hears through the core's no
 
     {"type": "listen", "action": "toggle"|"start"|"stop"}   push-to-talk
     {"type": "speak", "text": "...", "spoken": true|false, "force": true|false}
-    {"type": "voices"}                                        the installed voices, and his
+    {"type": "voices"}                                        the installed voices, and her
     {"type": "hush"}                                          stop talking and listening
     {"type": "status"}
     {"type": "reload"}                                        read voice.toml again (after a change)
@@ -103,7 +103,7 @@ def answer(voice: Voice, line: bytes) -> dict:
         threading.Thread(target=voice.say, args=(text,), kwargs={"spoken_question": spoken, "force": force, "voice": other}, daemon=True).start()
         return {"ok": True, "state": voice.status(), **plan}
     if kind == "play" and set(request) <= {"type", "file", "chars"}:
-        # Speech the core fetched for him: one WAV file in the private speech folder, nothing else.
+        # Speech the core fetched for her: one WAV file in the private speech folder, nothing else.
         found = speech_file(request.get("file"))
         chars = request.get("chars")
         if found is None or isinstance(chars, bool) or not isinstance(chars, int) or not 1 <= chars <= MAX_SPEAK_CHARS:
@@ -207,7 +207,7 @@ def install(name: str) -> int:
 
 
 def use(name: str) -> int:
-    """Make an installed voice his: set it in voice.toml (the other settings are kept)."""
+    """Make an installed voice her: set it in voice.toml (the other settings are kept)."""
     if voice_name(name) is None or name not in Mouth(name).installed():
         print(f"kiri-voice: {name} is not installed. Installed: {', '.join(Mouth('x').installed()) or 'none'}", file=sys.stderr)
         return 1
@@ -228,7 +228,7 @@ def use(name: str) -> int:
     except ConfigError as exc:
         print(f"kiri-voice: {exc}", file=sys.stderr)
         return 2
-    print(f"His voice is now {name}. Restart the voice to hear it:  systemctl --user restart kiri-voice")
+    print(f"Her voice is now {name}. Restart the voice to hear it:  systemctl --user restart kiri-voice")
     return 0
 
 
@@ -242,7 +242,7 @@ def cli() -> int:
     if args:
         print("usage: kiri-voice [install NAME | use NAME]\n\n  (no argument)  run the voice service\n"
               "  install NAME   download a Piper voice (names and samples: https://rhasspy.github.io/piper-samples/)\n"
-              "  use NAME       make an installed voice his", file=sys.stderr)  # fmt: skip
+              "  use NAME       make an installed voice her", file=sys.stderr)  # fmt: skip
         return 2
     return main()
 

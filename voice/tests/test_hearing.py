@@ -90,7 +90,7 @@ def test_reset_starts_over() -> None:
     ("Hey, Mr Kiri! Open my notes.", "Open my notes."),
     ("mr. kitty, are you there", "are you there"),          # how the recogniser may spell the name
     (" Mister Curie: remind me at six", "remind me at six"),
-    ("Mr. Kiri.", ""),                                      # only the name: he listens for what comes next
+    ("Mr. Kiri.", ""),                                      # only the name: she listens for what comes next
     ("OK Mister Kerry", ""),
 ])  # fmt: skip
 def test_the_wake_phrase_is_found_at_the_start(heard: str, rest: str) -> None:
@@ -121,3 +121,7 @@ def test_a_long_answer_is_cut_at_a_sentence() -> None:
     said = speakable("This is a sentence. " * 100)
     assert len(said) <= MAX_SPOKEN_CHARS + 30 and said.endswith("sentence. The rest is in the chat.")
     assert speakable("") == "" and speakable("   \n ") == ""
+
+
+def test_her_name_is_said_as_a_word_not_spelled_out() -> None:
+    assert speakable("ABEL is here.") == "Abel is here."

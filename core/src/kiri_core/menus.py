@@ -155,7 +155,7 @@ def _brain_steps(agent: Agent, line: str) -> Menu | None:
         brains = agent.session.brains
         keep = {brains.chat, brains.cloud, brains.rest}
         rows = [Item(name, brain.kind, run=f"/brain remove {name}") for name, brain in brains.all.items() if name not in keep]
-        return _menu("REMOVE A BRAIN", rows, note="The brains he depends on are not listed.")
+        return _menu("REMOVE A BRAIN", rows, note="The brains she depends on are not listed.")
     return None
 
 
@@ -306,7 +306,7 @@ def _folders(agent: Agent, words: list[str]) -> Menu | None:
     step, folder = words[0], store.folder(words[1])
     if step == "choose":
         first = folder.instructions.splitlines()[0] if folder.instructions else "no instructions"
-        rows = [Item("instructions", "how he should help in this folder", fill=f"/folder instructions {folder.name} "), Item("brain", "", more=f"/folder braining {folder.name}"),
+        rows = [Item("instructions", "how she should help in this folder", fill=f"/folder instructions {folder.name} "), Item("brain", "", more=f"/folder braining {folder.name}"),
                 Item("rename", "", fill=f"/folder rename {folder.name} "), Item("delete", "asks first", more=f"/folder deleting {folder.name}")]  # fmt: skip
         return _menu(f"FOLDER · {folder.name}", rows, note=f"brain: {folder.brain or 'the one in use'} · {first}")
     if step == "braining":

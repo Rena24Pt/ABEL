@@ -1,6 +1,6 @@
 """Memory tools: ``remember`` saves one short fact about the user, ``forget`` removes one.
 
-Both change what Abel knows in every later conversation, so both show the user the exact
+Both change what ABEL knows in every later conversation, so both show the user the exact
 text and ask for a yes. The rules of what may be a fact (one short line, no secrets) are in
 ``kiri_core.memory``; anything that can be refused is refused before the user is asked.
 """

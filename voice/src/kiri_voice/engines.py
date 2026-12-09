@@ -49,11 +49,11 @@ class Config:
     speak: str = "spoken"  # which answers are said aloud: those asked by voice, all, or none
     microphone: str = ""  # a PipeWire source name; empty: the default microphone
     model: str = "base.en"
-    volume: float = 0.4  # how loud he speaks, 0.05 to 1.0 (1.0 is as loud as the system volume allows)
-    sound: str = "blips"  # how he "talks": blips in step with the text, or a spoken voice
+    volume: float = 0.4  # how loud she speaks, 0.05 to 1.0 (1.0 is as loud as the system volume allows)
+    sound: str = "blips"  # how she "talks": blips in step with the text, or a spoken voice
     blip_pitch: float = 300.0  # how high the blips are, in Hz: 150 (low) to 800 (high)
-    pace: float = 1.0  # how slowly he speaks: 0.7 (fast) to 1.5 (slow)
-    expression: float = 0.667  # how much his tone varies: 0.2 (flat, steady) to 1.2 (lively, less even)
+    pace: float = 1.0  # how slowly she speaks: 0.7 (fast) to 1.5 (slow)
+    expression: float = 0.667  # how much her tone varies: 0.2 (flat, steady) to 1.2 (lively, less even)
     # The online voice (sound = "elevenlabs") is the core's business: it reads these three itself.
     # Here they are only allowed to be in the file.
     eleven_voice: str = ""
@@ -127,7 +127,7 @@ class Ears:
             self.folder.mkdir(parents=True, exist_ok=True)
             self._model = Model(self.model_name, models_dir=str(self.folder), redirect_whispercpp_logs_to=None,
                                 print_realtime=False, print_progress=False, n_threads=4)  # fmt: skip
-        # His name is not a word the recogniser knows ("Kati", "Kitty"): told beforehand, it hears it.
+        # Her name is not a word the recogniser knows ("Kati", "Kitty"): told beforehand, it hears it.
         segments = self._model.transcribe(audio.astype(np.float32), initial_prompt=HEARING_HINT)
         return clean_heard(" ".join(segment.text for segment in segments))
 
@@ -148,7 +148,7 @@ class Mouth:
             return []
 
     def say_to_file(self, text: str, path: Path, voice: str | None = None) -> None:
-        """Write ``text`` as speech to ``path``, in his voice or, to try one out, in another installed one."""
+        """Write ``text`` as speech to ``path``, in her voice or, to try one out, in another installed one."""
         name = voice_name(voice) or self.voice_name
         if self._loaded is None or self._loaded[0] != name:
             from piper import PiperVoice

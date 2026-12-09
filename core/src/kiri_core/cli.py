@@ -1,6 +1,6 @@
 """The ``kiri`` command: small things the user or their scripts do from a shell.
 
-    kiri notify "The backup is done."     say something through Abel (see notify.py)
+    kiri notify "The backup is done."     say something through ABEL (see notify.py)
 
 It talks to the running core; it never starts one, and it is not the chat (that is the avatar's
 chat box, or ``python -m kiri_core`` for the dev terminal).
@@ -24,22 +24,22 @@ usage: kiri notify [--title TITLE] [--no-fallback] TEXT...
        kiri panel [open|close]
        kiri session working|waiting|done|error|gone [--source claude-code|codex] [--project NAME]
 
-  notify   say something through Abel: he comes over and shows it. Without him, a desktop
+  notify   say something through ABEL: she comes over and shows it. Without her, a desktop
            notification is sent instead (--no-fallback: do not).
-  listen   he listens to you now (bind it to a key); again, or "stop", ends it early. What you
-           say goes into his chat box as if you had typed it.
-  say      he says this aloud (it is not sent to a model). --voice NAME tries another installed
+  listen   she listens to you now (bind it to a key); again, or "stop", ends it early. What you
+           say goes into her chat box as if you had typed it.
+  say      she says this aloud (it is not sent to a model). --voice NAME tries another installed
            voice for this one sentence.
-  voices   the voices that are installed, and which one is his.
-  hush     he stops talking and listening at once.
-  panel    open his panel, or close it when it is open (bind it to a key); open or close says which.
-  session  for a coding agent's hooks: tells Abel that a session is working, waits for you, is
+  voices   the voices that are installed, and which one is her.
+  hush     she stops talking and listening at once.
+  panel    open her panel, or close it when it is open (bind it to a key); open or close says which.
+  session  for a coding agent's hooks: tells ABEL that a session is working, waits for you, is
            done, failed or is gone. It reads the hook's own data on its input only for the session's
            id and folder name, prints nothing, and always succeeds, so it can never disturb the agent."""
 
 
 def panel(action: str) -> int:
-    """Open, close or toggle Abel's panel (bind it to a key). 0: he showed it; 1: he is not running."""
+    """Open, close or toggle ABEL's panel (bind it to a key). 0: she showed it; 1: she is not running."""
     from kiri_core.ipc import NOTIFY_SOCKET_NAME, IpcError, default_socket_path
 
     try:
@@ -55,7 +55,7 @@ def panel(action: str) -> int:
 
 
 def overlay(action: str) -> int:
-    """Show or hide Abel's overlay, or open her chat line (bind these to keys). 0: done; 1: she is not running."""
+    """Show or hide ABEL's overlay, or open her chat line (bind these to keys). 0: done; 1: she is not running."""
     from kiri_core.ipc import NOTIFY_SOCKET_NAME, IpcError, default_socket_path
 
     try:
@@ -82,7 +82,7 @@ def voice(request: dict, show: bool = False) -> int:
             sock.sendall(json.dumps(request).encode("utf-8") + b"\n")
             reply = json.loads(sock.recv(4096).split(b"\n", 1)[0].decode("utf-8"))
     except (OSError, ValueError, IpcError):
-        print("kiri: Abel's voice is not running.", file=sys.stderr)
+        print("kiri: ABEL's voice is not running.", file=sys.stderr)
         return 1
     if not isinstance(reply, dict):
         return 1

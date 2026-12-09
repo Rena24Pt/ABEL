@@ -335,48 +335,48 @@ def test_resting_a_trusted_cloud_agent_answers_in_his_manner_without_a_card(serv
     server, agent, backend, made = serving("trusted")
     backend.answer = "The capital of Portugal is Lisbon, sir.\n[face: smirk]"
     agent.rest.rest()
-    him = Client(server.path)
-    assert him.until("hello")["state"] == "resting"
-    him.send({"type": "user_message", "text": "What is the capital of Portugal?"})
-    answer = him.until("assistant_message")
+    her = Client(server.path)
+    assert her.until("hello")["state"] == "resting"
+    her.send({"type": "user_message", "text": "What is the capital of Portugal?"})
+    answer = her.until("assistant_message")
     assert answer["text"] == "The capital of Portugal is Lisbon, sir." and answer["face"] == "smirk"
-    assert [m for m in him.seen if m["type"] != "brain"] == [{"type": "state", "value": "thinking"}]  # no confirmation card on the way
-    assert him.until("state")["value"] == "resting"
+    assert [m for m in her.seen if m["type"] != "brain"] == [{"type": "state", "value": "thinking"}]  # no confirmation card on the way
+    assert her.until("state")["value"] == "resting"
     request = backend.requests[0]
     assert request.brain == "trusted" and request.mode == "read_only" and request.preapproved
     assert request.note.startswith("Speak as Mr. Kiri.") and "resting" in request.note
     assert made["main"].calls == []  # the local model was never asked: it stays unloaded
-    him.close()
+    her.close()
 
 
 def test_resting_a_cloud_agent_that_asks_shows_its_card_and_a_no_keeps_it_here(serving) -> None:
     server, agent, backend, _ = serving("claude")
     agent.rest.rest()
-    him = Client(server.path)
-    him.until("hello")
-    him.send({"type": "user_message", "text": "What is the capital of Portugal?"})
-    card = him.until("confirm_request")
+    her = Client(server.path)
+    her.until("hello")
+    her.send({"type": "user_message", "text": "What is the capital of Portugal?"})
+    card = her.until("confirm_request")
     assert card["level"] == "cloud"
-    him.send({"type": "confirm_response", "id": card["id"], "approved": False})
-    assert "resting" in him.until("assistant_message")["text"] and backend.requests == []
-    him.close()
+    her.send({"type": "confirm_response", "id": card["id"], "approved": False})
+    assert "resting" in her.until("assistant_message")["text"] and backend.requests == []
+    her.close()
 
 
 def test_a_chat_brain_stands_in_while_he_rests_and_the_old_one_comes_back(serving) -> None:
     server, agent, backend, made = serving("far-trusted")
-    him = Client(server.path)
-    him.until("hello")
+    her = Client(server.path)
+    her.until("hello")
     agent.rest.rest()
-    assert him.until("state")["value"] == "resting" and agent.brain.name == "far-trusted"
-    him.send({"type": "user_message", "text": "hello"})
-    assert him.until("assistant_message")["text"] == "hello from far-trusted"
-    assert him.until("state")["value"] == "resting"  # after the answer he is still resting
+    assert her.until("state")["value"] == "resting" and agent.brain.name == "far-trusted"
+    her.send({"type": "user_message", "text": "hello"})
+    assert her.until("assistant_message")["text"] == "hello from far-trusted"
+    assert her.until("state")["value"] == "resting"  # after the answer she is still resting
     assert backend.requests == [] and made["main"].calls == []
     agent.rest.wake()
-    assert him.until("state")["value"] == "idle" and agent.brain.name == "main"
-    him.send({"type": "user_message", "text": "hello"})
-    assert him.until("assistant_message")["text"] == "hello from main"
-    him.close()
+    assert her.until("state")["value"] == "idle" and agent.brain.name == "main"
+    her.send({"type": "user_message", "text": "hello"})
+    assert her.until("assistant_message")["text"] == "hello from main"
+    her.close()
 
 
 def test_a_stand_in_that_needs_a_yes_nobody_can_give_leaves_him_simply_resting(serving) -> None:

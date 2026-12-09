@@ -1,1 +1,1 @@
-"""Core of the Abel local assistant."""
+"""Core of the ABEL local assistant."""

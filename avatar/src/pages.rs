@@ -229,7 +229,7 @@ mod tests {
         assert_eq!(line_for(&action("/memory add "), "  likes tea  "), Some("/memory add likes tea".to_string()));
         assert_eq!(line_for(&action("/memory add "), "   "), None);
         assert_eq!(line_for(&action("/memory add "), "one\n/reset"), Some("/memory add one".to_string())); // one line only
-        assert_eq!(line_for(&action("rm -rf"), ""), None); // not a command of his: never sent
+        assert_eq!(line_for(&action("rm -rf"), ""), None); // not a command of her: never sent
         assert_eq!(line_for(&action(""), "x"), None);
         assert_eq!(line_for(&action("/folder add "), &"n".repeat(9000)).unwrap().chars().count(), protocol::MAX_TEXT_CHARS);
     }

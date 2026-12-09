@@ -1,4 +1,4 @@
-"""What Abel remembers about the user between conversations: short facts in a local SQLite file.
+"""What ABEL remembers about the user between conversations: short facts in a local SQLite file.
 
 - **Local:** ``$XDG_STATE_HOME/kiri/memory.db`` (beside the audit log), file mode 600. The facts
   are shown to a brain on this machine only; they are never sent to a brain on another machine.

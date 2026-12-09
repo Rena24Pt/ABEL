@@ -210,8 +210,8 @@ def test_he_does_not_talk_over_himself_or_listen_while_talking(tmp_path: Path) -
     wait_for(lambda: ("speaking", None) in events)
     assert voice.status() == "speaking"
     assert voice.say("Another.", force=True) is False
-    assert voice.listen() == "speaking"  # the key does nothing while he talks...
-    voice.hush()  # ...but he can be told to stop
+    assert voice.listen() == "speaking"  # the key does nothing while she talks...
+    voice.hush()  # ...but she can be told to stop
     thread.join(2)
     assert speaker.stopped == 1 and voice.status() == "idle"
 
@@ -531,7 +531,7 @@ def test_what_the_key_started_is_reported_as_such_and_his_name_is_not(tmp_path: 
     wait_for(lambda: ("heard", "yes") in events)
     assert origins[events.index(("heard", "yes"))] == "key"
     voice, events = make(tmp_path, mics=[Mic(SPEECH)], ears=Ears("yes"))
-    voice.listen("start", by="wake")  # his name was heard first: anyone in the room can do that
+    voice.listen("start", by="wake")  # her name was heard first: anyone in the room can do that
     wait_for(lambda: ("heard", "yes") in events)
     assert origins[events.index(("heard", "yes"))] is None
 

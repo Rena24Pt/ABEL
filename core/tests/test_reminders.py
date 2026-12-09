@@ -138,7 +138,7 @@ def test_fire_sends_a_notification_and_cleans_up(reminders, dirs) -> None:
     dirs["log"].unlink()
     assert reminders.fire(r.id) == 0
     notify = next(line for line in calls(dirs) if "Notify" in line)
-    assert "org.freedesktop.Notifications" in notify and "Abel" in notify
+    assert "org.freedesktop.Notifications" in notify and "ABEL" in notify
     assert "Call &lt;b&gt;the&lt;/b&gt; dentist &amp; smile" in notify  # markup in the text is shown, not interpreted
     assert reminders.list() == [] and not list(dirs["units"].glob("kiri-reminder-*"))
     assert f"--user disable --now kiri-reminder-{r.id}.timer" in calls(dirs)

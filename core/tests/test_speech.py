@@ -164,30 +164,30 @@ ONLINE = 'sound = "elevenlabs"\neleven_voice = "Abc123Def456Ghi789Jk"\neleven_mo
 
 
 def test_a_spoken_answer_is_fetched_played_and_counted(tmp_path, monkeypatch) -> None:
-    server, agent, him, sent, asked = served(tmp_path, monkeypatch, ONLINE)
+    server, agent, her, sent, asked = served(tmp_path, monkeypatch, ONLINE)
     try:
-        him.send({"type": "user_message", "text": "capital of Portugal?", "spoken": True})
-        assert him.until("assistant_message")["typing_ms"] == 55.0
+        her.send({"type": "user_message", "text": "capital of Portugal?", "spoken": True})
+        assert her.until("assistant_message")["typing_ms"] == 55.0
         assert sent == [{"key": FAKE_KEY + "-2", "voice": "Abc123Def456Ghi789Jk", "model": "eleven_flash_v2_5", "text": "The capital is Lisbon, sir."}]
         (play,) = asked
         assert play["type"] == "play" and play["chars"] == 27 and Path(play["file"]).parent == tmp_path / "kiri-speech"
         assert speech.Usage(tmp_path / "speech-usage.json").used() == 27
         log = (tmp_path / "audit.jsonl").read_text()
         assert '"voice_run"' in log and FAKE_KEY + "-2" not in log and "Lisbon" not in log.split('"voice_run"')[1].split("\n")[0]
-        him.send({"type": "user_message", "text": "and typed?"})  # typed: nothing is fetched, nothing costs
-        assert him.until("assistant_message")["typing_ms"] is None and len(sent) == 1
+        her.send({"type": "user_message", "text": "and typed?"})  # typed: nothing is fetched, nothing costs
+        assert her.until("assistant_message")["typing_ms"] is None and len(sent) == 1
     finally:
         server.close()
 
 
 def test_what_must_stay_on_the_machine_is_said_with_the_local_voice(tmp_path, monkeypatch) -> None:
-    server, agent, him, sent, asked = served(tmp_path, monkeypatch, ONLINE)
+    server, agent, her, sent, asked = served(tmp_path, monkeypatch, ONLINE)
     try:
         agent._local_only_seen = True  # the conversation read a local-only folder
-        him.send({"type": "user_message", "text": "what do my notes say?", "spoken": True})
-        him.until("assistant_message")
+        her.send({"type": "user_message", "text": "what do my notes say?", "spoken": True})
+        her.until("assistant_message")
         assert sent == [] and [a["type"] for a in asked] == ["speak"]
-        assert not any(m.get("type") == "notice" for m in him.seen) if hasattr(him, "seen") else True  # a quiet reason: no fuss
+        assert not any(m.get("type") == "notice" for m in her.seen) if hasattr(her, "seen") else True  # a quiet reason: no fuss
     finally:
         server.close()
 
@@ -196,11 +196,11 @@ def test_a_failure_falls_back_to_the_local_voice_and_is_told_once(tmp_path, monk
     def refuse():
         raise speech.SpeechError("bad_key", "The online voice did not work: its key was not accepted.")
 
-    server, agent, him, sent, asked = served(tmp_path, monkeypatch, ONLINE, fetch=refuse)
+    server, agent, her, sent, asked = served(tmp_path, monkeypatch, ONLINE, fetch=refuse)
     try:
         for _ in range(2):
-            him.send({"type": "user_message", "text": "capital of Portugal?", "spoken": True})
-            him.until("assistant_message")
+            her.send({"type": "user_message", "text": "capital of Portugal?", "spoken": True})
+            her.until("assistant_message")
         assert [a["type"] for a in asked] == ["speak", "speak"] and speech.Usage(tmp_path / "speech-usage.json").used() == 0
         assert server._voice_told == {"bad_key"}  # said once, not with every answer
     finally:
@@ -208,19 +208,23 @@ def test_a_failure_falls_back_to_the_local_voice_and_is_told_once(tmp_path, monk
 
 
 def test_without_a_key_or_past_the_months_limit_nothing_is_fetched(tmp_path, monkeypatch) -> None:
-    server, agent, him, sent, asked = served(tmp_path, monkeypatch, ONLINE, key=False)
+    server, agent, her, sent, asked = served(tmp_path, monkeypatch, ONLINE, key=False)
     try:
-        him.send({"type": "user_message", "text": "capital of Portugal?", "spoken": True})
-        him.until("assistant_message")
+        her.send({"type": "user_message", "text": "capital of Portugal?", "spoken": True})
+        her.until("assistant_message")
         assert sent == [] and server._voice_told == {"no_key"}
     finally:
         server.close()
     other = tmp_path / "second"
     other.mkdir()
-    server, agent, him, sent, asked = served(other, monkeypatch, ONLINE.replace("1000", "10"))
+    server, agent, her, sent, asked = served(other, monkeypatch, ONLINE.replace("1000", "10"))
     try:
-        him.send({"type": "user_message", "text": "capital of Portugal?", "spoken": True})
-        him.until("assistant_message")
+        her.send({"type": "user_message", "text": "capital of Portugal?", "spoken": True})
+        her.until("assistant_message")
         assert sent == [] and server._voice_told == {"over_limit"}
     finally:
         server.close()
+
+
+def test_her_name_is_said_as_a_word_not_spelled_out() -> None:
+    assert speech.spoken_text("ABEL here. **ABEL's** log is in order.") == "Abel here. Abel's log is in order."

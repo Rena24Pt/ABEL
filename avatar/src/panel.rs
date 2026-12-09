@@ -1,12 +1,12 @@
-//! The panel: the chat box at its two sizes, and where Abel is meanwhile.
+//! The panel: the chat box at its two sizes, and where ABEL is meanwhile.
 //!
-//! The chat box is the panel. Small, it is the box beside him that it always was, and he sits on its
-//! top edge. Full, it fills most of the monitor: his studio on the left (he is inside), the chat wide
+//! The chat box is the panel. Small, it is the box beside her that it always was, and she sits on its
+//! top edge. Full, it fills most of the monitor: her studio on the left (she is inside), the chat wide
 //! on the right. This file is the part of that which is plain arithmetic and rules, with no window
 //! code in it, so all of it is unit tested: which size a request leads to, where the full size goes
-//! on a monitor, where he is, and what the readouts under him say.
+//! on a monitor, where she is, and what the readouts under her say.
 
-/// Room for his 240-pixel picture and a margin.
+/// Room for her 240-pixel picture and a margin.
 pub const STUDIO_WIDTH: i32 = 264;
 /// The full size is never smaller than this (a smaller monitor gets the small size only) ...
 pub const FULL_MIN: (i32, i32) = (1000, 620);
@@ -91,7 +91,7 @@ pub struct Held {
     pub choosing: bool,
     /// Something is typed and not sent.
     pub draft: bool,
-    /// He is thinking, asking, listening or speaking.
+    /// She is thinking, asking, listening or speaking.
     pub busy: bool,
     /// The pointer is on the panel.
     pub pointer_on_it: bool,
@@ -133,7 +133,7 @@ impl Status {
     }
 }
 
-/// One line under him in the studio.
+/// One line under her in the studio.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Readout {
     pub label: &'static str,
@@ -142,6 +142,13 @@ pub struct Readout {
     pub bar: Option<f64>,
     /// Drawn in red: nearly full, or resting.
     pub warn: bool,
+}
+
+/// On a question's card: does this detail fit on one line beside its name, in a box this wide?
+/// One with several lines, or longer than the line, keeps lines of its own.
+pub fn fits_beside(name: &str, value: &str, width: i32) -> bool {
+    let room = ((width - 44 - 110).max(0) as f32 / 7.4) as usize; // about how many characters fit beside the name
+    name.chars().count() <= 12 && !value.contains('\n') && value.chars().count() <= room
 }
 
 /// The heading a readout is shown under in the drawer.
@@ -290,6 +297,16 @@ mod tests {
         assert_eq!(stays_seconds(600, true), 75);
         assert_eq!(stays_seconds(1_000_000, false), 72); // never more than a minute extra
         assert!(stays_seconds(200, true) > stays_seconds(200, false));
+    }
+
+    #[test]
+    fn a_short_detail_sits_beside_its_name_and_a_long_one_does_not() {
+        assert!(fits_beside("tunnel", "Home VPN", 380));
+        assert!(!fits_beside("task", &"word ".repeat(30), 380)); // longer than the line
+        assert!(fits_beside("task", &"word ".repeat(30), 1500)); // the full panel has the room
+        assert!(!fits_beside("sends", "one\ntwo", 1500)); // several lines
+        assert!(!fits_beside("a very long name of a detail", "x", 1500));
+        assert!(!fits_beside("x", "y", 0) && !fits_beside("x", "y", -500)); // no room: never a panic
     }
 
     #[test]

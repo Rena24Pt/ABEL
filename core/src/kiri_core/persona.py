@@ -1,4 +1,4 @@
-"""Abel's persona: how she speaks. (And, from the time she had a drawn face, the face tag.)
+"""ABEL's persona: how she speaks. (And, from the time she had a drawn face, the face tag.)
 
 - **The text** is ``persona.md`` next to this file. It is added to the end of the instructions of
   every chat brain, after the working rules, and says itself that it is manner only: permission

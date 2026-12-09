@@ -1,10 +1,10 @@
-"""Images the user gives him to look at: pasted into the chat, or named as a file.
+"""Images the user gives her to look at: pasted into the chat, or named as a file.
 
 An image is sent to the brain that is answering, so:
 
 - only what really is a PNG, JPEG or WebP image (by its first bytes, whatever it is called), of at
   most ``MAX_BYTES``, at most ``MAX_IMAGES`` at a time;
-- a file is read through the permission engine like any file he reads (the private places are
+- a file is read through the permission engine like any file she reads (the private places are
   refused), and one from a local-only folder cannot go to a brain on another machine unless that
   brain's profile opens those folders;
 - nothing here decides whether the user is asked first: the agent does that, by the brain's profile.
@@ -75,7 +75,7 @@ def check(data: bytes, name: str, *, source: str = "pasted", local_only: bool = 
 
 
 def from_path(policy: Policy, path: str) -> Attachment:
-    """The image in this file, read as he reads any file: checked, opened without following a
+    """The image in this file, read as she reads any file: checked, opened without following a
     swapped link, and never more than the limit."""
     try:
         real = policy.check_read(path)

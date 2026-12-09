@@ -1,12 +1,12 @@
 """Writing a settings file.
 
-The standard library reads TOML and does not write it, so this is the small writer Abel needs
-for his own settings: plain tables of text, numbers, switches and lists of text. Text is always
+The standard library reads TOML and does not write it, so this is the small writer ABEL needs
+for her own settings: plain tables of text, numbers, switches and lists of text. Text is always
 written as a quoted, escaped string, so a value can never add a line, a key or a table of its own.
 
 A file is replaced in one step (a private temporary file, then a rename), never through a link, and
 what was there is kept: the previous version as ``NAME.bak`` every time, and a file the owner wrote
-by hand (one that does not start with his header) once, as ``NAME.by-hand``, because their comments
+by hand (one that does not start with her header) once, as ``NAME.by-hand``, because their comments
 do not survive a rewrite.
 """
 
@@ -19,7 +19,7 @@ import re
 from collections.abc import Mapping
 from pathlib import Path
 
-HEADER_MARK = "# Written by Abel"
+HEADER_MARK = "# Written by ABEL"
 Value = bool | int | float | str | list[str]
 _KEY_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 
@@ -47,7 +47,7 @@ def _text(text: str) -> str:
 
 
 def dumps(tables: Mapping[str, Mapping[str, Value | None]], about: str) -> str:
-    """The file's text: his header, ``about`` as comment lines, then each table in the order given."""
+    """The file's text: her header, ``about`` as comment lines, then each table in the order given."""
     lines = [HEADER_MARK] + [f"# {' '.join(line.split())}" for line in about.splitlines() if line.strip()]
     for position, (name, table) in enumerate(tables.items()):
         if name == "":  # keys of the file itself, outside any table: only before the first table

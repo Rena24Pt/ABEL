@@ -136,26 +136,26 @@ def report(server: IpcServer, **fields) -> dict:
 
 def test_the_avatar_is_told_who_is_at_work_and_gets_a_word_when_it_matters(running) -> None:
     server, agent, llm = running
-    him = Client(server.path)
-    him.until("hello")
+    her = Client(server.path)
+    her.until("hello")
     assert report(server, source="claude-code", event="working", id="abc", project="demo") == {"type": "session_done", "shown": True}
-    assert him.until("code_sessions") == {"type": "code_sessions", "line": "Claude Code is working in demo", "working": 1, "waiting": 0}
+    assert her.until("code_sessions") == {"type": "code_sessions", "line": "Claude Code is working in demo", "working": 1, "waiting": 0}
     report(server, source="claude-code", event="waiting", id="abc", project="demo")
-    assert him.until("code_sessions")["waiting"] == 1
-    assert him.until("notice") == {"type": "notice", "text": "Claude Code in demo needs your OK.", "title": "At work elsewhere"}
+    assert her.until("code_sessions")["waiting"] == 1
+    assert her.until("notice") == {"type": "notice", "text": "Claude Code in demo needs your OK.", "title": "At work elsewhere"}
     report(server, source="claude-code", event="gone", id="abc")
-    assert him.until("code_sessions") == {"type": "code_sessions", "line": "", "working": 0, "waiting": 0}
+    assert her.until("code_sessions") == {"type": "code_sessions", "line": "", "working": 0, "waiting": 0}
     assert llm.calls == [] and agent.history == []  # a report asks no model anything
-    him.close()
+    her.close()
 
 
 def test_an_avatar_that_connects_later_learns_who_is_at_work(running) -> None:
     server, _, _ = running
     assert report(server, source="codex", event="working", id="s1", project="demo")["shown"] is False
-    him = Client(server.path)
-    him.until("hello")
-    assert him.until("code_sessions")["line"] == "Codex is working in demo"
-    him.close()
+    her = Client(server.path)
+    her.until("hello")
+    assert her.until("code_sessions")["line"] == "Codex is working in demo"
+    her.close()
 
 
 @pytest.mark.parametrize("fields", [

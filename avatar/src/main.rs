@@ -1,4 +1,4 @@
-//! Abel on the desktop: an orb in a top corner of the screen that is hidden until called.
+//! ABEL on the desktop: an orb in a top corner of the screen that is hidden until called.
 //!
 //! She appears for the user's key (`kiri show`), for a notice, and for a spoken exchange; she is put
 //! away with the key. The rules for that are in overlay.rs. What is on the screen then:

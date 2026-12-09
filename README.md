@@ -1,10 +1,10 @@
-# Abel
+# ABEL
 
 **A.B.E.L.: Adaptive Bridge for Edge and Local models.** A personal AI system for the desktop: a local model
 for everyday questions, cloud brains for the hard ones, typed tools instead of a shell, and security by design.
 On the screen she is a quiet orb in a corner that appears when called and never gets in the way.
 
-> Abel is the rework of this project's first form, Mr. Kiri (a sprite character that lived on the desktop):
+> ABEL is the rework of this project's first form, Mr. Kiri (a sprite character that lived on the desktop):
 > that state is the tag `kiri-v1`. The brain, the tools, the rules and the audit log are the same; the body,
 > the manner and the chat window are being rebuilt. See the [roadmap](#roadmap). The rules it is built to are
 > in [`docs/PRINCIPLES.md`](docs/PRINCIPLES.md); every decision and its reason in
@@ -165,7 +165,7 @@ uv run python -m kiri_core "where is my hyprland config?"     # one question
 The full user guide is [`core/src/kiri_core/guide.md`](core/src/kiri_core/guide.md); the same text is shown
 inside the terminal by `/guide` and `/guide TOPIC`.
 
-`/load NAME` loads a local model and `/unload` frees its memory. Abel never picks a model herself: a question
+`/load NAME` loads a local model and `/unload` frees its memory. ABEL never picks a model herself: a question
 asked while none is loaded brings back the one you used last (its name is kept beside the audit log), and with
 nothing to go by she says so.
 
@@ -193,20 +193,20 @@ paths = ["~/Documents/Notes"]    # unless you share one yourself with /cloud --f
 
 [assistant]                                      # optional places for two single-purpose tools
 system_map = "~/Documents/system-map"            # Markdown documents about this machine (system_map reads them)
-notes_file = "~/Documents/Notes/Abel notes.md"   # the one file add_note appends to
+notes_file = "~/Documents/Notes/ABEL notes.md"   # the one file add_note appends to
 editable = ["~/Documents/Notes"]                 # where write_note and replace_in_note may write
 address = "sir"                                  # how he addresses you (optional)
 ```
 
 The system map is a folder you write yourself: an overview (`SKILL.md`), one document per area in
-`references/`, generated facts in `generated/`, plus `OPEN-ISSUES.md` and `CHANGELOG.md`. Abel reads
+`references/`, generated facts in `generated/`, plus `OPEN-ISSUES.md` and `CHANGELOG.md`. ABEL reads
 only those documents, and what they say stays local: after using the map, the model cannot send the
 conversation to the cloud.
 
 Once a conversation has read from a local-only folder, the local model can no longer propose sending
 anything from that conversation to the cloud (until `/reset`): notes cannot leave inside a task text.
 
-`brains.toml`: the models Abel can think with, each with its own settings and tools. Without this file
+`brains.toml`: the models ABEL can think with, each with its own settings and tools. Without this file
 there is one brain, taken from the `KIRI_LLM_*` environment variables, with every tool.
 
 ```toml
@@ -214,7 +214,7 @@ there is one brain, taken from the `KIRI_LLM_*` environment variables, with ever
 chat = "main"                        # the brain you talk to
 
 [brains.main]
-kind = "tools"                       # an OpenAI-compatible server that uses Abel's typed tools
+kind = "tools"                       # an OpenAI-compatible server that uses ABEL's typed tools
 url = "http://127.0.0.1:8080/v1"
 
 [brains.reader]
@@ -289,7 +289,7 @@ oversized output. Each security check was also verified by breaking it on purpos
 fails.
 
 **Evaluation.** [`eval/cases.jsonl`](eval/cases.jsonl) holds everyday requests in plain words with what
-should happen. This is how a local model is checked before it becomes Abel's brain:
+should happen. This is how a local model is checked before it becomes ABEL's brain:
 
 ```bash
 KIRI_LLM_BASE_URL=http://127.0.0.1:8080/v1 uv run python -m kiri_core.evaluation
@@ -299,7 +299,7 @@ Every case runs on a fresh fake home folder, and every confirmation is declined,
 sent anywhere. Reports are in [`eval/results/`](eval/results/); the latest: Inkling 2 Mini passes 39 of 40
 with 23 tools on offer.
 
-## Abel on the screen
+## ABEL on the screen
 
 `avatar/` (Rust, GTK4 with layer-shell surfaces on Wayland). It only shows: it decides nothing and does
 nothing on the system.
@@ -329,14 +329,14 @@ Run it by hand: `cd avatar && cargo run --release -- --show`. Tests: `cargo test
 ## Voice
 
 The voice is a third small program, [`voice/`](voice/) (Python, its own environment). It decides nothing: what it
-hears goes into Abel's chat box as text, exactly as if it had been typed, and what she answers it says aloud.
+hears goes into ABEL's chat box as text, exactly as if it had been typed, and what she answers it says aloud.
 
 - **Listening when asked:** `kiri listen` (bind it to a key) opens the microphone until you stop talking; the
   same again ends it early. She comes to the monitor you are on, opens her chat box and shows a microphone on
   her screen for as long as she listens. Speech is recognised by whisper.cpp (`base.en`, on the CPU, about half a second for
   a sentence).
 - **A wake phrase, if you want one:** with `wake_word = true` in `~/.config/kiri/voice.toml` the microphone is
-  listened to all the time, on this machine only, and a sentence that begins with "Abel" is taken as a
+  listened to all the time, on this machine only, and a sentence that begins with "ABEL" is taken as a
   request. Everything else is recognised and thrown away at once: it is not kept, logged or sent anywhere. Off
   by default.
 - **Blips, by default:** instead of a spoken voice she "talks" in short soft sounds, one for the letters of her
@@ -356,7 +356,7 @@ hears goes into Abel's chat box as text, exactly as if it had been typed, and wh
 
 ## Persona
 
-Abel's manner is a friendly, devoted maid: warm, attentive, concise, quietly very good at her job. It is a
+ABEL's manner is a friendly, devoted maid: warm, attentive, concise, quietly very good at her job. It is a
 short text (`core/src/kiri_core/persona.md`, about 300 words, kept under a budget by a test) added after the
 working rules of every chat brain, and it says itself that it is manner only. Its hard rules come first: never
 invent, say "done" only after a tool confirmed it, write warnings plainly before any warmth, no flattery. How
@@ -376,14 +376,14 @@ she addresses the owner is a local setting.
 | 5 | Memory and personality | done: facts about the user that survive a restart, saved and removed only with a yes; a short note about each earlier conversation; `/memory`; her persona, with an expression chosen for every answer |
 | 6 | Proactive messages and reminders | done: `kiri notify "..."` lets your scripts speak through her (she comes over, waves and shows it; shown only, never read by a model), and due reminders are said by her, with a desktop notification as the fallback |
 | 7 | Rest mode while gaming (free the GPU, a stand-in brain answers) | done: a brain you name as the rest brain answers meanwhile, asked or not as its own trust setting says; a fullscreen window with a busy GPU sends her to rest (the model is unloaded); a question meanwhile is offered to the cloud agent after a yes; `/rest on`, `/rest off` |
-| 8 | Voice (local speech-to-text and text-to-speech) | done: push-to-talk on a key, an optional wake phrase ("Abel, ..."), answers to spoken questions said aloud; whisper.cpp and Piper, both on the CPU |
+| 8 | Voice (local speech-to-text and text-to-speech) | done: push-to-talk on a key, an optional wake phrase ("ABEL, ..."), answers to spoken questions said aloud; whisper.cpp and Piper, both on the CPU |
 | 9 | Cloud full mode, each risky step approved through the avatar | done: `/cloud --mode full` lets a brain whose profile lists it work in your current folder; every step that changes or runs something is a card; root, system settings, forced pushes and writes outside the folder are refused by rule, and a sandbox keeps the private places unreadable and writes inside the folder |
 | 10 | The avatar as the body of running coding-agent sessions | done on her side: a coding agent's hooks call `kiri session working\|waiting\|done\|error\|gone`; she shows who is at work, and comes over with a card when one needs your OK, finished a real piece of work, or failed. Only the state and the project folder's name are passed on |
 | Later | A control panel: one window, opened and closed with a key, with everything she remembers (facts and conversation notes), settings for her, the model server and the cloud brains, a bigger chat, and information about the project | planned for the end of the roadmap Design: `docs/control-panel-design.md`. All five parts are done (5: the full panel has a row of tabs: saved chats, memory, brains, models, voice, behaviour, privacy, the log and an about page, each described by the core and drawn by one view; 4: the chat box has a full size, opened with `kiri panel`, with her own studio beside the conversation and live readouts; 3: conversations can be saved, sorted into folders with their own instructions and brain, and continued later, each with its own context): commands open a picker (arrows, Enter, Esc) instead of needing typed arguments; every setting can be read and changed through the core, with a card whenever a change widens what she or a brain may do; low-risk actions can be set to "don't ask"; brains and API keys can be added from the chat box |
-| Later | Abel as an always-on agent on a home server, with cloud models only, reachable from other devices | idea |
+| Later | ABEL as an always-on agent on a home server, with cloud models only, reachable from other devices | idea |
 | Later | Image and video brains: `/image` and `/video` through a media service, with a price card first and the result shown in the panel's chat. Designed, then set aside as rarely needed: `docs/media-brains-design.md` | parked |
 | Later | Teaching mode: she teaches a subject towards a goal the owner states. She first finds where the owner's understanding ends, plans the steps from there to the goal (a plan that can be seen and that changes with the answers), teaches each step as predict, explain, check, repairs a confusion before building on it, and gives separate practice sessions. What was taught is kept as plain, readable records, not as ratings. Inspired by [LearnHarness](https://github.com/amosblomqvist/learnharness) (AGPL-3.0; ideas only, no code) | idea |
 
 Inspired by [capri-syn](https://github.com/HaseebKhalid1507/capri-syn) and
 [capri-desktop](https://github.com/lachydotmcg/capri-desktop) (ideas only: no code or art from either;
-Abel is an original character).
+ABEL is an original character).

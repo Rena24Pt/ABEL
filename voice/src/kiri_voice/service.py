@@ -2,7 +2,7 @@
 
 It decides nothing. What it hears goes to Mr. Kiri's core as text (and from there into the chat
 box, exactly as if it had been typed); what the core gives it to say, it says. One thing happens
-at a time: while he speaks the microphone is not listened to, so he never hears himself.
+at a time: while she speaks the microphone is not listened to, so she never hears herself.
 
 ``report(event, text)`` tells the core what is going on: ``listening``, ``quiet``, ``heard``
 (with the text), ``speaking``, ``spoken``.
@@ -17,7 +17,7 @@ from collections.abc import Callable
 from kiri_voice.hearing import Listener, after_wake, speakable
 
 IDLE_UNLOAD_S = 180.0  # models are dropped after this long without use
-WAKE_FOLLOW_UP_S = 6.0  # after "Mr. Kiri" alone: how long he waits for the request
+WAKE_FOLLOW_UP_S = 6.0  # after "Mr. Kiri" alone: how long she waits for the request
 MAX_HEARD_CHARS = 1000
 
 
@@ -26,7 +26,7 @@ class Voice:
                  sound_file: Callable[[], object], speak: str = "spoken", wake_word: bool = False,
                  clock: Callable[[], float] = time.monotonic, blipper=None, reload: Callable[[], dict] | None = None) -> None:  # fmt: skip
         self._reload = reload  # reads the settings file again and builds the parts that depend on it
-        self.blipper = blipper  # with one, he "talks" in blips in step with the text instead of a voice
+        self.blipper = blipper  # with one, she "talks" in blips in step with the text instead of a voice
         self.ears, self.mouth, self.speaker = ears, mouth, speaker
         self._microphone, self._sound_file, self._report = microphone, sound_file, report
         self.speak_policy, self.wake_word, self.clock = speak, wake_word, clock
@@ -39,7 +39,7 @@ class Voice:
     # --- the settings changed ------------------------------------------------------------------
 
     def reload(self) -> bool:
-        """Read the settings again and use them from the next thing he says or hears. Returns whether
+        """Read the settings again and use them from the next thing she says or hears. Returns whether
         something only a restart can change was changed too (the wake word, the hearing model).
         Settings that cannot be read change nothing: the error is the caller's to report."""
         if self._reload is None:
@@ -54,7 +54,7 @@ class Voice:
 
     def listen(self, action: str = "toggle", by: str = "key") -> str:
         """Start or stop listening (push-to-talk). Returns what it is doing now. ``by`` says what
-        started it: the user's key, or his name being heard (which anyone in the room can say)."""
+        started it: the user's key, or her name being heard (which anyone in the room can say)."""
         with self._lock:
             running = self._listening
             if running is not None:
@@ -110,7 +110,7 @@ class Voice:
                     if frame is None:
                         break
                     if self._speaking or self._listening is not None:
-                        listener.reset()  # his own voice, or a capture that was asked for: not for this ear
+                        listener.reset()  # her own voice, or a capture that was asked for: not for this ear
                         continue
                     if listener.feed(frame) is None:
                         continue
@@ -126,7 +126,7 @@ class Voice:
                     if rest:
                         self._tell("heard", rest[:MAX_HEARD_CHARS], "wake")
                     else:
-                        self.listen("start", by="wake")  # only his name: now he listens for what you want
+                        self.listen("start", by="wake")  # only her name: now she listens for what you want
             finally:
                 microphone.close()
             if not self._closed:
@@ -157,7 +157,7 @@ class Voice:
             self._tell("speaking")
             self.speaker.play(path)
             return True
-        except Exception:  # noqa: BLE001  (no loudspeaker: he stays silent)
+        except Exception:  # noqa: BLE001  (no loudspeaker: she stays silent)
             return False
         finally:
             with self._lock:
@@ -191,7 +191,7 @@ class Voice:
             self._tell("speaking")
             self.speaker.play(path)
             return True
-        except Exception:  # noqa: BLE001  (no voice installed, no loudspeaker: he stays silent)
+        except Exception:  # noqa: BLE001  (no voice installed, no loudspeaker: she stays silent)
             return False
         finally:
             with self._lock:

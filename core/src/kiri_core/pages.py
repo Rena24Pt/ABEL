@@ -107,7 +107,7 @@ def build(agent: Any, files: settings.Files | None, home: Path, page: str, filte
         return [_text("This page cannot be shown right now.", "warn")]
 
 
-# --- what he keeps ---------------------------------------------------------------------------------
+# --- what she keeps ---------------------------------------------------------------------------------
 
 
 def _memory_of(agent: Any) -> Any:
@@ -124,7 +124,7 @@ def _memory(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     notes = tuple(Row(clean(n.text), clean(n.created), (Action("Forget", f"/memory forget c{n.id}", sure=True),))
                   for n in reversed(memory.chat_notes()) if has(n.text))  # fmt: skip
     return [
-        _text("What he knows about you, and his notes about earlier conversations. Only the local brain is ever shown these."),
+        _text("What she knows about you, and her notes about earlier conversations. Only the local brain is ever shown these."),
         Block("rows", "Facts", "Nothing yet." if not facts else "", facts, entry=Action("Add a fact", "/memory add ")),
         Block("rows", "Conversation notes", "None yet." if not notes else "", notes),
     ]
@@ -194,7 +194,7 @@ def _summary(fields: tuple[settings.Field, ...], *wanted: str) -> str:
 
 
 def _brain_summary(fields: tuple[settings.Field, ...]) -> str:
-    """A brain in one line: where it is, its model, how often he asks, and whether its key is stored."""
+    """A brain in one line: where it is, its model, how often she asks, and whether its key is stored."""
     by_end = {f.id.rsplit(".", 1)[-1]: f for f in fields}
     parts = ["on another machine" if "ask" in by_end else "on this machine"]
     model = by_end.get("model")
@@ -235,7 +235,7 @@ def _voice(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     sections = _sections(files, home)
     if sections is None:
         return [_text(_NO_SETTINGS, "warn")]
-    blocks = [_text("How he sounds and when he listens. Changing the wake word or the hearing model needs the voice service restarted."), *_fields(sections, "voice")]
+    blocks = [_text("How she sounds and when she listens. Changing the wake word or the hearing model needs the voice service restarted."), *_fields(sections, "voice")]
     # The online voice: whether its key is stored (never the key), and how much of this month is used.
     from kiri_core import keys, speech  # noqa: PLC0415
 
@@ -243,7 +243,7 @@ def _voice(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     stored = keys.has_key(speech.KEY_NAME, files.keys)
     state = ("stored, sealed" if keys.is_sealed(speech.KEY_NAME, files.keys) else "stored, not sealed") if stored else "none"
     used = speech.Usage(agent.audit.path.parent / "speech-usage.json").used()
-    chosen = "in use" if values.get("sound") == "elevenlabs" else "not chosen (set \"How he talks\" to elevenlabs)"
+    chosen = "in use" if values.get("sound") == "elevenlabs" else "not chosen (set \"How she talks\" to elevenlabs)"
     rows = (Row("ElevenLabs", f"{chosen} · key: {state}", (Action("Set key", f"/brain key {speech.KEY_NAME}"),)),
             Row("This month", f"{used} of {values.get('eleven_monthly_chars', 20000)} characters sent", tone="dim"),
             Row("What is sent", "only answers you asked for by voice, as plain words, at most 600 characters each; never one from your local-only notes", tone="dim"))  # fmt: skip
@@ -256,8 +256,8 @@ def _privacy(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     if sections is None:
         return [_text(_NO_SETTINGS, "warn")]
     places = settings.Section("assistant", sections["assistant"].title, tuple(f for f in sections["assistant"].fields if f.id != "assistant.address"))
-    return [_text("Five groups, each closed until you open it: what he may never read, what never leaves this machine, "
-                  "his own places, what cloud tasks may cost and reach, and what he may do without asking first."),
+    return [_text("Five groups, each closed until you open it: what she may never read, what never leaves this machine, "
+                  "her own places, what cloud tasks may cost and reach, and what she may do without asking first."),
             *_fields(sections, "deny", "local_only", folded=True),
             Block("fields", places.title, fields=places.fields, folded=True, summary=_summary(places.fields)),
             *_fields(sections, "cloud", "dont_ask", folded=True)]  # fmt: skip
@@ -364,8 +364,8 @@ def _about(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     services = (Row("Core", "running (it is answering you)"), Row("Voice", "running" if _is_socket(runtime / "kiri-voice.sock") else "not running"),
                 Row("Local model", model))  # fmt: skip
     keys = (Row("Open or close this panel", "the key bound to `kiri panel`"), Row("Small and full size", "Ctrl+M"), Row("Pages", "Ctrl+1 to Ctrl+0, Ctrl+Tab"),
-            Row("Close", "Esc"), Row("Talk to him", "the key bound to `kiri listen`"))  # fmt: skip
-    blocks = [_text(f"Abel {version}, protocol {PROTOCOL}. A desktop companion with a local brain and cloud brains you choose."),
+            Row("Close", "Esc"), Row("Talk to her", "the key bound to `kiri listen`"))  # fmt: skip
+    blocks = [_text(f"ABEL {version}, protocol {PROTOCOL}. A desktop companion with a local brain and cloud brains you choose."),
               Block("rows", "Services", rows=services), Block("rows", "Keys", rows=keys)]  # fmt: skip
     if files is not None:
         where = tuple(Row(label, _short(path, home)) for label, path in (("Permissions and places", files.policy), ("Brains", files.brains),

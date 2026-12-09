@@ -98,7 +98,7 @@ def test_the_first_hand_written_file_is_the_one_kept(tmp_path: Path) -> None:
     path = tmp_path / "cloud.toml"
     path.write_text("# the first, by hand\n[cloud]\n")
     toml_out.write(path, toml_out.dumps({"cloud": {"currency": "USD"}}, "x"))
-    path.write_text("# edited by hand again, later\n[cloud]\n")  # the owner replaced his file with their own once more
+    path.write_text("# edited by hand again, later\n[cloud]\n")  # the owner replaced her file with their own once more
     toml_out.write(path, toml_out.dumps({"cloud": {"currency": "GBP"}}, "x"))
     assert (tmp_path / "cloud.toml.by-hand").read_text().startswith("# the first, by hand")
     assert (tmp_path / "cloud.toml.bak").read_text().startswith("# edited by hand again")  # and the later one is the backup

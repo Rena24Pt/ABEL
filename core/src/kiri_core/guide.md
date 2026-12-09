@@ -1,6 +1,6 @@
-# Abel: user guide
+# ABEL: user guide
 
-How to use Abel and how to set her up. Inside the dev terminal, `/guide` lists these topics and
+How to use ABEL and how to set her up. Inside the dev terminal, `/guide` lists these topics and
 `/guide TOPIC` shows one of them.
 
 ## Start
@@ -8,7 +8,7 @@ How to use Abel and how to set her up. Inside the dev terminal, `/guide` lists t
 What you need running, and how to start a conversation.
 
 1. Start your local model server (for example PolyStrata) with a model loaded.
-2. Start Abel:
+2. Start ABEL:
 
    ```bash
    cd core
@@ -26,13 +26,13 @@ What you need running, and how to start a conversation.
    - "Which app is using the most of my system resources?"
 
 Under each answer, the lines starting with `·` are the tools that actually ran. Those lines come from
-Abel's own record, not from what the model says: trust them over the text.
+ABEL's own record, not from what the model says: trust them over the text.
 
 To ask one question without opening the terminal: `uv run python -m kiri_core "where is my hyprland config?"`.
 
 ## Commands
 
-Everything that starts with `/` is a command for Abel herself; it is never sent to the model.
+Everything that starts with `/` is a command for ABEL herself; it is never sent to the model.
 
 **Choosing instead of typing.** In the chat box, press Enter on a command that still needs something
 (`/model`, `/brain`, `/cloud`, `/rest`, `/memory`, `/guide`, `/cd`, or just `/` for all of them) and she shows
@@ -49,7 +49,7 @@ works exactly as before, and a picked command is the same command: same checks, 
 | `/brain`, `/brain NAME` | list the brains, or switch the one you talk to (starts a new conversation) |
 | `/brain add` | create a new brain: she asks a few questions and writes it after your yes |
 | `/brain key NAME` | store an API key for brains that need one; typed hidden, never shown or logged |
-| `/load`, `/load NAME` | list the local models, or load one. Abel never picks a model herself: with none loaded, a question brings back the one you used last |
+| `/load`, `/load NAME` | list the local models, or load one. ABEL never picks a model herself: with none loaded, a question brings back the one you used last |
 | `/unload` | free the model's memory (for a game, for example). It stays free until you ask her something or use `/load` |
 | `/model`, `/model NAME`, `/model unload` | list the models on the current brain's server, switch, or free the GPU memory |
 | `/memory`, `/memory forget N` | what she remembers about you, each fact with its number; remove fact number N (see `/guide memory`) |
@@ -84,7 +84,7 @@ What asks: git commit and push, opening files, links and apps, notes, reminders,
 
 ## Brains
 
-A **brain** is a model Abel can think with. Each brain has a name, its own settings and its own tools,
+A **brain** is a model ABEL can think with. Each brain has a name, its own settings and its own tools,
 so you can give a small or less trusted model fewer abilities than your main one.
 
 You can also just ask her: "change to cloud mode", "go back to the local model", "switch to NAME". She shows
@@ -94,7 +94,7 @@ starts a fresh conversation. Asked which brain or model she is, she says the one
 There are two kinds:
 
 - `kind = "tools"`: any server that speaks the OpenAI chat API (PolyStrata, LM Studio, llama.cpp, Ollama).
-  You talk to it directly, and it works through Abel's typed tools.
+  You talk to it directly, and it works through ABEL's typed tools.
 - `kind = "claude-code"`: a cloud agent (Claude Code). You do not chat with it; you send it a task with
   `/cloud`, or the local model proposes one. See `/guide cloud`.
 - `kind = "codex"`: a second cloud agent, OpenAI's Codex, on your ChatGPT login. Used the same way:
@@ -112,7 +112,7 @@ Brains live in `~/.config/kiri/brains.toml`. Each `[brains.NAME]` block is one b
 
 ```toml
 [defaults]
-chat = "main"                  # the brain you talk to when Abel starts
+chat = "main"                  # the brain you talk to when ABEL starts
 cloud = "claude"               # the cloud agent used when none is named
 
 [brains.main]
@@ -139,13 +139,13 @@ budget_per_request = 1.50
 timeout_s = 600
 ```
 
-The easy way to add a brain is `/brain add` (or `/brain add NAME`). Abel asks what kind it is, its
+The easy way to add a brain is `/brain add` (or `/brain add NAME`). ABEL asks what kind it is, its
 address or model, which tool groups or modes it gets, and its limits; Enter skips an optional answer. She
 then shows the block she would write and adds it to the file only after you answer `y`. The rest of the
 file, your comments included, stays as it is, and the new brain can be used at once.
 
 By hand: copy a block, give it a new name (lowercase letters, digits, `-` and `_`), change the values,
-and start Abel again. `/brain` then lists it and `/brain NAME` switches to it.
+and start ABEL again. `/brain` then lists it and `/brain NAME` switches to it.
 
 **From the chat box.** Enter on `/brain`, then "add a brain", and pick the kind; or write it in one line, the
 name last:
@@ -197,7 +197,7 @@ its tools read is sent over the network. So the cloud rules apply to it:
   system map, nor a notes file or notes folder that lies inside a local-only folder.
 - Text shaped like a secret (a password line, a key, a token) is not sent: a message of yours that contains
   one is refused, and a tool result that contains one is withheld from the brain.
-- Abel always starts on a brain on this machine; `defaults.chat` cannot be a remote one.
+- ABEL always starts on a brain on this machine; `defaults.chat` cannot be a remote one.
 - `/model` is not available while you talk to it.
 
 Use `https`, or a private network such as a VPN, when the server is not on your own network.
@@ -215,11 +215,11 @@ folders = ["~/Projects/demo"] # what it may read without being told each time
 local_only = false            # true: it may be given your local-only folders too
 
 [defaults]
-rest = "haiku"                # who answers while Abel rests (see /guide rest)
+rest = "haiku"                # who answers while ABEL rests (see /guide rest)
 ```
 
 - `ask` is how often you get the "this leaves your machine" card for that brain: every time, the first
-  time after Abel starts, or never. It only covers sending *your own* request out. A request the local
+  time after ABEL starts, or never. It only covers sending *your own* request out. A request the local
   model proposes always asks, and anything that changes something still shows its own card.
 - `folders`: for a cloud agent, folders shared with every read-only task; for a chat brain on another
   machine, the only folders its tools can see.
@@ -241,7 +241,7 @@ model = "big-model"            # a brain with a key must name its model
 key = "venice"                 # the name of the key, not the key itself
 ```
 
-Store the key with `/brain key venice`. Abel asks for it and what you type or paste is not shown. It
+Store the key with `/brain key venice`. ABEL asks for it and what you type or paste is not shown. It
 is saved **sealed**, one file per key in `~/.config/kiri/keys/`: encrypted by systemd with a secret of this PC
 (its TPM chip, where it has one) and bound to your user. Such a file cannot be opened on another machine, from a
 copied or stolen disk, or from a backup, and opening it here needs no password. The folder is one none of her
@@ -268,7 +268,7 @@ usd_per_mtok_out = 2.00
 budget_per_request = 0.10      # optional, in your currency; default: budget_per_request in cloud.toml
 ```
 
-With prices set, Abel counts every call to that brain and shows under each answer about what it
+With prices set, ABEL counts every call to that brain and shows under each answer about what it
 cost. Two caps apply, the same ones the cloud agent has:
 
 - **per day:** `budget_per_day` in `cloud.toml` is shared by the cloud agent and all priced brains. Once
@@ -283,7 +283,7 @@ A brain with a key but without prices is not counted at all, and `/brain` says s
 ### Rules worth knowing
 
 - The file is read strictly. A typo in a key, an unknown kind or tool group, or a wrong address stops
-  Abel at start with a message saying what is wrong. Nothing is silently ignored.
+  ABEL at start with a message saying what is wrong. Nothing is silently ignored.
 - Switching brains starts a new conversation: what one brain was told is not handed to the next.
 - With no `brains.toml` at all there is one brain called `local`, built from the `KIRI_LLM_BASE_URL`,
   `KIRI_LLM_MODEL` and `KIRI_LLM_TIMEOUT_S` environment variables, with every tool group.
@@ -315,7 +315,7 @@ kept in saved chats or notes.
 
 ## Cloud
 
-For tasks that are too big for the local model, Abel can use a cloud agent (Claude Code, with your
+For tasks that are too big for the local model, ABEL can use a cloud agent (Claude Code, with your
 own login). Nothing is sent without a confirmation that shows exactly what leaves your machine.
 
 Two ways to use it:
@@ -371,7 +371,7 @@ day's cap is reached, new cloud requests are refused until tomorrow.
 
 ## Privacy
 
-What Abel may and may not touch.
+What ABEL may and may not touch.
 
 - **Readable:** your home folder and `/etc`.
 - **Never readable:** SSH and GPG keys, keyrings, browser profiles, caches, `.env` files, private key files,
@@ -392,7 +392,7 @@ Notes and reminders.
 - "Create a note about UDP in my vault" and "in my TCP note, change two-way to three-way" create or change
   notes inside the folders you marked as editable. A note is never overwritten; a change must match the
   old text exactly once; a copy of the old note is kept in `~/.local/state/kiri/undo/`.
-- "Remind me at 18:00 to call the dentist" or "remind me in 20 minutes" sets a reminder. At that time Abel
+- "Remind me at 18:00 to call the dentist" or "remind me in 20 minutes" sets a reminder. At that time ABEL
   appears and shows it on her card; when she is not running you get a desktop notification
   instead. Reminders survive a restart: one you missed while the PC was off appears when you log in again. "Which reminders do I have?" lists them; "cancel the dentist reminder" removes one.
 
@@ -412,7 +412,7 @@ each. With do-not-disturb on (`/quiet`) the notice still appears in the chat box
 
 ## Sessions
 
-Other agents at work: Abel can mirror your coding-agent sessions (Claude Code, Codex).
+Other agents at work: ABEL can mirror your coding-agent sessions (Claude Code, Codex).
 
 - While one works, her chat box says so ("Claude Code is working in PROJECT").
 - When one **needs your OK**, she appears and says so on her card.
@@ -429,7 +429,7 @@ Other agents at work: Abel can mirror your coding-agent sessions (Claude Code, C
 
 ## Voice
 
-Talking to Abel and hearing her answer. Everything runs on this PC.
+Talking to ABEL and hearing her answer. Everything runs on this PC.
 
 - **Push-to-talk.** Press the key bound to `kiri listen`, say what you want, and stop talking: she takes it
   from there. Press again to end it early. What she heard appears in the chat box with a microphone mark and is
@@ -441,7 +441,7 @@ Talking to Abel and hearing her answer. Everything runs on this PC.
   says which answers get sound at all. `kiri hush` stops her at once; `kiri say "text"` makes her say
   something.
 - **Wake phrase (optional).** With `wake_word = true` she listens all the time for a sentence that begins with
-  "Abel" ("Abel, how much disk space is free?"; or just "Abel", and then your request). Other talk
+  "ABEL" ("ABEL, how much disk space is free?"; or just "ABEL", and then your request). Other talk
   is recognised on this PC and dropped at once. It is off unless you turn it on.
 - **Settings** are in `voice.toml` next to the other settings files (all optional):
 
@@ -449,10 +449,10 @@ Talking to Abel and hearing her answer. Everything runs on this PC.
 sound = "blips"               # "blips" (short sounds in step with the text) or "voice" (spoken)
 blip_pitch = 300              # how high the blips are, in Hz: 150 (low) to 800 (high)
 voice = "en_GB-alan-medium"   # for sound = "voice": a Piper voice installed in the voice data folder
-wake_word = false             # true: listen all the time for "Abel ..."
+wake_word = false             # true: listen all the time for "ABEL ..."
 speak = "spoken"              # which answers get sound: "spoken" (asked aloud), "all" or "none"
 microphone = ""               # a PipeWire source name; empty: the default microphone
-volume = 0.4                  # how loud he speaks, 0.05 to 1.0
+volume = 0.4                  # how loud she speaks, 0.05 to 1.0
 pace = 1.0                    # 0.7 (fast) to 1.5 (slow)
 expression = 0.667            # 0.2 (flat, steady) to 1.2 (lively, less even)
 ```
@@ -487,7 +487,7 @@ is used. ElevenLabs keeps the text it is sent unless you are on a plan with its 
 
 ## Rest
 
-Rest mode: while you play, Abel gives the graphics card back.
+Rest mode: while you play, ABEL gives the graphics card back.
 
 - **By herself.** When a window is fullscreen and the GPU is busy for about 20 seconds, she takes it that a game
   is running: the local model is unloaded (its video memory is what the game needs) and she rests. A film in
@@ -504,7 +504,7 @@ Rest mode: while you play, Abel gives the graphics card back.
 
 ## Memory
 
-What Abel remembers about you from one conversation to the next.
+What ABEL remembers about you from one conversation to the next.
 
 - "Remember that my cat is called Miso" or "I prefer short answers, remember that": she shows you the exact
   sentence she would keep and asks for a yes. Nothing is ever saved without that yes.
@@ -516,7 +516,7 @@ What Abel remembers about you from one conversation to the next.
   every question, so she knows them without being asked; a brain on another machine never gets them and
   cannot save any. `/reset` forgets the conversation, not the memory.
 - **Earlier conversations.** When a conversation ends (`/reset`, a new message after more than an hour of
-  silence, switching brains, or Abel shutting down), the local model writes a note of a sentence or two
+  silence, switching brains, or ABEL shutting down), the local model writes a note of a sentence or two
   about what you wanted and what came of it. The newest five are shown to it in later conversations, so she
   knows what you talked about last time. They appear in `/memory` as `c1`, `c2`, ...; `/memory forget c2`
   removes one. She keeps the last 50. The model itself decides whether a conversation is worth a note: small
@@ -564,7 +564,7 @@ Saved chats: conversations you chose to keep, sorted into folders, each with its
 
 ## Panel
 
-Abel is hidden until she is called. On the screen she is an orb of mist in a top corner, and nothing of that
+ABEL is hidden until she is called. On the screen she is an orb of mist in a top corner, and nothing of that
 overlay ever takes the keyboard or a click: you type and click through it as if it were not there.
 
 - **Showing and hiding her:** `kiri show` (bind it to a key) brings her to her corner on the monitor you are
@@ -613,7 +613,7 @@ overlay ever takes the keyboard or a click: you type and click through it as if 
 
 ## Settings
 
-Three optional files in `~/.config/kiri/`. All are read strictly: a mistake stops Abel at start and
+Three optional files in `~/.config/kiri/`. All are read strictly: a mistake stops ABEL at start and
 tells you what is wrong.
 
 **`policy.toml`**: what she may touch.
@@ -627,9 +627,9 @@ names = ["*.secret"]
 paths = ["~/Documents/Notes"]
 
 [assistant]
-notes_file = "~/Documents/Notes/Abel notes.md"   # where "note that ..." goes
+notes_file = "~/Documents/Notes/ABEL notes.md"   # where "note that ..." goes
 editable = ["~/Documents/Notes"]                     # where notes may be created and changed
-address = "sir"                                      # how he addresses you (optional; "sir" when left out)
+address = "sir"                                      # how she addresses you (optional; "sir" when left out)
 system_map = "~/Documents/system-map"                # documents about this PC, for "how is my PC set up?"
 ```
 
@@ -648,7 +648,7 @@ workspace = "~/KiriWorkspace"
 
 **`brains.toml`**: the models. See `/guide brains`.
 
-After changing a file, start Abel again.
+After changing a file, start ABEL again.
 
 ### Doing things without asking
 

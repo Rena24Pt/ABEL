@@ -205,7 +205,7 @@ fn field(field: &Field, chars: i32, tell: &Tell) -> gtk::Box {
     line
 }
 
-/// The whole page. `own` are rows the avatar adds itself (his behaviour), `said` the last thing
+/// The whole page. `own` are rows the avatar adds itself (her behaviour), `said` the last thing
 /// that happened on this page (a command's answer).
 pub fn build(blocks: &[Block], own: &[Row], said: &str, chars: i32, open: &dyn Fn(&str) -> bool, tell: &Tell) -> gtk::Box {
     let whole = gtk::Box::new(gtk::Orientation::Vertical, 2);

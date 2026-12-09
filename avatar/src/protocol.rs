@@ -107,17 +107,17 @@ pub enum FromCore {
         context_used: Option<u64>,
         #[serde(default)]
         context_size: Option<u64>,
-        /// The expression he chose for this answer (see `face_name`).
+        /// The expression she chose for this answer (see `face_name`).
         #[serde(default)]
         face: Option<String>,
-        /// He "talks" in blips for this answer: type the text out, one character every this many
+        /// She "talks" in blips for this answer: type the text out, one character every this many
         /// milliseconds, so that letters and sound go together. Absent: show it at once.
         #[serde(default)]
         typing_ms: Option<f64>,
     },
     /// The choices a command still needs: answered to a command sent with `menus`.
     Menu(Menu),
-    /// What one of Abel's own commands had to say.
+    /// What one of ABEL's own commands had to say.
     CommandResult {
         text: String,
     },
@@ -193,7 +193,7 @@ pub enum FromCore {
     Heard {
         text: String,
         /// Set by the core when this was a plain yes or no, said after the user's own key and
-        /// reported by the voice service itself: it may answer the question his bubble shows.
+        /// reported by the voice service itself: it may answer the question her bubble shows.
         #[serde(default)]
         answer: Option<bool>,
     },
@@ -313,7 +313,7 @@ pub enum ToCore {
     },
     ConfirmResponse { id: String, approved: bool },
     Reset,
-    /// One of Abel's own commands ("/load ..."). The core runs it; it never goes to a model.
+    /// One of ABEL's own commands ("/load ..."). The core runs it; it never goes to a model.
     /// With `menus`, a command that still needs a choice is answered with a menu instead of run.
     Command {
         text: String,
@@ -355,7 +355,7 @@ pub fn suggestions_for(entry: &str) -> Option<ToCore> {
     (entry.starts_with('/') && entry.chars().count() <= MAX_TYPED_CHARS).then(|| ToCore::Complete { text: entry.to_string() })
 }
 
-/// Commands the avatar carries out itself, because they are about his body, not his brain:
+/// Commands the avatar carries out itself, because they are about her body, not her brain:
 /// (what is typed, what it does). They never leave the avatar.
 pub const BODY_COMMANDS: [(&str, &str); 2] = [
     ("/hide", "put her away; her key, or a notice, brings her back"),
@@ -423,19 +423,19 @@ pub fn typed_so_far(elapsed_ms: f64, pace_ms: f64, total: usize) -> usize {
     ((elapsed_ms.max(0.0) / pace_ms) as usize + 1).min(total)
 }
 
-/// The expressions he has a drawing for (`assets/faces/NAME.png`).
+/// The expressions she has a drawing for (`assets/faces/NAME.png`).
 pub const FACES: [&str; 15] = [
     "neutral", "smirk", "smirk_alt", "curious", "skeptical", "laugh", "laugh_hard", "laugh_wink", "smug_wink", "surprised", "annoyed",
     "sad", "tired", "bored", "playful",
 ];
 
-/// A face named by the core, if it is one of his: the name becomes a file name, so nothing else
+/// A face named by the core, if it is one of her: the name becomes a file name, so nothing else
 /// is ever accepted, whatever the core (or the model behind it) sent.
 pub fn face_name(name: &str) -> Option<&'static str> {
     FACES.iter().copied().find(|known| *known == name)
 }
 
-/// Is this message a greeting ("hi", "hello there", "good morning Kiri")? He waves back.
+/// Is this message a greeting ("hi", "hello there", "good morning Kiri")? She waves back.
 pub fn is_greeting(text: &str) -> bool {
     let lower = text.to_lowercase();
     let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
@@ -523,7 +523,7 @@ mod tests {
         assert!(matches!(with, Some(FromCore::AssistantMessage { face: Some(ref f), .. }) if f == "laugh"));
         let without = parse(r#"{"type": "assistant_message", "text": "x", "face": null}"#);
         assert!(matches!(without, Some(FromCore::AssistantMessage { face: None, .. })));
-        // Every face he can be asked for has its drawing.
+        // Every face she can be asked for has its drawing.
         for name in FACES {
             assert!(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/faces").join(format!("{name}.png")).exists(), "{name}");
         }
@@ -630,7 +630,7 @@ mod tests {
 
     #[test]
     fn a_greeting_is_a_hello_and_little_else() {
-        for hello in ["hi", "Hello!", "hey Abel", "Hi there, Abel!", "good morning", "Good evening, Abel.", "yo"] {
+        for hello in ["hi", "Hello!", "hey ABEL", "Hi there, ABEL!", "good morning", "Good evening, ABEL.", "yo"] {
             assert!(is_greeting(hello), "{hello}");
         }
         for other in ["", "hey, find my notes on TLS", "high load?", "history of git", "good", "good morning, what is on my disk", "say hi", "/help", "hi hi hi hi hi hi"] {
@@ -712,7 +712,7 @@ mod tests {
     fn suggestions_are_asked_for_only_while_a_command_is_typed() {
         assert_eq!(suggestions_for("/"), Some(ToCore::Complete { text: "/".into() }));
         assert_eq!(suggestions_for("/load "), Some(ToCore::Complete { text: "/load ".into() }));
-        assert_eq!(suggestions_for("what is /etc/fstab"), None); // what the user writes to him is not sent anywhere while typing
+        assert_eq!(suggestions_for("what is /etc/fstab"), None); // what the user writes to her is not sent anywhere while typing
         assert_eq!(suggestions_for(""), None);
         assert_eq!(suggestions_for(&format!("/{}", "x".repeat(300))), None);
     }

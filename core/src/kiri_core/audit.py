@@ -1,4 +1,4 @@
-"""Audit log: a JSON Lines record of what Abel was asked and what it actually did.
+"""Audit log: a JSON Lines record of what ABEL was asked and what it actually did.
 
 Principle 8 in docs/PRINCIPLES.md. What the model *says* it did is not evidence (see the step 0
 probe in docs/DECISIONS.md); this file is. One JSON object per line:

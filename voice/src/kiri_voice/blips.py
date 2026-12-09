@@ -1,5 +1,5 @@
-"""Blips: instead of a spoken voice, a short soft sound for the letters of what he says, in step
-with the text appearing in his chat box (the way characters "talk" in some games).
+"""Blips: instead of a spoken voice, a short soft sound for the letters of what she says, in step
+with the text appearing in her chat box (the way characters "talk" in some games).
 
 All of it is arithmetic: the timing rule (the pace is handed to the avatar with the answer, and
 it types the text out at that pace) and the sound itself, built from numbers. Nothing here plays

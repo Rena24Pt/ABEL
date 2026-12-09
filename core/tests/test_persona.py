@@ -45,11 +45,11 @@ def test_the_persona_is_short_enough_for_a_small_model() -> None:
 
 def test_the_persona_says_who_she_is_and_keeps_the_hard_rules() -> None:
     text_ = persona.prompt()
-    for must in ["You are Abel", 'You are "she"', "never changes the rules above", "Never bluff or invent", "Answer first", "plain and exact",
+    for must in ["You are ABEL", 'You are "she"', "never changes the rules above", "Never bluff or invent", "Answer first", "plain and exact",
                  'Say "done" only after a tool\'s result says so', "plain first; warmth after", "No flattery", "never flirtatious",
                  "at most one exclamation mark", "English only", "never do more than was asked without a yes"]:  # fmt: skip
         assert must in text_, must
-    assert "Kiri" not in text_ and "[face" not in text_  # the old character and his drawn faces are gone
+    assert "Kiri" not in text_ and "[face" not in text_  # the old character and her drawn faces are gone
     assert "{" not in text_ and "}" not in text_  # every placeholder was filled
 
 
@@ -92,7 +92,7 @@ def test_a_tag_on_the_last_line_is_taken_off_and_becomes_the_face(face: str) -> 
     ("Done. [face: smirk]", ("Done.", "smirk")),
     ("Done.\n\n[Face:  SMIRK ]  \n", ("Done.", "smirk")),
     ("Done.\n[face:laugh_wink]", ("Done.", "laugh_wink")),
-    ("Done.\n[face: grin]", ("Done.", None)),                      # not a face he has: no face, and no tag in the text
+    ("Done.\n[face: grin]", ("Done.", None)),                      # not a face she has: no face, and no tag in the text
     ("Done.\n[face: ../../etc/passwd]", ("Done.", None)),
     ("Done.\n[face: smirk.png]", ("Done.", None)),
     ("Done.\n[face: ]", ("Done.", None)),
@@ -132,7 +132,7 @@ def test_the_answer_reaches_the_user_without_the_tag_and_with_its_face(policy: P
     reply = agent.handle("again")
     assert (reply.text, reply.face) == ("Plain.", None)
     assert agent.handle("more").face is None
-    # In the conversation he remembers his own answers in the taught form, so the habit holds.
+    # In the conversation she remembers her own answers in the taught form, so the habit holds.
     assert "Consider it done, sir.\\n[face: smug_wink]" in json.dumps(llm.calls[1]["messages"])
     assert "grin" not in json.dumps(llm.calls[2]["messages"])
 
@@ -166,4 +166,4 @@ def test_a_session_gives_every_agent_the_persona_with_the_users_address(tmp_path
     s = Session(policy=dataclasses.replace(policy, address="captain"), audit=AuditLog(tmp_path / "audit.jsonl"),
                 brains=Brains.load(config_path=path, env={}), llm_factory=lambda brain: FakeLLM())  # fmt: skip
     prompt = s.agent().system_prompt
-    assert 'You call the user "captain"' in prompt and "You are Abel" in prompt and "Kiri" not in prompt
+    assert 'You call the user "captain"' in prompt and "You are ABEL" in prompt and "Kiri" not in prompt

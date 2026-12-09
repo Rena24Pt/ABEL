@@ -1,4 +1,4 @@
-"""Tests for the "don't ask" switches: low-risk actions the owner lets him do without a card."""
+"""Tests for the "don't ask" switches: low-risk actions the owner lets her do without a card."""
 
 from __future__ import annotations
 
@@ -62,7 +62,7 @@ def test_a_switched_tool_runs_without_a_question_and_is_logged_as_unasked(home, 
     event = tool_events(tmp_path)[0]
     assert (event["tool"], event["outcome"], event["asked"]) == ("add_note", "ok", False)
     assert [a.outcome for a in reply.actions] == ["ok"]
-    assert "without asking" in agent.llm.sent()  # the model is told, so his answer says what he did
+    assert "without asking" in agent.llm.sent()  # the model is told, so her answer says what she did
 
 
 def test_without_the_switch_it_asks_and_is_logged_as_asked(home, tmp_path) -> None:

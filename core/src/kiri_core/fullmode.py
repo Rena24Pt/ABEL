@@ -3,7 +3,7 @@
 In read-only and workspace mode the cloud agent cannot touch the user's files. In full mode it
 can: it runs outside any sandbox, in the folder the user chose, with their own rights. What keeps
 that safe is that **nothing it wants to change or run happens unseen**: Claude Code hands every
-permission prompt to Abel (see ``approver.py``), and here each one is
+permission prompt to ABEL (see ``approver.py``), and here each one is
 
 1. **judged by fixed rules first** (``judge``). Some things are refused outright and the user is
    never even asked: becoming root, anything under the privacy rules, writing outside the working
@@ -242,7 +242,7 @@ class Gate:
             if verdict.refused:
                 self.refused += 1
                 self._record(name, tool_input, "refused_by_rule", verdict.reason)
-                return {"behavior": "deny", "message": f"Refused by Abel's rules: {verdict.reason}"}
+                return {"behavior": "deny", "message": f"Refused by ABEL's rules: {verdict.reason}"}
             if self._ask is None:
                 self.refused += 1
                 self._record(name, tool_input, "nobody_to_ask", None)

@@ -65,14 +65,14 @@ def raw(path: Path, line: bytes) -> dict | None:
 
 def test_a_notice_reaches_the_avatar_and_nothing_else(running, tmp_path: Path) -> None:
     server, agent, llm = running
-    him = avatar(server)
+    her = avatar(server)
     assert notify.send("The backup is done.", "Backup", server.notify_path) is True
-    assert him.until("notice") == {"type": "notice", "text": "The backup is done.", "title": "Backup"}
+    assert her.until("notice") == {"type": "notice", "text": "The backup is done.", "title": "Backup"}
     assert llm.calls == [] and agent.history == []  # never shown to a model, not part of any conversation
     log = (tmp_path / "audit.jsonl").read_text()
     assert '"notice"' in log and '"shown":true' in log and "backup" not in log.lower()
     assert stat.S_IMODE(server.notify_path.stat().st_mode) == 0o600
-    him.close()
+    her.close()
 
 
 def test_without_an_avatar_a_notice_is_not_shown(running) -> None:
@@ -83,10 +83,10 @@ def test_without_an_avatar_a_notice_is_not_shown(running) -> None:
 
 def test_a_notice_is_cleaned_before_it_is_shown(running) -> None:
     server, _, _ = running
-    him = avatar(server)
+    her = avatar(server)
     assert notify.send("line one  \n\x1b[31mred\x07\nline three\x00", " My\nscript ", server.notify_path) is True
-    assert him.until("notice") == {"type": "notice", "text": "line one\n[31mred\nline three", "title": "My script"}
-    him.close()
+    assert her.until("notice") == {"type": "notice", "text": "line one\n[31mred\nline three", "title": "My script"}
+    her.close()
 
 
 @pytest.mark.parametrize("line", [
@@ -104,56 +104,56 @@ def test_a_notice_is_cleaned_before_it_is_shown(running) -> None:
 ])  # fmt: skip
 def test_anything_but_a_plain_notice_is_refused_at_the_notice_socket(running, line: bytes) -> None:
     server, agent, llm = running
-    him = avatar(server)
+    her = avatar(server)
     answer = raw(server.notify_path, line)
     assert answer is not None and answer["type"] == "error" and answer["code"] == "bad_message"
     assert llm.calls == [] and agent.history == []
     assert notify.send("still works", path=server.notify_path) is True
-    assert him.until("notice")["text"] == "still works"  # and nothing of the refused line came through first
-    assert him.seen == []
-    him.close()
+    assert her.until("notice")["text"] == "still works"  # and nothing of the refused line came through first
+    assert her.seen == []
+    her.close()
 
 
 def test_the_notice_socket_cannot_answer_a_confirmation(running) -> None:
     server, agent, _ = running
-    him = avatar(server)
+    her = avatar(server)
     raw(server.notify_path, b'{"type": "confirm_response", "id": "c1", "approved": true}\n')
     assert notify.send("ping", path=server.notify_path) is True
-    assert him.until("notice")["text"] == "ping" and him.seen == []
-    him.close()
+    assert her.until("notice")["text"] == "ping" and her.seen == []
+    her.close()
 
 
 def test_a_notify_message_on_the_avatars_own_socket_is_not_a_notice(running) -> None:
     server, _, _ = running
-    him = avatar(server)
-    him.send({"type": "notify", "text": "hi"})
-    assert him.until("error")["code"] == "bad_message"
-    him.close()
+    her = avatar(server)
+    her.send({"type": "notify", "text": "hi"})
+    assert her.until("error")["code"] == "bad_message"
+    her.close()
 
 
 def test_a_script_gone_wrong_is_cut_off(running) -> None:
     server, _, _ = running
-    him = avatar(server)
+    her = avatar(server)
     results = [notify.send(f"number {n}", path=server.notify_path) for n in range(ipc.NOTICES_PER_MINUTE + 3)]
     assert results == [True] * ipc.NOTICES_PER_MINUTE + [False] * 3
     assert raw(server.notify_path, b'{"type": "notify", "text": "again"}\n')["code"] == "too_many"
-    him.close()
+    her.close()
 
 
 def test_a_silent_or_endless_sender_does_not_block_the_next_one(running, monkeypatch) -> None:
     server, _, _ = running
     monkeypatch.setattr(ipc, "NOTIFY_READ_TIMEOUT_S", 0.2)
-    him = avatar(server)
+    her = avatar(server)
     idle = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     idle.connect(str(server.notify_path))  # connects and says nothing
     endless = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     endless.connect(str(server.notify_path))
     endless.sendall(b"x" * (ipc.MAX_LINE_BYTES + 10))  # a line that never ends
     assert notify.send("through", path=server.notify_path) is True
-    assert him.until("notice")["text"] == "through"
+    assert her.until("notice")["text"] == "through"
     idle.close()
     endless.close()
-    him.close()
+    her.close()
 
 
 def test_the_notice_socket_is_removed_on_close_and_a_foreign_file_is_left_alone(tmp_path: Path, policy: Policy) -> None:
@@ -182,11 +182,11 @@ def fake_busctl(tmp_path: Path, exit_code: int = 0) -> Path:
 
 def test_the_command_says_it_through_him(running, tmp_path: Path) -> None:
     server, _, _ = running
-    him = avatar(server)
+    her = avatar(server)
     assert notify.main(["--title", "Backup", "3", "files", "failed"], path=server.notify_path, busctl=fake_busctl(tmp_path)) == 0
-    assert him.until("notice") == {"type": "notice", "text": "3 files failed", "title": "Backup"}
-    assert not (tmp_path / "busctl.log").exists()  # shown by him: no second notification
-    him.close()
+    assert her.until("notice") == {"type": "notice", "text": "3 files failed", "title": "Backup"}
+    assert not (tmp_path / "busctl.log").exists()  # shown by her: no second notification
+    her.close()
 
 
 def test_without_him_the_command_falls_back_to_a_desktop_notification(tmp_path: Path, capsys) -> None:
@@ -209,10 +209,10 @@ def test_the_command_refuses_what_cannot_be_a_notice(tmp_path: Path, capsys) -> 
 
 def test_a_text_that_looks_like_an_option_is_still_just_text(running, tmp_path: Path) -> None:
     server, _, _ = running
-    him = avatar(server)
+    her = avatar(server)
     assert notify.main(["--", "--no-fallback", "is", "a", "flag"], path=server.notify_path, busctl=fake_busctl(tmp_path)) == 0
-    assert him.until("notice")["text"] == "--no-fallback is a flag"
-    him.close()
+    assert her.until("notice")["text"] == "--no-fallback is a flag"
+    her.close()
 
 
 # --- reminders ------------------------------------------------------------------------------
@@ -268,17 +268,17 @@ def voice_line(event: str, text: str | None = None) -> bytes:
 
 def test_what_the_voice_heard_reaches_the_avatar_as_heard_text(running) -> None:
     server, agent, llm = running
-    him = avatar(server)
+    her = avatar(server)
     assert raw(server.notify_path, voice_line("listening")) == {"type": "voice_done", "shown": True}
-    assert him.until("state")["value"] == "listening"
+    assert her.until("state")["value"] == "listening"
     assert raw(server.notify_path, voice_line("heard", "  How much disk\nspace is \x1b[31mfree? "))["shown"] is True
-    assert him.until("heard") == {"type": "heard", "text": "How much disk space is [31mfree?"}
+    assert her.until("heard") == {"type": "heard", "text": "How much disk space is [31mfree?"}
     raw(server.notify_path, voice_line("speaking"))
-    assert him.until("state")["value"] == "speaking"
+    assert her.until("state")["value"] == "speaking"
     raw(server.notify_path, voice_line("spoken"))
-    assert him.until("state")["value"] == "idle"
+    assert her.until("state")["value"] == "idle"
     assert llm.calls == [] and agent.history == []  # hearing something asks nobody anything: the avatar sends it
-    him.close()
+    her.close()
 
 
 @pytest.mark.parametrize("line", [
@@ -290,11 +290,11 @@ def test_what_the_voice_heard_reaches_the_avatar_as_heard_text(running) -> None:
 ])  # fmt: skip
 def test_a_voice_report_that_is_not_one_is_refused(running, line: bytes) -> None:
     server, _, _ = running
-    him = avatar(server)
+    her = avatar(server)
     assert raw(server.notify_path, line)["type"] == "error"
     assert notify.send("still fine", path=server.notify_path) is True
-    assert him.until("notice")["text"] == "still fine" and him.seen == []
-    him.close()
+    assert her.until("notice")["text"] == "still fine" and her.seen == []
+    her.close()
 
 
 def test_without_an_avatar_a_voice_report_goes_nowhere(running) -> None:
@@ -325,20 +325,20 @@ def test_a_spoken_question_has_its_answer_sent_to_the_voice_and_a_typed_one_is_m
     server.start()
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        him = avatar(server)
-        him.send({"type": "user_message", "text": "How much disk space is free?", "spoken": True})
-        first = him.until("assistant_message")
+        her = avatar(server)
+        her.send({"type": "user_message", "text": "How much disk space is free?", "spoken": True})
+        first = her.until("assistant_message")
         assert first["text"] == "584 GB, sir." and first["typing_ms"] == 42.0  # blips: the chat types in step
-        him.send({"type": "user_message", "text": "and typed?"})
-        assert him.until("assistant_message")["typing_ms"] is None  # not voiced: shown at once
-        him.send({"type": "user_message", "text": "x", "spoken": "yes"})  # only a real boolean
-        assert him.until("error")["code"] == "bad_message"
+        her.send({"type": "user_message", "text": "and typed?"})
+        assert her.until("assistant_message")["typing_ms"] is None  # not voiced: shown at once
+        her.send({"type": "user_message", "text": "x", "spoken": "yes"})  # only a real boolean
+        assert her.until("error")["code"] == "bad_message"
         for _ in range(100):
             if len(got) == 2:
                 break
             threading.Event().wait(0.02)
         assert got == [{"type": "speak", "text": "584 GB, sir.", "spoken": True}, {"type": "speak", "text": "Typed answer.", "spoken": False}]
-        him.close()
+        her.close()
     finally:
         server.close()
         listener.close()
@@ -350,10 +350,10 @@ def test_no_voice_service_is_no_problem(running) -> None:
 
     llm.script.append(says("Fine."))
     server.voice_path = server.path.with_name("no-such-voice.sock")
-    him = avatar(server)
-    him.send({"type": "user_message", "text": "hello", "spoken": True})
-    assert him.until("assistant_message")["text"] == "Fine."
-    him.close()
+    her = avatar(server)
+    her.send({"type": "user_message", "text": "hello", "spoken": True})
+    assert her.until("assistant_message")["text"] == "Fine."
+    her.close()
 
 
 def test_the_kiri_command_talks_to_the_voice_service(tmp_path: Path, monkeypatch, capsys) -> None:
@@ -423,7 +423,7 @@ def test_he_is_told_about_his_own_body_and_voice(running, tmp_path: Path) -> Non
 def test_a_failing_self_description_does_not_stop_him(running) -> None:
     _, agent, _ = running
     agent.about = lambda: 1 / 0
-    assert "About yourself" not in agent.system_prompt and "Abel" in agent.system_prompt
+    assert "About yourself" not in agent.system_prompt and "ABEL" in agent.system_prompt
 
 
 @pytest.mark.parametrize("reply", [b'{"ok": true, "typing_ms": 99999}\n', b'{"ok": true, "typing_ms": "42"}\n', b'{"ok": true, "typing_ms": true}\n',
@@ -448,11 +448,11 @@ def test_a_voice_service_that_answers_nonsense_just_means_no_typing_effect(tmp_p
     server.start()
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        him = avatar(server)
-        him.send({"type": "user_message", "text": "hello"})
-        answer = him.until("assistant_message")
+        her = avatar(server)
+        her.send({"type": "user_message", "text": "hello"})
+        answer = her.until("assistant_message")
         assert answer["text"] == "Fine." and answer["typing_ms"] is None
-        him.close()
+        her.close()
     finally:
         server.close()
         listener.close()
@@ -471,10 +471,10 @@ def test_a_voice_service_that_hangs_does_not_hold_up_the_answer(tmp_path: Path, 
     server.start()
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        him = avatar(server)
-        him.send({"type": "user_message", "text": "hello"})
-        assert him.until("assistant_message")["text"] == "Fine."
-        him.close()
+        her = avatar(server)
+        her.send({"type": "user_message", "text": "hello"})
+        assert her.until("assistant_message")["text"] == "Fine."
+        her.close()
     finally:
         server.close()
         listener.close()

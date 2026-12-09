@@ -2,7 +2,7 @@
 
 A reminder is three things:
 
-- a JSON file in Abel's state folder with the text and the due time;
+- a JSON file in ABEL's state folder with the text and the due time;
 - ``kiri-reminder-<id>.timer`` (``OnCalendar=`` the due time, ``Persistent=true``);
 - ``kiri-reminder-<id>.service``, which runs ``python -m kiri_core.reminders fire <id>``.
 
@@ -13,8 +13,8 @@ The unit files are a fixed template plus the id and two paths (escaped for syste
 reminder's text never goes into a unit file**: it stays in the JSON file as data, so nothing
 the model writes can become part of a systemd unit. When a reminder fires it sends a desktop
 notification (over D-Bus with ``busctl``, which every systemd system has), then removes its
-own units and file. When Abel is running, the reminder is said by him instead (the avatar
-comes over and shows it); the desktop notification is what happens when he is not there. If
+own units and file. When ABEL is running, the reminder is said by her instead (the avatar
+comes over and shows it); the desktop notification is what happens when she is not there. If
 neither can be shown, the reminder is kept and listed as overdue.
 """
 
@@ -76,7 +76,7 @@ class Reminders:
         self._systemctl = systemctl
         self._busctl = busctl
         self.clock = clock or datetime.now
-        # How a due reminder is said through Abel himself (True: he showed it). None: only the
+        # How a due reminder is said through ABEL herself (True: she showed it). None: only the
         # desktop notification. ``fire`` sets the real one; the tools never need it.
         self._say = say
 
@@ -91,7 +91,7 @@ class Reminders:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump({"id": reminder.id, "text": text, "due": reminder.due.isoformat(),
                        "created": self.clock().replace(microsecond=0).isoformat()}, handle)  # fmt: skip
-        description = f"Abel reminder {reminder.id}"
+        description = f"ABEL reminder {reminder.id}"
         self._unit(reminder.id, "timer").write_text(
             f"[Unit]\nDescription={description}\n\n"
             f"[Timer]\nOnCalendar={reminder.due:%Y-%m-%d %H:%M:%S}\nPersistent=true\nAccuracySec=1s\n\n"
@@ -137,8 +137,8 @@ class Reminders:
         reminder = self._load(reminder_id)
         if reminder is None:
             return 1
-        # Through Abel when he is there (he comes over and shows it); a desktop notification
-        # when he is not. If neither works the reminder is kept and shows up as overdue.
+        # Through ABEL when she is there (she comes over and shows it); a desktop notification
+        # when she is not. If neither works the reminder is kept and shows up as overdue.
         said = False
         if self._say is not None:
             try:
@@ -198,7 +198,7 @@ class Reminders:
         return self._run([
             binary, "--user", "call", "org.freedesktop.Notifications", "/org/freedesktop/Notifications",
             "org.freedesktop.Notifications", "Notify", "susssasa{sv}i",
-            "Abel", "0", "", "Reminder", html.escape(text, quote=False), "0", "0", "0",
+            "ABEL", "0", "", "Reminder", html.escape(text, quote=False), "0", "0", "0",
         ]) == 0  # fmt: skip
 
 

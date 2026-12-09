@@ -61,7 +61,7 @@ from kiri_core.tools.tunnel import Tunnel, TunnelStatus, TunnelSwitch
 from kiri_core.tools.search import FindFiles, SearchText
 
 SYSTEM_PROMPT = """\
-You are Abel, a desktop assistant that runs locally on the user's Linux PC.
+You are ABEL, a desktop assistant that runs locally on the user's Linux PC.
 
 How to work:
 - To answer questions about files, folders or settings on this PC, use the tools. Do not \
@@ -129,7 +129,7 @@ DEFAULT_MAX_HISTORY_CHARS = 12_000
 # (see end_conversation) and no longer sent along.
 CONVERSATION_PAUSE_S = 60 * 60
 NOTE_TURNS = 10  # how much of a conversation the note is written from
-IMAGE_TURNS = 3  # how many following questions the images he was shown go along with
+IMAGE_TURNS = 3  # how many following questions the images she was shown go along with
 NOTE_TURN_CHARS = 400
 NOTHING_TO_NOTE = "NOTHING"  # the model's answer for a conversation not worth remembering
 NOTE_INSTRUCTIONS = (
@@ -290,13 +290,13 @@ class Agent:
         # What is remembered about the user. Set (by the session) only while the brain is on this
         # machine: the facts are put in front of the model, and they do not leave the machine.
         self.memory: Memory | None = None
-        # How he speaks (see persona.py): text added to the end of the instructions, or None.
+        # How she speaks (see persona.py): text added to the end of the instructions, or None.
         self.persona: str | None = None
         self.rest = RestMode()  # resting while the user plays (see rest.py); the interface listens to it
-        self.game_opened = False  # he started a game in this turn: the model's memory is wanted back
+        self.game_opened = False  # she started a game in this turn: the model's memory is wanted back
         self.model_reported: str | None = None  # the model name the backend put on its last answer
-        # Images the user gave him to look at (see attachments.py): the ones for the next message,
-        # and the ones he was last shown, which go along with the next few questions too.
+        # Images the user gave her to look at (see attachments.py): the ones for the next message,
+        # and the ones she was last shown, which go along with the next few questions too.
         self.pending_images: list[attachments.Attachment] = []
         self._kept_images: list[attachments.Attachment] = []
         self._kept_for = 0
@@ -314,7 +314,7 @@ class Agent:
         # that keeps to itself never becomes a general conversation note.
         self._apart = False
         self._summary_tried = 0  # turns outside the window when a summary was last attempted
-        # What he is told about his own body and voice, so that he can answer questions about himself
+        # What she is told about her own body and voice, so that she can answer questions about herself
         # (a model knows nothing of the programs around it). Set by the interface that has them.
         self.about: Callable[[], str | None] | None = None
         self._noted = 0  # how many turns of the history are already in a note
@@ -401,7 +401,7 @@ class Agent:
 
         New ones are for a brain that can look at images. To one on another machine they go only
         after the user's yes (as often as that brain's profile says), and never from a local-only
-        folder unless the profile opens those. The ones he was shown last go along with the next
+        folder unless the profile opens those. The ones she was shown last go along with the next
         few questions, so that "and what is in the corner?" works; nothing is asked again for them.
         """
         new, self.pending_images = self.pending_images, []
@@ -463,7 +463,7 @@ class Agent:
             lines = []
             for question, answer in turns[-NOTE_TURNS:]:
                 answer = persona_text.split_face(answer)[0]
-                lines.append(f"User: {question[:NOTE_TURN_CHARS]}\nAbel: {answer[:NOTE_TURN_CHARS]}")
+                lines.append(f"User: {question[:NOTE_TURN_CHARS]}\nABEL: {answer[:NOTE_TURN_CHARS]}")
             reply = self.llm.chat([
                 {"role": "system", "content": NOTE_INSTRUCTIONS},
                 {"role": "user", "content": "The conversation:\n\n" + "\n\n".join(lines)},
@@ -513,7 +513,7 @@ class Agent:
         if self.about is not None:
             try:
                 about = self.about()
-            except Exception:  # noqa: BLE001  (not knowing about himself is no reason not to answer)
+            except Exception:  # noqa: BLE001  (not knowing about herself is no reason not to answer)
                 about = None
         if about:
             prompt += "\n- " + about
@@ -900,7 +900,7 @@ class Agent:
             self._actions.append(ToolAction(call.name, call.arguments, "error", "tool_crashed"))
             return _error(call, "tool_crashed", "The tool failed unexpectedly."), None
         if call.name == "open_app" and result.audit.get("game") is True:
-            self.game_opened = True  # the interface makes him rest once this answer is out (see ipc)
+            self.game_opened = True  # the interface makes her rest once this answer is out (see ipc)
         if self.off_machine and result.final_answer is None:
             rules = sorted({rule for value in _strings(result.data) for rule in find_secrets(value)})
             if rules:  # the tool ran, but its result would carry a secret to another machine
