@@ -19,3 +19,14 @@ CLAUDE.md
 MR_KIRI_2D_BRIEF.md
 assets/concept/
 eval/results/*.json
+
+# What she keeps about the owner never belongs in a repository, wherever a copy might land:
+# saved chats and memory, sealed keys, the audit log, voice usage and sound files.
+*.db
+*.db-wal
+*.db-shm
+*.cred
+keys.toml
+audit.jsonl
+speech-usage.json
+*.wav
