@@ -451,3 +451,59 @@ def test_a_game_is_told_apart_from_the_launcher_that_lists_it(tmp_path) -> None:
     plain = _read_entry(desktop(tmp_path, "plain", Name="Plain", Exec="plain"))
     assert game.is_game and not steam.is_game and not editor.is_game and not plain.is_game
     assert plain.categories == ()
+
+
+# --- notes in Obsidian ----------------------------------------------------------------------------
+
+
+@pytest.fixture
+def vault(home: Path) -> Path:
+    vault = home / "Documents/My Vault"
+    (vault / ".obsidian").mkdir(parents=True)
+    (vault / ".obsidian/app.json").write_text("{}")
+    (vault / "Networking").mkdir()
+    (vault / "Networking/WAN & LAN #1?.md").write_text("# WAN and LAN\n")
+    (vault / "picture.png").write_bytes(b"\x89PNG")
+    return vault
+
+
+def test_a_note_opens_in_obsidian_by_its_own_address(registry, log, vault) -> None:
+    confirmer = Recorder()
+    result = registry.call("open_note", {"path": str(vault / "Networking/WAN & LAN #1?.md")}, confirm=confirmer)
+    (address,) = args_of(log)
+    assert address == "obsidian://open?path=" + str(vault / "Networking/WAN & LAN #1?.md").replace("/", "%2F").replace(" ", "%20").replace("&", "%26").replace("#", "%23").replace("?", "%3F")
+    assert "&" not in address.split("?", 1)[1] and "#" not in address  # nothing in a name can add to the address
+    details = shown(confirmer)
+    assert details["Note"] == "Networking/WAN & LAN #1?.md" and details["Vault"].endswith("My Vault")
+    assert result.data == {"opened": str(vault / "Networking/WAN & LAN #1?.md"), "in": "Obsidian", "vault": "My Vault"}
+
+
+@pytest.mark.parametrize(
+    ("path", "code"),
+    [("~/Documents/notes.md", "not_in_a_vault"),  # a Markdown file, but in no vault
+     ("~/Documents/My Vault/picture.png", "not_a_note"),
+     ("~/Documents/My Vault/Networking", "not_a_note"),
+     ("~/Documents/My Vault/missing.md", "not_found"),
+     ("~/Documents/My Vault/.obsidian/app.json", None),  # refused: by the privacy rules here, else as "not a note"
+     ("~/Documents/My Vault/../../.ssh/id_ed25519", None),
+     ("/etc/passwd", None),
+     ("obsidian://open?vault=x&file=y", None),
+     ("~/Documents/My Vault/Networking/link.md", None)],
+)  # fmt: skip
+def test_what_is_not_a_readable_note_in_a_vault_is_refused_before_asking(registry, log, vault, home, path, code) -> None:
+    (vault / "Networking/link.md").symlink_to(home / ".ssh/id_ed25519")
+    confirmer = Recorder()
+    with pytest.raises(ToolError) as error:
+        registry.call("open_note", {"path": path}, confirm=confirmer)
+    assert code is None or error.value.code == code, error.value.code
+    assert confirmer.asked == [] and args_of(log) == []
+
+
+def test_a_note_named_like_settings_inside_obsidians_own_folder_is_not_a_note(vault) -> None:
+    from kiri_core.tools.opening import note_address, vault_of
+
+    (vault / ".obsidian/plugins").mkdir()
+    (vault / ".obsidian/plugins/readme.md").write_text("x")
+    assert vault_of(vault / ".obsidian/plugins/readme.md") is None
+    assert vault_of(vault / "Networking/WAN & LAN #1?.md") == vault
+    assert note_address(Path("/srv/vault/a b.md")) == "obsidian://open?path=%2Fsrv%2Fvault%2Fa%20b.md"

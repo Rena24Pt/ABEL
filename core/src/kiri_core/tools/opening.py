@@ -31,7 +31,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -343,6 +343,79 @@ class OpenPath(Tool):
         if not stat.S_ISREG(mode) or real.suffix.lower() == ".desktop":
             raise ToolError("not_openable", "That is not something I open: only ordinary files and folders.")
         return real, "file"
+
+
+class OpenNoteParams(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    path: str = Field(min_length=1, max_length=MAX_PATH_CHARS,
+                      description="The note file, e.g. '~/Documents/Vault/Networking/WAN and LAN.md'. Find it first with find_files or search_text.")  # fmt: skip
+
+
+class OpenNote(Tool):
+    """Open a note in Obsidian, the user's notes app: a Markdown file (.md) that is inside their
+    Obsidian vault. Use this, not open_path, whenever the user asks to open or show a note. Find the
+    note's file first (find_files by its name, or search_text by what it is about), then pass its path.
+    """
+
+    gives_content = False  # "opened": nothing read from the note
+
+    name = "open_note"
+    level = PermissionLevel.CHANGE
+    Params = OpenNoteParams
+
+    def __init__(self, opener: Opener) -> None:
+        self.opener = opener
+
+    def describe(self, params: OpenNoteParams) -> tuple[str, list[tuple[str, str]]]:
+        real, vault = self._check(params.path)
+        return "Open this note in Obsidian?", [("Note", str(real.relative_to(vault))), ("Vault", self.opener.short(vault)),
+                                               ("Opens with", self.opener.handler("", scheme="obsidian")[0])]  # fmt: skip
+
+    def run(self, params: OpenNoteParams) -> ToolResult:
+        real, vault = self._check(params.path)
+        # Obsidian's own address for "open this file": built here from the checked path, every
+        # character of it encoded, so nothing in a file's name can add to the address.
+        self.opener.open(note_address(real))
+        result = {"opened": str(real), "in": "Obsidian", "vault": vault.name}
+        return ToolResult(data=result, audit=result)
+
+    def _check(self, path: str) -> tuple[Path, Path]:
+        """The note's real path and its vault. Refuses what is not a readable note in a vault."""
+        try:
+            real = self.opener.policy.check_read(path)
+        except PathDenied as exc:
+            raise ToolError(exc.code, str(exc)) from None
+        try:
+            mode = real.stat().st_mode
+        except FileNotFoundError:
+            raise ToolError("not_found", "That note does not exist.") from None
+        except OSError:
+            raise ToolError("no_access", "I do not have permission to look at that.") from None
+        if not stat.S_ISREG(mode) or real.suffix.lower() != ".md":
+            raise ToolError("not_a_note", "That is not a note: Obsidian notes are .md files.")
+        vault = vault_of(real)
+        if vault is None:
+            raise ToolError("not_in_a_vault", "That file is not inside an Obsidian vault. open_path opens other files.")
+        return real, vault
+
+
+def vault_of(note: Path) -> Path | None:
+    """The Obsidian vault a file is in: the nearest folder above it that holds Obsidian's own
+    settings folder (and never that settings folder's own contents)."""
+    for folder in note.parents:
+        if folder.name == ".obsidian":
+            return None
+        try:
+            if (folder / ".obsidian").is_dir():
+                return folder
+        except OSError:
+            return None
+    return None
+
+
+def note_address(note: Path) -> str:
+    """Obsidian's address that opens this file (an absolute, already checked path)."""
+    return "obsidian://open?path=" + quote(str(note), safe="")
 
 
 class OpenUrlParams(BaseModel):

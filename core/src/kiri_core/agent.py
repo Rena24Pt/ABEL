@@ -54,7 +54,7 @@ from kiri_core.memory import Memory
 from kiri_core.rest import RestMode
 from kiri_core.tools.memory import Forget, Remember
 from kiri_core.tools.notes import AddNote, ReplaceInNote, WriteNote
-from kiri_core.tools.opening import ListApps, OpenApp, Opener, OpenPath, OpenUrl
+from kiri_core.tools.opening import ListApps, OpenApp, Opener, OpenNote, OpenPath, OpenUrl
 from kiri_core.tools.reminders import AddReminder, CancelReminder, ListReminders
 from kiri_core.tools.system import DiskUsage, SystemMap, SystemStatus, TopApps
 from kiri_core.tools.search import FindFiles, SearchText
@@ -228,7 +228,7 @@ def build_registry(
         for tool in (GitStatus(git), GitDiff(git), GitLog(git), GitCommit(git), GitPush(git)):
             registry.register(tool)
     if desktop is not None and allowed("open"):
-        for tool in (OpenPath(desktop), OpenUrl(desktop), OpenApp(desktop), ListApps(desktop)):
+        for tool in (OpenPath(desktop), OpenNote(desktop), OpenUrl(desktop), OpenApp(desktop), ListApps(desktop)):
             registry.register(tool)
     if assistant and allowed("system"):
         registry.register(SystemStatus(policy))
