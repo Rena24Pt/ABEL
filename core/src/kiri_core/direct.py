@@ -1,0 +1,350 @@
+"""The direct chat: straight to the local model, with nothing of ABEL's added.
+
+The panel's "Direct" page talks to the model that is loaded on this machine's model server: no
+persona, no working rules, no tools, no memory. What is sent is the conversation of that page and,
+only when the owner set them, sampling values and a system text of their own. It is a way to see
+what the model itself says.
+
+What keeps it safe is what it lacks. It has no tools, so nothing the model writes can act; it
+talks only to a server on this machine, so nothing leaves it; its conversation lives in memory
+only (not in saved chats, notes or memory), and the audit log gets sizes, never the text.
+
+``ServerSettings`` is the second half: a few of the model server's own defaults (PolyStrata's
+``/config``: sampling, idle unload, memory left free), read and changed through the server's own
+interface, which checks every value itself and keeps a backup of its file. Only keys on our short
+list are offered: never its network, key or program-running settings.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import math
+import os
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+MAX_QUESTION_CHARS = 8000
+MAX_ANSWER_CHARS = 16000
+MAX_HISTORY_CHARS = 24000
+MAX_SYSTEM_CHARS = 2000
+MAX_THINKING_CHARS = 4000
+DEFAULT_TIMEOUT_S = 180.0
+THIS_MACHINE = ("127.0.0.1", "localhost", "::1")
+
+# key: (kind, lowest, highest, what it is)
+SETTINGS: dict[str, tuple[str, float, float, str]] = {
+    "temperature": ("number", 0.0, 2.0, "How freely it chooses words (0: always the likeliest)"),
+    "top_p": ("number", 0.01, 1.0, "Choose among the likeliest words that add up to this share"),
+    "top_k": ("whole", 0, 200, "Choose among this many likeliest words (0: no limit)"),
+    "max_tokens": ("whole", 1, 8192, "The longest answer, in tokens"),
+    "system": ("text", 0, MAX_SYSTEM_CHARS, "A system text of your own, sent before the conversation"),
+}
+UNSET = ("", "default", "none", "off")
+
+
+@dataclass(frozen=True)
+class Reply:
+    text: str = ""
+    error: str | None = None  # empty_question, too_long, no_model, unreachable, server_error, empty, cut
+    thinking: str = ""  # what a thinking model reasoned before its answer, when the server gives it
+    model: str | None = None
+    tokens_in: int | None = None
+    tokens_out: int | None = None
+
+    def said(self) -> str:
+        """The error in plain words (an empty string when there is none)."""
+        return {
+            None: "",
+            "empty_question": "There was nothing to ask.",
+            "too_long": f"That is longer than {MAX_QUESTION_CHARS} characters.",
+            "no_model": "No model is loaded. Load one on this page first.",
+            "unreachable": "The model server is not answering. Is it running?",
+            "server_error": "The model server returned an error.",
+            "empty": "The model returned nothing.",
+            "cut": "The answer was cut off while the model was still thinking: max_tokens is too low for it. Raise it, or set it to default.",
+        }[self.error]
+
+
+def _local_root(base_url: str) -> str:
+    parts = urlsplit(base_url)
+    if parts.scheme != "http" or parts.hostname not in THIS_MACHINE:
+        raise ValueError("the direct chat talks only to a model server on this machine (http://127.0.0.1 or localhost)")
+    return base_url.rstrip("/")
+
+
+def _fetch(url: str, body: dict[str, Any] | None, timeout_s: float) -> tuple[int, Any]:
+    """One JSON request to the local server. 0 as the status: it could not be reached."""
+    request = urllib.request.Request(url, method="GET" if body is None else "POST")
+    payload = None
+    if body is not None:
+        payload = json.dumps(body).encode("utf-8")
+        request.add_header("Content-Type", "application/json")  # never an Origin header: the server refuses a foreign one
+    try:
+        with urllib.request.urlopen(request, data=payload, timeout=timeout_s) as response:  # noqa: S310 - http to this machine only
+            return response.status, _parsed(response.read())
+    except urllib.error.HTTPError as exc:
+        return exc.code, _parsed(exc.read())
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return 0, None
+
+
+def _parsed(raw: bytes) -> Any:
+    try:
+        return json.loads(raw)
+    except ValueError:
+        return None
+
+
+def _value(key: str, text: str) -> tuple[Any, str | None]:
+    """A typed setting as its value (None: unset), or why it is refused."""
+    if key not in SETTINGS:
+        return None, f"There is no setting called {key!r}. The settings: {', '.join(SETTINGS)}."
+    kind, low, high, _ = SETTINGS[key]
+    text = text.strip()
+    if text.casefold() in UNSET:
+        return None, None
+    if kind == "text":
+        return (text, None) if len(text) <= high else (None, f"The system text may be {int(high)} characters at most.")
+    try:
+        number = int(text) if kind == "whole" else float(text)
+    except ValueError:
+        return None, f"{key} must be a {'whole ' if kind == 'whole' else ''}number from {low:g} to {high:g} (or 'default')."
+    if not math.isfinite(number) or not low <= number <= high:
+        return None, f"{key} must be from {low:g} to {high:g} (or 'default')."
+    return number, None
+
+
+class Direct:
+    """One conversation with the local model and nothing else."""
+
+    def __init__(self, base_url: str, file: Path, *, timeout_s: float = DEFAULT_TIMEOUT_S) -> None:
+        self._root = _local_root(base_url)
+        self._file = file
+        self._timeout = timeout_s
+        self._history: list[tuple[str, str]] = []
+        self._settings = self._load()
+
+    @property
+    def turns(self) -> int:
+        return len(self._history)
+
+    def clear(self) -> None:
+        self._history = []
+
+    def _load(self) -> dict[str, Any]:
+        try:
+            found = json.loads(self._file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        kept: dict[str, Any] = {}
+        for key in SETTINGS:  # only our keys, each checked again: the file is not trusted
+            raw = found.get(key) if isinstance(found, dict) else None
+            if isinstance(raw, bool) or not isinstance(raw, str if SETTINGS[key][0] == "text" else (int, float)):
+                continue  # not the kind of value this setting has
+            value, problem = _value(key, str(raw))
+            if problem is None and value is not None:
+                kept[key] = value
+        return kept
+
+    def set(self, key: str, text: str) -> str | None:
+        """Change one setting ('default' or nothing unsets it). Returns why not, or None when done."""
+        value, problem = _value(key.strip(), text)
+        if problem:
+            return problem
+        changed = {k: v for k, v in self._settings.items() if k != key.strip()}
+        if value is not None:
+            changed[key.strip()] = value
+        try:
+            self._file.parent.mkdir(parents=True, exist_ok=True)
+            temporary = self._file.with_suffix(".tmp")
+            with os.fdopen(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as out:
+                json.dump(changed, out)
+            os.chmod(temporary, 0o600)
+            os.replace(temporary, self._file)
+        except OSError:
+            return "The setting could not be saved."
+        self._settings = changed
+        return None
+
+    def described(self) -> list[tuple[str, str, str]]:
+        """Each setting: its name, its value as shown, what it is."""
+        rows = []
+        for key, (kind, _, _, what) in SETTINGS.items():
+            value = self._settings.get(key)
+            shown = ("none" if kind == "text" else "the model's own") if value is None else (str(value) if kind != "number" else f"{value:g}")
+            rows.append((key, shown, what))
+        return rows
+
+    def model(self) -> str | None:
+        """The model that is in memory right now (this page never loads one by itself)."""
+        status, data = _fetch(self._root + "/models", None, min(self._timeout, 10.0))
+        models = [m for m in data.get("data", []) if isinstance(m, dict) and isinstance(m.get("id"), str)] if isinstance(data, dict) and status == 200 else None
+        if models is None:
+            raise ConnectionError
+        states = [(m["status"].get("value") if isinstance(m.get("status"), dict) else m.get("status")) for m in models]
+        if any(state is not None for state in states):
+            return next((m["id"] for m, state in zip(models, states, strict=True) if state == "loaded"), None)
+        return models[0]["id"] if models else None
+
+    def ask(self, question: str) -> Reply:
+        question = question.strip()
+        if not question:
+            return Reply(error="empty_question")
+        if len(question) > MAX_QUESTION_CHARS:
+            return Reply(error="too_long")
+        try:
+            model = self.model()
+        except ConnectionError:
+            return Reply(error="unreachable")
+        if model is None:
+            return Reply(error="no_model")
+        # The oldest turns leave, whole, when the conversation is longer than what is worth sending.
+        kept = list(self._history)
+        while kept and sum(len(q) + len(a) for q, a in kept) > MAX_HISTORY_CHARS:
+            kept.pop(0)
+        messages: list[dict[str, str]] = []
+        if self._settings.get("system"):
+            messages.append({"role": "system", "content": self._settings["system"]})
+        for asked, answered in kept:
+            messages += [{"role": "user", "content": asked}, {"role": "assistant", "content": answered}]
+        messages.append({"role": "user", "content": question})
+        body: dict[str, Any] = {"model": model, **{k: v for k, v in self._settings.items() if k != "system"}, "messages": messages}
+        status, data = _fetch(self._root + "/chat/completions", body, self._timeout)
+        if status == 0:
+            return Reply(error="unreachable", model=model)
+        if status != 200 or not isinstance(data, dict):
+            return Reply(error="server_error", model=model)
+        text = None
+        with contextlib.suppress(LookupError, TypeError, AttributeError):
+            text = data["choices"][0]["message"]["content"]
+        thinking = ""
+        with contextlib.suppress(LookupError, TypeError, AttributeError):
+            message = data["choices"][0]["message"]
+            found = message.get("reasoning_content") or message.get("reasoning")
+            thinking = found.strip()[:MAX_THINKING_CHARS] if isinstance(found, str) else ""
+        if not isinstance(text, str) or not text.strip():
+            # A thinking model that ran out of tokens before it began to answer.
+            cut = bool(thinking) or (isinstance(data.get("choices"), list) and bool(data["choices"]) and isinstance(data["choices"][0], dict)
+                                     and data["choices"][0].get("finish_reason") == "length")  # fmt: skip
+            return Reply(error="cut" if cut else "empty", model=model, thinking=thinking)
+        text = text.strip()
+        if len(text) > MAX_ANSWER_CHARS:
+            text = text[:MAX_ANSWER_CHARS] + "\n\n(the answer was cut here)"
+        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        count = lambda name: usage.get(name) if isinstance(usage.get(name), int) and not isinstance(usage.get(name), bool) else None  # noqa: E731
+        self._history = [*kept, (question, text)]
+        return Reply(text=text, model=model, tokens_in=count("prompt_tokens"), tokens_out=count("completion_tokens"), thinking=thinking)
+
+
+# --- the model server's own settings ------------------------------------------------------------------
+
+# The keys of the server's /config that are offered here, and how a typed value is read. Its
+# network, key and program-running settings are not on its own list either; this one is shorter still.
+SERVER_KEYS: dict[str, str] = {
+    "sampling.temperature": "number",
+    "sampling.top_p": "number",
+    "sampling.top_k": "whole",
+    "sampling.min_p": "number",
+    "reasoning_budget_tokens": "whole",
+    "idle_unload_s": "number",
+    "vram_reserve_mib": "whole",
+    "drop_oldest": "bool",
+    "fit_max_tokens": "bool",
+}
+
+
+@dataclass(frozen=True)
+class ServerSetting:
+    key: str
+    value: str
+    help: str
+
+
+class ServerSettings:
+    def __init__(self, base_url: str, *, timeout_s: float = 10.0) -> None:
+        root = _local_root(base_url)
+        self._root = root[: -len("/v1")] if root.endswith("/v1") else root
+        self._timeout = timeout_s
+
+    def listed(self) -> list[ServerSetting]:
+        """The settings the server offers that are on our list (empty: it has no such interface)."""
+        status, data = _fetch(self._root + "/config", None, self._timeout)
+        if status != 200 or not isinstance(data, dict) or not isinstance(data.get("keys"), list):
+            return []
+        found = []
+        for entry in data["keys"]:
+            if not isinstance(entry, dict) or entry.get("key") not in SERVER_KEYS:
+                continue
+            value = entry.get("value")
+            shown = "not set" if value is None else ("on" if value is True else "off" if value is False else str(value))
+            found.append(ServerSetting(entry["key"], shown[:60], str(entry.get("help") or "")[:240]))
+        return found
+
+    def set(self, key: str, text: str) -> str | None:
+        """Change one of them ('default' unsets it). Returns why not, or None when the server took it."""
+        kind = SERVER_KEYS.get(key)
+        if kind is None:
+            return f"That is not a setting that can be changed here. The settings: {', '.join(SERVER_KEYS)}."
+        text = text.strip()
+        value: Any
+        if text.casefold() in ("", "default", "none"):
+            value = None
+        elif kind == "bool":
+            if text.casefold() not in ("on", "off", "true", "false", "yes", "no"):
+                return f"{key} is on or off (or 'default')."
+            value = text.casefold() in ("on", "true", "yes")
+        else:
+            try:
+                value = int(text) if kind == "whole" else float(text)
+            except ValueError:
+                return f"{key} must be a {'whole ' if kind == 'whole' else ''}number (or 'default')."
+            if not math.isfinite(value) or value < 0:
+                return f"{key} must be 0 or more (or 'default')."
+        status, data = _fetch(self._root + "/config", {"set": {key: value}}, self._timeout)
+        if status == 200:
+            return None
+        if status == 0:
+            return "The model server is not answering."
+        if status == 404:
+            return "This model server has no settings that can be changed from here."
+        message = data.get("error", {}).get("message") if isinstance(data, dict) and isinstance(data.get("error"), dict) else None
+        return f"The model server refused: {str(message)[:200]}" if message else "The model server refused that value."
+
+
+# --- for the commands, the pages and the socket -------------------------------------------------------
+
+
+def local_url(agent: Any) -> str | None:
+    """The address of this machine's model server: the local chat brain's, whichever brain answers now."""
+    session = getattr(agent, "session", None)
+    if session is None:
+        config = getattr(getattr(agent, "llm", None), "config", None)
+        return getattr(config, "base_url", None)
+    brains = [b for b in session.brains.all.values() if b.kind == "tools" and b.location == "local" and b.url]
+    first = next((b for b in brains if b.name == session.brains.chat), brains[0] if brains else None)
+    return first.url if first else None
+
+
+def _kept(agent: Any, name: str, make: Any) -> Any:
+    """One per session (or per agent without a session), made when first wanted; None: no local server."""
+    holder = getattr(agent, "session", None) or agent
+    if getattr(holder, name, None) is None:
+        url = local_url(agent)
+        try:
+            setattr(holder, name, make(url) if url else None)
+        except ValueError:
+            return None
+    return getattr(holder, name, None)
+
+
+def for_agent(agent: Any) -> Direct | None:
+    return _kept(agent, "_direct_chat", lambda url: Direct(url, agent.audit.path.parent / "direct.json"))
+
+
+def server_for(agent: Any) -> ServerSettings | None:
+    return _kept(agent, "_server_settings", ServerSettings)

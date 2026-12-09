@@ -323,6 +323,12 @@ nothing on the system.
   and a drawer with what she runs on, the machine's load and her orb. The accent colour is one named colour
   that follows the brain; the conversation's text size is changed with Ctrl and + or - (or the wheel) and
   remembered. A model's answer is escaped before any of its Markdown is turned into markup.
+- **The direct chat** (`core/src/kiri_core/direct.py`, a page in the Models section): straight to the local
+  model with nothing added: no persona, no working rules, no tools, no memory. Its own sampling values and
+  system text, a conversation that lives in memory only, and a log entry with sizes, never the text. It is
+  safe by what it lacks: it has no tools, and it talks only to a model server on this machine. The same page
+  group shows a short list of the model server's own defaults, changed through the server's own settings
+  interface (which checks each value and keeps a backup of its file).
 
 Run it by hand: `cd avatar && cargo run --release -- --show`. Tests: `cargo test`.
 

@@ -109,7 +109,7 @@ def menu(agent: Agent, line: str) -> Menu | None:
 
 def _root() -> Menu | None:
     rows = [Item(name, what, more=name) if name in _WITH_MENU else Item(name, what, run=name) for name, _, what in commands.COMMANDS]
-    return _menu("COMMANDS", rows)
+    return Menu("COMMANDS", tuple(rows), "")  # every command, whatever their number: this is the list of them
 
 
 def _models(agent: Agent, word: str) -> Menu | None:

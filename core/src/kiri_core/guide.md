@@ -597,7 +597,11 @@ overlay ever takes the keyboard or a click: you type and click through it as if 
   shows them in a small row. CHAT is the conversation. LIBRARY: your saved chats by folder (open, move,
   delete; a folder's instructions and brain), and memory: the facts and conversation notes she keeps, with a
   filter, a line to add a fact and a Forget button on each. MODELS: every brain's settings, its key (set,
-  never shown), add and remove; and the local models, load and unload. SETTINGS: voice (how she sounds and
+  never shown), add and remove; and the local models, load and unload. Under the local models are the model
+  server's own defaults (temperature, idle unload, memory left free: `/server`), changed through the server's
+  own interface and used from the next load. DIRECT CHAT, the third page there, talks straight to the local
+  model: no persona, no rules, no tools, no memory; its own sampling values and system text (`/direct`), its
+  own conversation that is kept nowhere. It never loads a model by itself. SETTINGS: voice (how she sounds and
   listens), behaviour (how she addresses you, rest mode, her corner), privacy (private places, local-only
   folders, budgets, and what she may do without asking). ACTIVITY: the log of what she did, newest first,
   with today's spend (read-only), and about: services, keys, where the settings files are, and this guide.

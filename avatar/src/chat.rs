@@ -241,6 +241,9 @@ pub struct Chat {
     zoom: Cell<i32>,
     tab: Cell<Tab>,
     page: gtk::ScrolledWindow,
+    /// The direct chat's own conversation (under its page): what was asked of the local model itself.
+    direct_log: gtk::Box,
+    direct_scroller: gtk::ScrolledWindow,
     filter: gtk::Entry,
     page_said: RefCell<String>,
     /// The folded blocks the user opened (page/title), so that a redraw leaves them open.
@@ -305,6 +308,9 @@ fn chars_for(width: i32) -> i32 {
 
 /// How long a readout's bar is, in pixels (the studio's width less its padding).
 const READOUT_BAR: i32 = panel::STUDIO_WIDTH - 30;
+
+/// How much of a model's thinking the direct chat shows above its answer, in characters.
+const DIRECT_THINKING_SHOWN: usize = 500;
 
 /// How wide the name of a detail is on a question's card, when its value sits beside it.
 const DETAIL_NAME_WIDTH: i32 = 96;
@@ -492,6 +498,14 @@ impl Chat {
         panel.append(&scroller);
         panel.append(&filter);
         panel.append(&page);
+        let direct_log = gtk::Box::new(gtk::Orientation::Vertical, 10);
+        direct_log.add_css_class("kiri-log");
+        let direct_scroller = gtk::ScrolledWindow::new();
+        direct_scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        direct_scroller.set_vexpand(true);
+        direct_scroller.set_child(Some(&direct_log));
+        direct_scroller.set_visible(false);
+        panel.append(&direct_scroller);
         panel.append(&question);
         // The images that wait to go with the next message: a line of names, and a way to drop them.
         let waiting = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -551,6 +565,8 @@ impl Chat {
             newest_chars: Cell::new(0),
             earlier,
             tabs,
+            direct_log,
+            direct_scroller,
             sections,
             chip,
             accent_css,
@@ -629,19 +645,21 @@ impl Chat {
             }
         }
         // Ctrl and the wheel over the conversation: its text larger or smaller.
-        let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL | gtk::EventControllerScrollFlags::DISCRETE);
-        wheel.set_propagation_phase(gtk::PropagationPhase::Capture);
-        let weak = Rc::downgrade(&chat);
-        wheel.connect_scroll(move |wheel, _, down| {
-            match weak.upgrade() {
-                Some(chat) if wheel.current_event_state().contains(gdk::ModifierType::CONTROL_MASK) => {
-                    chat.zoom_by(if down < 0.0 { 1 } else { -1 });
-                    glib::Propagation::Stop
+        for scroller in [&chat.scroller, &chat.direct_scroller] {
+            let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL | gtk::EventControllerScrollFlags::DISCRETE);
+            wheel.set_propagation_phase(gtk::PropagationPhase::Capture);
+            let weak = Rc::downgrade(&chat);
+            wheel.connect_scroll(move |wheel, _, down| {
+                match weak.upgrade() {
+                    Some(chat) if wheel.current_event_state().contains(gdk::ModifierType::CONTROL_MASK) => {
+                        chat.zoom_by(if down < 0.0 { 1 } else { -1 });
+                        glib::Propagation::Stop
+                    }
+                    _ => glib::Propagation::Proceed,
                 }
-                _ => glib::Propagation::Proceed,
-            }
-        });
-        chat.scroller.add_controller(wheel);
+            });
+            scroller.add_controller(wheel);
+        }
         let weak = Rc::downgrade(&chat);
         chat.filter.connect_changed(move |_| {
             if let Some(chat) = weak.upgrade() {
@@ -941,6 +959,15 @@ impl Chat {
             button = widget.next_sibling();
         }
         let on_page = tab != Tab::Chat;
+        // The direct chat: its page (model, sampling) is as high as it needs, its conversation has the rest.
+        let direct = tab == Tab::Direct;
+        self.direct_scroller.set_visible(direct);
+        self.page.set_vexpand(!direct);
+        self.page.set_propagate_natural_height(direct);
+        self.page.set_max_content_height(if direct { 300 } else { -1 });
+        if self.key_for.borrow().is_none() {
+            self.entry.set_placeholder_text(Some(self.hint()));
+        }
         self.page.set_visible(on_page);
         self.filter.set_visible(tab.filtered());
         self.scroller.set_visible(!on_page && (self.panel_size.get() == panel::Size::Full || self.log.first_child().is_some()));
@@ -1509,7 +1536,8 @@ impl Chat {
 
     fn add(&self, widget: &impl IsA<gtk::Widget>) {
         let reading_up = !self.follow.get();
-        self.scroller.set_visible(true);
+        // Shown with the chat only: an answer that arrives while a page is open waits behind it.
+        self.scroller.set_visible(self.tab.get() == Tab::Chat);
         self.log.append(widget);
         let mut count = 0;
         let mut child = self.log.first_child();
@@ -1599,8 +1627,52 @@ impl Chat {
         if self.key_for.take().is_some() {
             self.entry.set_text("");
             self.entry.set_visibility(true);
-            self.entry.set_placeholder_text(Some(ENTRY_HINT));
+            self.entry.set_placeholder_text(Some(self.hint()));
         }
+    }
+
+    /// What the empty entry line says: on the direct page a line goes to the model itself.
+    fn hint(&self) -> &'static str {
+        if self.tab.get() == Tab::Direct { "Ask the local model itself…   no persona, no tools" } else { ENTRY_HINT }
+    }
+
+    /// Add to the direct chat's conversation and keep its newest entry in view.
+    fn add_direct(&self, widget: &impl IsA<gtk::Widget>) {
+        self.direct_log.append(widget);
+        let mut count = 0;
+        let mut child = self.direct_log.first_child();
+        while let Some(entry) = child {
+            count += 1;
+            child = entry.next_sibling();
+        }
+        for _ in MAX_ENTRIES..count {
+            if let Some(oldest) = self.direct_log.first_child() {
+                self.direct_log.remove(&oldest);
+            }
+        }
+        let adjustment = self.direct_scroller.vadjustment();
+        glib::idle_add_local_once(move || adjustment.set_value(adjustment.upper() - adjustment.page_size()));
+    }
+
+    /// An answer as a card: its words with the Markdown shown, each code block in a box of its own.
+    /// (Escaped first, as every answer; if Pango still refuses the markup, plain text is shown.)
+    fn answer_card(&self, text: &str) -> gtk::Box {
+        let card = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        card.add_css_class("kiri-answer");
+        for piece in crate::text::parts(text) {
+            match piece {
+                crate::text::Part::Text(words) => {
+                    let label = self.text_label(&words, "kiri-answer-text");
+                    let marked = crate::text::markup(&words);
+                    if gtk::pango::parse_markup(&marked, '\0').is_ok() {
+                        label.set_markup(&marked);
+                    }
+                    card.append(&label);
+                }
+                crate::text::Part::Code { language, body } => card.append(&self.code_block(&language, &body)),
+            }
+        }
+        card
     }
 
     fn typed(&self, input: &str) {
@@ -1639,6 +1711,18 @@ impl Chat {
             self.entry.set_placeholder_text(Some(&format!("Paste the key for {name} · Enter stores it · Esc cancels")));
             self.key_for.replace(Some(name));
             return;
+        }
+        if self.tab.get() == Tab::Direct && !text.starts_with('/') {
+            // The direct page: the line goes to the local model itself. (A command is still a command.)
+            if text.is_empty() {
+                return;
+            }
+            if self.connection.borrow().is_none() {
+                return self.add_direct(&self.text_label("ABEL's core is not running, so the model cannot be reached.", "kiri-note"));
+            }
+            let text: String = text.chars().take(protocol::MAX_TEXT_CHARS.min(8000)).collect();
+            self.add_direct(&self.text_label(&text, "kiri-user"));
+            return self.send(&ToCore::DirectMessage { text });
         }
         if text == "/attach" {
             return self.pick_image(); // the same as the "+" beside the entry
@@ -1687,6 +1771,12 @@ impl Chat {
     fn send(&self, message: &ToCore) {
         let connection = self.connection.borrow();
         let Some(connection) = connection.as_ref() else { return };
+        if matches!(message, ToCore::Command { text, .. } if text.trim() == "/direct clear") {
+            // The core forgets the direct conversation: what is shown of it goes too.
+            while let Some(entry) = self.direct_log.first_child() {
+                self.direct_log.remove(&entry);
+            }
+        }
         // A short line into a local socket: written at once. If it fails, the reading side notices
         // the broken connection and the box goes back to looking for the core.
         let _ = connection.output_stream().write_all(message.line().as_bytes(), gio::Cancellable::NONE);
@@ -2190,6 +2280,22 @@ impl Chat {
             // A request from outside (the key, a script) never closes the panel under an open
             // question: closing counts as "no", and only the user at the panel may say that.
             FromCore::Page { page, blocks } => self.draw_page(&page, &blocks),
+            FromCore::DirectReply { text, ok, thinking } => {
+                if !thinking.trim().is_empty() {
+                    // What the model thought first: small and dim, cut short, plain text.
+                    let shown: String = thinking.trim().chars().take(DIRECT_THINKING_SHOWN).collect();
+                    let more = if thinking.trim().chars().count() > DIRECT_THINKING_SHOWN { " …" } else { "" };
+                    self.add_direct(&self.text_label(&format!("thought: {shown}{more}"), "kiri-note"));
+                }
+                if ok {
+                    self.add_direct(&self.answer_card(&text));
+                } else {
+                    self.add_direct(&self.text_label(&text, "kiri-error")); // plain text, as sent
+                }
+                if self.tab.get() == Tab::Direct {
+                    self.refresh_page(); // the page counts the turns
+                }
+            }
             FromCore::Panel { action } => match action.as_str() {
                 "toggle" | "close" if self.pending.borrow().is_some() && self.panel_size.get() != panel::Size::Closed => {
                     if action == "toggle" && self.panel_size.get() == panel::Size::Small {

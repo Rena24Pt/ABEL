@@ -296,6 +296,61 @@ def _model_command(agent: Agent, line: str, out: TextIO) -> None:
         print(sanitize(str(exc)), file=out)
 
 
+def _direct_command(agent: Agent, line: str, out: TextIO) -> None:
+    """``/direct`` lists the direct chat's settings; ``/direct set KEY VALUE`` changes one
+    ("default" unsets it); ``/direct clear`` forgets its conversation."""
+    from kiri_core import direct  # noqa: PLC0415
+
+    chat = direct.for_agent(agent)
+    if chat is None:
+        print("There is no model server on this machine to talk to directly.", file=out)
+        return
+    _, _, rest = line.partition(" ")
+    verb, _, more = rest.strip().partition(" ")
+    if verb == "clear" and not more.strip():
+        chat.clear()
+        print("The direct conversation is forgotten.", file=out)
+    elif verb == "set" and more.strip():
+        key, _, value = more.strip().partition(" ")
+        problem = chat.set(key, value)
+        agent.audit.log("direct_setting", key=sanitize(key)[:40], ok=problem is None)  # the value stays out: a system text is the owner's writing
+        print(sanitize(problem) if problem else f"Direct chat: {key} is now {dict((k, v) for k, v, _ in chat.described())[key]}.", file=out)
+    elif not rest.strip():
+        print("The direct chat talks straight to the local model: no persona, no tools, no memory.", file=out)
+        for key, shown, what in chat.described():
+            print(f"  {key}: {sanitize(shown)[:80]}  ({what})", file=out)
+        print("Change one with /direct set KEY VALUE ('default' unsets it); /direct clear forgets its conversation.", file=out)
+    else:
+        print("Usage: /direct [set KEY VALUE | clear]", file=out)
+
+
+def _server_command(agent: Agent, line: str, out: TextIO) -> None:
+    """``/server`` lists the model server's own defaults; ``/server set KEY VALUE`` changes one."""
+    from kiri_core import direct  # noqa: PLC0415
+
+    server = direct.server_for(agent)
+    if server is None:
+        print("There is no model server on this machine.", file=out)
+        return
+    _, _, rest = line.partition(" ")
+    verb, _, more = rest.strip().partition(" ")
+    if verb == "set" and more.strip():
+        key, _, value = more.strip().partition(" ")
+        problem = server.set(key, value)
+        agent.audit.log("server_setting", key=sanitize(key)[:40], value=sanitize(value)[:40], ok=problem is None)
+        print(sanitize(problem) if problem else f"Model server: {key} set to {sanitize(value) or 'default'}. It is used from the next load of the model.", file=out)
+    elif not rest.strip():
+        listed = server.listed()
+        if not listed:
+            print("This model server has no settings that can be changed from here (or it is not running).", file=out)
+            return
+        for setting in listed:
+            print(f"  {setting.key}: {sanitize(setting.value)}  ({sanitize(setting.help)})", file=out)
+        print("Change one with /server set KEY VALUE ('default' unsets it). It is used from the next load of the model.", file=out)
+    else:
+        print("Usage: /server [set KEY VALUE]", file=out)
+
+
 def _rest_command(agent: Agent, line: str, out: TextIO) -> None:
     """``/rest`` says whether she rests; ``/rest on`` rests now; ``/rest off`` wakes her."""
     words = line.split()[1:]
@@ -500,6 +555,8 @@ COMMANDS: tuple[tuple[str, str, str], ...] = (
     ("/brain", "/brain [NAME]", "list the brains, or switch the one you talk to"),
     ("/cd", "/cd [PATH]", "show or set the current folder"),
     ("/rest", "/rest [on|off]", "rest (free the GPU for a game) or wake up"),
+    ("/direct", "/direct [set KEY VALUE | clear]", "the direct chat (the panel's Direct page): its sampling settings, or forget its conversation"),
+    ("/server", "/server [set KEY VALUE]", "the model server's own defaults: temperature, idle unload, memory left free"),
     ("/memory", "/memory [add TEXT | forget N]", "what she remembers about you; add or remove a fact"),
     ("/save", "/save [TITLE]", "keep this conversation as a saved chat"),
     ("/chats", "/chats [open N]", "saved chats: continue, rename, move or delete one"),
@@ -544,6 +601,10 @@ def run_text_command(agent: Agent, line: str) -> str:
         _memory_command(agent, line, out)
     elif word == "/rest":
         _rest_command(agent, line, out)
+    elif word == "/direct":
+        _direct_command(agent, line, out)
+    elif word == "/server":
+        _server_command(agent, line, out)
     elif word in ("/save", "/chats", "/folder"):
         return chat_commands.run(agent, line)
     else:

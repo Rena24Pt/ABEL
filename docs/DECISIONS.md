@@ -521,3 +521,25 @@ owner chose the top bar with a drawer, with her orb moved from the bar's corner 
   code writes; a test checks that the result nests properly for awkward input, and what is inside a code span
   is left exactly as written.
 - Still GTK labels and boxes: no web view, no new dependency. Fade-ins are CSS animations.
+
+## 2026-12-09: A direct chat with the local model, and the model server's defaults
+
+The owner wanted a page to talk to the local model itself (no persona, no filters, sampling selectable) and
+to change some of the model server's settings from the panel.
+
+- **Safe by what it lacks, so the usual rules are not bent.** The direct chat has no tools: whatever the
+  model writes, nothing acts on it. It talks only to an `http` server on this machine (checked when it is
+  built), so nothing leaves. Its conversation is in memory only: not in saved chats, notes or memory. The
+  audit log gets an event with sizes, the model and token counts, never the text.
+- **It never loads a model.** An unloaded model answers "no model is loaded": loading takes most of the
+  graphics memory and stays the owner's own act (the Local models page is beside it).
+- **A thinking model**: the server returns the reasoning apart from the answer. It is shown dimly above the
+  answer and never sent back. A low `max_tokens` can end the answer inside the thinking: that case is told
+  as such instead of "the model returned nothing" (found on the first live try, with 60 tokens).
+- **The server's defaults go through the server's own interface** (PolyStrata's `/config`), never by editing
+  its file: the server validates each value and keeps a backup. Only nine of its keys are offered (sampling,
+  thinking budget, idle unload, memory left free, two context-overflow switches); its network, key and
+  program-running settings are not on its own list, and ours is shorter still.
+- **Context size is not offered.** It is an engine option fixed in the server's run config when a model is
+  installed; the server's interface does not expose it. Changing it would mean editing another project's
+  file by hand.

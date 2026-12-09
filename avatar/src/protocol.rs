@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The protocol version this avatar speaks.
-pub const VERSION: u32 = 8;
+pub const VERSION: u32 = 9;
 /// The longest API key the core accepts.
 pub const MAX_KEY_CHARS: usize = 512;
 /// The longest typed text a request for suggestions may carry.
@@ -173,6 +173,15 @@ pub enum FromCore {
         #[serde(default)]
         blocks: Vec<Block>,
     },
+    /// The local model's answer in the direct chat (`ok` false: why there is none, in plain words).
+    DirectReply {
+        text: String,
+        #[serde(default)]
+        ok: bool,
+        /// What a thinking model reasoned before answering (may be empty).
+        #[serde(default)]
+        thinking: String,
+    },
     /// One setting was changed, or a key stored (`field` is then `keys.NAME`).
     SettingsDone {
         field: String,
@@ -326,6 +335,8 @@ pub enum ToCore {
     KeySet { name: String, value: String },
     /// "This is what is typed so far: what could it become?"
     Complete { text: String },
+    /// A line for the direct chat: to the local model as it is, with nothing of hers added.
+    DirectMessage { text: String },
     /// One of the panel's pages, as it is now (reading only).
     PageGet {
         page: String,
@@ -578,7 +589,7 @@ mod tests {
         );
         assert_eq!(parse(r#"{"type":"settings_done","field":"x"}"#), Some(FromCore::SettingsDone { field: "x".into(), ok: false }));
         assert_eq!(parse(r#"{"type":"settings","sections":[]}"#), None); // the list of settings is for the panel, which does not exist yet
-        assert_eq!(VERSION, 8);
+        assert_eq!(VERSION, 9);
     }
 
     #[test]
@@ -600,6 +611,10 @@ mod tests {
         assert_eq!(parse(r#"{"type":"overlay","action":"toggle"}"#), Some(FromCore::Overlay { action: "toggle".into() }));
         assert_eq!(parse(r#"{"type":"brain","name":"local","colour":"green","where":"local"}"#), Some(FromCore::Brain { name: "local".into(), colour: "green".into() }));
         assert_eq!(parse(r#"{"type":"word","index":3,"of":9}"#), Some(FromCore::Word));
+        assert_eq!(parse(r#"{"type":"direct_reply","text":"Hello.","ok":true,"model":"m","tokens_out":3}"#), Some(FromCore::DirectReply { text: "Hello.".into(), ok: true, thinking: String::new() }));
+        assert_eq!(parse(r#"{"type":"direct_reply","text":"No model is loaded."}"#), Some(FromCore::DirectReply { text: "No model is loaded.".into(), ok: false, thinking: String::new() }));
+        assert!(matches!(parse(r#"{"type":"direct_reply","text":"x","ok":true,"thinking":"hm"}"#), Some(FromCore::DirectReply { thinking, .. }) if thinking == "hm"));
+        assert_eq!(ToCore::DirectMessage { text: "hi".into() }.line(), "{\"type\":\"direct_message\",\"text\":\"hi\"}\n");
         assert_eq!(parse(r#"{"type":"status","gpu_used_mb":-5}"#), None); // not a number of megabytes: the whole line is skipped
         assert_eq!(ToCore::Watch { on: true }.line(), "{\"type\":\"watch\",\"on\":true}\n");
         assert_eq!(ToCore::Watch { on: false }.line(), "{\"type\":\"watch\",\"on\":false}\n");

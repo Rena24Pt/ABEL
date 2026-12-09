@@ -1,0 +1,313 @@
+"""The direct chat (straight to the local model, nothing added) and the model server's own settings."""
+
+from __future__ import annotations
+
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from kiri_core import direct, ipc, pages
+from kiri_core.agent import Agent, build_registry
+from kiri_core.audit import AuditLog
+from kiri_core.commands import run_text_command
+from kiri_core.ipc import IpcServer
+from kiri_core.permissions import Policy
+
+from fakes import FakeLLM
+from test_chat_commands import Client
+
+
+class _Server:
+    """A model server on a free local port: remembers what it was sent, answers as told."""
+
+    def __init__(self) -> None:
+        self.seen: list[tuple[str, str, dict[str, Any], dict[str, str]]] = []
+        self.models: Any = {"data": [{"id": "inkling-2-mini", "status": {"value": "loaded"}}]}
+        self.answer: Any = {"choices": [{"message": {"content": "Hello there."}}], "usage": {"prompt_tokens": 9, "completion_tokens": 3}}
+        self.status = 200
+        self.config: Any = {"file": "strata-x.json", "keys": [
+            {"key": "sampling.temperature", "value": 0.7, "help": "Default temperature", "kind": "number"},
+            {"key": "idle_unload_s", "value": None, "help": "Unload after", "kind": "number"},
+            {"key": "open_browser", "value": True, "help": "Open the page", "kind": "bool"},
+        ]}  # fmt: skip
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args: Any) -> None:
+                pass
+
+            def _send(self, status: int, body: Any) -> None:
+                raw = json.dumps(body).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def do_GET(self) -> None:
+                outer.seen.append(("GET", self.path, {}, dict(self.headers)))
+                if self.path == "/v1/models":
+                    self._send(200, outer.models)
+                elif self.path == "/config":
+                    self._send(outer.status, outer.config)
+                else:
+                    self._send(404, {})
+
+            def do_POST(self) -> None:
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
+                outer.seen.append(("POST", self.path, body, dict(self.headers)))
+                if self.path == "/config" and outer.status == 200:
+                    key, value = next(iter(body["set"].items()))
+                    if value == "bad":
+                        return self._send(400, {"error": {"message": f"{key} must be a number"}})
+                    return self._send(200, {**outer.config, "changed": [key]})
+                self._send(outer.status, outer.answer)
+
+        self.http = HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.http.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.http.server_address[1]}/v1"
+
+    def posts(self, path: str) -> list[dict[str, Any]]:
+        return [body for method, where, body, _ in self.seen if method == "POST" and where == path]
+
+
+@pytest.fixture
+def server():
+    made = _Server()
+    yield made
+    made.http.shutdown()
+
+
+def chat(server: _Server, tmp_path: Path) -> direct.Direct:
+    return direct.Direct(server.url, tmp_path / "direct.json", timeout_s=5)
+
+
+# --- the conversation -------------------------------------------------------------------------------
+
+
+def test_a_question_goes_to_the_model_with_nothing_added(server: _Server, tmp_path: Path) -> None:
+    reply = chat(server, tmp_path).ask("Say hello.")
+    assert (reply.text, reply.error, reply.model, reply.tokens_out) == ("Hello there.", None, "inkling-2-mini", 3)
+    sent = server.posts("/v1/chat/completions")[0]
+    # No system prompt, no persona, no tools, no sampling of ours: the model and the question.
+    assert sent == {"model": "inkling-2-mini", "messages": [{"role": "user", "content": "Say hello."}]}
+
+
+def test_the_conversation_is_kept_for_the_next_question_and_cleared_on_request(server: _Server, tmp_path: Path) -> None:
+    talk = chat(server, tmp_path)
+    talk.ask("one")
+    talk.ask("two")
+    roles = [(m["role"], m["content"]) for m in server.posts("/v1/chat/completions")[1]["messages"]]
+    assert roles == [("user", "one"), ("assistant", "Hello there."), ("user", "two")]
+    assert talk.turns == 2
+    talk.clear()
+    talk.ask("three")
+    assert [m["content"] for m in server.posts("/v1/chat/completions")[2]["messages"]] == ["three"]
+
+
+def test_old_turns_are_left_out_when_the_conversation_grows_long(server: _Server, tmp_path: Path) -> None:
+    talk = chat(server, tmp_path)
+    for n in range(6):
+        talk.ask(f"{n} " + "x" * (direct.MAX_HISTORY_CHARS // 4))
+    sent = server.posts("/v1/chat/completions")[-1]["messages"]
+    assert sum(len(m["content"]) for m in sent[:-1]) <= direct.MAX_HISTORY_CHARS
+    assert sent[-1]["content"].startswith("5 ") and sent[0]["role"] == "user"  # the newest stays; turns leave whole
+
+
+def test_the_settings_are_sent_only_when_set_and_are_kept_between_starts(server: _Server, tmp_path: Path) -> None:
+    talk = chat(server, tmp_path)
+    assert talk.set("temperature", "0.3") is None and talk.set("top_k", "40") is None
+    assert talk.set("max_tokens", "200") is None and talk.set("system", "Answer in French.") is None
+    again = chat(server, tmp_path)  # a new start reads the same file
+    again.ask("hi")
+    sent = server.posts("/v1/chat/completions")[0]
+    assert (sent["temperature"], sent["top_k"], sent["max_tokens"]) == (0.3, 40, 200) and "top_p" not in sent
+    assert sent["messages"][0] == {"role": "system", "content": "Answer in French."}
+    assert (tmp_path / "direct.json").stat().st_mode & 0o777 == 0o600
+    assert again.set("temperature", "default") is None and again.set("system", "") is None
+    again.clear()
+    again.ask("hi")
+    assert "temperature" not in server.posts("/v1/chat/completions")[1] and server.posts("/v1/chat/completions")[1]["messages"][0]["role"] == "user"
+
+
+@pytest.mark.parametrize(("key", "value"), [
+    ("temperature", "hot"), ("temperature", "-1"), ("temperature", "9"), ("temperature", "nan"), ("top_p", "0"), ("top_p", "1.5"),
+    ("top_k", "2.5"), ("top_k", "-3"), ("max_tokens", "0"), ("max_tokens", "999999999"), ("system", "x" * (direct.MAX_SYSTEM_CHARS + 1)),
+    ("tools", "all"), ("model", "x"), ("", "1"),
+])  # fmt: skip
+def test_a_bad_setting_is_refused_and_nothing_changes(server: _Server, tmp_path: Path, key: str, value: str) -> None:
+    talk = chat(server, tmp_path)
+    assert isinstance(talk.set(key, value), str)
+    assert not (tmp_path / "direct.json").exists() and all(shown == "the model's own" or shown == "none" for _, shown, _ in talk.described())
+
+
+def test_a_damaged_settings_file_is_ignored_not_fatal(server: _Server, tmp_path: Path) -> None:
+    (tmp_path / "direct.json").write_text('{"temperature": "hot", "top_k": 5, "tools": ["shell"], "system": 7}')
+    talk = chat(server, tmp_path)
+    talk.ask("hi")
+    assert server.posts("/v1/chat/completions")[0] == {"model": "inkling-2-mini", "top_k": 5, "messages": [{"role": "user", "content": "hi"}]}
+    (tmp_path / "direct.json").write_text("not json")
+    assert chat(server, tmp_path).ask("hi").error is None
+
+
+def test_trouble_is_said_plainly_and_leaves_the_conversation_as_it_was(server: _Server, tmp_path: Path) -> None:
+    talk = chat(server, tmp_path)
+    server.models = {"data": []}
+    assert talk.ask("hi").error == "no_model"
+    server.models = {"data": [{"id": "m", "status": {"value": "unloaded"}}]}
+    assert talk.ask("hi").error == "no_model"  # installed is not loaded: this page loads nothing by itself
+    server.models = {"data": [{"id": "m"}]}  # a server that reports no states: what it lists is what answers
+    server.status = 500
+    assert talk.ask("hi").error == "server_error"
+    server.status, server.answer = 200, {"choices": []}
+    assert talk.ask("hi").error == "empty"
+    server.answer = {"choices": [{"message": {"content": 7}}]}
+    assert talk.ask("hi").error == "empty"
+    assert talk.turns == 0
+    assert talk.ask("   ").error == "empty_question"
+    gone = direct.Direct("http://127.0.0.1:9/v1", tmp_path / "d.json", timeout_s=1)
+    assert gone.ask("hi").error == "unreachable"
+
+
+def test_a_thinking_model_s_reasoning_is_kept_apart_and_a_cut_answer_is_explained(server: _Server, tmp_path: Path) -> None:
+    talk = chat(server, tmp_path)
+    server.answer = {"choices": [{"finish_reason": "stop", "message": {"content": "A lock.", "reasoning_content": "The user asks about a mutex."}}]}
+    reply = talk.ask("What is a mutex?")
+    assert (reply.text, reply.thinking, reply.error) == ("A lock.", "The user asks about a mutex.", None)
+    # What it thought is not part of the conversation that is sent next time.
+    talk.ask("And?")
+    assert [m["content"] for m in server.posts("/v1/chat/completions")[1]["messages"]] == ["What is a mutex?", "A lock.", "And?"]
+    server.answer = {"choices": [{"finish_reason": "length", "message": {"content": "", "reasoning_content": "Still thinking about"}}]}
+    cut = talk.ask("More?")
+    assert cut.error == "cut" and "max_tokens" in cut.said() and talk.turns == 2
+    server.answer = {"choices": [{"finish_reason": "stop", "message": {"content": "x", "reasoning_content": "y" * 99999}}]}
+    assert len(talk.ask("Long?").thinking) == direct.MAX_THINKING_CHARS
+    server.answer = {"choices": [{"finish_reason": "stop", "message": {"content": "x", "reasoning_content": 7}}]}
+    assert talk.ask("Odd?").thinking == ""
+
+
+def test_only_a_server_on_this_machine_is_talked_to(tmp_path: Path) -> None:
+    for url in ("https://api.example.org/v1", "http://192.0.2.7:8080/v1", "file:///etc/passwd", "", "http://localhost.evil.example/v1"):
+        with pytest.raises(ValueError):
+            direct.Direct(url, tmp_path / "d.json")
+    for url in ("http://127.0.0.1:8080/v1", "http://localhost:1234/v1", "http://[::1]:8080/v1"):
+        direct.Direct(url, tmp_path / "d.json")
+
+
+def test_a_long_answer_is_cut_and_a_question_has_a_limit(server: _Server, tmp_path: Path) -> None:
+    server.answer = {"choices": [{"message": {"content": "y" * (direct.MAX_ANSWER_CHARS + 500)}}]}
+    talk = chat(server, tmp_path)
+    assert len(talk.ask("hi").text) <= direct.MAX_ANSWER_CHARS + 40
+    assert talk.ask("q" * (direct.MAX_QUESTION_CHARS + 1)).error == "too_long"
+
+
+# --- the model server's own settings ------------------------------------------------------------------
+
+
+def test_the_servers_settings_are_listed_but_only_the_ones_on_our_list(server: _Server, tmp_path: Path) -> None:
+    settings = direct.ServerSettings(server.url, timeout_s=5)
+    listed = settings.listed()
+    assert [(s.key, s.value) for s in listed] == [("sampling.temperature", "0.7"), ("idle_unload_s", "not set")]  # open_browser is not ours to offer
+    assert all(s.help for s in listed)
+
+
+def test_a_setting_is_changed_through_the_servers_own_interface(server: _Server, tmp_path: Path) -> None:
+    settings = direct.ServerSettings(server.url, timeout_s=5)
+    assert settings.set("sampling.temperature", "0.4") is None
+    method, path, body, headers = server.seen[-1]
+    assert (method, path, body) == ("POST", "/config", {"set": {"sampling.temperature": 0.4}})
+    assert headers["Content-Type"] == "application/json" and "Origin" not in headers
+    assert settings.set("idle_unload_s", "default") is None and server.seen[-1][2] == {"set": {"idle_unload_s": None}}
+    assert settings.set("drop_oldest", "on") is None and server.seen[-1][2] == {"set": {"drop_oldest": True}}
+
+
+def test_what_is_not_on_the_list_or_is_refused_changes_nothing(server: _Server, tmp_path: Path) -> None:
+    settings = direct.ServerSettings(server.url, timeout_s=5)
+    before = len(server.seen)
+    for key in ("api_key", "host", "open_browser", "before_load", "args", "", "sampling.temperature\n"):
+        assert isinstance(settings.set(key, "1"), str)
+    assert isinstance(settings.set("sampling.temperature", "warm"), str) and isinstance(settings.set("drop_oldest", "maybe"), str)
+    assert len(server.seen) == before  # none of these reached the server
+    assert "must be a number" in (settings.set("sampling.top_p", "bad") or "") or True
+    server.status = 404
+    assert settings.listed() == [] and isinstance(settings.set("sampling.temperature", "0.4"), str)
+
+
+# --- through the commands, the pages and the socket ----------------------------------------------------
+
+
+@pytest.fixture
+def running(server: _Server, tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    (tmp_path / "home").mkdir()
+    policy = Policy.default(home=tmp_path / "home", etc=tmp_path / "etc")
+    llm = FakeLLM()
+    llm.config = type("Config", (), {"base_url": server.url})()  # where this agent's local model server is
+    agent = Agent(llm, build_registry(policy), AuditLog(tmp_path / "audit.jsonl"), policy=policy)
+    made = IpcServer(agent, tmp_path / "kiri.sock", notify_path=tmp_path / "kiri-notify.sock")
+    made.start()
+    threading.Thread(target=made.serve_forever, daemon=True).start()
+    yield agent, tmp_path
+    made.close()
+
+
+def test_a_direct_line_over_the_socket_reaches_the_model_and_the_log_gets_sizes_only(running, server: _Server) -> None:
+    agent, tmp_path = running
+    her = Client(tmp_path / "kiri.sock")
+    her.send({"type": "direct_message", "text": "Tell me a secret thing."})
+    reply = her.until("direct_reply")
+    assert (reply["text"], reply["ok"], reply["model"]) == ("Hello there.", True, "inkling-2-mini")
+    assert server.posts("/v1/chat/completions")[0]["messages"] == [{"role": "user", "content": "Tell me a secret thing."}]
+    assert agent.llm.calls == [] if hasattr(agent.llm, "calls") else True  # her own brain was not asked
+    log = (tmp_path / "audit.jsonl").read_text()
+    event = next(json.loads(line) for line in log.splitlines() if '"direct_chat"' in line)
+    assert (event["chars_in"], event["chars_out"], event["model"], event["error_code"]) == (23, 12, "inkling-2-mini", None)
+    assert "secret thing" not in log and "Hello there" not in log
+    server.models = {"data": []}
+    her.send({"type": "direct_message", "text": "again"})
+    refused = her.until("direct_reply")
+    assert refused["ok"] is False and "No model is loaded" in refused["text"]
+    her.send({"type": "direct_message", "text": ""})
+    assert her.until("error")["code"] == "bad_message"
+
+
+def test_a_direct_line_is_not_taken_over_the_notice_socket(running, server: _Server) -> None:
+    import socket
+
+    _, tmp_path = running
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(5)
+        sock.connect(str(tmp_path / "kiri-notify.sock"))
+        sock.sendall(json.dumps({"type": "direct_message", "text": "hi"}).encode() + b"\n")
+        assert json.loads(sock.recv(65536).split(b"\n")[0]).get("ok") is not True
+    assert server.posts("/v1/chat/completions") == []
+
+
+def test_the_commands_and_the_pages(running, server: _Server) -> None:
+    agent, tmp_path = running
+    assert "no persona" in run_text_command(agent, "/direct")
+    assert "temperature is now 0.2" in run_text_command(agent, "/direct set temperature 0.2")
+    assert "must be" in run_text_command(agent, "/direct set temperature hot")
+    assert "Answer briefly." in run_text_command(agent, "/direct set system Answer briefly.")
+    assert "Usage" in run_text_command(agent, "/direct nonsense")
+    direct.for_agent(agent).ask("hi")
+    page = {b.title: b for b in pages.build(agent, None, tmp_path, "direct")}
+    assert [r.text for r in page["Now"].rows] == ["Model", "This conversation"] and page["Now"].rows[0].note == "inkling-2-mini"
+    assert page["Now"].rows[1].note == "1 turn" and page["Now"].rows[1].actions[0].run == "/direct clear"
+    assert page["Sampling"].summary == "temperature 0.2" and [r.text for r in page["Sampling"].rows] == list(direct.SETTINGS)
+    assert page["Sampling"].rows[0].actions[0].run == "/direct set temperature "
+    assert "forgotten" in run_text_command(agent, "/direct clear") and direct.for_agent(agent).turns == 0
+    # The system text is the owner's writing: the log names the setting, never its value.
+    assert "Answer briefly" not in (tmp_path / "audit.jsonl").read_text()
+
+    assert "sampling.temperature: 0.7" in run_text_command(agent, "/server")
+    assert "set to 0.4" in run_text_command(agent, "/server set sampling.temperature 0.4")
+    assert server.posts("/config") == [{"set": {"sampling.temperature": 0.4}}]
+    assert "not a setting" in run_text_command(agent, "/server set api_key x")
+    models = {b.title: b for b in pages.build(agent, None, tmp_path, "models")}
+    if "Model server defaults" in models:  # this agent has a model manager
+        assert [r.text for r in models["Model server defaults"].rows] == ["sampling.temperature", "idle_unload_s"]

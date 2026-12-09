@@ -15,6 +15,8 @@ pub enum Tab {
     Memory,
     Brains,
     Models,
+    /// Straight to the local model: a page from the core on top, and a conversation of its own under it.
+    Direct,
     Voice,
     Behaviour,
     Privacy,
@@ -23,7 +25,7 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Tab; 10] = [Tab::Chat, Tab::Chats, Tab::Memory, Tab::Brains, Tab::Models, Tab::Voice, Tab::Behaviour, Tab::Privacy, Tab::Log, Tab::About];
+    pub const ALL: [Tab; 11] = [Tab::Chat, Tab::Chats, Tab::Memory, Tab::Brains, Tab::Models, Tab::Direct, Tab::Voice, Tab::Behaviour, Tab::Privacy, Tab::Log, Tab::About];
 
     /// The page's name for the core (the chat is not a page: it is the conversation itself).
     pub fn name(self) -> &'static str {
@@ -33,6 +35,7 @@ impl Tab {
             Tab::Memory => "memory",
             Tab::Brains => "brains",
             Tab::Models => "models",
+            Tab::Direct => "direct",
             Tab::Voice => "voice",
             Tab::Behaviour => "behaviour",
             Tab::Privacy => "privacy",
@@ -49,6 +52,7 @@ impl Tab {
             Tab::Memory => "Memory",
             Tab::Brains => "Brains",
             Tab::Models => "Local models",
+            Tab::Direct => "Direct chat",
             Tab::Voice => "Voice",
             Tab::Behaviour => "Behaviour",
             Tab::Privacy => "Privacy",
@@ -98,7 +102,7 @@ impl Section {
         match self {
             Section::Chat => &[Tab::Chat],
             Section::Library => &[Tab::Chats, Tab::Memory],
-            Section::Models => &[Tab::Brains, Tab::Models],
+            Section::Models => &[Tab::Brains, Tab::Models, Tab::Direct],
             Section::Settings => &[Tab::Voice, Tab::Behaviour, Tab::Privacy],
             Section::Activity => &[Tab::Log, Tab::About],
         }
@@ -185,9 +189,9 @@ mod tests {
     use crate::protocol::{parse, FromCore};
 
     #[test]
-    fn there_are_ten_tabs_each_with_its_own_name() {
+    fn every_tab_has_its_own_name() {
         let names: std::collections::HashSet<_> = Tab::ALL.iter().map(|tab| tab.name()).collect();
-        assert_eq!((Tab::ALL.len(), names.len()), (10, 10));
+        assert_eq!((Tab::ALL.len(), names.len()), (11, 11));
         assert_eq!((Tab::Chat.title(), Tab::Chats.title(), Tab::Models.title()), ("Chat", "Saved chats", "Local models"));
         assert!(Tab::Memory.filtered() && Tab::Log.filtered() && !Tab::Chats.filtered());
     }
@@ -197,7 +201,7 @@ mod tests {
         assert_eq!((Section::from_key(1), Section::from_key(5), Section::from_key(0), Section::from_key(6)), (Some(Section::Chat), Some(Section::Activity), None, None));
         assert_eq!((Tab::Chat.next(false), Tab::About.next(false), Tab::Chat.next(true), Tab::Chats.next(true)), (Tab::Chats, Tab::Chat, Tab::About, Tab::Chat));
         let mut tab = Tab::Chat;
-        for _ in 0..10 {
+        for _ in 0..Tab::ALL.len() {
             tab = tab.next(false);
         }
         assert_eq!(tab, Tab::Chat);

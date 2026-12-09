@@ -263,3 +263,19 @@ the user's own scripts. It is what `kiri notify "..."` and a due reminder use.
 ## Not in this version yet
 
 Cancelling a running request, `/brain add` and `/brain key`.
+
+## The direct chat (protocol 9)
+
+The panel's Direct page talks to the local model itself. Main socket only.
+
+```json
+{"type": "direct_message", "text": "What is a mutex?"}
+{"type": "direct_reply", "text": "A lock that ...", "ok": true, "model": "inkling-2-mini", "tokens_out": 93, "thinking": "..."}
+{"type": "direct_reply", "text": "No model is loaded. Load one on this page first.", "ok": false}
+```
+
+The core sends the line to the model server on this machine with that page's conversation and nothing else
+(no system prompt unless the owner set one for the page, no tools), and never loads a model for it.
+`thinking` is what a thinking model reasoned first, when the server reports it; it is shown apart and is not
+part of the conversation sent next time. The page's settings and its Clear button are ordinary commands
+(`/direct set KEY VALUE`, `/direct clear`); the model server's defaults are `/server set KEY VALUE`.

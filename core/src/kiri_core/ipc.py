@@ -17,6 +17,7 @@ Safety properties of the server:
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 import os
@@ -45,7 +46,7 @@ from kiri_core.tools.base import ConfirmRequest, PermissionLevel
 from kiri_core.text import sanitize
 from kiri_core.tools import system as system_tools
 
-PROTOCOL = 8
+PROTOCOL = 9
 MAX_TYPED_CHARS = 200  # how much typed text a suggestion request may carry
 CONTEXT_SIZE_TTL_S = 30.0
 MAX_LINE_BYTES = 64 * 1024
@@ -252,6 +253,13 @@ class _SettingsGet(_Strict):
     type: Literal["settings_get"]
 
 
+class _Direct(_Strict):
+    """A line for the direct chat (see direct.py): to the local model as it is, nothing added."""
+
+    type: Literal["direct_message"]
+    text: str = Field(min_length=1, max_length=8000)
+
+
 class _PageGet(_Strict):
     """The panel asks for one of its pages (see pages.py). Reading only."""
 
@@ -317,9 +325,10 @@ class _Watch(_Strict):
 _INCOMING = {"user_message": _UserMessage, "confirm_response": _ConfirmResponse, "reset": _Reset, "command": _Command,
              "complete": _Complete, "notify": _Notify, "voice": _Voice, "session": _SessionEvent,
              "settings_get": _SettingsGet, "settings_set": _SettingsSet, "key_set": _KeySet,
-             "panel": _Panel, "watch": _Watch, "page_get": _PageGet, "attach_part": _AttachPart, "overlay": _Overlay}  # fmt: skip
+             "panel": _Panel, "watch": _Watch, "page_get": _PageGet, "attach_part": _AttachPart, "overlay": _Overlay,
+             "direct_message": _Direct}  # fmt: skip
 # What only the avatar's own connection may send; the notice socket refuses these.
-_MAIN_ONLY = (_SettingsGet, _SettingsSet, _KeySet, _PageGet, _AttachPart)
+_MAIN_ONLY = (_SettingsGet, _SettingsSet, _KeySet, _PageGet, _AttachPart, _Direct)
 
 
 def _parse(line: bytes) -> _Strict | None:
@@ -695,6 +704,8 @@ class IpcServer:
                 self._page(link, message)
             elif isinstance(message, _AttachPart):
                 self._attach_part(link, message)
+            elif isinstance(message, _Direct):
+                self._direct(link, message.text)
             elif isinstance(message, _MAIN_ONLY):
                 self._settings(link, message)
             elif isinstance(message, _Command):
@@ -1117,6 +1128,27 @@ class IpcServer:
         waiting = ", ".join(f"{image.name} ({max(1, len(image.data) // 1024)} KB)" for image in self._attached)
         link.send({"type": "command_result", "text": sanitize(f"Waiting to go with your next message: {waiting}." if waiting
                    else "No image is waiting. Paste one into the chat, or /attach PATH. /attach clear drops them.")})  # fmt: skip
+
+    def _direct(self, link: _Link, text: str) -> None:
+        """The direct chat: the line goes to the local model with nothing of hers added (no persona,
+        no tools, no memory), and the answer comes back as it is. The log gets sizes, not the text."""
+        from kiri_core import direct  # noqa: PLC0415
+
+        chat = direct.for_agent(self.agent)
+        if chat is None:
+            link.send({"type": "direct_reply", "text": "There is no model server on this machine to talk to directly.", "ok": False})
+            return
+        link.send({"type": "state", "value": "thinking"})
+        try:
+            reply = chat.ask(text)
+        except Exception:
+            reply = direct.Reply(error="server_error")
+        with contextlib.suppress(Exception):
+            self.agent.audit.log("direct_chat", chars_in=len(text), chars_out=len(reply.text), model=reply.model, error_code=reply.error,
+                                 tokens_in=reply.tokens_in, tokens_out=reply.tokens_out)  # fmt: skip
+        link.send({"type": "direct_reply", "text": reply.text if reply.error is None else reply.said(), "ok": reply.error is None,
+                   "model": reply.model, "tokens_out": reply.tokens_out, "thinking": reply.thinking})  # fmt: skip
+        link.send({"type": "state", "value": self._at_ease()})
 
     def _page(self, link: _Link, message: _PageGet) -> None:
         """One of the panel's pages, as it is now. Nothing is changed by asking."""

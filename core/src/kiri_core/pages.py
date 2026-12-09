@@ -21,7 +21,7 @@ from typing import Any
 
 from kiri_core import guide, settings
 
-PAGES: tuple[str, ...] = ("chats", "memory", "brains", "models", "voice", "behaviour", "privacy", "log", "about")
+PAGES: tuple[str, ...] = ("chats", "memory", "brains", "models", "direct", "voice", "behaviour", "privacy", "log", "about")
 MAX_ROWS = 200
 MAX_TEXT = 300
 LOG_ROWS = 150
@@ -297,8 +297,46 @@ def _models(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
         # send could not name it.
         nameable = isinstance(model.id, str) and 0 < len(model.id) <= 120 and model.id == clean(model.id) and " " not in model.id
         rows.append(Row(clean(model.name), " · ".join(parts), (action,) if loaded or (nameable and not model.problem) else (), "warn" if model.problem else ""))
-    return [_text("The models the server has. Loading one takes a few seconds and most of the graphics memory."),
-            Block("rows", "Installed", "" if rows else "The server lists no models.", tuple(rows))]  # fmt: skip
+    blocks = [_text("The models the server has. Loading one takes a few seconds and most of the graphics memory."),
+              Block("rows", "Installed", "" if rows else "The server lists no models.", tuple(rows))]  # fmt: skip
+    # The server's own defaults, changed through its own interface (which checks each value itself).
+    from kiri_core import direct  # noqa: PLC0415
+
+    server = direct.server_for(agent)
+    listed = server.listed() if server is not None else []
+    if listed:
+        defaults = tuple(Row(clean(s.key), f"{clean(s.value)} · {clean(s.help, 200)}",
+                             (Action("Change", f"/server set {s.key} "), Action("Default", f"/server set {s.key} default")))
+                         for s in listed)  # fmt: skip
+        blocks.append(Block("rows", "Model server defaults", "For every request that sets nothing itself. Used from the next load of the model.",
+                            defaults, folded=True, summary=f"{len(defaults)} settings of the server itself"))  # fmt: skip
+        context = next((f"{m.context} tokens" for m in found if m.status == "loaded" and m.context), None)
+        if context:
+            blocks.append(_text(f"Context size of the loaded model: {context}. It is fixed when the model is installed and cannot be changed from here.", "dim"))
+    return blocks
+
+
+def _direct(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
+    from kiri_core import direct  # noqa: PLC0415
+
+    chat = direct.for_agent(agent)
+    if chat is None:
+        return [_text("There is no model server on this machine to talk to directly.", "warn")]
+    try:
+        model = chat.model()
+        now = clean(model) if model else "none loaded: load one under Local models"
+    except ConnectionError:
+        now = "the model server is not answering"
+    rows = tuple(Row(key, f"{clean(shown, 120)} · {what}", (Action("Change", f"/direct set {key} "), Action("Default", f"/direct set {key} default")))
+                 for key, shown, what in chat.described())  # fmt: skip
+    turns = f"{chat.turns} turn" + ("" if chat.turns == 1 else "s")
+    return [
+        _text("Straight to the local model: no persona, no working rules, no tools, no memory. What you type below goes to it "
+              "as it is, with this page's conversation. Nothing here is saved, and nothing leaves this machine."),
+        Block("rows", "Now", rows=(Row("Model", now), Row("This conversation", turns, (Action("Clear", "/direct clear"),)))),
+        Block("rows", "Sampling", "Sent only when set; otherwise the model server's own defaults apply.", rows, folded=True,
+              summary=" · ".join(f"{key} {shown}" for key, shown, _ in chat.described() if key != "system" and shown != "the model's own") or "the model's own"),  # fmt: skip
+    ]
 
 
 # --- the log and the rest ----------------------------------------------------------------------------
@@ -375,5 +413,5 @@ def _about(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     return blocks
 
 
-_BUILDERS = {"chats": _chats, "memory": _memory, "brains": _brains, "models": _models, "voice": _voice, "behaviour": _behaviour,
+_BUILDERS = {"chats": _chats, "memory": _memory, "brains": _brains, "models": _models, "direct": _direct, "voice": _voice, "behaviour": _behaviour,
              "privacy": _privacy, "log": _log, "about": _about}  # fmt: skip
