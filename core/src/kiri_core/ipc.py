@@ -694,6 +694,32 @@ class IpcServer:
         self._context_size = (time.monotonic(), size)
         return size
 
+    def running_on(self) -> dict[str, str] | None:
+        """What she is really running on right now: the model, the backend and the mode. Asked of the
+        backend for every request (the local server is asked which model is in memory; a cloud
+        brain's own answers say which model made them), never taken from memory or guessed."""
+        agent, brain = self.agent, self.agent.brain
+        if brain is None:
+            return None
+        host = sanitize((brain.url or "").split("://", 1)[-1].split("/", 1)[0].split("@")[-1])[:80]
+        if brain.location == "local":
+            model = "unknown (the model server did not answer)"
+            try:
+                if agent.models is not None:
+                    found = agent.models.list()
+                    loaded = next((m.id for m in found if m.status == "loaded"), None)
+                    model = loaded or "none loaded right now (one is loaded when you answer)"
+            except Exception:  # noqa: BLE001  (the server is down: said as it is)
+                pass
+            backend, mode = f"the local model server at {host}", "local"
+        else:
+            reported = agent.model_reported
+            model = reported or f"{brain.model} (as configured; not yet confirmed by an answer)" if (reported or brain.model) else "not named by the backend"
+            backend, mode = f"a cloud service at {host}", "cloud"
+        if agent.rest.active:
+            mode += ", standing in while the local model rests for a game" if brain.location != "local" else ", resting for a game"
+        return {"model": sanitize(str(model))[:120], "backend": backend, "mode": mode, "brain": sanitize(brain.name)}
+
     def _about(self) -> str:
         """What the model is told about its own body and voice (true of this running setup)."""
         text = (
@@ -704,12 +730,11 @@ class IpcServer:
             has_voice = self.voice_path is not None and stat.S_ISSOCK(os.lstat(self.voice_path).st_mode)
         except OSError:
             has_voice = False
-        brain = self.agent.brain
-        if brain is not None:
-            where = "runs on this machine" if brain.location == "local" else "is a cloud brain, on another machine"
-            model = f", model {sanitize(brain.model)}" if brain.model else ""
-            text += (f" Right now you are thinking with the brain named {sanitize(brain.name)!r}{model}; it {where}."
-                     " If the user asks which brain or model you are, say exactly that.")  # fmt: skip
+        running = self.running_on()
+        if running is not None:
+            text += (f" Right now you are running on the model {running['model']} (backend: {running['backend']}; mode: {running['mode']};"
+                     f" brain profile {running['brain']!r}). This was read from the backend just now: if the user asks which model, brain or"
+                     " mode you are, say exactly this and nothing you remember or guess.")  # fmt: skip
         if self.agent.saved is not None:
             text += f" This conversation is the saved chat {self.agent.saved.title!r}: every turn is kept with it, and it has its own context."
         if has_voice:

@@ -103,6 +103,7 @@ class Session:
         agent.memory = self.memory if brain.location == "local" else None
         agent.llm, agent.registry, agent.models, agent.brain = llm, self._registry(brain), self._models(brain), brain
         self._current = brain.name
+        agent.model_reported = None  # another backend: its own answers will say which model it is
         agent.reset()
         return brain
 

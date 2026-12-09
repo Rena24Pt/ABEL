@@ -289,6 +289,7 @@ class Agent:
         self.persona: str | None = None
         self.rest = RestMode()  # resting while the user plays (see rest.py); the interface listens to it
         self.game_opened = False  # he started a game in this turn: the model's memory is wanted back
+        self.model_reported: str | None = None  # the model name the backend put on its last answer
         # Images the user gave him to look at (see attachments.py): the ones for the next message,
         # and the ones he was last shown, which go along with the next few questions too.
         self.pending_images: list[attachments.Attachment] = []
@@ -792,6 +793,7 @@ class Agent:
             spent = (prompt * self.brain.usd_per_mtok_in + completion * self.brain.usd_per_mtok_out) / 1_000_000
             self._cost += spent
             cost = {"brain": self.brain.name, "cost_usd": spent, "cost_estimated": estimated}
+        self.model_reported = reply.model or self.model_reported  # what the backend itself says answered
         self.audit.model_call(
             request_id,
             **cost,
