@@ -1,1 +1,1 @@
-"""Core of the Mr. Kiri local assistant."""
+"""Core of the Abel local assistant."""

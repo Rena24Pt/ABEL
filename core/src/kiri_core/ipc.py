@@ -116,7 +116,7 @@ class _Reset(_Strict):
 
 
 class _Command(_Strict):
-    """One of Mr. Kiri's own commands ("/load ..."), typed in the chat box. Never sent to a model."""
+    """One of Abel's own commands ("/load ..."), typed in the chat box. Never sent to a model."""
 
     type: Literal["command"]
     text: str = Field(min_length=1, max_length=MAX_TEXT_CHARS)
@@ -458,7 +458,7 @@ class IpcServer:
         except OSError as exc:
             raise IpcError(f"Cannot tell whether {path} is in use: {exc}") from exc
         else:
-            raise IpcError(f"Mr. Kiri is already running (something is listening on {path}).")
+            raise IpcError(f"Abel is already running (something is listening on {path}).")
         finally:
             probe.close()
         os.unlink(path)
@@ -667,7 +667,7 @@ class IpcServer:
             try:
                 reply = self.agent.handle_cloud(task, **options)
             except Exception:
-                link.send(_error("internal_error", "Something went wrong inside Mr. Kiri."))
+                link.send(_error("internal_error", "Something went wrong inside Abel."))
                 link.send({"type": "state", "value": self._at_ease()})
                 return
             self._send_reply(link, reply)
@@ -1121,7 +1121,7 @@ class IpcServer:
             return False
         try:
             self._take_into_use(planned)
-        except Exception:  # the new settings do not make a working Mr. Kiri: back to the old ones
+        except Exception:  # the new settings do not make a working Abel: back to the old ones
             try:
                 settings.undo(planned)
             except OSError:
@@ -1248,7 +1248,7 @@ class IpcServer:
             try:
                 reply = self.agent.handle_cloud(text, brain=stand_in.name, note=self._rest_note())
             except Exception:
-                link.send(_error("internal_error", "Something went wrong inside Mr. Kiri."))
+                link.send(_error("internal_error", "Something went wrong inside Abel."))
                 link.send({"type": "state", "value": self._at_ease()})
                 return
             if not reply.error_code:
@@ -1276,7 +1276,7 @@ class IpcServer:
         try:
             reply = self.agent.handle_cloud(text)
         except Exception:
-            link.send(_error("internal_error", "Something went wrong inside Mr. Kiri."))
+            link.send(_error("internal_error", "Something went wrong inside Abel."))
             link.send({"type": "state", "value": self._at_ease()})
             return
         if reply.error_code == "declined":
@@ -1302,7 +1302,7 @@ class IpcServer:
                 self._attached = taken
                 link.send(self._attached_message())
         except Exception:  # a bug in the core: say so, stay up
-            link.send(_error("internal_error", "Something went wrong inside Mr. Kiri."))
+            link.send(_error("internal_error", "Something went wrong inside Abel."))
             link.send({"type": "state", "value": self._at_ease()})
             return
         typing_ms = self._speak(reply.text, spoken) if not reply.error_code else None

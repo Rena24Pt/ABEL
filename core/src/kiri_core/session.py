@@ -1,4 +1,4 @@
-"""A session: everything Mr. Kiri is built from, and which brain is currently thinking.
+"""A session: everything Abel is built from, and which brain is currently thinking.
 
 Builds the agent for a brain profile (its model server and only the tool groups it is
 allowed) and switches the brain the user talks to. A switch starts a new conversation:
@@ -74,7 +74,7 @@ class Session:
         if brain.location != "local":
             raise BrainError(
                 "not_available",
-                f"Mr. Kiri starts on a brain on this machine, and {brain.name} is on another one. "
+                f"Abel starts on a brain on this machine, and {brain.name} is on another one. "
                 "Make a local brain the default, then choose that one with /brain NAME.",
             )
         agent = Agent(self._llm(brain, self._key(brain)), self._registry(brain), self.audit, cloud=self.cloud,
@@ -165,7 +165,7 @@ class Session:
 
     def _must_ask(self, brain: Brain) -> bool:
         """Is the user asked before this (remote) brain is talked to? By its own profile: every time,
-        once since Mr. Kiri started, or never."""
+        once since Abel started, or never."""
         return brain.ask == "always" or (brain.ask == "session" and brain.name not in self._asked)
 
     def _policy(self, brain: Brain) -> Policy:

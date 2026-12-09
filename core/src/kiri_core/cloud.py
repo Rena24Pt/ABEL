@@ -332,7 +332,7 @@ class ClaudeCodeBackend:
 
     def _full_arguments(self, request: CloudRequest, settings: dict[str, Any], model: str | None, mcp_config: Path | None) -> list[str]:
         """Full mode: restricted (none of the user's own Claude Code setup is loaded), every permission
-        prompt handed to Mr. Kiri's helper, and Claude Code's sandbox around its commands: the private
+        prompt handed to Abel's helper, and Claude Code's sandbox around its commands: the private
         places cannot be read and nothing outside the working folder can be written, whatever is
         approved. (Safe mode cannot be used here: it switches the helper off; checked 2026-11-30.)"""
         if request.workdir is None:
@@ -456,7 +456,7 @@ class CloudService:
         # One cloud conversation per mode: Claude Code stores sessions per working folder, and the
         # two modes run in different folders.
         self._sessions: dict[str, str] = {}
-        self._asked: set[str] = set()  # cloud brains the user said yes to since Mr. Kiri started
+        self._asked: set[str] = set()  # cloud brains the user said yes to since Abel started
         # Full mode: how one step of a run is put to the user (a confirmer's ``confirm``). Set by
         # whoever owns the conversation; None: nobody can be asked, so every step is refused.
         self.approver: Any = None

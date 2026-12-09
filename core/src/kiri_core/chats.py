@@ -1,7 +1,7 @@
 """Saved chats and their folders.
 
 A conversation is kept only when the owner saves it (or starts it inside a folder). What is kept is
-what they said and what Mr. Kiri answered, with times: never what a tool returned (file contents),
+what they said and what Abel answered, with times: never what a tool returned (file contents),
 never a confirmation card, and anything shaped like a secret is blanked before it is written. A chat
 in which a local-only folder was read is marked local-only for good.
 

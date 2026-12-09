@@ -1,4 +1,4 @@
-"""Mr. Kiri's own commands (everything that starts with "/"): never sent to a model.
+"""Abel's own commands (everything that starts with "/"): never sent to a model.
 
 Used by the dev terminal and, through the IPC server, by the avatar's chat box. A command writes
 what it has to say to ``out``; the ones that need a typed answer (``/brain add``) or a hidden
@@ -32,7 +32,7 @@ _CLOUD_MODES = {"read-only": "read_only", "read_only": "read_only", "workspace":
 HELP = f"""\
 Commands:
   /help    show this help
-  /guide   the user guide: how to use and set up Mr. Kiri; /guide TOPIC shows one topic
+  /guide   the user guide: how to use and set up Abel; /guide TOPIC shows one topic
   /reset   forget the conversation so far (the cloud one too)
   /cloud   send a task straight to the cloud brain; you confirm before anything is sent
            {CLOUD_USAGE}
@@ -46,7 +46,7 @@ Commands:
   /brain   list the brains (models with their own settings and tools); /brain NAME switches;
            /brain add creates a new one: it asks a few questions and writes it after your yes
            /brain key NAME stores an API key (you type it hidden; it is never shown or logged)
-  /memory  what Mr. Kiri remembers about you and of earlier conversations;
+  /memory  what Abel remembers about you and of earlier conversations;
            /memory forget N removes fact N, /memory forget cN removes conversation note cN
   /save    keep this conversation as a saved chat (and every turn after); /save TITLE names it
   /chats   the saved chats: /chats open N continues one; /chats new FOLDER starts one in a folder;
@@ -59,7 +59,7 @@ Commands:
   /unload  free the model's memory; your next question (or /load) loads a model again
   /model   list the local models; /model NAME switches; /model unload frees the memory
   /quit    leave (Ctrl-D works too)
-Anything else is sent to Mr. Kiri. Ctrl-C cancels the current question."""
+Anything else is sent to Abel. Ctrl-C cancels the current question."""
 
 
 def _guide_command(line: str, out: TextIO) -> None:

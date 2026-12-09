@@ -1,10 +1,10 @@
-"""``kiri notify``: let a script say something through Mr. Kiri.
+"""``kiri notify``: let a script say something through Abel.
 
     kiri notify "The backup is done."
     kiri notify --title "Backup" "3 files could not be copied."
 
 The text goes to the core's notice socket and from there to the avatar, which comes over and
-shows it. It is shown, never read by a model, and it cannot start anything. When Mr. Kiri is not
+shows it. It is shown, never read by a model, and it cannot start anything. When Abel is not
 there to show it (no core, no avatar), an ordinary desktop notification is sent instead, unless
 ``--no-fallback`` is given. Exit code 0: shown (either way); 1: not shown; 2: not a usable message.
 """
@@ -27,7 +27,7 @@ TIMEOUT_S = 3.0
 
 
 def send(text: str, title: str | None = None, path: Path | None = None, timeout: float = TIMEOUT_S) -> bool:
-    """Hand a notice to Mr. Kiri. True when the avatar was there to show it; False otherwise
+    """Hand a notice to Abel. True when the avatar was there to show it; False otherwise
     (no core, no avatar, refused). Never raises for a missing or silent core."""
     try:
         target = Path(path) if path is not None else default_notify_path()
@@ -62,7 +62,7 @@ def desktop_notification(text: str, title: str | None = None, busctl: Path | str
         done = subprocess.run(
             [binary, "--user", "call", "org.freedesktop.Notifications", "/org/freedesktop/Notifications",
              "org.freedesktop.Notifications", "Notify", "susssasa{sv}i",
-             "Mr. Kiri", "0", "", title or "Mr. Kiri", html.escape(text, quote=False), "0", "0", "0"],
+             "Abel", "0", "", title or "Abel", html.escape(text, quote=False), "0", "0", "0"],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10,
         )  # fmt: skip
     except (OSError, subprocess.TimeoutExpired):
@@ -71,7 +71,7 @@ def desktop_notification(text: str, title: str | None = None, busctl: Path | str
 
 
 def main(argv: list[str] | None = None, *, path: Path | None = None, busctl: Path | str | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="kiri notify", description="Say something through Mr. Kiri.")
+    parser = argparse.ArgumentParser(prog="kiri notify", description="Say something through Abel.")
     parser.add_argument("text", nargs="+", help="what he should say")
     parser.add_argument("--title", default=None, help="a short heading, e.g. the name of the script")
     parser.add_argument("--no-fallback", action="store_true", help="no desktop notification when he is not there")
@@ -85,7 +85,7 @@ def main(argv: list[str] | None = None, *, path: Path | None = None, busctl: Pat
         return 0
     if not args.no_fallback and desktop_notification(text, title, busctl):
         return 0
-    print("kiri notify: Mr. Kiri is not there to show it.", file=sys.stderr)
+    print("kiri notify: Abel is not there to show it.", file=sys.stderr)
     return 1
 
 

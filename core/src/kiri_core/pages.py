@@ -365,7 +365,7 @@ def _about(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
                 Row("Local model", model))  # fmt: skip
     keys = (Row("Open or close this panel", "the key bound to `kiri panel`"), Row("Small and full size", "Ctrl+M"), Row("Pages", "Ctrl+1 to Ctrl+0, Ctrl+Tab"),
             Row("Close", "Esc"), Row("Talk to him", "the key bound to `kiri listen`"))  # fmt: skip
-    blocks = [_text(f"Mr. Kiri {version}, protocol {PROTOCOL}. A desktop companion with a local brain and cloud brains you choose."),
+    blocks = [_text(f"Abel {version}, protocol {PROTOCOL}. A desktop companion with a local brain and cloud brains you choose."),
               Block("rows", "Services", rows=services), Block("rows", "Keys", rows=keys)]  # fmt: skip
     if files is not None:
         where = tuple(Row(label, _short(path, home)) for label, path in (("Permissions and places", files.policy), ("Brains", files.brains),

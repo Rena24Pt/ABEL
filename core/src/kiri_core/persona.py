@@ -1,13 +1,14 @@
-"""Mr. Kiri's persona: how he speaks, and the face he shows with an answer.
+"""Abel's persona: how she speaks. (And, from the time she had a drawn face, the face tag.)
 
 - **The text** is ``persona.md`` next to this file. It is added to the end of the instructions of
   every chat brain, after the working rules, and says itself that it is manner only: permission
   levels, confirmations (which the code writes, not the model) and the audit log are untouched.
   It is short on purpose (a small local model follows a few sharp rules better than a long
   description); a test keeps it under the budget.
-- **How the user is addressed** ("sir" by default) is a local setting (``[assistant] address`` in
+- **How the user is addressed** ("Creator" by default) is a local setting (``[assistant] address`` in
   the policy file): it is personal, so it is not in the repository.
-- **The face:** the model ends a reply with one line, ``[face: NAME]``. ``split_face`` takes that
+- **The face** (no longer asked for: the orb has none; still taken off a reply that carries one):
+  the model ended a reply with one line, ``[face: NAME]``. ``split_face`` takes that
   line off the text and checks the name against the fixed list below, so the interface gets a
   validated value in a field of its own and never a name the model made up. A reply without a
   usable tag simply has no face. (A structured reply would be the tidier way, but the local model
@@ -25,7 +26,7 @@ FACES = (
     "neutral", "smirk", "smirk_alt", "curious", "skeptical", "laugh", "laugh_hard", "laugh_wink",
     "smug_wink", "surprised", "annoyed", "sad", "tired", "bored", "playful",
 )  # fmt: skip
-DEFAULT_ADDRESS = "sir"
+DEFAULT_ADDRESS = "Creator"
 MAX_ADDRESS_CHARS = 30
 # About 400 tokens: checked by a test, in words (a token is roughly three quarters of a word).
 MAX_PROMPT_WORDS = 310

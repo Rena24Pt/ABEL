@@ -1,4 +1,4 @@
-"""Mr. Kiri's settings as described fields, changed one at a time.
+"""Abel's settings as described fields, changed one at a time.
 
 The avatar's control panel draws what this module tells it and holds no knowledge of the files:
 ``snapshot`` lists every setting (a label, a kind, its value, its choices, a line of help), and
@@ -6,7 +6,7 @@ The avatar's control panel draws what this module tells it and holds no knowledg
 else:
 
 - **Is the new value valid?** The whole new file is written as text and read back by the same strict
-  loader that reads it when Mr. Kiri starts. What that loader would refuse cannot be written.
+  loader that reads it when Abel starts. What that loader would refuse cannot be written.
 - **Does the change widen** what he, or a brain, may do or see? A fixed table (``WIDENS``) says so
   for every field. A field the table does not name asks in both directions.
 - **What is written.** ``plan`` writes nothing; ``write`` replaces the file in one step and keeps the
@@ -470,7 +470,7 @@ def _tables(raw: dict) -> dict[str, dict]:
 
 def _text(raw: dict, file: str) -> str:
     try:
-        text = toml_out.dumps(_tables(raw), _ABOUT.get(file, "Mr. Kiri's settings."))
+        text = toml_out.dumps(_tables(raw), _ABOUT.get(file, "Abel's settings."))
         text.encode("utf-8")  # a lone surrogate, for one, is text that no file can hold
         return text
     except (ValueError, AttributeError, TypeError):

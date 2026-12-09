@@ -1,6 +1,6 @@
 """Writing a settings file.
 
-The standard library reads TOML and does not write it, so this is the small writer Mr. Kiri needs
+The standard library reads TOML and does not write it, so this is the small writer Abel needs
 for his own settings: plain tables of text, numbers, switches and lists of text. Text is always
 written as a quoted, escaped string, so a value can never add a line, a key or a table of its own.
 
@@ -19,7 +19,7 @@ import re
 from collections.abc import Mapping
 from pathlib import Path
 
-HEADER_MARK = "# Written by Mr. Kiri"
+HEADER_MARK = "# Written by Abel"
 Value = bool | int | float | str | list[str]
 _KEY_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 

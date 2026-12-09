@@ -61,7 +61,7 @@ from kiri_core.tools.tunnel import Tunnel, TunnelStatus, TunnelSwitch
 from kiri_core.tools.search import FindFiles, SearchText
 
 SYSTEM_PROMPT = """\
-You are Mr. Kiri, a desktop assistant that runs locally on the user's Linux PC.
+You are Abel, a desktop assistant that runs locally on the user's Linux PC.
 
 How to work:
 - To answer questions about files, folders or settings on this PC, use the tools. Do not \
@@ -463,7 +463,7 @@ class Agent:
             lines = []
             for question, answer in turns[-NOTE_TURNS:]:
                 answer = persona_text.split_face(answer)[0]
-                lines.append(f"User: {question[:NOTE_TURN_CHARS]}\nMr. Kiri: {answer[:NOTE_TURN_CHARS]}")
+                lines.append(f"User: {question[:NOTE_TURN_CHARS]}\nAbel: {answer[:NOTE_TURN_CHARS]}")
             reply = self.llm.chat([
                 {"role": "system", "content": NOTE_INSTRUCTIONS},
                 {"role": "user", "content": "The conversation:\n\n" + "\n\n".join(lines)},

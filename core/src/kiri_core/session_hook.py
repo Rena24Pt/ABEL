@@ -1,6 +1,6 @@
-"""``kiri session EVENT``: how a coding agent's hooks tell Mr. Kiri what a session is doing.
+"""``kiri session EVENT``: how a coding agent's hooks tell Abel what a session is doing.
 
-Only the standard library is used here and nothing else of Mr. Kiri's is imported, because an
+Only the standard library is used here and nothing else of Abel's is imported, because an
 agent may call this on every prompt and every pause: it has to start at once. It reads the hook's
 own JSON on its input only for the session's id and the folder's name, sends one line to the
 core's notice socket, prints nothing and always succeeds.

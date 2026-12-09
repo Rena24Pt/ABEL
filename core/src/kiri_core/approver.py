@@ -2,12 +2,12 @@
 
 Claude Code starts this file as a tiny MCP server (one JSON-RPC message per line on stdin and
 stdout). It offers one tool, ``approve``. For every permission prompt Claude Code calls it with
-``{"tool_name", "input", "tool_use_id"}``; this helper passes that to Mr. Kiri's core over a
+``{"tool_name", "input", "tool_use_id"}``; this helper passes that to Abel's core over a
 private Unix socket and returns the core's verdict, ``{"behavior": "allow"}`` or
 ``{"behavior": "deny", "message": ...}``, as one text block (the form Claude Code requires).
 
 It decides nothing itself and fails closed: no socket, no answer, a broken answer, anything
-unexpected is a deny. It uses only the standard library and imports nothing of Mr. Kiri's, so it
+unexpected is a deny. It uses only the standard library and imports nothing of Abel's, so it
 starts fast and cannot be confused by the folder it is started in.
 """
 
@@ -22,7 +22,7 @@ SERVER = "kiri"
 TOOL = "approve"
 TOOL_NAME = f"mcp__{SERVER}__{TOOL}"
 ASK_TIMEOUT_S = 330.0  # a little longer than the core waits for the user's answer
-DENY = {"behavior": "deny", "message": "Mr. Kiri could not ask the user, so the answer is no."}
+DENY = {"behavior": "deny", "message": "Abel could not ask the user, so the answer is no."}
 
 
 def ask_core(arguments: dict, path: str | None, token: str | None, timeout: float = ASK_TIMEOUT_S) -> dict:

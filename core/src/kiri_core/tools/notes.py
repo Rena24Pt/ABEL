@@ -8,7 +8,7 @@ file, append only, plain text. The confirmation shows the file and the exact tex
 ``write_note`` and ``replace_in_note`` edit notes on request, inside the folders the policy
 file lists as editable and nowhere else: a note is created (never overwritten), text is added
 to the end of one, or one exact piece of text is replaced. A replacement must match exactly
-once, and a copy of the old file is kept in Mr. Kiri's state folder first. All of them ask
+once, and a copy of the old file is kept in Abel's state folder first. All of them ask
 every time and show what will be written.
 
 The path passes the permission engine (so the notes file can never be a private file, and a
@@ -33,7 +33,7 @@ from kiri_core.tools.files import _verify_opened
 
 MAX_NOTE_CHARS = 2000
 _NOTE_SUFFIXES = (".md", ".markdown", ".txt")
-_HEADING = "# Mr. Kiri notes\n\n"
+_HEADING = "# Abel notes\n\n"
 
 
 class AddNoteParams(BaseModel):
@@ -239,7 +239,7 @@ class ReplaceInNote(Tool):
             ("File", _short(self.policy, real)),
             ("Replace", _preview(params.find)),
             ("With", _preview(_clean_text(params.replace)) or "(nothing: the text is removed)"),
-            ("Backup", "a copy of the note as it is now is kept in Mr. Kiri's state folder"),
+            ("Backup", "a copy of the note as it is now is kept in Abel's state folder"),
         ]
 
     def run(self, params: ReplaceInNoteParams) -> ToolResult:

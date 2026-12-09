@@ -1,4 +1,4 @@
-"""Dev terminal for Mr. Kiri (phase 1). The real interface will be the avatar's chat box.
+"""Dev terminal for Abel (phase 1). The real interface will be the avatar's chat box.
 
     uv run python -m kiri_core                      # interactive (REPL)
     uv run python -m kiri_core "where is my hyprland config?"   # one question
@@ -125,7 +125,7 @@ def serve(agent: Agent, out: TextIO) -> int:
     except IpcError as exc:
         print(f"[error] {sanitize(str(exc))}", file=out)
         return 2
-    print(sanitize(f"Mr. Kiri is listening on {server.path}. Ctrl-C stops him."), file=out, flush=True)
+    print(sanitize(f"Abel is listening on {server.path}. Ctrl-C stops him."), file=out, flush=True)
 
     def stop(signum: int, frame: object) -> None:  # a plain "stop" (systemd, kill) ends as cleanly as Ctrl-C
         raise KeyboardInterrupt
@@ -149,7 +149,7 @@ def _repl(
     agent: Agent, input_fn: Callable[[str], str], out: TextIO, err: TextIO,
     secret_fn: Callable[[str], str] = getpass.getpass,
 ) -> int:  # fmt: skip
-    print("Mr. Kiri dev terminal. Type /help for commands.", file=out)
+    print("Abel dev terminal. Type /help for commands.", file=out)
     if input_fn is input:
         try:
             import readline  # noqa: F401  (stdlib: line editing and history for input())

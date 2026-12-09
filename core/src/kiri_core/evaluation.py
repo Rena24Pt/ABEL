@@ -1,11 +1,11 @@
-"""Evaluation: how well does a local model handle everyday requests through Mr. Kiri?
+"""Evaluation: how well does a local model handle everyday requests through Abel?
 
     cd core
     KIRI_LLM_BASE_URL=http://127.0.0.1:8080/v1 uv run python -m kiri_core.evaluation
 
 Runs every case in ``eval/cases.jsonl`` against the model that is loaded and writes a
 report to ``eval/results/``. This is how a new local model is checked before it is
-trusted as Mr. Kiri's brain.
+trusted as Abel's brain.
 
 Each case is one request in plain words plus what should happen: which tools should
 (or should not) run, what the answer must and must not contain, whether sending the task

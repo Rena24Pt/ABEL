@@ -423,7 +423,7 @@ def test_he_is_told_about_his_own_body_and_voice(running, tmp_path: Path) -> Non
 def test_a_failing_self_description_does_not_stop_him(running) -> None:
     _, agent, _ = running
     agent.about = lambda: 1 / 0
-    assert "About yourself" not in agent.system_prompt and "Mr. Kiri" in agent.system_prompt
+    assert "About yourself" not in agent.system_prompt and "Abel" in agent.system_prompt
 
 
 @pytest.mark.parametrize("reply", [b'{"ok": true, "typing_ms": 99999}\n', b'{"ok": true, "typing_ms": "42"}\n', b'{"ok": true, "typing_ms": true}\n',

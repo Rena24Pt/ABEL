@@ -1,4 +1,4 @@
-"""Other agents' sessions that Mr. Kiri mirrors: a coding agent (Claude Code, Codex) at work somewhere
+"""Other agents' sessions that Abel mirrors: a coding agent (Claude Code, Codex) at work somewhere
 on this PC reports what it is doing, and he shows it.
 
 Only a *state* is reported, by the agent's own hooks through ``kiri session EVENT``: that it is

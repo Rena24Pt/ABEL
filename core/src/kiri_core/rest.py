@@ -1,4 +1,4 @@
-"""Rest mode: while the user plays a game, Mr. Kiri gives the GPU back and rests.
+"""Rest mode: while the user plays a game, Abel gives the GPU back and rests.
 
 A game is taken to be running when a window is fullscreen on a monitor **and** the GPU is busy,
 for a short while (two looks, ten seconds apart). Then the local model is unloaded (its video
