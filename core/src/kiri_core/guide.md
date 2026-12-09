@@ -359,6 +359,16 @@ The two modes:
 Money: every request has a cap, and there is a cap per day. The amounts shown are estimates. Once the
 day's cap is reached, new cloud requests are refused until tomorrow.
 
+### Notes, and the VPN tunnel
+
+- "Open the note about WAN and LAN": she finds the note's file and opens it in Obsidian (`open_note`). It has
+  to be a `.md` file inside your Obsidian vault.
+- "Turn the VPN on", "is the tunnel up?": set the tunnel's name once (PRIVACY page, "VPN tunnel she may
+  switch": the connection's name as NetworkManager shows it). Then she can say whether it is on, and turn it
+  on or off after your yes. She can touch that one connection and nothing else about the network.
+- Opening an app, a file or a note needs no yes any more, unless she has just read a file's content in the
+  same request. The switches are on the PRIVACY page under "Don't ask first".
+
 ## Privacy
 
 What Mr. Kiri may and may not touch.

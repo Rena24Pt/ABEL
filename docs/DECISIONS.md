@@ -445,3 +445,31 @@ practice this is for cloud chat brains.
   resent (and paid for) through a whole long conversation. Not stored in saved chats or notes.
 - **Not verified yet:** that the owner's cloud brain accepts images in the OpenAI-style form the core sends
   (`image_url` with a data address). The first real use shows it.
+
+## 2026-12-09: Rules relaxed after a week of daily use (approved by the owner)
+
+Her log for the week shows the path rules almost never refusing anything (three refusals); what got in the
+way was asking. Changed:
+
+- **Opening an app, a file or a note is "don't ask" by default** (43 cards had been answered for those). The
+  guard that matters is kept and made exact: after a tool result that holds *content* (a file's text, search
+  hits, a cloud answer) a change asks again; after a result that is only names (apps, files found, a folder's
+  listing) it does not. Each tool declares which it is (`gives_content`).
+- **`obsidian://` only inside a typed tool** (`open_note`): the general link tool still takes `http(s)` only.
+- **One typed exception to "no network settings":** `tunnel_switch` turns the owner's one named WireGuard
+  connection on and off through NetworkManager as the ordinary user (NetworkManager allows the logged-in
+  user to switch connections: no root, no sudo rule, no helper). It always asks, cannot be put on the "don't
+  ask" list, refuses a connection that is not of type `wireguard`, and is not offered to a brain elsewhere.
+- **Changing brain by asking follows the target's trust:** going to a brain on this machine needs no card; a
+  cloud brain asks as often as its own profile says.
+
+Kept as they were, by the owner's word: no free shell, the secrets denylist, and a confirmation before file
+contents (images included) go to a cloud brain.
+
+## 2026-12-09: "Open at line N" was never reaching the editor
+
+The command was `ghostty -e nvim +287 FILE`. Ghostty takes arguments that start with `+` for itself, so
+Neovim never saw the line (checked by having the editor write down its own arguments). The vi family is now
+told the line as `FILE -c 287`. And "it is open at line 287" is no longer said on trust: Neovim is started
+with a socket and asked which line it is on; the tool's result says `verified` true or false, and she is
+told to say which.

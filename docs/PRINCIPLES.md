@@ -10,9 +10,11 @@ Mr. Kiri has to be a **good, reliable personal assistant and safe at the same ti
    | Level | Examples | Behaviour |
    |---|---|---|
    | `read` | find/read/search files, list folders, `git status`/`diff`/`log`, system information | runs without asking |
-   | `change` | create/edit files, `git commit` and `git push`, opening apps and links, notes and reminders | asks the user first and shows exactly what will happen. Low-risk actions may be set to "don't ask" by the owner, per tool; pushing, editing the vault and anything that sends data out always ask |
+   | `change` | create/edit files, `git commit` and `git push`, opening apps and links, notes and reminders | asks the user first and shows exactly what will happen. Opening an app, a file or a note goes without the question (the owner can switch that back), and other low-risk actions may be set to "don't ask" per tool, but never right after file or page content was read in the same request: then it asks. Pushing, editing the vault, switching the VPN tunnel and anything that sends data out always ask |
    | `cloud` | sending a task to a cloud brain | asks and shows what leaves the machine, as often as that brain's own profile says: every time (the default), once per session, or never for a brain the owner marked as trusted. A model's own proposal to send something out always asks |
    | `forbidden` | `sudo`/root, firewall and system security settings, irreversible deletion (the trash is the limit), arbitrary network access, anything on the denylist | **does not exist as a tool** |
+
+   One network setting has a typed tool: the owner's one named VPN tunnel may be turned on and off, as the ordinary user, after a confirmation every time. Nothing else about the network can be changed.
 
    Network access is allowed only as a specific typed action (for example pushing to a remote the repository already has), never as a general capability.
 4. **Allowed / blocked paths.** Folder allowlist (e.g. `~`, `/etc` read-only). Denylist always applied: `~/.ssh`, `~/.gnupg`, `.env`, private keys, keyrings, browser cookies and profiles, password files. Resolve symlinks before checking (`realpath`).
