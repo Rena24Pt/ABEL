@@ -255,7 +255,7 @@ def test_the_kiri_command_knows_notify_and_explains_itself(capsys) -> None:
 
     assert cli.main(["--help"]) == 0 and "kiri notify" in capsys.readouterr().out
     assert cli.main([]) == 2 and "usage" in capsys.readouterr().err
-    assert cli.main(["chat"]) == 2
+    assert cli.main(["chatter"]) == 2
     assert cli.main(["notify", "x" * 501]) == 2  # passed on to notify, which refuses it
 
 

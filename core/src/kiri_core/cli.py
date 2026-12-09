@@ -19,6 +19,8 @@ usage: kiri notify [--title TITLE] [--no-fallback] TEXT...
        kiri say [--voice NAME] TEXT...
        kiri voices
        kiri hush
+       kiri show | hide
+       kiri chat
        kiri panel [open|close]
        kiri session working|waiting|done|error|gone [--source claude-code|codex] [--project NAME]
 
@@ -46,6 +48,22 @@ def panel(action: str) -> int:
             sock.settimeout(3)
             sock.connect(str(path))
             sock.sendall(json.dumps({"type": "panel", "action": action}).encode("utf-8") + b"\n")
+            reply = json.loads(sock.recv(4096).split(b"\n", 1)[0].decode("utf-8"))
+    except (OSError, ValueError, IpcError):
+        return 1
+    return 0 if isinstance(reply, dict) and reply.get("shown") is True else 1
+
+
+def overlay(action: str) -> int:
+    """Show or hide Abel's overlay, or open her chat line (bind these to keys). 0: done; 1: she is not running."""
+    from kiri_core.ipc import NOTIFY_SOCKET_NAME, IpcError, default_socket_path
+
+    try:
+        path = default_socket_path().with_name(NOTIFY_SOCKET_NAME)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(3)
+            sock.connect(str(path))
+            sock.sendall(json.dumps({"type": "overlay", "action": action}).encode("utf-8") + b"\n")
             reply = json.loads(sock.recv(4096).split(b"\n", 1)[0].decode("utf-8"))
     except (OSError, ValueError, IpcError):
         return 1
@@ -98,6 +116,10 @@ def main(argv: list[str] | None = None) -> int:
         return voice({"type": "voices"}, show=True)
     if args == ["hush"]:
         return voice({"type": "hush"})
+    if args in (["show"], ["hide"], ["chat"]):
+        # show: she appears in her corner, or goes away again (and a notice with her). chat: the
+        # line to type to her opens, and takes the keyboard until it is sent or closed.
+        return overlay({"show": "toggle", "hide": "hide", "chat": "chat"}[args[0]])
     if args[:1] == ["panel"]:
         if len(args) > 2 or args[1:] not in ([], ["open"], ["close"]):
             print(USAGE, file=sys.stderr)

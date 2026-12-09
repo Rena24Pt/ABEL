@@ -72,7 +72,8 @@ _URL_RE = re.compile(r"^[!-~]{1,2000}$")  # printable ASCII, no spaces
 _RESERVED_NAMES = {"add", "key"}  # words the /brain command uses itself
 ASK_CHOICES = ("always", "session", "never")
 MAX_BRAIN_FOLDERS = 8
-_TRUST_KEYS = {"ask", "folders", "local_only"}
+_TRUST_KEYS = {"ask", "folders", "local_only", "colour"}
+COLOURS = ("green", "blue", "red")  # what her orb looks like while this brain answers
 _KEYS = {
     "tools": {"kind", "url", "model", "timeout_s", "tools", "location", "key", "budget_per_request",
               "usd_per_mtok_in", "usd_per_mtok_out", "images"} | _TRUST_KEYS,
@@ -115,6 +116,12 @@ class Brain:
     # May it be given local-only folders (the notes vault)? Off unless the user says so here.
     local_only: bool = False
     images: bool = False  # this brain's model can look at images (pasted or attached ones are sent to it)
+    colour: str | None = None  # her orb's colour while this brain answers; None: by where the brain is
+
+    @property
+    def tint(self) -> str:
+        """The orb's colour for this brain: the owner's choice, else green on this machine and blue elsewhere."""
+        return self.colour or ("green" if self.location == "local" else "blue")
 
 
 def is_this_machine(url: str) -> bool:
@@ -187,6 +194,10 @@ def _parse(data: dict, path: Path) -> Brains:
         if set(table) - _KEYS[kind]:
             raise fail(f"unknown key(s) {sorted(set(table) - _KEYS[kind])} in [brains.{name}]")
         values: dict[str, Any] = {"name": name, "kind": kind}
+        if "colour" in table:
+            if table["colour"] not in COLOURS:
+                raise fail(f"brains.{name}.colour must be one of {', '.join(COLOURS)}")
+            values["colour"] = table["colour"]
         for key in ("model", "url", "location"):
             if key in table and not isinstance(table[key], str):
                 raise fail(f"brains.{name}.{key} must be text")
@@ -236,7 +247,7 @@ def _parse(data: dict, path: Path) -> Brains:
             values["location"] = "remote"  # a cloud agent is never on this machine
             allowed = CODEX_MODES if kind == "codex" else CLOUD_MODES
             values["modes"] = _choices(table, "modes", allowed, name, fail, DEFAULT_CLOUD_MODES)
-        if values["location"] == "local" and _TRUST_KEYS & set(table) - {"folders"}:
+        if values["location"] == "local" and _TRUST_KEYS & set(table) - {"folders", "colour"}:
             raise fail(f"brains.{name} is on this machine: ask and local_only are for brains that are not")
         if "ask" in table:
             if table["ask"] not in ASK_CHOICES:

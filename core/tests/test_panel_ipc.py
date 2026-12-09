@@ -19,7 +19,10 @@ from kiri_core.permissions import Policy
 from fakes import FakeLLM
 from test_chat_commands import Client
 
-STATUS = {"brain": "local", "model": "inkling-2-mini", "gpu_used_mb": 12800, "gpu_total_mb": 16300, "resting": False}
+STATUS = {"brain": "local", "model": "inkling-2-mini", "gpu_used_mb": 12800, "gpu_total_mb": 16300, "resting": False,
+          "cpu_percent": 7, "gpu_percent": 41, "ram_used_mb": 9100, "ram_total_mb": 31900}  # fmt: skip
+NOTHING = {"brain": None, "model": None, "gpu_used_mb": None, "gpu_total_mb": None, "resting": False,
+           "cpu_percent": None, "gpu_percent": None, "ram_used_mb": None, "ram_total_mb": None}  # fmt: skip
 
 
 class Source:
@@ -79,7 +82,7 @@ def quiet_for(him: Client, seconds: float, kind: str = "status") -> bool:
 def test_kiri_panel_reaches_the_avatar(served) -> None:
     server, _, tmp_path = served
     him = Client(tmp_path / "kiri.sock")
-    assert him.hello["protocol"] == PROTOCOL == 7
+    assert him.hello["protocol"] == PROTOCOL == 8
     for action in ("toggle", "open", "close"):
         assert notice(tmp_path, {"type": "panel", "action": action}) == {"type": "panel_done", "shown": True}
         assert him.until("panel") == {"type": "panel", "action": action}
@@ -161,7 +164,7 @@ def test_a_status_source_that_fails_sends_nulls_not_errors(served) -> None:
     source.fail = True
     him = Client(tmp_path / "kiri.sock")
     him.send({"type": "watch", "on": True})
-    assert him.until("status") == {"type": "status", "brain": None, "model": None, "gpu_used_mb": None, "gpu_total_mb": None, "resting": False}
+    assert him.until("status") == {"type": "status", **NOTHING}
     source.fail = False
     for _ in range(20):
         if him.until("status")["brain"] == "local":  # and the loop is still alive
@@ -172,11 +175,13 @@ def test_a_status_source_that_fails_sends_nulls_not_errors(served) -> None:
 
 def test_odd_values_from_the_source_are_cleaned(served) -> None:
     server, source, tmp_path = served
-    source.__class__ = type("Odd", (Source,), {"__call__": lambda self: {"brain": 5, "model": "m" * 500, "gpu_used_mb": "many", "gpu_total_mb": -1, "resting": "yes", "extra": 1}})
+    source.__class__ = type("Odd", (Source,), {"__call__": lambda self: {"brain": 5, "model": "m" * 500, "gpu_used_mb": "many", "gpu_total_mb": -1, "resting": "yes", "extra": 1,
+                                                                         "cpu_percent": 250, "gpu_percent": "9", "ram_used_mb": True, "ram_total_mb": 12.6}})  # fmt: skip
     him = Client(tmp_path / "kiri.sock")
     him.send({"type": "watch", "on": True})
     status = him.until("status")
-    assert set(status) == {"type", "brain", "model", "gpu_used_mb", "gpu_total_mb", "resting"}
+    assert set(status) == {"type", *NOTHING}
+    assert (status["cpu_percent"], status["gpu_percent"], status["ram_used_mb"], status["ram_total_mb"]) == (None, None, None, 12)
     assert status["brain"] is None and len(status["model"]) <= 80 and status["gpu_used_mb"] is None and status["gpu_total_mb"] is None and status["resting"] is False
 
 
@@ -232,3 +237,73 @@ def test_a_yes_after_his_name_or_inside_a_sentence_is_only_words(served) -> None
     assert "answer" not in heard_by(him, served, {"text": "yes", "by": "wake"}, lambda: mine)  # anyone in the room can say his name
     assert "answer" not in heard_by(him, served, {"text": "yes"}, lambda: mine)
     assert "answer" not in heard_by(him, served, {"text": "yes open the config", "by": "key"}, lambda: mine)
+
+
+# --- Abel's overlay: show, hide, chat; her colour; her load; her words ----------------------------
+
+
+@pytest.mark.parametrize(("args", "action"), [(["show"], "toggle"), (["hide"], "hide"), (["chat"], "chat")])
+def test_show_hide_and_chat_reach_the_avatar(served, monkeypatch, args, action) -> None:
+    server, _, tmp_path = served
+    him = Client(tmp_path / "kiri.sock")
+    assert cli.main(args) == 0
+    assert him.until("overlay") == {"type": "overlay", "action": action}
+
+
+def test_overlay_messages_are_fixed_words_and_only_from_the_notice_socket(served) -> None:
+    server, _, tmp_path = served
+    him = Client(tmp_path / "kiri.sock")
+    for bad in [{"type": "overlay"}, {"type": "overlay", "action": "explode"}, {"type": "overlay", "action": "show", "x": 1}, {"type": "overlay", "action": ["show"]}]:
+        assert notice(tmp_path, bad)["type"] == "error"
+    him.send({"type": "overlay", "action": "show"})  # not the avatar's to send
+    assert him.until("error")["code"] == "bad_message"
+    assert cli.main(["show"]) == 0 and him.until("overlay")
+
+
+def test_without_an_avatar_show_says_so_by_its_exit_code(served) -> None:
+    assert cli.main(["show"]) == 1 and cli.main(["chat"]) == 1
+
+
+def test_the_machines_load_is_read_from_proc_and_one_fixed_query() -> None:
+    machine = ipc._Machine()
+    stat1 = "cpu  100 0 100 800 0 0 0 0 0 0\ncpu0 1 2 3\n"
+    stat2 = "cpu  150 0 150 900 0 0 0 0 0 0\n"
+    meminfo = "MemTotal:       32000000 kB\nMemFree:  1 kB\nMemAvailable:   24000000 kB\n"
+    first = machine.look(stat1, meminfo, lambda: 37)
+    assert "cpu_percent" not in first and first == {"ram_used_mb": 7812, "ram_total_mb": 31250, "gpu_percent": 37}  # one look is no rate yet
+    second = machine.look(stat2, meminfo, lambda: None)
+    assert second["cpu_percent"] == 50.0 and "gpu_percent" not in second
+    assert ipc._Machine().look("garbage", "nothing here", lambda: None) == {}
+    assert ipc._Machine().look("cpu x y z", "MemTotal: 0 kB\nMemAvailable: 0 kB", lambda: (_ for _ in ()).throw(OSError())) == {}
+
+
+def test_a_brains_colour_is_the_owners_choice_or_follows_where_it_is(tmp_path) -> None:
+    from kiri_core.brains import BrainError, Brains
+
+    path = tmp_path / "brains.toml"
+    base = '[brains.main]\nkind = "tools"\nurl = "http://127.0.0.1:8080/v1"\n{main}\n[brains.far]\nkind = "tools"\nurl = "https://x.example.org/v1"\nlocation = "remote"\n{far}\n'
+    path.write_text(base.format(main="", far=""))
+    found = Brains.load(config_path=path, env={}).all
+    assert (found["main"].tint, found["far"].tint) == ("green", "blue")
+    path.write_text(base.format(main='colour = "red"', far='colour = "green"'))
+    found = Brains.load(config_path=path, env={}).all
+    assert (found["main"].tint, found["far"].tint) == ("red", "green")
+    path.write_text(base.format(main='colour = "purple"', far=""))
+    with pytest.raises(BrainError):
+        Brains.load(config_path=path, env={})
+
+
+def test_her_words_are_counted_out_at_the_voices_pace(served) -> None:
+    server, _, tmp_path = served
+    him = Client(tmp_path / "kiri.sock")
+    link = server._avatar
+    began = time.monotonic()
+    server._pulse_words(link, "All done, Creator. `code` is **not** said `like this`.", 4.0)
+    words = [him.until("word") for _ in range(9)]
+    assert [w["index"] for w in words] == list(range(9)) and all(w["of"] == 9 for w in words)
+    assert 0.1 < time.monotonic() - began < 2.0  # spread over the speech, not all at once
+    server._pulse_words(link, "one two three four five six seven eight nine ten", 150.0)
+    server._pulse_words(link, "new answer", 1.0)  # a new answer: the old count stops
+    seen = [him.until("word") for _ in range(3)]
+    assert seen[-1] == {"type": "word", "index": 1, "of": 2}
+    assert quiet_for(him, 0.4, kind="word")

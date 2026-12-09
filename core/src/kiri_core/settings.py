@@ -30,6 +30,7 @@ from typing import Any
 
 from kiri_core import keys, toml_out
 from kiri_core.brains import (
+    COLOURS,
     AGENT_KINDS,
     ASK_CHOICES,
     CLOUD_MODES,
@@ -178,6 +179,7 @@ WIDENS: dict[str, Rule] = {
     "brains.*.budget_per_request": RAISED,
     "brains.*.ask": LESS_ASKING,
     "brains.*.url": SET,
+    "brains.*.colour": NEVER,
     "voice.sound": ONLINE_VOICE,
     "voice.eleven_monthly_chars": RAISED,
     "voice.*": NEVER,
@@ -369,7 +371,8 @@ def _brain_specs(brains: Brains) -> list[_Spec]:
         def field(key: str, label: str, kind: str, help_: str, **more: Any) -> _Spec:
             return _Spec(f"brains.{name}.{key}", f"brains.{name}", label, kind, "brains", f"brains.{name}", key, help_, **more)  # noqa: B023
 
-        fields = [field("model", "Model", "text", "The model's name. Not set: the server's or the agent's own default.")]
+        fields = [field("model", "Model", "text", "The model's name. Not set: the server's or the agent's own default."),
+                  field("colour", "Her colour with this brain", "choice", "Not set: green on this machine, blue elsewhere. Red is yours to give.", choices=COLOURS)]  # fmt: skip
         if brain.kind == "tools":
             fields += [
                 field("url", "Address", "text", "The server's address (an OpenAI-compatible API)."),

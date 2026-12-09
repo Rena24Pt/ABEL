@@ -340,7 +340,7 @@ def test_resting_a_trusted_cloud_agent_answers_in_his_manner_without_a_card(serv
     him.send({"type": "user_message", "text": "What is the capital of Portugal?"})
     answer = him.until("assistant_message")
     assert answer["text"] == "The capital of Portugal is Lisbon, sir." and answer["face"] == "smirk"
-    assert him.seen == [{"type": "state", "value": "thinking"}]  # no confirmation card on the way
+    assert [m for m in him.seen if m["type"] != "brain"] == [{"type": "state", "value": "thinking"}]  # no confirmation card on the way
     assert him.until("state")["value"] == "resting"
     request = backend.requests[0]
     assert request.brain == "trusted" and request.mode == "read_only" and request.preapproved

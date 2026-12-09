@@ -119,6 +119,21 @@ Since version 7. An image for the brain to look at waits in the core until the u
   empty list: nothing). It is sent again, empty, when the images go with a message. Refusals are `error` with
   `not_an_image`, `too_big`, `too_many`, `bad_part`, or the permission engine's own code.
 
+## The overlay
+
+Since version 8. She is hidden until called.
+
+- `kiri show`, `kiri hide` and `kiri chat` (meant for keys) send `{"type": "overlay", "action": "toggle"|"show"|"hide"|"chat"}`
+  to the notice socket; the core passes it to the avatar and answers `panel_done`. `toggle` shows her or puts
+  her away (and a notice with her); `chat` opens the line to type to her. The core does nothing else with it.
+- `{"type": "brain", "name", "colour", "where"}` tells the avatar which brain answers now: `colour` is `green`,
+  `blue` or `red` (the profile's `colour`, else green on this machine and blue elsewhere), `where` is `local` or
+  `cloud`. Sent when the avatar connects and whenever it changes.
+- `status` (while watched) also carries `cpu_percent`, `gpu_percent`, `ram_used_mb` and `ram_total_mb`, each a
+  number or null.
+- `{"type": "word", "index", "of"}` is sent once per word while an answer is being spoken, at the moment the
+  word is said (by the voice's own pace), so that her orb can pulse with it.
+
 ## Settings
 
 Since version 4. These three messages are the user's own actions: they are accepted on this socket only (the

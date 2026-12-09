@@ -45,7 +45,7 @@ from kiri_core.tools.base import ConfirmRequest, PermissionLevel
 from kiri_core.text import sanitize
 from kiri_core.tools import system as system_tools
 
-PROTOCOL = 7
+PROTOCOL = 8
 MAX_TYPED_CHARS = 200  # how much typed text a suggestion request may carry
 CONTEXT_SIZE_TTL_S = 30.0
 MAX_LINE_BYTES = 64 * 1024
@@ -162,6 +162,66 @@ def spoken_answer(text: str) -> bool | None:
     return True if words in _YES_WORDS else False if words in _NO_WORDS else None
 
 
+class _Machine:
+    """How busy this machine is, for the readout: processor (since the last look), memory, graphics
+    card. Read from /proc and one fixed ``nvidia-smi`` query; anything that cannot be had is left out."""
+
+    def __init__(self) -> None:
+        self._before: tuple[int, int] | None = None
+
+    @staticmethod
+    def _cpu_times(text: str) -> tuple[int, int] | None:
+        """(busy, total) from the first line of /proc/stat."""
+        words = text.split("\n", 1)[0].split()
+        if len(words) < 5 or words[0] != "cpu" or not all(w.isdigit() for w in words[1:]):
+            return None
+        numbers = [int(w) for w in words[1:]]
+        idle = numbers[3] + (numbers[4] if len(numbers) > 4 else 0)
+        return sum(numbers) - idle, sum(numbers)
+
+    @staticmethod
+    def _memory(text: str) -> tuple[int, int] | None:
+        """(used, total) megabytes from /proc/meminfo."""
+        found = {}
+        for line in text.splitlines():
+            key, _, rest = line.partition(":")
+            if key in ("MemTotal", "MemAvailable") and rest.split()[:1] and rest.split()[0].isdigit():
+                found[key] = int(rest.split()[0])
+        if len(found) != 2 or found["MemTotal"] <= 0:
+            return None
+        return (found["MemTotal"] - found["MemAvailable"]) // 1024, found["MemTotal"] // 1024
+
+    def look(self, stat: str | None = None, meminfo: str | None = None, gpu: Callable[[], int | None] | None = None) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        try:
+            now = self._cpu_times(stat if stat is not None else Path("/proc/stat").read_text(encoding="ascii", errors="replace"))
+            before, self._before = self._before, now
+            if now is not None and before is not None and now[1] > before[1]:
+                out["cpu_percent"] = max(0.0, min(100.0, 100.0 * (now[0] - before[0]) / (now[1] - before[1])))
+            memory = self._memory(meminfo if meminfo is not None else Path("/proc/meminfo").read_text(encoding="ascii", errors="replace"))
+            if memory is not None:
+                out["ram_used_mb"], out["ram_total_mb"] = memory
+            load = (gpu or _gpu_percent)()
+            if load is not None:
+                out["gpu_percent"] = load
+        except Exception:  # noqa: BLE001  (a readout that cannot be had is simply not shown)
+            pass
+        return out
+
+
+def _gpu_percent() -> int | None:
+    binary = shutil.which("nvidia-smi", path="/usr/bin:/bin")
+    if not binary:
+        return None
+    try:
+        done = subprocess.run([binary, "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"], env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
+                              capture_output=True, text=True, timeout=3, stdin=subprocess.DEVNULL)  # fmt: skip
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    word = done.stdout.strip().splitlines()[0].strip() if done.returncode == 0 and done.stdout.strip() else ""
+    return int(word) if word.isascii() and word.isdigit() and int(word) <= 100 else None
+
+
 def voice_service_pid() -> int | None:
     """The process that is the voice service right now (its user unit's main process), or None."""
     systemctl = shutil.which("systemctl", path="/usr/bin:/bin")
@@ -230,6 +290,13 @@ class _Panel(_Strict):
     action: Literal["toggle", "open", "close"]
 
 
+class _Overlay(_Strict):
+    """``kiri show`` / ``kiri chat``: show or hide her overlay, or open her chat line. Passed on to the avatar."""
+
+    type: Literal["overlay"]
+    action: Literal["toggle", "show", "hide", "chat"]
+
+
 class _AttachPart(_Strict):
     """One part of an image the user pasted into the chat (see attachments.py)."""
 
@@ -250,7 +317,7 @@ class _Watch(_Strict):
 _INCOMING = {"user_message": _UserMessage, "confirm_response": _ConfirmResponse, "reset": _Reset, "command": _Command,
              "complete": _Complete, "notify": _Notify, "voice": _Voice, "session": _SessionEvent,
              "settings_get": _SettingsGet, "settings_set": _SettingsSet, "key_set": _KeySet,
-             "panel": _Panel, "watch": _Watch, "page_get": _PageGet, "attach_part": _AttachPart}  # fmt: skip
+             "panel": _Panel, "watch": _Watch, "page_get": _PageGet, "attach_part": _AttachPart, "overlay": _Overlay}  # fmt: skip
 # What only the avatar's own connection may send; the notice socket refuses these.
 _MAIN_ONLY = (_SettingsGet, _SettingsSet, _KeySet, _PageGet, _AttachPart)
 
@@ -404,6 +471,9 @@ class IpcServer:
         agent.rest.on_change = self._rest_changed
         agent.about = self._about
         self.confirm_timeout_s = confirm_timeout_s
+        self._brain_told: dict[str, Any] | None = None  # the last brain message the avatar was sent
+        self._pulse = 0  # which answer's words are being counted out
+        self._machine = _Machine()  # processor, memory and graphics load, for the overlay's readout
         self._attached: list[attachments.Attachment] = []  # images waiting for the user's next message
         self._pastes = attachments.Pending()
         self._voice_told: set[str] = set()  # kinds of trouble with the online voice already told
@@ -497,7 +567,7 @@ class IpcServer:
             if isinstance(message, _SessionEvent):
                 link.send(self._session_event(message))
                 return
-            if isinstance(message, _Panel):
+            if isinstance(message, (_Panel, _Overlay)):
                 link.send(self._panel_event(message))
                 return
             text = clean_notice(message.text) if isinstance(message, _Notify) else ""
@@ -572,6 +642,7 @@ class IpcServer:
             try:
                 self._current = conn
                 self._avatar = link
+                self._brain_told = None  # a new avatar knows nothing yet
                 self.agent.audit.log("ipc_connect")
                 self.agent.confirmer = _IpcConfirmer(link, self.confirm_timeout_s, self._watching, self._page)
                 self._converse(link)
@@ -591,6 +662,7 @@ class IpcServer:
             "type": "hello", "protocol": PROTOCOL, "state": self._at_ease(),
             "commands": [{"name": name, "usage": usage, "help": what} for name, usage, what in commands.COMMANDS],
         })  # fmt: skip
+        self._tell_brain(link)
         if self.sessions.line(time.monotonic()):
             link.send(self._sessions_status(time.monotonic()))  # who is at work elsewhere right now
         while not self._closed:
@@ -615,7 +687,7 @@ class IpcServer:
                 except Exception:  # suggestions are a convenience: never worth an error
                     items = []
                 link.send({"type": "completions", "for": message.text, "items": items})
-            elif isinstance(message, _Panel):
+            elif isinstance(message, (_Panel, _Overlay)):
                 link.send(_error("bad_message", "That message is not valid."))  # it comes over the notice socket
             elif isinstance(message, _Watch):
                 self._watching(link, message.on)
@@ -629,6 +701,7 @@ class IpcServer:
                 self._command(link, message.text.strip(), menus=message.menus)
             else:
                 self._answer(link, message.text, spoken=message.spoken)
+            self._tell_brain(link)  # a command may have changed the brain: her colour follows
             if self.agent.chat_stopped:
                 # Saving a chat had to stop (the file of saved chats failed): said once, and the talk goes on.
                 link.send({"type": "notice", "text": self.agent.chat_stopped, "title": "Saved chats"})
@@ -911,8 +984,8 @@ class IpcServer:
 
     # --- the panel ------------------------------------------------------------------------------
 
-    def _panel_event(self, message: _Panel) -> dict[str, Any]:
-        """``kiri panel``: pass it on to the avatar. The core does nothing else with it."""
+    def _panel_event(self, message: _Panel | _Overlay) -> dict[str, Any]:
+        """``kiri panel``, ``kiri show``, ``kiri chat``: pass it on to the avatar. The core does nothing else with it."""
         now = time.monotonic()
         with self._notice_lock:
             self._panel_times = [t for t in self._panel_times if now - t < 60.0]
@@ -922,7 +995,7 @@ class IpcServer:
         avatar = self._avatar
         if avatar is not None:
             try:
-                avatar.send({"type": "panel", "action": message.action})
+                avatar.send({"type": message.type, "action": message.action})
             except OSError:
                 avatar = None
         return {"type": "panel_done", "shown": avatar is not None}
@@ -962,8 +1035,14 @@ class IpcServer:
             value = found.get(key)
             return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value < 10_000_000 else None
 
+        def percent(key: str) -> int | None:
+            value = found.get(key)
+            return round(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 100 else None
+
         return {"type": "status", "brain": name("brain"), "model": name("model"), "gpu_used_mb": megabytes("gpu_used_mb"),
-                "gpu_total_mb": megabytes("gpu_total_mb"), "resting": found.get("resting") is True}  # fmt: skip
+                "gpu_total_mb": megabytes("gpu_total_mb"), "resting": found.get("resting") is True,
+                "cpu_percent": percent("cpu_percent"), "gpu_percent": percent("gpu_percent"),
+                "ram_used_mb": megabytes("ram_used_mb"), "ram_total_mb": megabytes("ram_total_mb")}  # fmt: skip
 
     def _look(self) -> dict[str, Any]:
         """The real readouts: the brain in use, the loaded local model, the GPU's memory, resting or not."""
@@ -986,7 +1065,7 @@ class IpcServer:
         except Exception:
             used = total = None
         return {"brain": agent.brain.name if agent.brain is not None else None, "model": model,
-                "gpu_used_mb": used, "gpu_total_mb": total, "resting": agent.rest.active}  # fmt: skip
+                "gpu_used_mb": used, "gpu_total_mb": total, "resting": agent.rest.active, **self._machine.look()}  # fmt: skip
 
     # --- settings -------------------------------------------------------------------------------
 
@@ -1222,6 +1301,7 @@ class IpcServer:
                                  stand_in=stand_in.name if stand_in is not None else None)  # fmt: skip
         except Exception:  # noqa: BLE001
             pass
+        self._tell_brain()  # a stand-in may be answering now
         avatar = self._avatar
         if avatar is not None:
             try:
@@ -1307,6 +1387,8 @@ class IpcServer:
             return
         typing_ms = self._speak(reply.text, spoken) if not reply.error_code else None
         self._send_reply(link, reply, typing_ms=typing_ms)
+        if typing_ms is not None:
+            self._pulse_words(link, reply.text, typing_ms)
         session = self.agent.session
         wanted = session.switch_wanted if session is not None else None
         if wanted is not None:
@@ -1318,6 +1400,7 @@ class IpcServer:
                 where = "on this machine" if brain.location == "local" else "on another machine"
                 link.send({"type": "reset_done"})
                 link.send({"type": "command_result", "text": sanitize(f"Now thinking with {brain.name} ({where}). A fresh conversation.")})
+                self._tell_brain(link)
             except Exception as exc:  # no key, no such brain any more: he stays as he is, and says so
                 link.send(_error("not_switched", sanitize(f"I could not switch: {exc}")))
         if self.agent.game_opened:
@@ -1326,7 +1409,50 @@ class IpcServer:
             self.agent.game_opened = False
             self.agent.rest.game_started()
 
+    def _tell_brain(self, link: _Link | None = None) -> None:
+        """Tell the avatar which brain answers now, for her colour: sent when it connects and whenever
+        it may have changed. Only a name, a colour and "local or cloud": nothing of the profile."""
+        link = link if link is not None else self._avatar
+        brain = self.agent.brain
+        if link is None or brain is None:
+            return
+        message = {"type": "brain", "name": sanitize(brain.name), "colour": brain.tint, "where": "local" if brain.location == "local" else "cloud"}
+        if message == self._brain_told:
+            return
+        try:
+            link.send(message)
+            self._brain_told = message
+        except OSError:
+            pass
+
+    def _pulse_words(self, link: _Link, text: str, ms_per_character: float) -> None:
+        """While she speaks, one small event per word at the moment it is said (by the pace the
+        voice gave), so that her orb can pulse with her speech. Sent from a thread of its own;
+        it ends by itself, and at once when the avatar is gone or another answer starts."""
+        words = speech.spoken_text(text).split()[:400]
+        if not words or not 1.0 <= ms_per_character <= 200.0:
+            return
+        self._pulse += 1
+        mine, began, at = self._pulse, time.monotonic(), 0
+
+        def run() -> None:
+            position = at
+            for index, word in enumerate(words):
+                wait = began + position * ms_per_character / 1000.0 - time.monotonic()
+                if wait > 0:
+                    time.sleep(wait)
+                if self._closed or self._avatar is not link or self._pulse != mine:
+                    return
+                try:
+                    link.send({"type": "word", "index": index, "of": len(words)})
+                except OSError:
+                    return
+                position += len(word) + 1
+
+        threading.Thread(target=run, name="kiri-words", daemon=True).start()
+
     def _send_reply(self, link: _Link, reply: AgentReply, typing_ms: float | None = None) -> None:
+        self._tell_brain(link)
         if reply.error_code:
             link.send(_error(reply.error_code, reply.text, request_id=reply.request_id))
             link.send({"type": "state", "value": "offline" if reply.error_code == "llm_unavailable" else "idle"})
