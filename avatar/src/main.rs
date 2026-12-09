@@ -68,6 +68,9 @@ fn arguments(args: Vec<String>) -> Result<Options, String> {
             "--say" => options.say = Some(rest.next().ok_or(USAGE)?),
             "--type" => options.type_first = Some(rest.next().ok_or(USAGE)?),
             "--page" => options.page = Some(rest.next().ok_or(USAGE)?),
+            // From when she was a drawn character with picture files: her service may still pass
+            // it. Taken and not used.
+            "--assets" => drop(rest.next().ok_or(USAGE)?),
             _ => return Err(USAGE.to_string()),
         }
     }
@@ -392,5 +395,7 @@ mod tests {
         assert!(found.show && !found.chat && found.say.as_deref() == Some("hello") && found.page.as_deref() == Some("log") && found.type_first.is_none());
         assert!(arguments(vec!["--head".into()]).is_err() && arguments(vec!["--say".into()]).is_err());
         assert!(arguments(Vec::new()).is_ok_and(|none| !none.show && !none.chat));
+        assert!(arguments(vec!["--assets".into(), "/somewhere/assets".into()]).is_ok()); // the old service line still starts her
+        assert!(arguments(vec!["--assets".into()]).is_err());
     }
 }
