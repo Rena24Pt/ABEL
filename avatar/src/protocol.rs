@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The protocol version this avatar speaks.
-pub const VERSION: u32 = 7;
+pub const VERSION: u32 = 8;
 /// The longest API key the core accepts.
 pub const MAX_KEY_CHARS: usize = 512;
 /// The longest typed text a request for suggestions may carry.
@@ -117,7 +117,7 @@ pub enum FromCore {
     },
     /// The choices a command still needs: answered to a command sent with `menus`.
     Menu(Menu),
-    /// What one of Mr. Kiri's own commands had to say.
+    /// What one of Abel's own commands had to say.
     CommandResult {
         text: String,
     },
@@ -148,18 +148,20 @@ pub enum FromCore {
         action: String,
     },
     /// The readouts for the panel's studio, sent while the avatar watches.
-    Status {
-        #[serde(default)]
-        brain: Option<String>,
-        #[serde(default)]
-        model: Option<String>,
-        #[serde(default)]
-        gpu_used_mb: Option<u64>,
-        #[serde(default)]
-        gpu_total_mb: Option<u64>,
-        #[serde(default)]
-        resting: bool,
+    Status(crate::panel::Status),
+    /// `kiri show`, `kiri hide`, `kiri chat`: "toggle", "show", "hide" or "chat".
+    Overlay {
+        action: String,
     },
+    /// The brain that answers now: its name, her colour for it ("green", "blue", "red"), and "local" or "cloud".
+    Brain {
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        colour: String,
+    },
+    /// One word of her answer is being spoken right now.
+    Word,
     /// The images that wait to go with the user's next message (an empty list: none).
     Attached {
         #[serde(default)]
@@ -311,7 +313,7 @@ pub enum ToCore {
     },
     ConfirmResponse { id: String, approved: bool },
     Reset,
-    /// One of Mr. Kiri's own commands ("/load ..."). The core runs it; it never goes to a model.
+    /// One of Abel's own commands ("/load ..."). The core runs it; it never goes to a model.
     /// With `menus`, a command that still needs a choice is answered with a menu instead of run.
     Command {
         text: String,
@@ -355,13 +357,9 @@ pub fn suggestions_for(entry: &str) -> Option<ToCore> {
 
 /// Commands the avatar carries out itself, because they are about his body, not his brain:
 /// (what is typed, what it does). They never leave the avatar.
-pub const BODY_COMMANDS: [(&str, &str); 6] = [
-    ("/away", "not here: he goes somewhere else and does not come back to this window"),
-    ("/quiet", "do not disturb: he stops wandering and asking for attention (again: back to normal)"),
-    ("/hide", "hide him; his tray icon brings him back"),
-    ("/monitor", "move him to the next monitor"),
-    ("/head", "show only his head"),
-    ("/body", "show his full body"),
+pub const BODY_COMMANDS: [(&str, &str); 2] = [
+    ("/hide", "put her away; her key, or a notice, brings her back"),
+    ("/corner", "move her to the other top corner of the screen"),
 ];
 
 /// The avatar's own commands that what is typed so far could become.
@@ -447,7 +445,7 @@ pub fn is_greeting(text: &str) -> bool {
         _ => return false,
     };
     // A greeting and little else: "hey, find my notes on TLS" is a request, not a hello.
-    words[hello..].iter().all(|w| matches!(*w, "there" | "kiri" | "mr" | "mister" | "again" | "buddy" | "friend")) && words.len() <= hello + 3
+    words[hello..].iter().all(|w| matches!(*w, "there" | "abel" | "again" | "buddy" | "friend")) && words.len() <= hello + 3
 }
 
 /// The key name in `/brain key NAME`, if that is what was typed. The avatar handles this command
@@ -580,7 +578,7 @@ mod tests {
         );
         assert_eq!(parse(r#"{"type":"settings_done","field":"x"}"#), Some(FromCore::SettingsDone { field: "x".into(), ok: false }));
         assert_eq!(parse(r#"{"type":"settings","sections":[]}"#), None); // the list of settings is for the panel, which does not exist yet
-        assert_eq!(VERSION, 7);
+        assert_eq!(VERSION, 8);
     }
 
     #[test]
@@ -590,13 +588,18 @@ mod tests {
         assert_eq!(parse(r#"{"type":"panel"}"#), None);
         assert_eq!(
             parse(r#"{"type":"status","brain":"local","model":"inkling","gpu_used_mb":12800,"gpu_total_mb":16300,"resting":false}"#),
-            Some(FromCore::Status { brain: Some("local".into()), model: Some("inkling".into()), gpu_used_mb: Some(12800), gpu_total_mb: Some(16300), resting: false })
+            Some(FromCore::Status(crate::panel::Status { brain: Some("local".into()), model: Some("inkling".into()), gpu_used_mb: Some(12800), gpu_total_mb: Some(16300), ..Default::default() }))
         );
         assert_eq!(
             parse(r#"{"type":"status","brain":null,"model":null,"gpu_used_mb":null,"gpu_total_mb":null}"#),
-            Some(FromCore::Status { brain: None, model: None, gpu_used_mb: None, gpu_total_mb: None, resting: false })
+            Some(FromCore::Status(crate::panel::Status::default()))
         );
-        assert_eq!(parse(r#"{"type":"status"}"#), Some(FromCore::Status { brain: None, model: None, gpu_used_mb: None, gpu_total_mb: None, resting: false }));
+        assert_eq!(parse(r#"{"type":"status"}"#), Some(FromCore::Status(crate::panel::Status::default())));
+        let Some(FromCore::Status(loaded)) = parse(r#"{"type":"status","cpu_percent":7,"gpu_percent":41,"ram_used_mb":9318,"ram_total_mb":31900,"gpu_used_mb":12800,"gpu_total_mb":16300}"#) else { panic!("not read") };
+        assert_eq!(loaded.load(), crate::overlay::Load { cpu_percent: Some(7), ram_mb: Some((9318, 31900)), gpu_percent: Some(41), vram_mb: Some((12800, 16300)) });
+        assert_eq!(parse(r#"{"type":"overlay","action":"toggle"}"#), Some(FromCore::Overlay { action: "toggle".into() }));
+        assert_eq!(parse(r#"{"type":"brain","name":"local","colour":"green","where":"local"}"#), Some(FromCore::Brain { name: "local".into(), colour: "green".into() }));
+        assert_eq!(parse(r#"{"type":"word","index":3,"of":9}"#), Some(FromCore::Word));
         assert_eq!(parse(r#"{"type":"status","gpu_used_mb":-5}"#), None); // not a number of megabytes: the whole line is skipped
         assert_eq!(ToCore::Watch { on: true }.line(), "{\"type\":\"watch\",\"on\":true}\n");
         assert_eq!(ToCore::Watch { on: false }.line(), "{\"type\":\"watch\",\"on\":false}\n");
@@ -627,7 +630,7 @@ mod tests {
 
     #[test]
     fn a_greeting_is_a_hello_and_little_else() {
-        for hello in ["hi", "Hello!", "hey Kiri", "Hi there, Mr. Kiri!", "good morning", "Good evening, Kiri.", "yo"] {
+        for hello in ["hi", "Hello!", "hey Abel", "Hi there, Abel!", "good morning", "Good evening, Abel.", "yo"] {
             assert!(is_greeting(hello), "{hello}");
         }
         for other in ["", "hey, find my notes on TLS", "high load?", "history of git", "good", "good morning, what is on my disk", "say hi", "/help", "hi hi hi hi hi hi"] {
@@ -726,13 +729,13 @@ mod tests {
     #[test]
     fn the_avatars_own_commands_are_offered_alongside_the_cores() {
         let names = |items: Vec<Suggestion>| items.into_iter().map(|s| s.text).collect::<Vec<_>>();
-        assert_eq!(names(body_suggestions("/")), ["/away", "/quiet", "/hide", "/monitor", "/head", "/body"]);
-        assert_eq!(names(body_suggestions("/h")), ["/hide", "/head"]);
-        assert_eq!(names(body_suggestions("/mon")), ["/monitor"]);
+        assert_eq!(names(body_suggestions("/")), ["/hide", "/corner"]);
+        assert_eq!(names(body_suggestions("/h")), ["/hide"]);
+        assert_eq!(names(body_suggestions("/cor")), ["/corner"]);
         assert!(body_suggestions("/hide now").is_empty() && body_suggestions("hide").is_empty() && body_suggestions("").is_empty());
         let core = vec![Suggestion { text: "/help".into(), note: "x".into() }, Suggestion { text: "/hide".into(), note: "from the core".into() }];
         let all = merged(core, body_suggestions("/h"));
-        assert_eq!(names(all.clone()), ["/help", "/hide", "/head"]);
+        assert_eq!(names(all.clone()), ["/help", "/hide"]);
         assert_eq!(all[1].note, "from the core"); // the core's entry wins a tie
     }
 

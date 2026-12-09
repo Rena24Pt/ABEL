@@ -1,4 +1,4 @@
-//! The panel: the chat box at its two sizes, and where Mr. Kiri is meanwhile.
+//! The panel: the chat box at its two sizes, and where Abel is meanwhile.
 //!
 //! The chat box is the panel. Small, it is the box beside him that it always was, and he sits on its
 //! top edge. Full, it fills most of the monitor: his studio on the left (he is inside), the chat wide
@@ -110,14 +110,27 @@ pub fn stays_seconds(newest_chars: usize, used: bool) -> u64 {
     base + (newest_chars as u64 / 20).min(60)
 }
 
-/// What the core reports while a full panel watches.
-#[derive(Clone, PartialEq, Debug, Default)]
+/// What the core reports while something watches (the full panel, or her overlay).
+#[derive(Clone, PartialEq, Debug, Default, serde::Deserialize)]
+#[serde(default)]
 pub struct Status {
     pub brain: Option<String>,
     pub model: Option<String>,
     pub gpu_used_mb: Option<u64>,
     pub gpu_total_mb: Option<u64>,
     pub resting: bool,
+    pub cpu_percent: Option<u64>,
+    pub gpu_percent: Option<u64>,
+    pub ram_used_mb: Option<u64>,
+    pub ram_total_mb: Option<u64>,
+}
+
+impl Status {
+    /// The machine's load, for the overlay's readout.
+    pub fn load(&self) -> crate::overlay::Load {
+        crate::overlay::Load { cpu_percent: self.cpu_percent, ram_mb: self.ram_used_mb.zip(self.ram_total_mb), gpu_percent: self.gpu_percent,
+                               vram_mb: self.gpu_used_mb.zip(self.gpu_total_mb) }
+    }
 }
 
 /// One line under him in the studio.
@@ -258,7 +271,7 @@ mod tests {
 
     #[test]
     fn the_readouts() {
-        let full = Status { brain: Some("local".into()), model: Some("inkling-2-mini".into()), gpu_used_mb: Some(12_800), gpu_total_mb: Some(16_300), resting: false };
+        let full = Status { brain: Some("local".into()), model: Some("inkling-2-mini".into()), gpu_used_mb: Some(12_800), gpu_total_mb: Some(16_300), resting: false, ..Default::default() };
         let lines = readouts(&full, Some((9_100, 32_000)), "Claude Code is working in demo");
         assert_eq!(lines.iter().map(|l| l.label).collect::<Vec<_>>(), ["BRAIN", "GPU", "CTX", "ELSEWHERE"]);
         assert_eq!(lines[0], Readout { label: "BRAIN", value: "local · inkling-2-mini".into(), bar: None, warn: false });

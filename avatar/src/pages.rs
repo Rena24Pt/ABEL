@@ -124,19 +124,11 @@ pub fn change(field: &Field, input: &str) -> Option<Value> {
     }
 }
 
-/// The avatar's own rows on the behaviour page: what is decided here, not in the core. Their
-/// buttons are his body commands, which the chat box already knows.
-/// Only what is safe to do while he stands in the panel's studio has a button; his shape and his
-/// monitor are changed on the desktop (right click, the tray), and the timings are start options.
-pub fn own_behaviour(quiet: bool, head: bool, timings: (u64, u64, u64)) -> Vec<Row> {
-    let row = |text: &str, note: String, actions: Vec<Action>, tone: &str| Row { text: text.to_string(), note, actions, tone: tone.to_string() };
-    let minutes = |seconds: u64| if seconds.is_multiple_of(60) { format!("{} min", seconds / 60) } else { format!("{seconds} s") };
-    let toggle = Action { label: if quiet { "Turn off" } else { "Turn on" }.to_string(), run: "/quiet".to_string(), sure: false };
-    vec![
-        row("Do not disturb", if quiet { "on: he does not come over for attention" } else { "off: left alone for long, he comes over" }.to_string(), vec![toggle], ""),
-        row("Shape", format!("{}; a right click on him, or the tray menu, changes it", if head { "only his head" } else { "his whole body" }), vec![], "dim"),
-        row("Timings", format!("naps after {} without you, wanders about every {}, asks for attention after {}", minutes(timings.0), minutes(timings.1), minutes(timings.2)), vec![], "dim"),
-    ]
+/// The avatar's own row on the behaviour page: which corner she is in (decided here, not in the
+/// core). Its button is her own command, which the chat box already knows.
+pub fn own_behaviour(corner_left: bool) -> Vec<Row> {
+    let other = Action { label: if corner_left { "Top right" } else { "Top left" }.to_string(), run: "/corner".to_string(), sure: false };
+    vec![Row { text: "Her corner".to_string(), note: format!("top {} of the screen", if corner_left { "left" } else { "right" }), actions: vec![other], tone: String::new() }]
 }
 
 #[cfg(test)]
@@ -220,13 +212,10 @@ mod tests {
     }
 
     #[test]
-    fn his_own_behaviour_rows_offer_the_opposite_of_what_is() {
-        let runs = |rows: Vec<Row>| rows.iter().flat_map(|row| row.actions.iter().map(|action| action.run.clone())).collect::<Vec<_>>();
-        // Nothing that would move or reshape him while he stands in the studio has a button.
-        assert_eq!(runs(own_behaviour(false, false, (300, 390, 2400))), ["/quiet"]);
-        assert_eq!((own_behaviour(true, false, (1, 1, 1))[0].actions[0].label.as_str(), own_behaviour(false, false, (1, 1, 1))[0].actions[0].label.as_str()), ("Turn off", "Turn on"));
-        assert!(own_behaviour(false, true, (300, 390, 2400))[1].note.starts_with("only his head"));
-        assert_eq!(own_behaviour(false, false, (300, 45, 2400))[2].note, "naps after 5 min without you, wanders about every 45 s, asks for attention after 40 min");
+    fn her_own_behaviour_row_offers_the_other_corner() {
+        let right = own_behaviour(false);
+        assert_eq!((right[0].note.as_str(), right[0].actions[0].label.as_str(), right[0].actions[0].run.as_str()), ("top right of the screen", "Top left", "/corner"));
+        assert_eq!(own_behaviour(true)[0].actions[0].label, "Top right");
     }
 
     #[test]

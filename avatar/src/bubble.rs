@@ -21,10 +21,7 @@ use crate::protocol;
 pub const WIDTH: i32 = 320;
 /// How much of a text it shows; the rest is in the chat.
 pub const TEXT_CHARS: usize = 320;
-/// The room it needs above his head to go there.
-pub const ROOM_ABOVE: i32 = 150;
 const TAIL: (f64, f64) = (18.0, 10.0);
-const GAP: i32 = 2;
 /// With no answer after this long the bubble goes anyway.
 const WAITS_AT_MOST: Duration = Duration::from_secs(90);
 
@@ -43,6 +40,8 @@ pub struct Say {
     pub ask: Option<Vec<String>>,
     /// Which question that is: the answer given in the bubble is for this one and no other.
     pub ask_id: Option<String>,
+    /// It stays until the user puts it away (a notice). Else it goes by itself once read.
+    pub stay: bool,
 }
 
 /// How many detail lines a question shows in the bubble, and how long each may be.
@@ -95,25 +94,6 @@ pub fn shown_text(text: &str) -> String {
     format!("{} … (the rest is in the chat)", cut.trim_end())
 }
 
-/// Where the bubble is, relative to him.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Side {
-    /// Over his head, the tail pointing down at him: `bottom` is the distance from the monitor's lower edge.
-    Above { bottom: i32 },
-    /// Under him (a head near the top of the screen), the tail pointing up: `top` from the monitor's upper edge.
-    Below { top: i32 },
-}
-
-/// Where the bubble goes: its left edge, its side, and where along its width the tail is.
-/// `him` is his visible figure on the monitor: left, top, width, height.
-pub fn place(him: (i32, i32, i32, i32), monitor: (i32, i32)) -> (i32, Side, i32) {
-    let centre = him.0 + him.2 / 2;
-    let left = (centre - WIDTH / 2).min(monitor.0 - WIDTH - 8).max(8);
-    let tail = (centre - left).clamp(24, WIDTH - 24);
-    let side = if him.1 >= ROOM_ABOVE { Side::Above { bottom: (monitor.1 - him.1 + GAP).max(0) } } else { Side::Below { top: (him.1 + him.3 + GAP).max(0) } };
-    (left, side, tail)
-}
-
 type Answer = Box<dyn Fn(&str, bool)>;
 
 pub struct Bubble {
@@ -129,6 +109,9 @@ pub struct Bubble {
     buttons: gtk::Box,
     /// The question open in it (its id): a click beside the buttons does not put it away.
     asking: RefCell<Option<String>>,
+    stay: Cell<bool>,
+    /// Told when it has gone by itself (its text was up long enough, or a question ran out).
+    gone: RefCell<Option<Box<dyn Fn()>>>,
     answer: RefCell<Option<Answer>>,
 }
 
@@ -222,7 +205,7 @@ impl Bubble {
 
         let bubble = Rc::new(Bubble {
             window, you, heading, text, tails, tail_at, leaving: RefCell::new(None), typing: RefCell::new(None),
-            details, buttons, asking: RefCell::new(None), answer: RefCell::new(None),
+            details, buttons, asking: RefCell::new(None), answer: RefCell::new(None), stay: Cell::new(false), gone: RefCell::new(None),
         });
         for (button, approved) in [(no, false), (yes, true)] {
             let weak = Rc::downgrade(&bubble);
@@ -250,6 +233,7 @@ impl Bubble {
 
     /// The question in the bubble got its answer (a button, or no answer in time, which is a no).
     fn answered(&self, approved: bool) {
+        self.take_clicks(false);
         let Some(id) = self.asking.take() else { return };
         self.buttons.set_visible(false);
         self.details.set_visible(false);
@@ -263,27 +247,43 @@ impl Bubble {
         &self.window
     }
 
-    /// Put it where `place` said.
-    pub fn put(&self, left: i32, side: Side, tail: i32) {
-        let (top, bottom) = match side {
-            Side::Above { bottom } => (None, Some(bottom)),
-            Side::Below { top } => (Some(top), None),
-        };
-        for (edge, margin) in [(Edge::Left, Some(left)), (Edge::Top, top), (Edge::Bottom, bottom), (Edge::Right, None)] {
+    /// Put it under her: its left edge and its top on the monitor, and where along its width the
+    /// tail (which points up at her) is.
+    pub fn put(&self, left: i32, top: i32, tail: i32) {
+        for (edge, margin) in [(Edge::Left, Some(left)), (Edge::Top, Some(top)), (Edge::Bottom, None), (Edge::Right, None)] {
             self.window.set_anchor(edge, margin.is_some());
             self.window.set_margin(edge, margin.unwrap_or(0));
         }
         self.tail_at.set(f64::from(tail));
-        self.tails[0].set_visible(top.is_some());
-        self.tails[1].set_visible(bottom.is_some());
-        for tail in &self.tails {
-            tail.queue_draw();
-        }
+        self.tails[0].set_visible(true);
+        self.tails[1].set_visible(false);
+        self.tails[0].queue_draw();
     }
 
     /// Show this. Everything in it is plain text; only his own words get bold and code marks.
+    /// Who is told when it has gone by itself.
+    pub fn on_gone(&self, tell: impl Fn() + 'static) {
+        self.gone.replace(Some(Box::new(tell)));
+    }
+
+    /// It takes clicks only while it asks something (its two buttons); otherwise the pointer goes
+    /// straight through it to whatever is underneath, like the rest of her overlay.
+    fn take_clicks(&self, takes: bool) {
+        if let Some(surface) = self.window.surface() {
+            surface.set_input_region(if takes { None } else { Some(cairo::Region::create()) }.as_ref());
+        }
+    }
+
+    /// Its text is whole: unless it stays, it goes after a while that fits its length.
+    fn read_and_go(self: &Rc<Self>, chars: usize) {
+        if !self.stay.get() {
+            self.leave_in(Duration::from_secs(stays_seconds(chars)));
+        }
+    }
+
     pub fn say(self: &Rc<Self>, say: Say) {
         self.stop_timers();
+        self.stay.set(say.stay);
         self.asking.take(); // a question still open here was answered elsewhere, or is replaced
         self.buttons.set_visible(false);
         self.details.set_visible(false);
@@ -296,7 +296,8 @@ impl Bubble {
         let Some(text) = say.text.map(|text| shown_text(&text)) else {
             set(&self.text, None);
             self.window.present();
-            return self.leave_in(WAITS_AT_MOST); // he is thinking: the answer replaces this
+            self.take_clicks(false);
+            return self.leave_in(WAITS_AT_MOST); // she is thinking: the answer replaces this
         };
         self.text.set_visible(true);
         if let Some(lines) = say.ask {
@@ -308,6 +309,7 @@ impl Bubble {
             self.buttons.set_visible(true);
             self.asking.replace(Some(id));
             self.window.present();
+            self.take_clicks(true);
             return self.leave_in(WAITS_AT_MOST);
         }
         let chars: Vec<char> = text.chars().collect();
@@ -320,7 +322,7 @@ impl Bubble {
         match say.pace {
             None => {
                 finish(self);
-                self.leave_in(Duration::from_secs(stays_seconds(chars.len())));
+                self.read_and_go(chars.len());
             }
             Some(pace) => {
                 // Typed out by the clock, in step with his voice; whole and formatted at the end.
@@ -335,13 +337,14 @@ impl Bubble {
                     }
                     bubble.typing.take(); // this timer ends itself
                     finish(&bubble);
-                    bubble.leave_in(Duration::from_secs(stays_seconds(chars.len())));
+                    bubble.read_and_go(chars.len());
                     glib::ControlFlow::Break
                 });
                 self.typing.replace(Some(timer));
             }
         }
         self.window.present();
+        self.take_clicks(false);
     }
 
     /// Put it away. A question open in it is NOT answered by this: the chat box has it too.
@@ -358,6 +361,9 @@ impl Bubble {
                 bubble.leaving.take(); // it has run
                 bubble.answered(false); // an open question nobody answered: no
                 bubble.hide();
+                if let Some(tell) = bubble.gone.borrow().as_ref() {
+                    tell();
+                }
             }
         });
         if let Some(old) = self.leaving.replace(Some(timer)) {
@@ -415,26 +421,4 @@ mod tests {
         assert_eq!((lines.len(), lines[5].as_str(), lines[6].as_str()), (ASK_LINES + 1, "k5  v", "all of it: click him"));
     }
 
-    #[test]
-    fn it_goes_over_his_head_with_the_tail_on_him() {
-        // His figure 110 wide at x 3000-ish on a 1920 monitor is x 1200 here; head 660 down.
-        let (left, side, tail) = place((1200, 660, 110, 355), (1920, 1080));
-        assert_eq!((left, side), (1255 - WIDTH / 2, Side::Above { bottom: 1080 - 660 + GAP }));
-        assert_eq!(left + tail, 1255); // the tail is over the middle of him
-    }
-
-    #[test]
-    fn at_the_screens_edges_it_stays_on_screen_and_the_tail_stays_on_it() {
-        let (left, _, tail) = place((1790, 660, 110, 355), (1920, 1080)); // in the right corner
-        assert_eq!(left, 1920 - WIDTH - 8);
-        assert_eq!(left + tail, 1845); // still over the middle of him
-        let (left, _, tail) = place((0, 660, 60, 355), (1920, 1080));
-        assert_eq!((left, tail), (8, 24));
-    }
-
-    #[test]
-    fn with_no_room_above_it_goes_under_him() {
-        assert_eq!(place((900, 40, 150, 130), (1920, 1080)).1, Side::Below { top: 40 + 130 + GAP }); // a head near the top
-        assert_eq!(place((900, ROOM_ABOVE, 150, 130), (1920, 1080)).1, Side::Above { bottom: 1080 - ROOM_ABOVE + GAP });
-    }
 }

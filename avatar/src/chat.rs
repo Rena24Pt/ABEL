@@ -1,4 +1,4 @@
-//! The chat box: a small window next to Mr. Kiri where the user types and reads, and where the
+//! The chat box: a small window next to Abel where the user types and reads, and where the
 //! core's questions ("may I do this?") are answered.
 //!
 //! It is styled after him: a dark TV panel with faint scanlines, a small tag that reads STANDBY,
@@ -23,7 +23,8 @@ use gtk::{gdk, gio, glib};
 use gtk4 as gtk;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
-use crate::head;
+use crate::overlay;
+use crate::state;
 use crate::hypr;
 use crate::page_view;
 use crate::pages::{self, Tab};
@@ -114,21 +115,25 @@ pub enum Place {
     Corner { right: i32, bottom: i32 },
     /// Its top-left corner here (under the head).
     Below { left: i32, top: i32 },
-    /// Its bottom-left corner this far from the left and the bottom edges (above the head).
-    Above { left: i32, bottom: i32 },
+    /// Its top-right corner this far from the right and the top edges (under her, in the right corner).
+    TopRight { right: i32, top: i32 },
 }
 
 /// Something typed or done in the chat box that concerns the avatar itself.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Body {
-    /// "Not here": he goes somewhere else.
-    Away,
-    /// Do not disturb, on or off.
-    Quiet,
+    /// Put her away.
     Hide,
-    NextMonitor,
-    Head,
-    Whole,
+    /// Move her to the other top corner.
+    Corner,
+    /// The user's key, or a script: show or hide her, or open the chat line.
+    Overlay(overlay::Event),
+    /// The brain that answers changed: her colour follows.
+    Colour(overlay::Colour),
+    /// A word of her answer was just spoken.
+    Word,
+    /// How loaded the machine is, for her readout.
+    Load(overlay::Load),
     /// The panel got this size (closed, small, or full): he moves to where he belongs for it.
     Panel(panel::Size),
     /// The full panel is about to open: he comes to the monitor in use first (and says how big it is).
@@ -176,8 +181,6 @@ pub enum Mood {
 /// (the pointer on the desktop, the box's size) when a resize began.
 type ResizeStart = ((i32, i32), (i32, i32));
 type BodyHandler = Box<dyn Fn(Body)>;
-/// Do not disturb, head mode, and his timings in seconds (nap, wander, attention).
-type OwnBehaviour = Box<dyn Fn() -> (bool, bool, (u64, u64, u64))>;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tag {
@@ -233,8 +236,10 @@ pub struct Chat {
     page_said: RefCell<String>,
     /// The folded blocks the user opened (page/title), so that a redraw leaves them open.
     opened: RefCell<std::collections::HashSet<String>>,
-    /// What the avatar itself knows for the behaviour page: do not disturb, head mode, the timings.
-    behaviour: RefCell<Option<OwnBehaviour>>,
+    /// Which corner she is in (for the behaviour page), and whether her overlay wants the readouts.
+    corner_left: Cell<bool>,
+    overlay_watches: Cell<bool>,
+    watching: Cell<bool>,
     /// The typed command whose menu is awaited: its line in the log is taken away when the menu
     /// opens, because the command that really runs is the one picked.
     asked_bubble: RefCell<Option<gtk::Label>>,
@@ -293,24 +298,20 @@ fn chars_for(width: i32) -> i32 {
 const READOUT_BAR: i32 = panel::STUDIO_WIDTH - 28;
 
 /// What the empty entry line says.
-const ENTRY_HINT: &str = "Ask Mr. Kiri…   / for commands";
+const ENTRY_HINT: &str = "Ask Abel…   / for commands";
 
 /// His body's own commands: carried out by the avatar, never sent to the core.
 fn body_command(text: &str) -> Option<Body> {
     match text {
-        "/away" => Some(Body::Away),
-        "/quiet" => Some(Body::Quiet),
         "/hide" => Some(Body::Hide),
-        "/monitor" => Some(Body::NextMonitor),
-        "/head" => Some(Body::Head),
-        "/body" => Some(Body::Whole),
+        "/corner" => Some(Body::Corner),
         _ => None,
     }
 }
 
 impl Chat {
     pub fn new(app: &gtk::Application, say_first: Option<String>, type_first: Option<String>, size: (i32, i32)) -> Rc<Chat> {
-        let size = head::chat_size(size.0, size.1);
+        let size = state::chat_size(size.0, size.1);
         let css = gtk::CssProvider::new();
         css.load_from_string(&format!("{CSS}{}", crate::page_view::CSS));
         if let Some(display) = gdk::Display::default() {
@@ -513,7 +514,9 @@ impl Chat {
             filter,
             page_said: RefCell::new(String::new()),
             opened: RefCell::new(std::collections::HashSet::new()),
-            behaviour: RefCell::new(None),
+            corner_left: Cell::new(false),
+            overlay_watches: Cell::new(false),
+            watching: Cell::new(false),
             asked_bubble: RefCell::new(None),
             key_for: RefCell::new(None),
             chosen: Cell::new(0),
@@ -691,7 +694,7 @@ impl Chat {
             chat.connect_grip(grip, index);
         }
 
-        chat.set_tag(Tag::NoSignal, "looking for Mr. Kiri's core…");
+        chat.set_tag(Tag::NoSignal, "looking for Abel's core…");
         chat.connect();
         chat
     }
@@ -711,10 +714,6 @@ impl Chat {
 
     pub fn window(&self) -> &gtk::Window {
         &self.window
-    }
-
-    pub fn width(&self) -> i32 {
-        self.size.get().0
     }
 
     pub fn is_open(&self) -> bool {
@@ -768,13 +767,15 @@ impl Chat {
         for grip in &self.grips {
             grip.set_visible(false); // the full size is not resized by hand
         }
-        self.window.set_keyboard_mode(KeyboardMode::Exclusive);
+        // Never the whole keyboard: she takes it like any window does, when asked for, and another
+        // window can take it back with a click. (Holding it until Esc locked the desktop.)
+        self.window.set_keyboard_mode(KeyboardMode::OnDemand);
         self.lay_out_full();
         self.draw_readouts();
         self.window.present();
         self.entry.grab_focus();
         self.scroll_down();
-        self.send(&ToCore::Watch { on: true });
+        self.sync_watch();
         self.tell_body(Body::Panel(panel::Size::Full));
         self.tell_body(Body::Shown(true));
     }
@@ -804,9 +805,29 @@ impl Chat {
     }
 
     /// Undo what only the full size has (called before the size changes away from it).
-    /// Who says what the avatar itself knows for the behaviour page.
-    pub fn on_behaviour(&self, tell: impl Fn() -> (bool, bool, (u64, u64, u64)) + 'static) {
-        self.behaviour.replace(Some(Box::new(tell)));
+    /// Is a question waiting for the user's yes or no?
+    pub fn asking(&self) -> bool {
+        self.pending.borrow().is_some()
+    }
+
+    /// Which corner she is in, for the behaviour page.
+    pub fn set_corner(&self, left: bool) {
+        self.corner_left.set(left);
+        self.refresh_page();
+    }
+
+    /// Her overlay is on the screen (or gone): the readouts are wanted for it too.
+    pub fn watch_for_overlay(&self, on: bool) {
+        self.overlay_watches.set(on);
+        self.sync_watch();
+    }
+
+    /// Ask the core for the readouts while anything shows them, and stop when nothing does.
+    fn sync_watch(&self) {
+        let wanted = self.overlay_watches.get() || self.panel_size.get() == panel::Size::Full;
+        if self.watching.replace(wanted) != wanted {
+            self.send(&ToCore::Watch { on: wanted });
+        }
     }
 
     /// Show this tab: the conversation, or one of the pages (which is asked for now).
@@ -856,13 +877,7 @@ impl Chat {
         if !pages::accepts(self.tab.get(), self.panel_size.get() == panel::Size::Full, page) {
             return;
         }
-        let own = match (self.tab.get(), self.behaviour.borrow().as_ref()) {
-            (Tab::Behaviour, Some(tell)) => {
-                let (quiet, head, timings) = tell();
-                pages::own_behaviour(quiet, head, timings)
-            }
-            _ => Vec::new(),
-        };
+        let own = if self.tab.get() == Tab::Behaviour { pages::own_behaviour(self.corner_left.get()) } else { Vec::new() };
         let weak = self.me.borrow().clone();
         let tell: page_view::Tell = Rc::new(move |act| {
             if let Some(chat) = weak.upgrade() {
@@ -907,7 +922,6 @@ impl Chat {
     fn leave_full(&self) {
         self.show_tab(Tab::Chat);
         self.tabs.set_visible(false);
-        self.send(&ToCore::Watch { on: false });
         self.outer.remove_css_class("kiri-full");
         self.outer.set_size_request(-1, -1);
         self.studio.set_visible(false);
@@ -1058,10 +1072,6 @@ impl Chat {
         self.tell_body(Body::Shown(false));
     }
 
-    pub fn toggle(&self) {
-        if self.is_open() { self.close() } else { self.open() }
-    }
-
     pub fn place(&self, place: Place) {
         if self.panel_size.get() == panel::Size::Full {
             self.place.set(place); // kept for when it is small again; the full size has its own place
@@ -1074,7 +1084,7 @@ impl Chat {
         match place {
             Place::Corner { right, bottom } => (set(Edge::Right, Some(right)), set(Edge::Bottom, Some(bottom)), set(Edge::Left, None), set(Edge::Top, None)),
             Place::Below { left, top } => (set(Edge::Left, Some(left)), set(Edge::Top, Some(top)), set(Edge::Right, None), set(Edge::Bottom, None)),
-            Place::Above { left, bottom } => (set(Edge::Left, Some(left)), set(Edge::Bottom, Some(bottom)), set(Edge::Right, None), set(Edge::Top, None)),
+            Place::TopRight { right, top } => (set(Edge::Right, Some(right)), set(Edge::Top, Some(top)), set(Edge::Left, None), set(Edge::Bottom, None)),
         };
         self.place.set(place);
         self.show_grip();
@@ -1087,8 +1097,8 @@ impl Chat {
         }
         let free = match self.place.get() {
             Place::Corner { .. } => 0, // anchored bottom-right: grows up and to the left
-            Place::Above { .. } => 1,  // anchored bottom-left: grows up and to the right
             Place::Below { .. } => 2,  // anchored top-left: grows down and to the right
+            Place::TopRight { .. } => 99, // anchored top-right: there is no grip in its free corner
         };
         for (index, grip) in self.grips.iter().enumerate() {
             grip.set_visible(index == free);
@@ -1151,7 +1161,7 @@ impl Chat {
                 1 => (width + dx, height - dy),
                 _ => (width + dx, height + dy),
             };
-            let size = head::chat_size(wanted.0, wanted.1);
+            let size = state::chat_size(wanted.0, wanted.1);
             if chat.size.replace(size) != size {
                 chat.apply_size();
             }
@@ -1220,7 +1230,7 @@ impl Chat {
         }
         let filters = gio::ListStore::new::<gtk::FileFilter>();
         filters.append(&images);
-        let dialog = gtk::FileDialog::builder().title("An image for Mr. Kiri").modal(false).filters(&filters).build();
+        let dialog = gtk::FileDialog::builder().title("An image for Abel").modal(false).filters(&filters).build();
         if let Some(pictures) = glib::user_special_dir(glib::UserDirectory::Pictures).filter(|folder| folder.is_dir()) {
             dialog.set_initial_folder(Some(&gio::File::for_path(pictures)));
         }
@@ -1233,9 +1243,7 @@ impl Chat {
         dialog.open_multiple(gtk::Window::NONE, gio::Cancellable::NONE, move |chosen| {
             let Some(chat) = weak.upgrade() else { return };
             if chat.panel_size.get() != panel::Size::Closed {
-                if full && chat.panel_size.get() == panel::Size::Full {
-                    chat.window.set_keyboard_mode(KeyboardMode::Exclusive);
-                }
+                let _ = full;
                 chat.window.present();
                 chat.entry.grab_focus();
             }
@@ -1273,7 +1281,7 @@ impl Chat {
         clipboard.read_texture_async(gio::Cancellable::NONE, move |found| {
             let (Some(chat), Ok(Some(texture))) = (weak.upgrade(), found) else { return };
             if chat.connection.borrow().is_none() {
-                return chat.note("Mr. Kiri's core is not running, so the image went nowhere.");
+                return chat.note("Abel's core is not running, so the image went nowhere.");
             }
             chat.pastes.set(chat.pastes.get().wrapping_add(1));
             let image = texture.save_to_png_bytes();
@@ -1458,7 +1466,7 @@ impl Chat {
             self.end_key_entry();
             match protocol::key_value(input) {
                 Some(value) if self.connection.borrow().is_some() => self.send(&ToCore::KeySet { name, value }),
-                Some(_) => self.note("Mr. Kiri's core is not running, so the key was not stored."),
+                Some(_) => self.note("Abel's core is not running, so the key was not stored."),
                 None => self.note("That is not a key I can store (empty, too long, or more than one line). Nothing was stored."),
             }
             return;
@@ -1505,7 +1513,7 @@ impl Chat {
             Typed::Notice(text) => self.note(text),
             Typed::Send(message) => {
                 if self.connection.borrow().is_none() {
-                    self.note("Mr. Kiri's core is not running, so nobody is there to answer.");
+                    self.note("Abel's core is not running, so nobody is there to answer.");
                     return;
                 }
                 if let ToCore::UserMessage { text, .. } = &message
@@ -1779,7 +1787,11 @@ impl Chat {
         // opened). Anything that sends data off the machine is always asked here, in full.
         let lines = crate::bubble::ask_lines(details);
         let whole = lines.last().map(String::as_str) != Some(crate::bubble::NOT_WHOLE);
-        if level != "cloud" && whole && !self.is_open() && self.heard.borrow().is_some() {
+        // With the box closed a question never opens it over what the user is typing: it is asked
+        // on her notice card, short, with its two buttons (and a spoken yes or no after a spoken
+        // request). Anything that sends data off the machine, or does not fit the card, is shown
+        // in the box in full, which then comes up WITHOUT taking the keyboard.
+        if level != "cloud" && whole && !self.is_open() {
             let (you, ask_id) = (self.heard.borrow().clone(), self.pending.borrow().clone());
             let say = crate::bubble::Say { you, text: Some(summary.to_string()), ask: Some(lines), ask_id: ask_id.clone(), ..Default::default() };
             if let Some(id) = ask_id {
@@ -1787,7 +1799,10 @@ impl Chat {
             }
             return self.bubble(say);
         }
-        self.open(); // he needs an answer: the box comes up by itself, the keyboard stays where the user clicks
+        if !self.is_open() {
+            self.tell_body(Body::Overlay(overlay::Event::Notice)); // she is there for it, and the box is placed by her
+            self.show_without_focus();
+        }
     }
 
     // --- what the core says ------------------------------------------------------------------------
@@ -1795,9 +1810,12 @@ impl Chat {
     fn handle(self: &Rc<Self>, message: FromCore) {
         match message {
             FromCore::Hello { protocol } if protocol != protocol::VERSION => {
-                self.set_tag(Tag::NoSignal, "Mr. Kiri's core speaks another version of the protocol: restart both.");
+                self.set_tag(Tag::NoSignal, "Abel's core speaks another version of the protocol: restart both.");
             }
             FromCore::Hello { .. } => {
+                // A new connection knows nothing: if something shows the readouts, ask for them again.
+                self.watching.set(false);
+                self.sync_watch();
                 self.set_tag(Tag::Standby, "");
                 self.tell_body(Body::Mood(Mood::Idle));
                 if let Some(text) = self.say_first.take() {
@@ -1879,7 +1897,7 @@ impl Chat {
                 self.tell_body(Body::Answered(text.chars().count()));
                 if let Some(you) = self.heard.take().filter(|_| !self.is_open()) {
                     // The answer to something said aloud, the box closed: typed out in his bubble.
-                    self.bubble(crate::bubble::Say { you: Some(you), heading: None, text: Some(text.clone()), pace: protocol::typing_pace(typing_ms), ask: None, ask_id: None });
+                    self.bubble(crate::bubble::Say { you: Some(you), heading: None, text: Some(text.clone()), pace: protocol::typing_pace(typing_ms), ask: None, ask_id: None, stay: false });
                 }
                 if !actions.is_empty() {
                     let ran: Vec<String> = actions.iter().map(|a| format!("· {} → {}", a.tool, a.error_code.as_deref().unwrap_or(&a.outcome))).collect();
@@ -2002,10 +2020,10 @@ impl Chat {
                 card.append(&self.text_label(&text, "kiri-notice-text"));
                 self.add(&card);
                 if !self.is_open() && self.pending.borrow().is_some() {
-                    self.open(); // a question waits in his bubble: it must not be covered, so the box takes both
+                    self.show_without_focus(); // a question waits on her card: it must not be covered, so the box takes both (and no keyboard)
                 } else if !self.is_open() {
                     // Said in his speech bubble; the card is in the conversation for later.
-                    self.bubble(crate::bubble::Say { heading: Some(shown_heading), text: Some(text), ..Default::default() });
+                    self.bubble(crate::bubble::Say { heading: Some(shown_heading), text: Some(text), stay: true, ..Default::default() }); // a notice stays until she is put away
                 }
                 self.scroll_down();
             }
@@ -2023,10 +2041,23 @@ impl Chat {
                 "close" => self.request(panel::Request::Close),
                 _ => {} // a word this avatar does not know: nothing happens
             },
-            FromCore::Status { brain, model, gpu_used_mb, gpu_total_mb, resting } => {
-                self.status.replace(panel::Status { brain, model, gpu_used_mb, gpu_total_mb, resting });
+            FromCore::Status(status) => {
+                self.tell_body(Body::Load(status.load()));
+                self.status.replace(status);
                 self.draw_readouts();
             }
+            FromCore::Overlay { action } => {
+                let event = match action.as_str() {
+                    "toggle" => overlay::Event::Toggle,
+                    "show" => overlay::Event::Show,
+                    "hide" => overlay::Event::Hide,
+                    "chat" => overlay::Event::Chat,
+                    _ => return, // a word this avatar does not know: nothing happens
+                };
+                self.tell_body(Body::Overlay(event));
+            }
+            FromCore::Brain { colour, .. } => self.tell_body(Body::Colour(overlay::Colour::named(&colour))),
+            FromCore::Word => self.tell_body(Body::Word),
             FromCore::SettingsDone { field, ok } => {
                 if let Some(name) = field.strip_prefix("keys.").filter(|_| ok) {
                     self.note(&format!("Key {name}: stored."));
@@ -2049,7 +2080,7 @@ impl Chat {
 
     fn connect(self: &Rc<Self>) {
         let Some(path) = socket_path().filter(|p| p.exists()) else {
-            self.lost("Mr. Kiri's core is not running.");
+            self.lost("Abel's core is not running.");
             return;
         };
         let weak = Rc::downgrade(self);
@@ -2061,7 +2092,7 @@ impl Chat {
                     chat.connection.replace(Some(connection));
                     chat.read_next(lines);
                 }
-                Err(_) => chat.lost("Mr. Kiri's core is not answering."),
+                Err(_) => chat.lost("Abel's core is not answering."),
             }
         });
     }
@@ -2078,7 +2109,7 @@ impl Chat {
                     }
                     chat.read_next(stream);
                 }
-                _ => chat.lost("Mr. Kiri's core went away."),
+                _ => chat.lost("Abel's core went away."),
             }
         });
     }

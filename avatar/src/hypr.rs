@@ -1,22 +1,16 @@
-//! What the avatar asks Hyprland, all of it read-only: where the mouse pointer is, which windows
-//! and monitors there are, and what is happening (a window opened, a workspace changed).
+//! What the avatar asks Hyprland, all of it read-only: where the pointer is (for resizing the chat
+//! box by its grip) and which monitor the user is working on (she appears there).
 //!
-//! A Wayland program is only told about its own windows. To look at the pointer anywhere on the
-//! desktop, or to know where other windows are, the avatar asks the compositor through Hyprland's
-//! own sockets (the ones `hyprctl` uses). It sends the three requests below and nothing else, ever:
-//! it never asks Hyprland to do anything.
+//! A Wayland program is only told about its own windows, so it asks the compositor through
+//! Hyprland's own socket (the one `hyprctl` uses). It sends the two requests below and nothing
+//! else, ever: it never asks Hyprland to do anything.
 
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use gtk::prelude::*;
-use gtk::{gio, glib};
-use gtk4 as gtk;
-
-use crate::head::parse_cursor;
-use crate::world::{self, Event, Monitor, Window};
+use crate::state::parse_cursor;
 
 const MAX_REPLY_BYTES: u64 = 2 * 1024 * 1024;
 
@@ -43,36 +37,26 @@ pub fn cursor() -> Option<(i32, i32)> {
     parse_cursor(&ask("cursorpos", 40)?)
 }
 
-/// The windows there are now (empty when Hyprland cannot be asked).
-pub fn windows() -> Vec<Window> {
-    ask("j/clients", 200).map(|json| world::parse_windows(&json)).unwrap_or_default()
+/// The name of the monitor the user is working on (for example "DP-2"), or None.
+pub fn focused_monitor() -> Option<String> {
+    focused_in(&ask("j/monitors", 200)?)
 }
 
-pub fn monitors() -> Vec<Monitor> {
-    ask("j/monitors", 200).map(|json| world::parse_monitors(&json)).unwrap_or_default()
+/// The focused monitor's name in Hyprland's list of monitors.
+pub fn focused_in(json: &str) -> Option<String> {
+    let found: serde_json::Value = serde_json::from_str(json).ok()?;
+    found.as_array()?.iter().find(|monitor| monitor.get("focused").and_then(serde_json::Value::as_bool) == Some(true))?.get("name")?.as_str().map(str::to_string)
 }
 
-/// Call `on_event` for everything Hyprland reports, for as long as the program runs: with the event
-/// when it is one that matters to him (None for the rest), and whether it is something the user
-/// did (a sign that someone is there). Reading is asynchronous on GTK's event loop: nothing runs
-/// while nothing happens.
-pub fn listen(on_event: impl Fn(Option<Event>, bool) + 'static) {
-    let Some(path) = socket(".socket2.sock") else { return };
-    gio::SocketClient::new().connect_async(&gio::UnixSocketAddress::new(&path), gio::Cancellable::NONE, move |result| {
-        let Ok(connection) = result else { return };
-        // The stream keeps the connection open for as long as it is being read.
-        let lines = gio::DataInputStream::new(&connection.input_stream());
-        read_next(lines, std::rc::Rc::new(on_event));
-    });
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-fn read_next(lines: gio::DataInputStream, on_event: std::rc::Rc<dyn Fn(Option<Event>, bool)>) {
-    let stream = lines.clone();
-    lines.read_line_utf8_async(glib::Priority::DEFAULT, gio::Cancellable::NONE, move |result| {
-        // When Hyprland ends, the stream ends, and so does this.
-        if let Ok(Some(line)) = result {
-            on_event(world::parse_event(&line), world::is_user_action(&line));
-            read_next(stream, on_event);
-        }
-    });
+    #[test]
+    fn the_monitor_in_use_is_the_focused_one() {
+        let two = r#"[{"name":"DP-2","focused":false,"x":0},{"name":"HDMI-A-2","focused":true,"x":1920}]"#;
+        assert_eq!(focused_in(two), Some("HDMI-A-2".to_string()));
+        assert_eq!(focused_in(r#"[{"name":"DP-2","focused":false}]"#), None);
+        assert_eq!((focused_in("[]"), focused_in("garbage"), focused_in(r#"{"name":"x"}"#), focused_in(r#"[{"focused":true}]"#)), (None, None, None, None));
+    }
 }

@@ -1,0 +1,92 @@
+//! The little the avatar remembers between runs (the chat box's size, which corner she is in),
+//! and two small helpers that have no better home.
+
+use std::path::PathBuf;
+
+/// The chat box's size limits: its width, and the height of its list of messages.
+pub const CHAT_WIDTH: (i32, i32) = (300, 720);
+pub const CHAT_HEIGHT: (i32, i32) = (140, 800);
+
+/// A chat box size kept inside the limits.
+pub fn chat_size(width: i32, height: i32) -> (i32, i32) {
+    (width.clamp(CHAT_WIDTH.0, CHAT_WIDTH.1), height.clamp(CHAT_HEIGHT.0, CHAT_HEIGHT.1))
+}
+
+/// Hyprland's answer to "where is the pointer": "x, y".
+pub fn parse_cursor(text: &str) -> Option<(i32, i32)> {
+    let (x, y) = text.trim().split_once(',')?;
+    Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Remembered {
+    pub chat_width: i32,
+    pub chat_height: i32,
+    /// She is in the top-left corner (else the top-right one).
+    pub corner_left: bool,
+}
+
+impl Default for Remembered {
+    fn default() -> Self {
+        Remembered { chat_width: 380, chat_height: 340, corner_left: false }
+    }
+}
+
+impl Remembered {
+    /// Read what was saved. Anything missing or odd is the default: an old file (from when she was
+    /// a drawn character, with many more fields) reads fine.
+    pub fn parse(json: &str) -> Remembered {
+        let found: serde_json::Value = serde_json::from_str(json).unwrap_or(serde_json::Value::Null);
+        let usual = Remembered::default();
+        let number = |key: &str, usual: i32| found.get(key).and_then(serde_json::Value::as_i64).and_then(|n| i32::try_from(n).ok()).unwrap_or(usual);
+        let (chat_width, chat_height) = chat_size(number("chat_width", usual.chat_width), number("chat_height", usual.chat_height));
+        Remembered { chat_width, chat_height, corner_left: found.get("corner_left").and_then(serde_json::Value::as_bool).unwrap_or(false) }
+    }
+
+    pub fn to_json(&self) -> String {
+        serde_json::json!({ "chat_width": self.chat_width, "chat_height": self.chat_height, "corner_left": self.corner_left }).to_string()
+    }
+}
+
+/// Where it is kept.
+pub fn file() -> Option<PathBuf> {
+    let state = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from).filter(|p| p.is_absolute());
+    let state = state.or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")))?;
+    Some(state.join("kiri").join("avatar.json"))
+}
+
+pub fn load() -> Remembered {
+    file().and_then(|path| std::fs::read_to_string(path).ok()).map(|json| Remembered::parse(&json)).unwrap_or_default()
+}
+
+/// Her own small state file; if it cannot be written she simply starts with the defaults next time.
+pub fn save(remembered: &Remembered) {
+    let Some(path) = file() else { return };
+    if let Some(folder) = path.parent() {
+        let _ = std::fs::create_dir_all(folder);
+    }
+    let _ = std::fs::write(path, remembered.to_json());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_remembered_survives_a_round_trip_and_odd_files() {
+        let mine = Remembered { chat_width: 500, chat_height: 300, corner_left: true };
+        assert_eq!(Remembered::parse(&mine.to_json()), mine);
+        assert_eq!(Remembered::parse("not json"), Remembered::default());
+        assert_eq!(Remembered::parse(r#"{"chat_width": 99999, "chat_height": -4, "corner_left": "yes"}"#), Remembered { chat_width: CHAT_WIDTH.1, chat_height: CHAT_HEIGHT.0, corner_left: false });
+        // A file from when she was a drawn character: its other fields are simply not hers any more.
+        let old = r#"{"head_mode":true,"head_x":40,"hidden":true,"monitor":"DP-2","chat_width":420,"chat_height":360,"quiet":true,"body_x":900}"#;
+        assert_eq!(Remembered::parse(old), Remembered { chat_width: 420, chat_height: 360, corner_left: false });
+    }
+
+    #[test]
+    fn the_pointer_is_read_from_hyprlands_answer() {
+        assert_eq!(parse_cursor("1200, 340\n"), Some((1200, 340)));
+        assert_eq!(parse_cursor("-5,7"), Some((-5, 7)));
+        assert_eq!((parse_cursor("nowhere"), parse_cursor("1,"), parse_cursor("")), (None, None, None));
+    }
+}
