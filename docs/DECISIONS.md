@@ -473,3 +473,30 @@ Neovim never saw the line (checked by having the editor write down its own argum
 told the line as `FILE -c 287`. And "it is open at line 287" is no longer said on trust: Neovim is started
 with a socket and asked which line it is on; the tool's result says `verified` true or false, and she is
 told to say which.
+
+## 2026-12-09: Mr. Kiri becomes Abel: an overlay that is hidden until called
+
+After a week of daily use the owner reworked the project's face. The sprite character that lived on the
+desktop (wandering, sitting on windows, a speech bubble over his head) is gone; the state before is the tag
+`kiri-v1`. What replaces it:
+
+- **Hidden by default.** She appears for the owner's key, a notice, a spoken exchange (and later a wake word).
+  The rule is a three-line state machine (`overlay.rs`): the key and a notice make her stay until put away; a
+  spoken exchange brings her and lets her leave by herself.
+- **She can never block the desktop.** The old full panel held the keyboard exclusively until Esc, and the
+  small chat box took the focus whenever it opened, also for a notice or a question: with it up the owner
+  could not type or move windows. Now the overlay surface has no keyboard interactivity and an empty input
+  region; no surface is ever keyboard-exclusive; the chat box takes the keyboard only when the owner opens it
+  (`kiri chat`, or the full panel), and a question never opens it with focus: it is asked on her card, or the
+  box appears without the keyboard. Checked live: the focused window is the same before and after she
+  appears and after a notice.
+- **A procedural orb, drawn on the CPU.** A GPU shader was the obvious way, but the local model fills the
+  video memory, and with it full a new graphics context cannot even be created (that broke the owner's
+  screenshots in November). The mist is computed per pixel on a 72 by 72 grid at 20 pictures a second and
+  scaled to 190 pixels: about 2% of one core while shown, nothing while hidden (the clock runs only while the
+  orb is mapped), 6.6 MB of private memory at start against about 22 MB for the sprite character.
+- **Her colour is the brain** (a `colour` per brain profile; green on this machine and blue elsewhere unless
+  set), told by the core in a `brain` message; **her pulse is her speech**: the core sends one `word` event
+  per word at the pace the voice reported.
+- **Kept:** the core, the tools, the rules, the audit log, saved chats, memory, voice, images, the panel's
+  pages. **Dropped with the character:** the behaviour engine, sprites and faces, the tray icon.

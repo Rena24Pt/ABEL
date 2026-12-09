@@ -1,11 +1,13 @@
-# Mr. Kiri
+# Abel
 
-A living desktop companion with a real agent brain: a local AI model for everyday questions, a cloud
-agent for the hard ones, and security by design.
+**A.B.E.L.: Adaptive Bridge for Edge and Local models.** A personal AI system for the desktop: a local model
+for everyday questions, cloud brains for the hard ones, typed tools instead of a shell, and security by design.
+On the screen she is a quiet orb in a corner that appears when called and never gets in the way.
 
-> Work in progress: the brain is built (local model, cloud agent, everyday tools); the avatar is next. See the
-> [roadmap](#roadmap). The rules it is built to are in
-> [`docs/PRINCIPLES.md`](docs/PRINCIPLES.md); every decision and its reason in
+> Abel is the rework of this project's first form, Mr. Kiri (a sprite character that lived on the desktop):
+> that state is the tag `kiri-v1`. The brain, the tools, the rules and the audit log are the same; the body,
+> the manner and the chat window are being rebuilt. See the [roadmap](#roadmap). The rules it is built to are
+> in [`docs/PRINCIPLES.md`](docs/PRINCIPLES.md); every decision and its reason in
 > [`docs/DECISIONS.md`](docs/DECISIONS.md).
 
 ## What it can do now
@@ -163,9 +165,9 @@ uv run python -m kiri_core "where is my hyprland config?"     # one question
 The full user guide is [`core/src/kiri_core/guide.md`](core/src/kiri_core/guide.md); the same text is shown
 inside the terminal by `/guide` and `/guide TOPIC`.
 
-`/load NAME` loads a local model and `/unload` frees its memory. Mr. Kiri never picks a model himself: a question
+`/load NAME` loads a local model and `/unload` frees its memory. Abel never picks a model herself: a question
 asked while none is loaded brings back the one you used last (its name is kept beside the audit log), and with
-nothing to go by he says so.
+nothing to go by she says so.
 
 In the dev terminal: `/help`, `/guide`, `/cd` (the current folder), `/cloud`, `/brain` (list and switch brains), `/model` (list the local models, `/model NAME` to switch,
 `/model unload` to free the VRAM), `/reset` (forget the conversation), `/quit` or Ctrl-D. Ctrl-C
@@ -191,20 +193,20 @@ paths = ["~/Documents/Notes"]    # unless you share one yourself with /cloud --f
 
 [assistant]                                      # optional places for two single-purpose tools
 system_map = "~/Documents/system-map"            # Markdown documents about this machine (system_map reads them)
-notes_file = "~/Documents/Notes/Mr. Kiri notes.md"   # the one file add_note appends to
+notes_file = "~/Documents/Notes/Abel notes.md"   # the one file add_note appends to
 editable = ["~/Documents/Notes"]                 # where write_note and replace_in_note may write
 address = "sir"                                  # how he addresses you (optional)
 ```
 
 The system map is a folder you write yourself: an overview (`SKILL.md`), one document per area in
-`references/`, generated facts in `generated/`, plus `OPEN-ISSUES.md` and `CHANGELOG.md`. Mr. Kiri reads
+`references/`, generated facts in `generated/`, plus `OPEN-ISSUES.md` and `CHANGELOG.md`. Abel reads
 only those documents, and what they say stays local: after using the map, the model cannot send the
 conversation to the cloud.
 
 Once a conversation has read from a local-only folder, the local model can no longer propose sending
 anything from that conversation to the cloud (until `/reset`): notes cannot leave inside a task text.
 
-`brains.toml`: the models Mr. Kiri can think with, each with its own settings and tools. Without this file
+`brains.toml`: the models Abel can think with, each with its own settings and tools. Without this file
 there is one brain, taken from the `KIRI_LLM_*` environment variables, with every tool.
 
 ```toml
@@ -212,7 +214,7 @@ there is one brain, taken from the `KIRI_LLM_*` environment variables, with ever
 chat = "main"                        # the brain you talk to
 
 [brains.main]
-kind = "tools"                       # an OpenAI-compatible server that uses Mr. Kiri's typed tools
+kind = "tools"                       # an OpenAI-compatible server that uses Abel's typed tools
 url = "http://127.0.0.1:8080/v1"
 
 [brains.reader]
@@ -287,7 +289,7 @@ oversized output. Each security check was also verified by breaking it on purpos
 fails.
 
 **Evaluation.** [`eval/cases.jsonl`](eval/cases.jsonl) holds everyday requests in plain words with what
-should happen. This is how a local model is checked before it becomes Mr. Kiri's brain:
+should happen. This is how a local model is checked before it becomes Abel's brain:
 
 ```bash
 KIRI_LLM_BASE_URL=http://127.0.0.1:8080/v1 uv run python -m kiri_core.evaluation
@@ -297,132 +299,50 @@ Every case runs on a fresh fake home folder, and every confirmation is declined,
 sent anywhere. Reports are in [`eval/results/`](eval/results/); the latest: Inkling 2 Mini passes 39 of 40
 with 23 tools on offer.
 
-## The avatar (work in progress)
+## Abel on the screen
 
-`avatar/` is a small Rust program (GTK4 with layer-shell) that shows Mr. Kiri on the desktop: a transparent
-window on the compositor's overlay layer, pinned to a screen corner. While idle he stands still, sways once
-every few seconds, blinks, and the glitch marks on his head twitch on their own. Clicks go through everywhere except
-on the character. It needs a Wayland compositor with layer-shell (Hyprland, Sway and
-others) and the `gtk4` and `gtk4-layer-shell` libraries.
+`avatar/` (Rust, GTK4 with layer-shell surfaces on Wayland). It only shows: it decides nothing and does
+nothing on the system.
 
-```bash
-cd avatar
-cargo run --release        # cargo test runs its unit tests
-```
+- **Hidden until called.** She appears for a key (`kiri show`), for a notice (a finished coding-agent task, a
+  reminder, `kiri notify`), and while spoken to. After a notice she stays until put away with the key; after
+  a spoken exchange she leaves by herself. The rules are a small state machine with tests (`overlay.rs`).
+- **Never in the way.** The overlay has no keyboard interactivity and an empty input region: typing and
+  clicking go through it. Only the chat line takes the keyboard, and only when it is asked for (`kiri chat`);
+  a question's card takes clicks only while it shows its two buttons.
+- **The orb** (`orb.rs`): a mist with an edge that is never a circle, computed per pixel on the CPU at a
+  small size and scaled up. No video memory (the local model fills it), no extra library; about 2% of one
+  core while she is shown, nothing while hidden, about 7 MB of memory. Its colour is the brain that answers
+  (green on this machine, blue for a cloud brain, red for one the owner marks), it brightens with every
+  spoken word, and the mist moves faster while she thinks.
+- **A readout** under it (processor, memory, graphics load, video memory), **a card** for notices, spoken
+  exchanges and yes-or-no questions, and **the chat box** with the full panel of pages behind it.
 
-It is built to cost little while it is always on: idle, it uses about 20 MB of memory, about 0.1% of one
-CPU core and no video memory (it draws with the CPU by default, so the local model keeps the
-GPU; set `GSK_RENDERER` to choose another renderer).
-
-Animations are sprite strips in `assets/sprites/`: one PNG per clip (`<name>.png`, a grid of equally sized
-frames on a transparent background) and an entry in `clips.json` with `name`, `count`, `fps`, `cellWidth`,
-`cellHeight`, `columns`, `rows` and `loop`. An optional `glitchRegion` (`[x, y, width, height]` inside a
-frame) marks where the red and cyan glitch marks on the head are; the avatar lifts them out of the drawing
-and animates them. The region must cover the head in every frame and stay clear of other colour (the tie).
-**What he does with his body.** Each animation is one strip in `assets/sprites/`:
-
-| Clip | When it plays |
-|---|---|
-| `idle` | standing; played once, then held still for a while, so he is not in constant motion |
-| `wave` | when he appears, when you say hello, when he wants attention |
-| `think_start`, `think` | hand to his chin while the brain works, with the loading wheel on his screen |
-| `talk_gesture` | with a long answer |
-| `grab_start`, `grab`, `grab_end` | picked up with the mouse, carried, set down |
-| `sit_down`, `sit` | on a window's top edge he sits, his seat on the edge and his legs over it (`seatPivotY` says where his seat is); he goes there by himself when a window opens floating or is made floating, and back to the floor when it closes or is tiled again; he stands up again (the same pictures backwards) before he leaves |
-| `walk` | short level stretches on the floor; mirrored by code to walk left |
-
-Only the two he rests in (`idle`, `sit`) stay in memory; the others are loaded when they play and let go after.
-
-**Newer clips are drawn blank:** his TV screen empty and his tie dark (`"blank": true`, with `headRegion`
-saying where his head is; the tie is looked for under the screen, or where an optional `tieRegion` says). On those the avatar draws everything that
-changes: his face (a drawing from `assets/faces/`, with a closed-eyes version made from it for blinking), the
-cyan and red glitch marks, a loading wheel while he thinks, and the tie's "ON AIR" lit in red while he is busy
-with you and dark when he is left to himself. The older clips have a face painted in; for those:
-
-An optional `eyeRegion` holds his eyes and brows (not the whole mouth) and lets him blink.
-`headRegion` (his head in the first frame) and `faceRegion` (the TV's screen, edge included) make head mode
-possible.
-`cargo run --release -- --clip NAME` previews one clip in a loop.
-
-**Chat:** start the core with `uv run python -m kiri_core --serve` (in `core/`), then left-click Mr. Kiri: a
-chat box opens next to him. Type a question and press Enter; the answer appears with the tools that really
-ran. When the core needs a yes (a note, a commit, a cloud task), a card shows exactly what would happen, with
-Yes and No; Esc or closing the box means no. Type `/` to see the commands (`/load`, `/unload`, `/brain`, `/cloud`,
-`/guide`, ...): suggestions appear as you type, Tab or a click takes one, the arrow keys move between them.
-After each answer the box shows how full the model's context is. If the core is not running the box says so and finds it by itself once it
-starts. `--chat` opens the box at start, `--say TEXT` sends one message.
-
-The box is styled after him (a dark TV panel, a tag that reads STANDBY, ON AIR or NO SIGNAL, his red and cyan
-glitch beside his answers) and can be resized by dragging the grip in its free corner; the size is remembered.
-The up arrow brings back what was typed before. Four commands concern his body and are handled by the avatar
-itself: `/hide`, `/monitor`, `/head`, `/body`.
-
-**Hiding him and moving him:** his head is an icon in the bar's tray (StatusNotifierItem). A click on it hides
-him or brings him back, a middle click moves him to the next monitor, and a right click opens a small menu
-(hide or show, head or full body, other monitor, chat box). `/hide` and `/monitor` do the same from the chat
-box, and the head can be dragged to the other monitor: it stops at the edge and hops over on release. Starting `kiri-avatar` again while it runs brings him
-back too. Hidden, he draws nothing.
-
-**Living on the desktop** (Hyprland): he travels by glitch teleport: he breaks into strips with bars in his
-red and cyan across him, vanishes, and reappears at the new place. When a window opens that he can stand on
-(one with room above it, typically a floating window), he goes and stands on its top edge, and follows it when
-it is moved. When a big tiled window opens on his monitor he goes to the other monitor's floor. When his
-window closes or is hidden he returns to the floor. "Not here" (`/away`, or the tray menu) sends him somewhere
-else, and he does not come back to that window. He stays put while the chat box is open, as a head, and when
-hidden.
-
-He also has a life of his own. Every few minutes he **wanders** to another place: a window he can stand on,
-or a place near a corner of a monitor's floor (never the middle, where you work), more often on the monitor
-in use; at most eight times an hour.
-A short stretch along one level he **walks**; anything else is a teleport. With no sign of you for five
-minutes (the pointer not moving, nothing happening on the desktop) he **naps**: he stands still, eyes closed,
-his screen dimmed, and nothing of him runs until you are back. When a **fullscreen** window is on his
-monitor he gets out of the way and returns when it ends. `--nap-after SECONDS`, `--wander-every SECONDS` and
-`--attention-after SECONDS` change the timing.
-
-You can **pick him up** with the mouse and put him anywhere: he lands on a window's top edge close under his
-feet, or on the floor straight below, and stays there for twenty minutes before he wanders again. Left
-without contact for forty minutes while you are there, he **comes over** to the monitor you are using and
-looks at you with his tie lit; unanswered, he sulks for a few minutes. When he needs a yes or a no he comes
-to your monitor too, so the question appears where you are. **Do not disturb** (`/quiet`, or the tray menu)
-stops the wandering and the asking.
-
-For all this the avatar reads Hyprland's lists of windows and monitors, the pointer's position and its event
-stream, read-only, and never keeps window titles.
-
-**Head mode:** a right click on him switches between the full body and only his head (the TV), a little
-bigger. Drag the head anywhere, onto another monitor too, and it stays there, also after a restart; his face looks toward
-the mouse pointer. `--head` starts in head mode. There is no extra art for it: the head is cut from the idle
-frame and enlarged, and the face is lifted off the screen so it can shift. To know where the pointer is, the
-avatar asks Hyprland (`cursorpos`, read-only), ten times a second; head mode needs Hyprland for that.
-
-`tools/sprite_from_video.py` turns a video of the character on a plain light background into a strip: it cuts
-him out of every frame (including background enclosed between an arm and the body), finds the frames that
-form one seamless loop, and scales them to the sprite size. Its docstring says how to run it.
+Run it by hand: `cd avatar && cargo run --release -- --show`. Tests: `cargo test`.
 
 ## Voice
 
 The voice is a third small program, [`voice/`](voice/) (Python, its own environment). It decides nothing: what it
-hears goes into Mr. Kiri's chat box as text, exactly as if it had been typed, and what he answers it says aloud.
+hears goes into Abel's chat box as text, exactly as if it had been typed, and what she answers it says aloud.
 
 - **Listening when asked:** `kiri listen` (bind it to a key) opens the microphone until you stop talking; the
-  same again ends it early. He comes to the monitor you are on, opens his chat box and shows a microphone on
-  his screen for as long as he listens. Speech is recognised by whisper.cpp (`base.en`, on the CPU, about half a second for
+  same again ends it early. She comes to the monitor you are on, opens her chat box and shows a microphone on
+  her screen for as long as she listens. Speech is recognised by whisper.cpp (`base.en`, on the CPU, about half a second for
   a sentence).
 - **A wake phrase, if you want one:** with `wake_word = true` in `~/.config/kiri/voice.toml` the microphone is
-  listened to all the time, on this machine only, and a sentence that begins with "Mr. Kiri" is taken as a
+  listened to all the time, on this machine only, and a sentence that begins with "Abel" is taken as a
   request. Everything else is recognised and thrown away at once: it is not kept, logged or sent anywhere. Off
   by default.
-- **Blips, by default:** instead of a spoken voice he "talks" in short soft sounds, one for the letters of his
+- **Blips, by default:** instead of a spoken voice she "talks" in short soft sounds, one for the letters of her
   answer, while the chat box types the text out in step with them (as characters do in some games). The
   sound is made from numbers by the voice program itself: no voice model, nothing downloaded. `blip_pitch`
   and `volume` in `voice.toml` shape it; `speak` says which answers get sound (`"all"`, `"spoken"`, `"none"`).
-- **Or a spoken voice** (`sound = "voice"`): Piper, on the CPU. By default he says the answers to what you asked aloud (`speak = "spoken"`;
-  `"all"` or `"none"` change that). `kiri say "..."` makes him say something; `kiri hush` stops him. `volume`
-  sets how loud he is (quiet by default); `kiri voices` lists the installed voices and
-  `kiri say --voice NAME "..."` tries one; `pace` and `expression` shape how he speaks.
+- **Or a spoken voice** (`sound = "voice"`): Piper, on the CPU. By default she says the answers to what you asked aloud (`speak = "spoken"`;
+  `"all"` or `"none"` change that). `kiri say "..."` makes her say something; `kiri hush` stops her. `volume`
+  sets how loud she is (quiet by default); `kiri voices` lists the installed voices and
+  `kiri say --voice NAME "..."` tries one; `pace` and `expression` shape how she speaks.
   `kiri-voice install NAME` downloads another Piper voice (catalogue with samples:
-  <https://rhasspy.github.io/piper-samples/>) and `kiri-voice use NAME` makes it his.
+  <https://rhasspy.github.io/piper-samples/>) and `kiri-voice use NAME` makes it her.
 - **What is heard is not trusted more than what is typed:** it goes through the same agent, tools and
   confirmation cards, and a spoken sentence is never run as a `/command`.
 - **Light when idle:** the models load when first needed and are dropped after three idle minutes (about 35 MB
@@ -430,20 +350,11 @@ hears goes into Mr. Kiri's chat box as text, exactly as if it had been typed, an
 
 ## Persona
 
-Mr. Kiri speaks as a 1930s radio showman who is also an impeccable butler: charming, composed, a little smug,
-and proud of doing small jobs well. The text is [`core/src/kiri_core/persona.md`](core/src/kiri_core/persona.md),
-about 400 tokens, added after the working rules of every chat brain. It is manner only:
-
-- it says itself that it changes none of the rules; confirmation cards are written by the code, not the model;
-- he answers first and flourishes after, keeps paths, commands and numbers exact, says "I cannot" in so many
-  words, and drops the act for errors, risky actions or a user in distress;
-- how he addresses you ("sir" by default) is a local setting, `address` under `[assistant]` in `policy.toml`.
-
-**His face.** The model ends each answer with a line like `[face: smirk]`. The core takes it off the text,
-accepts only one of his fifteen expressions, and sends it to the avatar as a field of its own; the avatar checks
-the name against its own list again and shows that face for a few seconds. An answer with no usable tag simply
-has no face. The local model server does not enforce structured output, which is why this is a checked last line
-and not a JSON reply.
+Abel's manner is a friendly, devoted maid: warm, attentive, concise, quietly very good at her job. It is a
+short text (`core/src/kiri_core/persona.md`, about 300 words, kept under a budget by a test) added after the
+working rules of every chat brain, and it says itself that it is manner only. Its hard rules come first: never
+invent, say "done" only after a tool confirmed it, write warnings plainly before any warmth, no flattery. How
+she addresses the owner is a local setting.
 
 ## Roadmap
 
@@ -456,17 +367,17 @@ and not a JSON reply.
 | 2c | Brain profiles: settings and permissions per model (local, cloud, self-hosted) | done |
 | 3 | Avatar: a transparent, click-through character on the desktop with a chat box (Rust, Wayland) | in progress (done: the connection on both sides, [`docs/ipc-protocol.md`](docs/ipc-protocol.md); the avatar window, head mode, the chat box with confirmations. Open: commands in the chat box, more animations) |
 | 4 | Behaviour: wandering, perching on windows, napping, asking for attention | in progress (done: the glitch teleport, standing on windows, "not here", wandering, walking short stretches, naps, hiding in fullscreen. Open: coming over for attention, a sleeping animation) |
-| 5 | Memory and personality | done: facts about the user that survive a restart, saved and removed only with a yes; a short note about each earlier conversation; `/memory`; his persona, with an expression chosen for every answer |
-| 6 | Proactive messages and reminders | done: `kiri notify "..."` lets your scripts speak through him (he comes over, waves and shows it; shown only, never read by a model), and due reminders are said by him, with a desktop notification as the fallback |
-| 7 | Rest mode while gaming (free the GPU, a stand-in brain answers) | done: a brain you name as the rest brain answers meanwhile, asked or not as its own trust setting says; a fullscreen window with a busy GPU sends him to rest (the model is unloaded); a question meanwhile is offered to the cloud agent after a yes; `/rest on`, `/rest off` |
-| 8 | Voice (local speech-to-text and text-to-speech) | done: push-to-talk on a key, an optional wake phrase ("Mr. Kiri, ..."), answers to spoken questions said aloud; whisper.cpp and Piper, both on the CPU |
+| 5 | Memory and personality | done: facts about the user that survive a restart, saved and removed only with a yes; a short note about each earlier conversation; `/memory`; her persona, with an expression chosen for every answer |
+| 6 | Proactive messages and reminders | done: `kiri notify "..."` lets your scripts speak through her (she comes over, waves and shows it; shown only, never read by a model), and due reminders are said by her, with a desktop notification as the fallback |
+| 7 | Rest mode while gaming (free the GPU, a stand-in brain answers) | done: a brain you name as the rest brain answers meanwhile, asked or not as its own trust setting says; a fullscreen window with a busy GPU sends her to rest (the model is unloaded); a question meanwhile is offered to the cloud agent after a yes; `/rest on`, `/rest off` |
+| 8 | Voice (local speech-to-text and text-to-speech) | done: push-to-talk on a key, an optional wake phrase ("Abel, ..."), answers to spoken questions said aloud; whisper.cpp and Piper, both on the CPU |
 | 9 | Cloud full mode, each risky step approved through the avatar | done: `/cloud --mode full` lets a brain whose profile lists it work in your current folder; every step that changes or runs something is a card; root, system settings, forced pushes and writes outside the folder are refused by rule, and a sandbox keeps the private places unreadable and writes inside the folder |
-| 10 | The avatar as the body of running coding-agent sessions | done on his side: a coding agent's hooks call `kiri session working\|waiting\|done\|error\|gone`; he shows who is at work, and comes over with a card when one needs your OK, finished a real piece of work, or failed. Only the state and the project folder's name are passed on |
-| Later | A control panel: one window, opened and closed with a key, with everything he remembers (facts and conversation notes), settings for him, the model server and the cloud brains, a bigger chat, and information about the project | planned for the end of the roadmap Design: `docs/control-panel-design.md`. All five parts are done (5: the full panel has a row of tabs: saved chats, memory, brains, models, voice, behaviour, privacy, the log and an about page, each described by the core and drawn by one view; 4: the chat box has a full size, opened with `kiri panel`, with his own studio beside the conversation and live readouts; 3: conversations can be saved, sorted into folders with their own instructions and brain, and continued later, each with its own context): commands open a picker (arrows, Enter, Esc) instead of needing typed arguments; every setting can be read and changed through the core, with a card whenever a change widens what he or a brain may do; low-risk actions can be set to "don't ask"; brains and API keys can be added from the chat box |
-| Later | Mr. Kiri as an always-on agent on a home server, with cloud models only, reachable from other devices | idea |
+| 10 | The avatar as the body of running coding-agent sessions | done on her side: a coding agent's hooks call `kiri session working\|waiting\|done\|error\|gone`; she shows who is at work, and comes over with a card when one needs your OK, finished a real piece of work, or failed. Only the state and the project folder's name are passed on |
+| Later | A control panel: one window, opened and closed with a key, with everything she remembers (facts and conversation notes), settings for her, the model server and the cloud brains, a bigger chat, and information about the project | planned for the end of the roadmap Design: `docs/control-panel-design.md`. All five parts are done (5: the full panel has a row of tabs: saved chats, memory, brains, models, voice, behaviour, privacy, the log and an about page, each described by the core and drawn by one view; 4: the chat box has a full size, opened with `kiri panel`, with her own studio beside the conversation and live readouts; 3: conversations can be saved, sorted into folders with their own instructions and brain, and continued later, each with its own context): commands open a picker (arrows, Enter, Esc) instead of needing typed arguments; every setting can be read and changed through the core, with a card whenever a change widens what she or a brain may do; low-risk actions can be set to "don't ask"; brains and API keys can be added from the chat box |
+| Later | Abel as an always-on agent on a home server, with cloud models only, reachable from other devices | idea |
 | Later | Image and video brains: `/image` and `/video` through a media service, with a price card first and the result shown in the panel's chat. Designed, then set aside as rarely needed: `docs/media-brains-design.md` | parked |
-| Later | Teaching mode: he teaches a subject towards a goal the owner states. He first finds where the owner's understanding ends, plans the steps from there to the goal (a plan that can be seen and that changes with the answers), teaches each step as predict, explain, check, repairs a confusion before building on it, and gives separate practice sessions. What was taught is kept as plain, readable records, not as ratings. Inspired by [LearnHarness](https://github.com/amosblomqvist/learnharness) (AGPL-3.0; ideas only, no code) | idea |
+| Later | Teaching mode: she teaches a subject towards a goal the owner states. She first finds where the owner's understanding ends, plans the steps from there to the goal (a plan that can be seen and that changes with the answers), teaches each step as predict, explain, check, repairs a confusion before building on it, and gives separate practice sessions. What was taught is kept as plain, readable records, not as ratings. Inspired by [LearnHarness](https://github.com/amosblomqvist/learnharness) (AGPL-3.0; ideas only, no code) | idea |
 
 Inspired by [capri-syn](https://github.com/HaseebKhalid1507/capri-syn) and
 [capri-desktop](https://github.com/lachydotmcg/capri-desktop) (ideas only: no code or art from either;
-Mr. Kiri is an original character).
+Abel is an original character).

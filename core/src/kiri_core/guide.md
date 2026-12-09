@@ -1,6 +1,6 @@
 # Abel: user guide
 
-How to use Abel and how to set him up. Inside the dev terminal, `/guide` lists these topics and
+How to use Abel and how to set her up. Inside the dev terminal, `/guide` lists these topics and
 `/guide TOPIC` shows one of them.
 
 ## Start
@@ -15,7 +15,7 @@ What you need running, and how to start a conversation.
    uv run python -m kiri_core
    ```
 
-   If you have no `brains.toml` yet (see `/guide brains`), tell him where the server is first:
+   If you have no `brains.toml` yet (see `/guide brains`), tell her where the server is first:
    `export KIRI_LLM_BASE_URL=http://127.0.0.1:8080/v1`.
 3. Type a question in plain words. Examples:
    - "Can you find my fish config file?"
@@ -32,10 +32,10 @@ To ask one question without opening the terminal: `uv run python -m kiri_core "w
 
 ## Commands
 
-Everything that starts with `/` is a command for Abel himself; it is never sent to the model.
+Everything that starts with `/` is a command for Abel herself; it is never sent to the model.
 
 **Choosing instead of typing.** In the chat box, press Enter on a command that still needs something
-(`/model`, `/brain`, `/cloud`, `/rest`, `/memory`, `/guide`, `/cd`, or just `/` for all of them) and he shows
+(`/model`, `/brain`, `/cloud`, `/rest`, `/memory`, `/guide`, `/cd`, or just `/` for all of them) and she shows
 the choices. Move with the up and down arrows, Enter picks, Backspace or the left arrow goes back a step, Esc
 closes; a click works too. `/cloud` leads you through the brain, the mode and the folder, then leaves the line
 ready for you to type the task. Start typing and the choices go away. Typing a whole command yourself still
@@ -47,13 +47,13 @@ works exactly as before, and a picked command is the same command: same checks, 
 | `/guide`, `/guide TOPIC` | this guide, or one topic of it |
 | `/cd`, `/cd PATH` | show or set the current folder: what "here" and "this repo" mean |
 | `/brain`, `/brain NAME` | list the brains, or switch the one you talk to (starts a new conversation) |
-| `/brain add` | create a new brain: he asks a few questions and writes it after your yes |
+| `/brain add` | create a new brain: she asks a few questions and writes it after your yes |
 | `/brain key NAME` | store an API key for brains that need one; typed hidden, never shown or logged |
-| `/load`, `/load NAME` | list the local models, or load one. Abel never picks a model himself: with none loaded, a question brings back the one you used last |
-| `/unload` | free the model's memory (for a game, for example). It stays free until you ask him something or use `/load` |
+| `/load`, `/load NAME` | list the local models, or load one. Abel never picks a model herself: with none loaded, a question brings back the one you used last |
+| `/unload` | free the model's memory (for a game, for example). It stays free until you ask her something or use `/load` |
 | `/model`, `/model NAME`, `/model unload` | list the models on the current brain's server, switch, or free the GPU memory |
-| `/memory`, `/memory forget N` | what he remembers about you, each fact with its number; remove fact number N (see `/guide memory`) |
-| `/rest`, `/rest on`, `/rest off` | is he resting? Rest now (the model leaves the GPU), or wake him. He rests by himself while a game runs: see `/guide rest` |
+| `/memory`, `/memory forget N` | what she remembers about you, each fact with its number; remove fact number N (see `/guide memory`) |
+| `/rest`, `/rest on`, `/rest off` | is she resting? Rest now (the model leaves the GPU), or wake her. She rests by herself while a game runs: see `/guide rest` |
 | `/cloud [options] TASK` | send a task straight to a cloud agent (see `/guide cloud`) |
 | `/reset` | forget the conversation, including the cloud one |
 | `/clear` | the same as `/reset`: the chat is wiped and the next message starts with an empty context |
@@ -77,8 +77,8 @@ Reading never asks. Anything that changes something, or sends something out, ask
 - Only `y` or `yes` means yes. Enter, anything else, Ctrl-D and Ctrl-C all mean no.
 - The box shows exactly what will happen: the files, the text, the link, the command an app runs.
 - Some requests are refused before you are asked, because they could never be allowed: a private file in
-  a commit, a secret in a cloud task, a path outside the folders he may use.
-- After a no, he tells the model you declined; nothing was done.
+  a commit, a secret in a cloud task, a path outside the folders she may use.
+- After a no, she tells the model you declined; nothing was done.
 
 What asks: git commit and push, opening files, links and apps, notes, reminders, and every cloud task.
 
@@ -87,9 +87,9 @@ What asks: git commit and push, opening files, links and apps, notes, reminders,
 A **brain** is a model Abel can think with. Each brain has a name, its own settings and its own tools,
 so you can give a small or less trusted model fewer abilities than your main one.
 
-You can also just ask him: "change to cloud mode", "go back to the local model", "switch to NAME". He shows
-where that brain is and what will be sent there, and asks first; the change comes right after his answer and
-starts a fresh conversation. Asked which brain or model he is, he says the one he is really using.
+You can also just ask her: "change to cloud mode", "go back to the local model", "switch to NAME". She shows
+where that brain is and what will be sent there, and asks first; the change comes right after her answer and
+starts a fresh conversation. Asked which brain or model she is, she says the one she is really using.
 
 There are two kinds:
 
@@ -140,8 +140,8 @@ timeout_s = 600
 ```
 
 The easy way to add a brain is `/brain add` (or `/brain add NAME`). Abel asks what kind it is, its
-address or model, which tool groups or modes it gets, and its limits; Enter skips an optional answer. He
-then shows the block he would write and adds it to the file only after you answer `y`. The rest of the
+address or model, which tool groups or modes it gets, and its limits; Enter skips an optional answer. She
+then shows the block she would write and adds it to the file only after you answer `y`. The rest of the
 file, your comments included, stays as it is, and the new brain can be used at once.
 
 By hand: copy a block, give it a new name (lowercase letters, digits, `-` and `_`), change the values,
@@ -157,8 +157,8 @@ name last:
 /brain add --kind codex mycodex
 ```
 
-He shows what will be written and adds it after your yes. `/brain remove NAME` takes one away, also after a
-yes; the brain he starts on, the one for `/cloud` and the rest stand-in cannot be removed until you choose
+She shows what will be written and adds it after your yes. `/brain remove NAME` takes one away, also after a
+yes; the brain she starts on, the one for `/cloud` and the rest stand-in cannot be removed until you choose
 another for that. An API key is stored with `/brain key NAME`: the line you type it in is masked.
 
 ### Tool groups
@@ -244,9 +244,9 @@ key = "venice"                 # the name of the key, not the key itself
 Store the key with `/brain key venice`. Abel asks for it and what you type or paste is not shown. It
 is saved **sealed**, one file per key in `~/.config/kiri/keys/`: encrypted by systemd with a secret of this PC
 (its TPM chip, where it has one) and bound to your user. Such a file cannot be opened on another machine, from a
-copied or stolen disk, or from a backup, and opening it here needs no password. The folder is one none of his
+copied or stolen disk, or from a backup, and opening it here needs no password. The folder is one none of her
 tools can read. A program that already runs as you on this PC could still ask for the key: nothing that lets
-him use it unattended can prevent that. On a system that cannot seal, the key goes into a plain file
+her use it unattended can prevent that. On a system that cannot seal, the key goes into a plain file
 (`keys.toml`, readable only by you) and `/brain` says "NOT sealed".
 
 The key is never printed or written to the audit log, and it is sent to that brain's address only: a remote
@@ -274,7 +274,7 @@ cost. Two caps apply, the same ones the cloud agent has:
 - **per day:** `budget_per_day` in `cloud.toml` is shared by the cloud agent and all priced brains. Once
   it is reached, a priced brain is not asked again until tomorrow. Brains on your own machine cost
   nothing and keep working.
-- **per request:** when one request (which can take several calls) reaches its budget, he stops and says
+- **per request:** when one request (which can take several calls) reaches its budget, she stops and says
   so. The check is made between calls, so the last call can go a little over.
 
 The amounts are estimates from the token counts the server reports; your provider's bill is what counts.
@@ -292,7 +292,7 @@ A brain with a key but without prices is not counted at all, and `/brain` says s
   variables). It runs everyday requests on a made-up home folder, so none of your files are sent, and
   writes a report. On a paid brain it costs a little: about 40 short requests.
 
-### Showing him an image
+### Showing her an image
 
 A brain whose model takes images can be shown one. Switch "Can look at images" on for that brain (the BRAINS
 page; it asks once). Then, in the chat:
@@ -304,13 +304,13 @@ page; it asks once). Then, in the chat:
   clipboard's picture, `/attach clear` drops what is waiting (so does the "drop" beside the waiting line).
 
 What waits is shown above the entry line and goes with your next message. PNG, JPEG and WebP, up to 5 MB each,
-up to four at a time. He still sees them for your next three questions, then they are let go; `/clear` lets
+up to four at a time. She still sees them for your next three questions, then they are let go; `/clear` lets
 them go at once.
 
 To a brain on another machine they are sent only after your yes, on a card that names each image and where it
 goes (as often as that brain asks for anything). A file from one of the private places is refused, and one
 from a local-only folder stays here unless that brain's profile opens those folders. A brain that cannot look
-at images is not sent any: he says so, and the images keep waiting while you change brain. Images are not
+at images is not sent any: she says so, and the images keep waiting while you change brain. Images are not
 kept in saved chats or notes.
 
 ## Cloud
@@ -393,54 +393,54 @@ Notes and reminders.
   notes inside the folders you marked as editable. A note is never overwritten; a change must match the
   old text exactly once; a copy of the old note is kept in `~/.local/state/kiri/undo/`.
 - "Remind me at 18:00 to call the dentist" or "remind me in 20 minutes" sets a reminder. At that time Abel
-  comes over, waves and shows it in his chat box; when he is not running you get a desktop notification
+  appears and shows it on her card; when she is not running you get a desktop notification
   instead. Reminders survive a restart: one you missed while the PC was off appears when you log in again. "Which reminders do I have?" lists them; "cancel the dentist reminder" removes one.
 
 Where the notes file and the editable folders are is set in `policy.toml` (see `/guide settings`).
 
-**Your own scripts can speak through him.** In a shell, a script or a cron job:
+**Your own scripts can speak through her.** In a shell, a script or a cron job:
 
 ```
 kiri notify "The backup is done."
 kiri notify --title "Backup" "3 files could not be copied."
 ```
 
-He comes to the monitor you are using, waves, and shows the text in his chat box. The text is only shown: it
-is never read by a model and cannot start anything. Without him running, the same command sends an ordinary
+She appears on the monitor you are using and shows the text on her card, where it stays until you put her away. The text is only shown: it
+is never read by a model and cannot start anything. Without her running, the same command sends an ordinary
 desktop notification (`--no-fallback` turns that off). At most six notices a minute are shown, 500 characters
-each. With do-not-disturb on (`/quiet`) the notice still appears in the chat box, but he stays where he is.
+each. With do-not-disturb on (`/quiet`) the notice still appears in the chat box, but she stays where she is.
 
 ## Sessions
 
 Other agents at work: Abel can mirror your coding-agent sessions (Claude Code, Codex).
 
-- While one works, his chat box says so ("Claude Code is working in PROJECT") and his tie is lit.
-- When one **needs your OK**, he comes over with a card, and looks curious until it is answered.
-- When one finishes a real piece of work (45 seconds or more) or fails, he tells you. A quick answer is not
+- While one works, her chat box says so ("Claude Code is working in PROJECT").
+- When one **needs your OK**, she appears and says so on her card.
+- When one finishes a real piece of work (45 seconds or more) or fails, she tells you. A quick answer is not
   worth a word.
-- He learns this from the agent's own hooks, which call `kiri session working`, `waiting`, `done`, `error` or
+- She learns this from the agent's own hooks, which call `kiri session working`, `waiting`, `done`, `error` or
   `gone`. That command passes on the state and the name of the project folder and nothing else: not your
   prompt, not the agent's output, no file. It prints nothing and never fails, so it cannot disturb the agent.
 - For Claude Code the hooks go into its settings file (`~/.claude/settings.json`), each as a background
   (`"async": true`) command: `UserPromptSubmit` and `PostToolUse` run `kiri session working`,
   `PermissionRequest` runs `kiri session waiting`, `Stop` runs `kiri session done`, `StopFailure` runs
-  `kiri session error`, and `SessionEnd` runs `kiri session gone`. `PostToolUse` is what tells him that you
+  `kiri session error`, and `SessionEnd` runs `kiri session gone`. `PostToolUse` is what tells her that you
   answered a permission question and the work goes on.
 
 ## Voice
 
-Talking to Abel and hearing him answer. Everything runs on this PC.
+Talking to Abel and hearing her answer. Everything runs on this PC.
 
-- **Push-to-talk.** Press the key bound to `kiri listen`, say what you want, and stop talking: he takes it
-  from there. Press again to end it early. What he heard appears in the chat box with a microphone mark and is
+- **Push-to-talk.** Press the key bound to `kiri listen`, say what you want, and stop talking: she takes it
+  from there. Press again to end it early. What she heard appears in the chat box with a microphone mark and is
   handled exactly like a typed message (same confirmations). A spoken sentence is never run as a `/command`.
-- **While he listens** he comes to the monitor you are on, opens the chat box, and shows a microphone on his
+- **While she listens** she comes to the monitor you are on, opens the chat box, and shows a microphone on her
   screen.
-- **How he "talks".** By default in blips: short soft sounds for the letters of his answer, while the chat
-  box types the text out in step with them. `sound = "voice"` gives him a spoken voice instead. `speak`
-  says which answers get sound at all. `kiri hush` stops him at once; `kiri say "text"` makes him say
+- **How she "talks".** By default in blips: short soft sounds for the letters of her answer, while the chat
+  box types the text out in step with them. `sound = "voice"` gives her a spoken voice instead. `speak`
+  says which answers get sound at all. `kiri hush` stops her at once; `kiri say "text"` makes her say
   something.
-- **Wake phrase (optional).** With `wake_word = true` he listens all the time for a sentence that begins with
+- **Wake phrase (optional).** With `wake_word = true` she listens all the time for a sentence that begins with
   "Abel" ("Abel, how much disk space is free?"; or just "Abel", and then your request). Other talk
   is recognised on this PC and dropped at once. It is off unless you turn it on.
 - **Settings** are in `voice.toml` next to the other settings files (all optional):
@@ -458,73 +458,73 @@ expression = 0.667            # 0.2 (flat, steady) to 1.2 (lively, less even)
 ```
 
   After a change, restart the voice service.
-- **Choosing his voice.** `kiri voices` lists the installed voices (his is marked). `kiri say --voice NAME
+- **Choosing her voice.** `kiri voices` lists the installed voices (her is marked). `kiri say --voice NAME
   "Good evening, sir."` says one sentence in another voice so you can compare. `kiri-voice use NAME` makes
-  one his (it sets `voice` in `voice.toml`).
-- **More voices.** His voice is a Piper voice: one model file per voice, each made from one speaker's
+  one her (it sets `voice` in `voice.toml`).
+- **More voices.** Her voice is a Piper voice: one model file per voice, each made from one speaker's
   recordings. The catalogue, with a sample of every voice to listen to, is at
   <https://rhasspy.github.io/piper-samples/>. `kiri-voice install NAME` downloads one by the name shown there
   (for example `en_GB-cori-medium`). Names end in the quality: `low`, `medium` or `high`; `high` sounds
   better where a voice has it and is a little slower to make.
-- If he hears nothing, check that the microphone is not muted (many have a button) and is the default input.
+- If she hears nothing, check that the microphone is not muted (many have a button) and is the default input.
 
 ### The online voice (ElevenLabs)
 
-Instead of the voice made on this machine, his spoken answers can be made by ElevenLabs. That sends the
+Instead of the voice made on this machine, her spoken answers can be made by ElevenLabs. That sends the
 answer's text to them and is billed by the character, so it is off until you choose it:
 
 1. Store the key: `/brain key elevenlabs` (typed hidden, kept sealed, never shown).
 2. On the VOICE page, set "Online voice: which one" to the voice's id from your ElevenLabs voice library.
-3. Set "How he talks" to `elevenlabs`. This asks with a card, once.
+3. Set "How she talks" to `elevenlabs`. This asks with a card, once.
 
-What is sent: only answers he says aloud (with "those you asked by voice", only push-to-talk answers), as
+What is sent: only answers she says aloud (with "those you asked by voice", only push-to-talk answers), as
 plain words without code blocks, at most the first 600 characters. What is never sent: an answer from a
-conversation that read your local-only folders, or one that carries something that looks like a secret; he
+conversation that read your local-only folders, or one that carries something that looks like a secret; she
 says those with the local voice. The same happens when the key is missing or refused, when ElevenLabs does
 not answer within a few seconds, and when the month's characters (a setting, 20,000 unless you change it) are
-used up: he tells you once and carries on with the local voice. The VOICE page shows how much of the month
+used up: she tells you once and carries on with the local voice. The VOICE page shows how much of the month
 is used. ElevenLabs keeps the text it is sent unless you are on a plan with its zero-retention mode.
 
 ## Rest
 
 Rest mode: while you play, Abel gives the graphics card back.
 
-- **By himself.** When a window is fullscreen and the GPU is busy for about 20 seconds, he takes it that a game
-  is running: the local model is unloaded (its video memory is what the game needs) and he rests. A film in
-  fullscreen does not do this: the GPU stays calm. About 30 seconds after nothing is fullscreen any more he is
+- **By herself.** When a window is fullscreen and the GPU is busy for about 20 seconds, she takes it that a game
+  is running: the local model is unloaded (its video memory is what the game needs) and she rests. A film in
+  fullscreen does not do this: the GPU stays calm. About 30 seconds after nothing is fullscreen any more she is
   back; the model returns with your next question.
-- **Asking him something meanwhile.** The model stays unloaded. If you named a rest brain (`rest = "NAME"`
-  under `[defaults]` in `brains.toml`), that brain answers in his place: a chat brain on another machine takes
-  over the conversation, a cloud agent answers each question in his manner. Whether you are asked first is that
+- **Asking her something meanwhile.** The model stays unloaded. If you named a rest brain (`rest = "NAME"`
+  under `[defaults]` in `brains.toml`), that brain answers in her place: a chat brain on another machine takes
+  over the conversation, a cloud agent answers each question in her manner. Whether you are asked first is that
   brain's own `ask` setting (see `/guide brains`). Without a rest brain, your question is offered to the default
-  cloud agent with its usual card, and on a no he tells you he is resting.
-- **You decide.** `/rest on` rests now and until `/rest off`. `/rest off` wakes him; if he was wrong about a
-  game, he then leaves that fullscreen window alone until it is gone. `/rest` says which it is.
+  cloud agent with its usual card, and on a no she tells you she is resting.
+- **You decide.** `/rest on` rests now and until `/rest off`. `/rest off` wakes her; if she was wrong about a
+  game, she then leaves that fullscreen window alone until it is gone. `/rest` says which it is.
 - `/load NAME` still loads a model whenever you say so, resting or not.
 
 ## Memory
 
 What Abel remembers about you from one conversation to the next.
 
-- "Remember that my cat is called Miso" or "I prefer short answers, remember that": he shows you the exact
-  sentence he would keep and asks for a yes. Nothing is ever saved without that yes.
-- "Forget that I have a cat" removes a fact, again after a yes. `/memory` lists everything he remembers with
+- "Remember that my cat is called Miso" or "I prefer short answers, remember that": she shows you the exact
+  sentence she would keep and asks for a yes. Nothing is ever saved without that yes.
+- "Forget that I have a cat" removes a fact, again after a yes. `/memory` lists everything she remembers with
   its number, and `/memory forget 3` removes fact 3 straight away.
-- A fact is one short sentence (at most 200 characters), and he keeps at most 100 of them. Passwords, keys and
+- A fact is one short sentence (at most 200 characters), and she keeps at most 100 of them. Passwords, keys and
   tokens are refused; longer things belong in a note.
 - The facts live in `~/.local/state/kiri/memory.db` on this PC. They are shown to a brain on this PC with
-  every question, so he knows them without being asked; a brain on another machine never gets them and
+  every question, so she knows them without being asked; a brain on another machine never gets them and
   cannot save any. `/reset` forgets the conversation, not the memory.
 - **Earlier conversations.** When a conversation ends (`/reset`, a new message after more than an hour of
   silence, switching brains, or Abel shutting down), the local model writes a note of a sentence or two
-  about what you wanted and what came of it. The newest five are shown to it in later conversations, so he
+  about what you wanted and what came of it. The newest five are shown to it in later conversations, so she
   knows what you talked about last time. They appear in `/memory` as `c1`, `c2`, ...; `/memory forget c2`
-  removes one. He keeps the last 50. The model itself decides whether a conversation is worth a note: small
+  removes one. She keeps the last 50. The model itself decides whether a conversation is worth a note: small
   talk, jokes and playing around get none. No note is written when no model is loaded at that moment, for a
   conversation that read your local-only folders, or with a brain on another machine. A note is the model's
   own wording, so it can be imprecise: it is a reminder of the topic, not a record.
 - This is separate from notes: a note is something you wanted written down in your notes file; a fact is
-  something he should simply know about you.
+  something she should simply know about you.
 - `/memory add TEXT` writes a fact yourself (one short line, no secrets); the panel's memory page has a line
   for it.
 
@@ -535,12 +535,12 @@ Saved chats: conversations you chose to keep, sorted into folders, each with its
 - **Saving is your choice.** `/save` keeps the conversation you are in and every turn after it; `/save TITLE`
   names it. A conversation you do not save ends as always. A chat you start inside a folder
   (`/chats new FOLDER`) is saved from your first message: choosing the folder is choosing to keep it.
-- **What is stored**: what you typed and what he answered, with the time, in a file only you can read.
-  What is not stored: the contents of files he read, the confirmation cards, and anything shaped like a
+- **What is stored**: what you typed and what she answered, with the time, in a file only you can read.
+  What is not stored: the contents of files she read, the confirmation cards, and anything shaped like a
   password or key, which is blanked in the stored copy.
 - **Each chat keeps to itself.** A saved chat sees its own turns and its folder's instructions. It is given
-  none of his notes about other conversations and leaves none. Facts you confirmed with "remember" are
-  still his to use (on brains on this machine, as always).
+  none of her notes about other conversations and leaves none. Facts you confirmed with "remember" are
+  still her to use (on brains on this machine, as always).
 - **Folders** have a one-word name and, if you like, their own instructions and their own brain:
 
   ```
@@ -550,12 +550,12 @@ Saved chats: conversations you chose to keep, sorted into folders, each with its
   /chats new networking
   ```
 
-  The instructions are added after his own rules. They shape how he helps; they cannot switch off a
+  The instructions are added after her own rules. They shape how she helps; they cannot switch off a
   confirmation or open a private folder. A folder's brain must be one you chat with, not a cloud agent; one
   that is not on this machine asks before a chat is opened there, as its own settings say.
-- **Continuing**: `/chats` lists them, `/chats open N` continues one. For a long chat he sends the model the
+- **Continuing**: `/chats` lists them, `/chats open N` continues one. For a long chat she sends the model the
   recent part and keeps a summary of the older part.
-- **Local-only chats.** A chat in which he read a local-only folder (your notes vault) is marked for good. It
+- **Local-only chats.** A chat in which she read a local-only folder (your notes vault) is marked for good. It
   can only be continued on a brain on this machine, even if you move it into a folder that uses another.
 - **Managing**: `/chats rename N TITLE`, `/chats move N FOLDER` (or `unsorted`), `/chats delete N` (for good),
   `/folder rename NAME NEW`, `/folder delete NAME` (its chats become unsorted). In the chat box, Enter on
@@ -564,42 +564,46 @@ Saved chats: conversations you chose to keep, sorted into folders, each with its
 
 ## Panel
 
-The chat box is also his panel. It has two sizes, and it is the same conversation in both.
+Abel is hidden until she is called. On the screen she is an orb of mist in a top corner, and nothing of that
+overlay ever takes the keyboard or a click: you type and click through it as if it were not there.
 
-- **Speech bubble:** with the chat closed, a notice ("Claude Code is done") and anything you say to him by
-  voice appear in a small bubble over his head: what he heard, then his answer typed out as he speaks. It
-  takes no keyboard and goes away by itself 10 to 15 seconds after the text is complete (longer texts stay
-  longer; a very long answer is cut short there and is whole in the chat). A click on it puts it away at
-  once. All of it is in the conversation too. With the chat open, these appear in the chat instead.
-  When something you asked by voice needs your yes ("open the hyprland config"), the question is asked in
-  the bubble too, with its details in short lines and a Yes and a No button. You can also answer by voice:
-  press the talk key and say "yes" or "no" (only those plain words count, only after the key, never after
-  his name); no answer in a minute and a half
-  is a no, and a click on him opens the chat with the whole card. A question about sending something off
-  the machine is always asked in the chat box, in full.
-- **Small:** the box beside him, for a quick typed question: a click on him opens it, and it opens by itself
-  for a question that needs an answer. It shows only the newest few messages (the whole conversation is
-  at the full size) and puts itself away when nothing happens in it: about a minute after you used it, a little longer for a long answer. It stays while he
-  is working, while a question waits for your answer, while something is typed and not sent, and while the
-  pointer is on it.
-- **Full:** `kiri panel` (bind it to a key in the compositor) opens it in the middle of the monitor in use, and
-  the same key closes it. On the left is his studio: he teleports in and stands there, and under him are the
-  readouts (the brain and model in use, graphics memory, how full the conversation's context is, and coding
-  sessions running elsewhere). The full size holds the keyboard while it is open.
+- **Showing and hiding her:** `kiri show` (bind it to a key) brings her to her corner on the monitor you are
+  using; the same key puts her away again. She also appears by herself for a notice, and while you talk to
+  her by voice. `kiri hide` only puts her away. `/corner` (or the BEHAVIOUR page) moves her to the other top
+  corner.
+- **Her colour** is the brain that answers: green for one on this machine, blue for a cloud brain, red for a
+  brain you gave that colour (a brain's "Her colour with this brain" setting). While she speaks, she
+  brightens with every word; while she thinks, the mist moves faster.
+- **Her readout**, two small lines under the orb: processor, memory, graphics load and video memory.
+- **Her card:** a notice ("Claude Code is done") appears on a card under her and stays, with her, until you
+  put her away with the key. What you say to her by voice appears there too (what she heard, then her answer
+  as she speaks), and for that she comes and goes by herself: 10 to 15 seconds after the answer she is gone
+  again, unless she was already there to stay. A long answer is cut short on the card and is whole in the
+  chat. When something needs your yes ("open the hyprland config"), the question is on the card with a Yes
+  and a No button; after a spoken request you can also press the talk key and say "yes" or "no" (only those
+  plain words count, only after the key). No answer in a minute and a half is a no. A question about sending
+  something off the machine, or one too long for the card, is shown in the chat box in full, which then
+  appears without taking the keyboard.
+- **The chat line:** `kiri chat` (a second key) opens the chat box under her and puts the cursor in it. This
+  is the only time she takes the keyboard, and Esc gives it back. The box shows the newest few messages and
+  puts itself away about a minute after you last used it.
+- **The full panel:** Ctrl+M in the chat box (or `kiri panel`) makes it large, in the middle of the screen,
+  with her orb on the left and the readouts under it. It takes the keyboard like any window does and gives
+  it up when you click another window; Esc closes it.
 - **Pages:** at the full size a row of tabs is under the header; a click, Ctrl+1 to Ctrl+0, or Ctrl+Tab
   switches. CHAT is the conversation. CHATS: your saved chats by folder (open, move, delete; a folder's
-  instructions and brain). MEMORY: the facts and conversation notes he keeps, with a filter, a line to add a
+  instructions and brain). MEMORY: the facts and conversation notes she keeps, with a filter, a line to add a
   fact and a Forget button on each. BRAINS: every brain's settings, its key (set, never shown), add and
-  remove. MODELS: the local models, load and unload. VOICE: how he sounds and listens. BEHAVIOUR: how he
+  remove. MODELS: the local models, load and unload. VOICE: how she sounds and listens. BEHAVIOUR: how she
   addresses you, rest mode, do not disturb. PRIVACY: private places, local-only folders, budgets, and what
-  he may do without asking. LOG: what he did, newest first, and today's spend (read-only). ABOUT: services,
+  she may do without asking. LOG: what she did, newest first, and today's spend (read-only). ABOUT: services,
   keys, where the settings files are, and this guide.
   A button does exactly what its command does when typed, and a setting that loosens something still shows
   its card first. Buttons that remove something are pressed twice ("Sure?"). A button that needs a word
   from you (Move to, Instructions) puts the start of the command in the entry line for you to finish.
 - **Switching sizes:** Ctrl+M, or the small square in the header, goes from one size to the other. Esc closes either;
-  at the small size a second way out is a click on him.
-- **Closing** sends him back to the floor. A question left open when the panel closes counts as "no".
+  at the small size a second way out is a click on her.
+- **Closing** sends her back to the floor. A question left open when the panel closes counts as "no".
 - `kiri panel open` and `kiri panel close` do only the one thing, for scripts.
 - On a monitor too small for the full size (under about 1050 by 670) the key opens the small size instead.
 - While the full size is open the core reports its state every two seconds; closed or small, nothing is sent.
@@ -609,7 +613,7 @@ The chat box is also his panel. It has two sizes, and it is the same conversatio
 Three optional files in `~/.config/kiri/`. All are read strictly: a mistake stops Abel at start and
 tells you what is wrong.
 
-**`policy.toml`**: what he may touch.
+**`policy.toml`**: what she may touch.
 
 ```toml
 [deny]                                    # nobody reads these
@@ -655,11 +659,11 @@ open_app = true
 
 Only these can be switched: `open_app`, `open_path`, `add_reminder`, `cancel_reminder`, `add_note`,
 `remember`, `forget`. Opening a link, pushing, committing, editing your vault and anything sent to a cloud brain always ask;
-writing another name in `[dont_ask]` is an error, not a wish he grants. With a switch on, the action's own
-checks still run, it is logged as done without asking, and he tells you what he did.
+writing another name in `[dont_ask]` is an error, not a wish she grants. With a switch on, the action's own
+checks still run, it is logged as done without asking, and she tells you what she did.
 
-One exception, on purpose: once he has used any tool in the same request (read a file, searched, looked
-something up), he asks again, switch or no switch. What a file says must never be able to make a change by
+One exception, on purpose: once she has used any tool in the same request (read a file, searched, looked
+something up), she asks again, switch or no switch. What a file says must never be able to make a change by
 itself. So "remind me in 20 minutes" just happens, and "read my todo and add what it says" shows a card.
 
 One thing is stricter still: a brain that is not on this machine never acts without the card, because there
@@ -669,8 +673,8 @@ data out.
 ### Changing settings from the avatar
 
 The avatar can list every setting and change one at a time (the control panel will use this). A change that
-widens what he or a brain may do or see shows a card with the value now and after; tightening does not ask.
-The first time he rewrites a file you wrote by hand, your version is kept beside it as `NAME.toml.by-hand`
+widens what she or a brain may do or see shows a card with the value now and after; tightening does not ask.
+The first time she rewrites a file you wrote by hand, your version is kept beside it as `NAME.toml.by-hand`
 (your comments do not survive a rewrite), and the previous version is always kept as `NAME.toml.bak`.
 
 ## Problems
@@ -686,4 +690,4 @@ What to check when something does not work.
 | "That would go over today's cloud budget" | Wait until tomorrow, lower `--budget`, or raise `budget_per_day` in `cloud.toml`. |
 | "I could not finish that within my step limit" | Ask something more specific, or send it to the cloud with `/cloud`. |
 | A program opens nothing | The confirmation showed which program was used. A terminal program set as the default for a file type shows nothing; set another default application for that type. |
-| He says he did something but no `·` line shows it | He did not do it. Only the `·` lines are what really happened. |
+| She says she did something but no `·` line shows it | She did not do it. Only the `·` lines are what really happened. |
