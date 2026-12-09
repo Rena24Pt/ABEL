@@ -141,6 +141,8 @@ class SystemStatus(Tool):
     memory. Use it for questions like "how much disk space do I have left?" or "is my RAM full?".
     """
 
+    gives_content = False  # names, sizes or "started": nothing read from a file or a page
+
     name = "system_status"
     level = PermissionLevel.READ
     Params = NoParams
@@ -243,6 +245,8 @@ class DiskUsage(Tool):
     again on the biggest folder. Use `exclude` to leave things out, e.g. exclude=["steam"] when the
     user says "not counting Steam and its games". Private folders are not measured.
     """
+
+    gives_content = False  # names, sizes or "started": nothing read from a file or a page
 
     name = "disk_usage"
     level = PermissionLevel.READ
@@ -385,6 +389,8 @@ class TopApps(Tool):
     Use it for "what is using my resources?", "which app uses the most RAM?" or "what is slowing
     my PC down?". `by` chooses what to sort by; `biggest` in the result names the top app of each kind.
     """
+
+    gives_content = False  # names, sizes or "started": nothing read from a file or a page
 
     name = "top_apps"
     level = PermissionLevel.READ

@@ -31,6 +31,7 @@ class Brains(Protocol):
     def default_brain(self) -> str: ...
     def stand_in(self) -> str | None: ...
     def check_usable(self, brain: Brain) -> None: ...
+    def must_ask(self, brain: Brain) -> bool: ...
 
 
 class SwitchBrainParams(BaseModel):
@@ -48,6 +49,8 @@ class SwitchBrain(Tool):
     a fresh conversation, so say in one short line that you are switching. Never call this unless
     the user asked for a different brain or model.
     """
+
+    gives_content = False  # names, sizes or "started": nothing read from a file or a page
 
     name = "switch_brain"
     level = PermissionLevel.CHANGE
@@ -70,6 +73,12 @@ class SwitchBrain(Tool):
             details.append(("Model", brain.model))
         details.append(("Conversation", "starts fresh; this one is not sent"))
         return "Think with this brain from now on?", details
+
+    def quiet(self, params: SwitchBrainParams) -> bool:
+        """No question for going to a brain on this machine (nothing leaves it), nor for a cloud
+        brain whose own profile says it need not ask."""
+        brain = self._find(params.brain)
+        return brain.location == "local" or not self.brains.must_ask(brain)
 
     def run(self, params: SwitchBrainParams) -> ToolResult:
         brain = self._find(params.brain)

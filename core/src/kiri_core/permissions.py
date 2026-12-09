@@ -70,7 +70,10 @@ DEFAULT_DENY_IN_HOME: tuple[str, ...] = (
 # The low-risk actions the owner may set to "don't ask" (policy.toml, [dont_ask]). Nothing else can
 # be: pushing, committing, editing the vault and anything sent to a cloud brain always ask, and so
 # does opening a link (it can carry data out; the owner took it off this list).
-DONT_ASK_TOOLS: tuple[str, ...] = ("open_app", "open_path", "add_reminder", "cancel_reminder", "add_note", "remember", "forget")
+DONT_ASK_TOOLS: tuple[str, ...] = ("open_app", "open_path", "open_note", "add_reminder", "cancel_reminder", "add_note", "remember", "forget")
+# Of those, the ones that are "don't ask" unless the owner says otherwise (2026-12-09: a week of
+# use showed a card for every app and file opened, most of them answered yes).
+DONT_ASK_BY_DEFAULT: frozenset[str] = frozenset({"open_app", "open_path", "open_note"})
 
 # Files and folders under /etc that are never readable (most are root-only anyway;
 # denying them here gives a clear audit entry instead of a permission error).
@@ -187,7 +190,7 @@ class Policy:
         base = cls.default(home=home, etc=etc)
         path = Path(config_path) if config_path is not None else _default_config_path(base.home)
         if not path.exists():
-            return base
+            return dataclasses.replace(base, dont_ask=DONT_ASK_BY_DEFAULT)  # no file: the defaults, as with an empty one
         try:
             data = tomllib.loads(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
@@ -400,5 +403,6 @@ def _parse_config(
     names = str_list(deny, "deny", "names")
     if any("/" in n for n in names):
         raise fail("deny.names are file or folder names, not paths (no '/')")
-    places["dont_ask"] = frozenset(name for name, on in switches.items() if on is True)
+    # Opening things is done without the question unless the owner switched that back on.
+    places["dont_ask"] = frozenset(name for name in DONT_ASK_TOOLS if switches.get(name, name in DONT_ASK_BY_DEFAULT) is True)
     return folders(deny, "deny"), tuple(n.casefold() for n in names), folders(local_only, "local_only"), places

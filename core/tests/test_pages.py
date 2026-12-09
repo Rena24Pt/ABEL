@@ -249,7 +249,7 @@ def test_the_busy_pages_come_folded_with_a_summary_line(world) -> None:
     privacy = [b for b in pages.build(agent, files, home, "privacy") if b.fields]
     assert len(privacy) == 5 and all(b.folded and b.summary for b in privacy)
     switches = next(b for b in privacy if b.fields[0].id.startswith("dont_ask."))
-    assert switches.summary == "0 of 7 on"
+    assert switches.summary == "3 of 8 on"  # opening an app, a file and a note are on unless switched off
     sent = pages.as_message("privacy", privacy)["blocks"][0]
     assert sent["folded"] is True and sent["summary"]
     for b in brains + privacy:  # a summary never shows a key, only whether one is stored

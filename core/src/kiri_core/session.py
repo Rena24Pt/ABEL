@@ -61,6 +61,9 @@ class Session:
     def stand_in(self) -> str | None:
         return getattr(self.brains, "rest", None)
 
+    def must_ask(self, brain: Brain) -> bool:
+        return self._must_ask(brain)
+
     def check_usable(self, brain: Brain) -> None:
         """Raises ``BrainError`` when the brain cannot be used (its key is not stored)."""
         self._key(brain)

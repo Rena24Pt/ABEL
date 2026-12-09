@@ -100,6 +100,8 @@ class ListDir(Tool):
     are cut off and marked "truncated". Private folders and files are not shown.
     """
 
+    gives_content = False  # names, sizes or "started": nothing read from a file or a page
+
     name = "list_dir"
     level = PermissionLevel.READ
     Params = ListDirParams

@@ -45,7 +45,7 @@ def test_the_snapshot_describes_every_policy_setting(files, home) -> None:
     assert [i for i in ids if i.startswith("dont_ask.")] == [f"dont_ask.{t}" for t in DONT_ASK_TOOLS]
     assert all(f.label and f.kind in KINDS and f.help for f in fields) and all(s.title for s in sections.values())
     by_id = {f.id: f for f in fields}
-    assert by_id["deny.paths"].value == [] and by_id["dont_ask.open_app"].value is False and by_id["assistant.address"].value is None
+    assert by_id["deny.paths"].value == [] and by_id["dont_ask.add_note"].value is False and by_id["dont_ask.open_app"].value is True and by_id["assistant.address"].value is None
     assert "remove" in by_id["deny.paths"].asks and by_id["assistant.address"].asks == ""
     assert ".ssh" not in str(by_id["deny.paths"].value)  # the built-in list is not among the editable values
 
@@ -158,9 +158,9 @@ def test_the_built_in_denylist_cannot_be_reached(files, home) -> None:
 
 
 def test_a_cleared_value_leaves_no_key_behind(files, home) -> None:
-    files.policy.write_text('[assistant]\naddress = "sir"\nnotes_file = "~/n.md"\n\n[dont_ask]\nopen_app = true\n')
+    files.policy.write_text('[assistant]\naddress = "sir"\nnotes_file = "~/n.md"\n\n[dont_ask]\nadd_note = true\n')
     settings.write(settings.plan(files, home, "assistant.notes_file", None))
-    settings.write(settings.plan(files, home, "dont_ask.open_app", False))
+    settings.write(settings.plan(files, home, "dont_ask.add_note", False))
     assert tomllib.loads(files.policy.read_text()) == {"assistant": {"address": "sir"}, "dont_ask": {}}
 
 
@@ -437,12 +437,12 @@ def test_a_chat_brains_folder_list_asks_for_any_change(files, home, brain, old, 
 
 def test_undoing_a_change_that_created_the_file_removes_it_and_never_brings_back_an_old_one(files, home) -> None:
     stale = files.policy.with_name("policy.toml.bak")
-    stale.write_text("[dont_ask]\nopen_app = true\n")  # left from long ago; the file itself was deleted since
+    stale.write_text("[dont_ask]\nadd_note = true\n")  # left from long ago; the file itself was deleted since
     planned = settings.plan(files, home, "assistant.address", "boss")
     settings.write(planned)
     settings.undo(planned)
     assert not files.policy.exists()  # as it was before the change: no file, and certainly not the old wider one
-    assert Policy.load(home=home, config_path=files.policy).dont_ask == frozenset()
+    assert "add_note" not in Policy.load(home=home, config_path=files.policy).dont_ask  # only the built-in defaults
 
 
 def test_the_default_files_follow_the_same_folder_rule_as_the_loaders(tmp_path, monkeypatch) -> None:

@@ -82,6 +82,8 @@ class FindFiles(Tool):
     folder come first; long result lists are cut off and marked "truncated".
     """
 
+    gives_content = False  # names, sizes or "started": nothing read from a file or a page
+
     name = "find_files"
     level = PermissionLevel.READ
     Params = FindFilesParams

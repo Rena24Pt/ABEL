@@ -281,6 +281,8 @@ class OpenPath(Tool):
     line with search_text first and pass it as `line`, so the file opens right there.
     """
 
+    gives_content = False  # names, sizes or "started": nothing read from a file or a page
+
     name = "open_path"
     level = PermissionLevel.CHANGE
     Params = OpenPathParams
@@ -353,6 +355,8 @@ class OpenUrl(Tool):
     yes first, so call this straight away when asked to open a link or a website.
     """
 
+    gives_content = False  # names, sizes or "started": nothing read from a file or a page
+
     name = "open_url"
     level = PermissionLevel.CHANGE
     Params = OpenUrlParams
@@ -407,6 +411,8 @@ class OpenApp(Tool):
     app. Use list_apps if you are not sure of the name. Terminal programs cannot be started.
     """
 
+    gives_content = False  # names, sizes or "started": nothing read from a file or a page
+
     name = "open_app"
     level = PermissionLevel.CHANGE
     Params = OpenAppParams
@@ -440,6 +446,8 @@ class NoParams(BaseModel):
 
 class ListApps(Tool):
     """List the applications installed on this PC that can be started with open_app."""
+
+    gives_content = False  # names, sizes or "started": nothing read from a file or a page
 
     name = "list_apps"
     level = PermissionLevel.READ

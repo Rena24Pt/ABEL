@@ -868,16 +868,20 @@ class Agent:
                 "This conversation has read local-only notes, so nothing from it can be sent out (to the "
                 "cloud, or in a link). The user can do it themselves, or start over with /reset.",
             ), None  # fmt: skip
-        # "Don't ask" holds only for the first thing he does in a request: once any tool result has
-        # reached the model, a change could be something it read speaking, so it asks (principle 6).
+        # "Don't ask" holds only while nothing she READ has reached the model in this request: after
+        # a file's text, a search hit or a cloud answer, a change could be that content speaking, so
+        # it asks (principle 6). A list of names (apps, files found) is not such content.
         first = getattr(self, "_tools_run", 0) == 0
-        self._tools_run = getattr(self, "_tools_run", 0) + 1
+        self._tools_run = getattr(self, "_tools_run", 0) + (1 if self.registry.gives_content(call.name) else 0)
         # A tool that sends something out (opening a link) is held to the whole conversation: what an
         # earlier answer repeated from a file must not be able to send data away in a later request.
         fresh = first and not (self.registry.sends_out(call.name) and getattr(self, "_tools_run_conversation", 0) > 0)
         self._tools_run_conversation = getattr(self, "_tools_run_conversation", 0) + 1
-        # And never for a brain on another machine: there a less trusted model chooses the action.
-        unasked = fresh and not self.off_machine and self.policy is not None and call.name in self.policy.dont_ask
+        # The owner's "don't ask" list never holds for a brain on another machine: there a less
+        # trusted model chooses the action. A tool's own rule for one call (going back to the local
+        # brain) is decided by the tool, and the registry asks it.
+        listed = not self.off_machine and self.policy is not None and call.name in self.policy.dont_ask
+        unasked = fresh and (listed or call.name == "switch_brain")
         try:
             result = self.audit.call_tool(
                 self.registry, request_id, call.name, call.arguments, confirm=self.confirmer, unasked=unasked

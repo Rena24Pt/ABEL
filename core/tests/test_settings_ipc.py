@@ -101,7 +101,7 @@ def test_a_change_that_does_not_widen_is_made_at_once(world) -> None:
     seen = w.set("dont_ask.open_app", False)
     assert [m["type"] for m in seen] == ["settings_done"] and seen[0] == {"type": "settings_done", "field": "dont_ask.open_app", "ok": True, "asked": False}
     assert fields(w.him.until("settings"))["dont_ask.open_app"]["value"] is False  # a fresh list follows
-    assert "open_app" not in w.files.policy.read_text() and w.files.policy.with_name("policy.toml.by-hand").read_text().startswith("# by hand")
+    assert "open_app = false" in w.files.policy.read_text() and w.files.policy.with_name("policy.toml.by-hand").read_text().startswith("# by hand")
     changed = w.events("setting_changed")
     assert len(changed) == 1 and (changed[0]["field"], changed[0]["asked"], changed[0]["old"], changed[0]["new"]) == ("dont_ask.open_app", False, True, False)
 

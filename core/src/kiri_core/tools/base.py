@@ -86,6 +86,15 @@ class Tool(ABC):
     # True for tools whose arguments leave the machine (a cloud task, a link's address). They are
     # refused once the conversation has read from a local-only folder.
     sends_out: ClassVar[bool] = False
+    # False for tools whose result holds nothing that was read from a file, a page or another
+    # program's output: names, sizes, "started". After such a result a low-risk action may still go
+    # without the question; after any other, it asks (what was read could be speaking: principle 6).
+    gives_content: ClassVar[bool] = True
+
+    def quiet(self, params: BaseModel) -> bool:
+        """May this one call go without the question, by the tool's own rule (not the owner's
+        "don't ask" list)? The agent still decides whether the moment allows it."""
+        return False
 
     @abstractmethod
     def run(self, params: BaseModel) -> ToolResult: ...
@@ -129,6 +138,10 @@ class ToolRegistry:
     def names(self) -> list[str]:
         return list(self._tools)
 
+    def gives_content(self, name: str) -> bool:
+        tool = self._tools.get(name)
+        return tool is None or bool(tool.gives_content)
+
     def sends_out(self, name: str) -> bool:
         tool = self._tools.get(name)
         return bool(tool and tool.sends_out)
@@ -168,7 +181,7 @@ class ToolRegistry:
             return tool.run(params)
         # The owner set this tool to "don't ask" and the caller says the moment allows it. Only the
         # low-risk tools can be set so, whatever the caller says; the tool's own checks ran above.
-        if unasked and tool.level is PermissionLevel.CHANGE and tool.name in DONT_ASK_TOOLS:
+        if unasked and tool.level is PermissionLevel.CHANGE and (tool.name in DONT_ASK_TOOLS or tool.quiet(params) is True):
             return dataclasses.replace(tool.run(params), asked=False)
         if confirm is None:
             raise ToolError("needs_confirmation", "That action needs your confirmation, and nobody can be asked.")

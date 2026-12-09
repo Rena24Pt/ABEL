@@ -136,9 +136,10 @@ def test_a_switch_must_be_true_or_false(home, tmp_path, value) -> None:
 
 def test_a_switch_set_to_false_is_off_and_the_list_is_the_owners(home, tmp_path) -> None:
     policy = Policy.load(home=home, etc=tmp_path / "etc", config_path=_write(tmp_path, "[dont_ask]\nopen_app = false\nremember = true\nforget = true\n"))
-    assert policy.dont_ask == frozenset({"remember", "forget"})
+    # Opening things is "don't ask" unless switched off (open_app is, here); the rest only when switched on.
+    assert policy.dont_ask == frozenset({"remember", "forget", "open_path", "open_note"})
     assert Policy.default(home=home, etc=tmp_path / "etc").dont_ask == frozenset()
-    assert DONT_ASK_TOOLS == ("open_app", "open_path", "add_reminder", "cancel_reminder", "add_note", "remember", "forget")
+    assert DONT_ASK_TOOLS == ("open_app", "open_path", "open_note", "add_reminder", "cancel_reminder", "add_note", "remember", "forget")
     assert policy.off_machine().dont_ask == policy.dont_ask
 
 
@@ -221,3 +222,36 @@ def test_a_tool_that_sends_out_would_be_held_to_the_whole_conversation(home, tmp
     agent.reset()
     agent.handle("open the docs")
     assert asked.asked == []  # a new conversation starts clean
+
+
+# --- 2026-12-09: opening things goes without a card, unless something was just read ---------------
+
+
+def test_names_found_first_do_not_bring_the_question_back_but_text_read_does(home, tmp_path) -> None:
+    # "Find my notes file and jot this down": the list of names is not content that could be speaking.
+    found = calls(("find_files", {"name": "todo", "folder": str(home)}))
+    agent, asked = agent_with(home, tmp_path, "[dont_ask]\nadd_note = true\n", found, calls(("add_note", {"text": "milk"})), text("Done."))
+    agent.handle("find my todo and note milk")
+    assert asked.asked == [] and tool_events(tmp_path)[1]["asked"] is False
+    # The same after a file's text was read: it asks.
+    other = tmp_path / "second"
+    other.mkdir()
+    read = calls(("read_file", {"path": str(home / "docs/todo.txt")}))
+    agent, asked = agent_with(home, other, "[dont_ask]\nadd_note = true\n", found, read, calls(("add_note", {"text": "milk"})), text("Done."))
+    agent.handle("find my todo, read it and note milk")
+    assert [r.action for r in asked.asked] == ["add_note"]
+
+
+def test_with_no_settings_file_opening_things_is_dont_ask(home, tmp_path) -> None:
+    policy = Policy.load(home=home, etc=tmp_path / "etc", config_path=tmp_path / "none.toml")
+    assert policy.dont_ask == frozenset({"open_app", "open_path", "open_note"})
+
+
+def test_a_tool_that_only_gives_names_does_not_bring_the_question_back() -> None:
+    from kiri_core.tools.files import ListDir, ReadFile
+    from kiri_core.tools.opening import ListApps
+    from kiri_core.tools.search import FindFiles, SearchText
+    from kiri_core.tools.system import SystemMap
+
+    assert not any(tool.gives_content for tool in (ListApps, FindFiles, ListDir))
+    assert all(tool.gives_content for tool in (ReadFile, SearchText, SystemMap))  # what these return was written by someone

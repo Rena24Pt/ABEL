@@ -41,7 +41,7 @@ from kiri_core.brains import (
     prepare_brain,
 )
 from kiri_core.cloud import _DEFAULT_BUDGET_PER_DAY, _DEFAULT_BUDGET_PER_REQUEST, DEFAULT_ALLOWED_DOMAINS, CloudConfig, workspace_folder
-from kiri_core.permissions import DONT_ASK_TOOLS, Policy, PolicyError
+from kiri_core.permissions import DONT_ASK_BY_DEFAULT, DONT_ASK_TOOLS, Policy, PolicyError
 from kiri_core.tools import ToolError
 
 
@@ -256,7 +256,7 @@ class _Spec:
 
 _SECTION_TITLES = {"assistant": "Him and his places", "deny": "Private: never readable", "local_only": "Local only: never sent out",
                    "dont_ask": "Don't ask first"}  # fmt: skip
-_DONT_ASK_LABELS = {"open_app": "Opening an app", "open_path": "Opening a file or folder",
+_DONT_ASK_LABELS = {"open_app": "Opening an app", "open_path": "Opening a file or folder", "open_note": "Opening a note in Obsidian",
                     "add_reminder": "Adding a reminder", "cancel_reminder": "Cancelling a reminder", "add_note": "Adding a line to your notes file",
                     "remember": "Remembering a fact about you", "forget": "Forgetting a fact"}  # fmt: skip
 
@@ -268,7 +268,8 @@ _POLICY_SPECS: tuple[_Spec, ...] = (
     _Spec("deny.paths", "deny", "Extra private folders and files", "folders", "policy", "deny", "paths", "Added to the built-in private places, which cannot be changed."),
     _Spec("deny.names", "deny", "Extra private file names", "list", "policy", "deny", "names", 'Name patterns such as "*.secret", private wherever they are.'),
     _Spec("local_only.paths", "local_only", "Local-only folders", "folders", "policy", "local_only", "paths", "He may read these; they are never sent to a cloud brain unless you share them."),
-    *(_Spec(f"dont_ask.{tool}", "dont_ask", _DONT_ASK_LABELS[tool], "switch", "policy", "dont_ask", tool, "On: done without a card, and logged.") for tool in DONT_ASK_TOOLS),
+    *(_Spec(f"dont_ask.{tool}", "dont_ask", _DONT_ASK_LABELS[tool], "switch", "policy", "dont_ask", tool, "On: done without a card, and logged.",
+            default=True if tool in DONT_ASK_BY_DEFAULT else None) for tool in DONT_ASK_TOOLS),
 )  # fmt: skip
 
 _CLOUD_SPECS: tuple[_Spec, ...] = (
