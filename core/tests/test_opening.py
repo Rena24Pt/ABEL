@@ -154,11 +154,17 @@ def test_known_editors_are_told_the_line_their_own_way() -> None:
     from kiri_core.tools.opening import editor_command
 
     f = "/srv/work/a file.lua"
-    assert editor_command(app("ghostty -e nvim %F"), f, 42) == ["ghostty", "-e", "nvim", "+42", f]
-    assert editor_command(app("/usr/bin/vim %f"), f, 1) == ["/usr/bin/vim", "+1", f]
+    # The vi family: the line as a command after the file. A "+42" would be taken by the terminal
+    # that starts the editor (Ghostty reads "+..." as its own), and the editor would never see it.
+    assert editor_command(app("ghostty -e nvim %F"), f, 42) == ["ghostty", "-e", "nvim", f, "-c", "42"]
+    assert editor_command(app("/usr/bin/vim %f"), f, 1) == ["/usr/bin/vim", f, "-c", "1"]
+    assert not any(a.startswith("+") for a in editor_command(app("ghostty -e nvim %F"), f, 42))
+    # Neovim is given a socket of ours, so that it can be asked afterwards where it is.
+    assert editor_command(app("ghostty -e nvim %F"), f, 42, "/run/user/1/s.sock") == ["ghostty", "-e", "nvim", "--listen", "/run/user/1/s.sock", f, "-c", "42"]
+    assert editor_command(app("/usr/bin/vim %f"), f, 1, "/run/user/1/s.sock") == ["/usr/bin/vim", f, "-c", "1"]  # only Neovim can be asked
     assert editor_command(app("kate -b %U"), f, 7) == ["kate", "-b", "--line", "7", f]
     assert editor_command(app("code --new-window %F"), f, 7) == ["code", "--new-window", "--goto", f"{f}:7"]
-    assert editor_command(app("nvim"), f, 3) == ["nvim", "+3", f]  # no placeholder: at the end
+    assert editor_command(app("nvim"), f, 3) == ["nvim", f, "-c", "3"]  # no placeholder: at the end
     assert editor_command(app('foot -T "50%% done" -e nano %i %c %f'), f, 3) == ["foot", "-T", "50% done", "-e", "nano", "+3", f]
 
 
@@ -194,16 +200,70 @@ def line_registry(policy: Policy, tmp_path: Path, log: Path) -> ToolRegistry:
     return build_registry(policy, desktop=opener)
 
 
-def test_a_file_opens_at_the_line_with_its_editor(line_registry, home, log) -> None:
+def at_line(line_registry, home, monkeypatch, tmp_path, where):
+    """Open a three-line file at line 2, with the editor answering ``where`` when asked where it is."""
+    from kiri_core.tools.opening import OpenPath
+
     conf = home / ".config/hypr/binds.lua"
-    conf.parent.mkdir(parents=True)
+    conf.parent.mkdir(parents=True, exist_ok=True)
     conf.write_text("a\nb\nc\n")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    asked = []
+    monkeypatch.setattr(OpenPath, "check_line", staticmethod(lambda listen: asked.append(listen) or where))
     confirmer = Recorder()
     result = line_registry.call("open_path", {"path": "~/.config/hypr/binds.lua", "line": 2}, confirm=confirmer)
-    assert args_of(log) == ["-e", "nvim", "+2", str(conf.resolve())]
+    return conf, result, confirmer, asked
+
+
+def test_a_file_opens_at_the_line_with_its_editor_and_the_editor_confirms_it(line_registry, home, log, monkeypatch, tmp_path) -> None:
+    conf, result, confirmer, asked = at_line(line_registry, home, monkeypatch, tmp_path, (2, 3))
+    ran = args_of(log)
+    assert ran[:3] == ["-e", "nvim", "--listen"] and ran[4:] == [str(conf.resolve()), "-c", "2"]
+    assert ran[3] == asked[0] and ran[3].startswith(str(tmp_path / "kiri-editor-")) and ran[3].endswith(".sock")
     details = shown(confirmer)
-    assert details["Line"] == "2" and details["Command"].endswith(f"-e nvim +2 {conf.resolve()}")
-    assert result.data["line"] == 2
+    assert details["Line"] == "2" and details["Command"].endswith(f"-e nvim {conf.resolve()} -c 2")
+    assert result.data == {"opened": str(conf.resolve()), "kind": "file", "line": 2, "verified": True, "at_line": 2}
+
+
+def test_she_is_told_when_the_line_could_not_be_checked_or_is_another(line_registry, home, log, monkeypatch, tmp_path) -> None:
+    _, result, _, _ = at_line(line_registry, home, monkeypatch, tmp_path, None)  # the editor did not answer
+    assert result.data["verified"] is False and "could not check" in result.data["note"] and "at_line" not in result.data
+    _, result, _, _ = at_line(line_registry, home, monkeypatch, tmp_path, (1, 3))  # it opened at the top
+    assert result.data["verified"] is False and result.data["at_line"] == 1 and "line 1, not 2" in result.data["note"]
+
+
+def test_a_line_past_the_end_of_the_file_is_its_last_line(line_registry, home, log, monkeypatch, tmp_path) -> None:
+    from kiri_core.tools.opening import OpenPath
+
+    conf = home / "short.lua"
+    conf.write_text("a\nb\nc\n")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setattr(OpenPath, "check_line", staticmethod(lambda listen: (3, 3)))
+    result = line_registry.call("open_path", {"path": "~/short.lua", "line": 500}, confirm=Recorder())
+    assert result.data["verified"] is True and result.data["at_line"] == 3
+
+
+def test_the_editor_is_asked_with_one_fixed_question() -> None:
+    import subprocess
+
+    from kiri_core.tools.opening import landed_on
+
+    ran = []
+
+    def answers(*outputs):
+        left = list(outputs)
+
+        def run(argv, **kw):
+            ran.append(argv)
+            out = left.pop(0) if left else ""
+            return subprocess.CompletedProcess(argv, 0 if out else 1, out, "")
+
+        return run
+
+    assert landed_on("/run/user/1/s.sock", run=answers("", "0 0\n", "287 400\n"), sleep=lambda s: None) == (287, 400)
+    assert ran[0][1:] == ["--server", "/run/user/1/s.sock", "--remote-expr", "line('.') . ' ' . line('$')"]
+    assert landed_on("/run/user/1/s.sock", wait_s=0.05, run=answers(), sleep=lambda s: None) is None  # never came up
+    assert landed_on("/run/user/1/s.sock", wait_s=0.05, run=answers("evil\n", "1 2 3\n", "x y\n"), sleep=lambda s: None) is None
 
 
 def test_a_program_that_takes_no_line_opens_the_file_as_usual_and_says_so(line_registry, home, log) -> None:

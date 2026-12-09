@@ -24,10 +24,13 @@ a window) and nothing else from Mr. Kiri's own environment.
 from __future__ import annotations
 
 import os
+import secrets
 import shlex
 import shutil
 import stat
 import subprocess
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar
@@ -44,7 +47,10 @@ MAX_LINE = 10_000_000
 # Editors that can be told a line, by program name: "plus" takes ``+N FILE``, "line" takes
 # ``--line N FILE``, "goto" takes ``--goto FILE:N``.
 _EDITORS = {
-    "nvim": "plus", "vim": "plus", "vi": "plus", "nano": "plus", "micro": "plus", "gedit": "plus",
+    # The vi family is told the line as a command after the file, never as "+N": a terminal that
+    # starts the editor may take a "+..." argument for itself (Ghostty does; found 2026-12-09: the
+    # editor never saw the line, and the file opened at its top).
+    "nvim": "command", "vim": "command", "vi": "command", "nano": "plus", "micro": "plus", "gedit": "plus",
     "kate": "line", "kwrite": "line",
     "code": "goto", "codium": "goto",
 }  # fmt: skip
@@ -227,7 +233,7 @@ def _read_entry(path: Path) -> App | None:
     return App(path.stem, keys["Name"], keys["Exec"], path, keys.get("Terminal", "").lower() == "true", categories)
 
 
-def editor_command(app: App, file: str, line: int) -> list[str] | None:
+def editor_command(app: App, file: str, line: int, listen: str | None = None) -> list[str] | None:
     """The command that opens ``file`` at ``line`` with ``app``, or None when that application is
     not an editor known to take a line (or needs a terminal of its own, or its ``Exec`` line is
     not understood). The command is the entry's ``Exec`` line, with the line number and the file
@@ -243,10 +249,16 @@ def editor_command(app: App, file: str, line: int) -> list[str] | None:
     style = next((_EDITORS[os.path.basename(t)] for t in tokens if os.path.basename(t) in _EDITORS), None)
     if style is None:
         return None
-    where = {"plus": [f"+{line}", file], "line": ["--line", str(line), file], "goto": ["--goto", f"{file}:{line}"]}[style]
+    where = {"plus": [f"+{line}", file], "command": [file, "-c", str(line)], "line": ["--line", str(line), file],
+             "goto": ["--goto", f"{file}:{line}"]}[style]  # fmt: skip
     argv: list[str] = []
     placed = False
     for token in tokens:
+        if listen is not None and os.path.basename(token) == "nvim" and "--listen" not in argv:
+            # Neovim can be asked afterwards where it is (see ``landed_on``): it listens on a
+            # socket of ours for that.
+            argv.extend([token, "--listen", listen])
+            continue
         if token in _FILE_CODES:
             if not placed:
                 argv.extend(where)
@@ -260,6 +272,28 @@ def editor_command(app: App, file: str, line: int) -> list[str] | None:
     if not placed:
         argv.extend(where)
     return argv
+
+
+def landed_on(listen: str, *, wait_s: float = 5.0, run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+              sleep: Callable[[float], None] = time.sleep) -> tuple[int, int] | None:  # fmt: skip
+    """Ask the Neovim that was just started which line it is on, and how many lines the file has.
+    None when it cannot be asked (not Neovim, not up in time). A fixed command; nothing is sent
+    to the editor but a question."""
+    binary = shutil.which("nvim", path=SAFE_PATH)
+    if not binary:
+        return None
+    deadline = time.monotonic() + wait_s
+    while time.monotonic() < deadline:
+        try:
+            done = run([binary, "--server", listen, "--remote-expr", "line('.') . ' ' . line('$')"], env={"PATH": SAFE_PATH, "LANG": "C.UTF-8"},
+                       capture_output=True, text=True, timeout=2, stdin=subprocess.DEVNULL)  # fmt: skip
+        except (OSError, subprocess.TimeoutExpired):
+            done = None
+        words = (done.stdout if done is not None and done.returncode == 0 else "").split()
+        if len(words) == 2 and all(w.isascii() and w.isdigit() for w in words) and int(words[0]) > 0:
+            return int(words[0]), int(words[1])
+        sleep(0.25)
+    return None
 
 
 # --- tools ---------------------------------------------------------------------------
@@ -307,11 +341,21 @@ class OpenPath(Tool):
 
     def run(self, params: OpenPathParams) -> ToolResult:
         real, kind = self._check(params.path)
-        command = self._at_line(real, kind, params.line) if params.line is not None else None
+        listen = self._listen_path() if params.line is not None else None
+        command = self._at_line(real, kind, params.line, listen) if params.line is not None else None
         if command is not None:
             self.opener.start(command)
+            # "Open at line 287" is only said when the editor itself confirms it. Neovim can be
+            # asked; for any other editor the line was passed on and that is all that is known.
+            where = self.check_line(listen) if listen is not None and "--listen" in command else None
             result = {"opened": str(real), "kind": kind, "line": params.line}
-            return ToolResult(data=result, audit=result)
+            if where is None:
+                result.update(verified=False, note="The line was passed to the editor, but I could not check that it went there: say so.")
+            elif where[0] == min(params.line, where[1]):
+                result.update(verified=True, at_line=where[0])
+            else:
+                result.update(verified=False, at_line=where[0], note=f"The editor is at line {where[0]}, not {params.line}: say so.")
+            return ToolResult(data=result, audit={k: v for k, v in result.items() if k != "note"})
         self.opener.open(str(real))  # an absolute path: it cannot be read as an option
         result = {"opened": str(real), "kind": kind}
         if params.line is not None:
@@ -321,11 +365,21 @@ class OpenPath(Tool):
                               audit={**result, "line_not_used": params.line})  # fmt: skip
         return ToolResult(data=result, audit=result)
 
-    def _at_line(self, real: Path, kind: str, line: int) -> list[str] | None:
+    check_line = staticmethod(landed_on)  # tests put a stand-in here
+
+    @staticmethod
+    def _listen_path() -> str | None:
+        """A private place for the editor's socket, or None when there is none."""
+        runtime = os.environ.get("XDG_RUNTIME_DIR", "")
+        if not os.path.isabs(runtime) or not os.path.isdir(runtime):
+            return None
+        return os.path.join(runtime, f"kiri-editor-{secrets.token_hex(6)}.sock")
+
+    def _at_line(self, real: Path, kind: str, line: int, listen: str | None = None) -> list[str] | None:
         if kind != "file":
             raise ToolError("bad_request", "A line only makes sense for a file, not for a folder.")
         app = self.opener.default_app(str(real))
-        return editor_command(app, str(real), line) if app is not None else None
+        return editor_command(app, str(real), line, listen) if app is not None else None
 
     def _check(self, path: str) -> tuple[Path, str]:
         try:
