@@ -117,13 +117,13 @@ pub struct Bubble {
 
 pub const CSS: &str = "
 window.kiri-bubble { background: none; }
-.kiri-bubble-box { background-color: #111114; border: 1px solid #3a3a42; border-left: 2px solid #2fb8b8; border-right: 2px solid #ff3b47; border-radius: 6px; padding: 8px 12px 9px 12px; }
+.kiri-bubble-box { background-color: #111114; border: 1px solid #3a3a42; border-left: 2px solid @abel_accent; border-radius: 6px; padding: 8px 12px 9px 12px; }
 .kiri-bubble-you { color: #8f8f98; font-family: monospace; font-size: 11px; }
-.kiri-bubble-heading { color: #ff3b47; font-family: monospace; font-size: 10px; letter-spacing: 1px; }
+.kiri-bubble-heading { color: @abel_accent; font-family: monospace; font-size: 10px; letter-spacing: 1px; }
 .kiri-bubble-text { color: #ececec; font-size: 13px; }
 .kiri-bubble-details { color: #b9b9c2; font-family: monospace; font-size: 10px; }
 .kiri-bubble-buttons button { background: #1b1b21; color: #ececec; border: 1px solid #3a3a42; border-radius: 4px; padding: 1px 14px; min-height: 0; font-size: 12px; box-shadow: none; }
-.kiri-bubble-buttons button.yes { border-color: #2fb8b8; color: #2fb8b8; }
+.kiri-bubble-buttons button.yes { border-color: @abel_accent; color: @abel_accent; }
 .kiri-bubble-buttons button:hover { background: #26262e; }
 ";
 

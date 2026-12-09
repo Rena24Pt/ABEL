@@ -144,6 +144,15 @@ pub struct Readout {
     pub warn: bool,
 }
 
+/// The heading a readout is shown under in the drawer.
+pub fn group(label: &str) -> &'static str {
+    match label {
+        "MODEL" | "BRAIN" | "CONTEXT" => "RUNNING ON",
+        "ELSEWHERE" => "ELSEWHERE",
+        _ => "MACHINE",
+    }
+}
+
 const GPU_NEARLY_FULL: f64 = 0.92;
 const CONTEXT_NEARLY_FULL: f64 = 0.8;
 
@@ -155,30 +164,44 @@ fn thousands(n: u64) -> String {
 /// out; nothing here can fail on odd numbers.
 pub fn readouts(status: &Status, context: Option<(u64, u64)>, elsewhere: &str) -> Vec<Readout> {
     let mut lines = Vec::new();
-    let brain = match (&status.brain, &status.model) {
-        _ if status.resting => "resting".to_string(),
-        (Some(brain), Some(model)) => format!("{brain} · {model}"),
-        (Some(brain), None) => brain.clone(),
-        (None, Some(model)) => model.clone(),
-        (None, None) => String::new(),
-    };
-    if !brain.is_empty() {
-        lines.push(Readout { label: "BRAIN", value: brain, bar: None, warn: status.resting });
+    let line = |label, value: String| Readout { label, value, bar: None, warn: false };
+    let share = |used: u64, total: u64| (used as f64 / total as f64).clamp(0.0, 1.0);
+    let gigabytes = |used: u64, total: u64| format!("{:.1} / {:.1} GB", used as f64 / 1024.0, total as f64 / 1024.0);
+    // What she is running on.
+    if status.resting {
+        lines.push(Readout { label: "MODEL", value: "resting".to_string(), bar: None, warn: true });
+    } else if let Some(model) = status.model.as_ref() {
+        lines.push(line("MODEL", model.clone()));
     }
-    if let (Some(used), Some(total)) = (status.gpu_used_mb, status.gpu_total_mb)
-        && total > 0
-    {
-        let full = (used as f64 / total as f64).clamp(0.0, 1.0);
-        lines.push(Readout { label: "GPU", value: format!("{:.1} / {:.1} GB", used as f64 / 1024.0, total as f64 / 1024.0), bar: Some(full), warn: full > GPU_NEARLY_FULL });
+    if let Some(brain) = status.brain.as_ref() {
+        lines.push(line("BRAIN", brain.clone()));
     }
     if let Some((used, size)) = context
         && size > 0
     {
-        let full = (used as f64 / size as f64).clamp(0.0, 1.0);
-        lines.push(Readout { label: "CTX", value: format!("{} / {}", thousands(used), thousands(size)), bar: Some(full), warn: full > CONTEXT_NEARLY_FULL });
+        let full = share(used, size);
+        lines.push(Readout { label: "CONTEXT", value: format!("{} / {}", thousands(used), thousands(size)), bar: Some(full), warn: full > CONTEXT_NEARLY_FULL });
+    }
+    // The machine.
+    if let Some(percent) = status.cpu_percent {
+        lines.push(Readout { label: "CPU", value: format!("{percent}%"), bar: Some(share(percent.min(100), 100)), warn: false });
+    }
+    if let (Some(used), Some(total)) = (status.ram_used_mb, status.ram_total_mb)
+        && total > 0
+    {
+        lines.push(Readout { label: "RAM", value: gigabytes(used, total), bar: Some(share(used, total)), warn: false });
+    }
+    if let Some(percent) = status.gpu_percent {
+        lines.push(Readout { label: "GPU", value: format!("{percent}%"), bar: Some(share(percent.min(100), 100)), warn: false });
+    }
+    if let (Some(used), Some(total)) = (status.gpu_used_mb, status.gpu_total_mb)
+        && total > 0
+    {
+        let full = share(used, total);
+        lines.push(Readout { label: "VRAM", value: gigabytes(used, total), bar: Some(full), warn: full > GPU_NEARLY_FULL });
     }
     if !elsewhere.trim().is_empty() {
-        lines.push(Readout { label: "ELSEWHERE", value: elsewhere.trim().to_string(), bar: None, warn: false });
+        lines.push(line("ELSEWHERE", elsewhere.trim().to_string()));
     }
     lines
 }
@@ -271,31 +294,35 @@ mod tests {
 
     #[test]
     fn the_readouts() {
-        let full = Status { brain: Some("local".into()), model: Some("inkling-2-mini".into()), gpu_used_mb: Some(12_800), gpu_total_mb: Some(16_300), resting: false, ..Default::default() };
+        let full = Status { brain: Some("local".into()), model: Some("inkling-2-mini".into()), gpu_used_mb: Some(12_800), gpu_total_mb: Some(16_300),
+                            cpu_percent: Some(7), gpu_percent: Some(41), ram_used_mb: Some(9_318), ram_total_mb: Some(31_900), resting: false };
         let lines = readouts(&full, Some((9_100, 32_000)), "Claude Code is working in demo");
-        assert_eq!(lines.iter().map(|l| l.label).collect::<Vec<_>>(), ["BRAIN", "GPU", "CTX", "ELSEWHERE"]);
-        assert_eq!(lines[0], Readout { label: "BRAIN", value: "local · inkling-2-mini".into(), bar: None, warn: false });
-        assert_eq!((lines[1].value.as_str(), lines[1].warn), ("12.5 / 15.9 GB", false));
-        assert!((lines[1].bar.unwrap() - 12_800.0 / 16_300.0).abs() < 1e-9);
+        assert_eq!(lines.iter().map(|l| l.label).collect::<Vec<_>>(), ["MODEL", "BRAIN", "CONTEXT", "CPU", "RAM", "GPU", "VRAM", "ELSEWHERE"]);
+        assert_eq!((lines[0].value.as_str(), lines[1].value.as_str()), ("inkling-2-mini", "local"));
         assert_eq!((lines[2].value.as_str(), lines[2].warn), ("9.1K / 32.0K", false));
-        assert_eq!(lines[3].value, "Claude Code is working in demo");
+        assert_eq!((lines[3].value.as_str(), lines[3].bar), ("7%", Some(0.07)));
+        assert_eq!(lines[4].value, "9.1 / 31.2 GB");
+        assert_eq!((lines[6].value.as_str(), lines[6].warn), ("12.5 / 15.9 GB", false));
+        assert!((lines[6].bar.unwrap() - 12_800.0 / 16_300.0).abs() < 1e-9);
+        assert_eq!(lines[7].value, "Claude Code is working in demo");
 
         let nearly = Status { gpu_used_mb: Some(15_700), gpu_total_mb: Some(16_300), ..full.clone() };
-        assert!(readouts(&nearly, Some((30_000, 32_000)), "")[1].warn && readouts(&nearly, Some((30_000, 32_000)), "")[2].warn);
+        let warned: Vec<&str> = readouts(&nearly, Some((30_000, 32_000)), "").iter().filter(|l| l.warn).map(|l| l.label).collect();
+        assert_eq!(warned, ["CONTEXT", "VRAM"]);
         let resting = Status { resting: true, ..full.clone() };
         assert_eq!((readouts(&resting, None, "")[0].value.as_str(), readouts(&resting, None, "")[0].warn), ("resting", true));
-        let no_model = Status { model: None, ..full.clone() };
-        assert_eq!(readouts(&no_model, None, "")[0].value, "local");
+        assert_eq!(readouts(&Status { model: None, ..full.clone() }, None, "")[0].label, "BRAIN");
 
-        // Missing or odd numbers leave the line out; nothing panics.
+        // In the drawer they come in three groups, each kept together.
+        let groups: Vec<&str> = lines.iter().map(|l| group(l.label)).collect();
+        assert_eq!(groups, ["RUNNING ON", "RUNNING ON", "RUNNING ON", "MACHINE", "MACHINE", "MACHINE", "MACHINE", "ELSEWHERE"]);
+
+        // Missing or odd numbers leave the line out; nothing panics, no bar runs past its end.
         let labels = |status: &Status, context| readouts(status, context, "  ").iter().map(|l| l.label).collect::<Vec<_>>();
         assert_eq!(labels(&Status::default(), None), Vec::<&str>::new());
-        assert_eq!(labels(&Status { gpu_used_mb: Some(5), ..Status::default() }, None), Vec::<&str>::new());
-        assert_eq!(labels(&Status { gpu_used_mb: Some(5), gpu_total_mb: Some(0), ..Status::default() }, Some((5, 0))), Vec::<&str>::new());
-        let over = readouts(&Status { gpu_used_mb: Some(u64::MAX), gpu_total_mb: Some(1), ..Status::default() }, Some((u64::MAX, 1)), "");
-        assert_eq!((over[0].bar, over[1].bar), (Some(1.0), Some(1.0)));
-        let odd = Status { brain: Some("<b>far</b> & co".into()), ..Status::default() };
-        assert_eq!(readouts(&odd, Some((999, 1000)), "")[0].value, "<b>far</b> & co"); // shown as it is: the labels draw plain text
-        assert_eq!(readouts(&odd, Some((999, 1000)), "")[1].value, "999 / 1.0K");
+        assert_eq!(labels(&Status { gpu_used_mb: Some(5), ram_used_mb: Some(5), ..Status::default() }, None), Vec::<&str>::new());
+        assert_eq!(labels(&Status { gpu_used_mb: Some(5), gpu_total_mb: Some(0), ram_used_mb: Some(1), ram_total_mb: Some(0), ..Status::default() }, Some((5, 0))), Vec::<&str>::new());
+        let over = readouts(&Status { gpu_used_mb: Some(u64::MAX), gpu_total_mb: Some(1), cpu_percent: Some(9000), ..Status::default() }, Some((u64::MAX, 1)), "");
+        assert!(over.iter().all(|l| l.bar.is_none_or(|bar| (0.0..=1.0).contains(&bar))));
     }
 }

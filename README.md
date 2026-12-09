@@ -317,6 +317,12 @@ nothing on the system.
   spoken word, and the mist moves faster while she thinks.
 - **A readout** under it (processor, memory, graphics load, video memory), **a card** for notices, spoken
   exchanges and yes-or-no questions, and **the chat box** with the full panel of pages behind it.
+- **The chat window** (`chat.rs`), one window at two sizes. Small: a box under her for a quick question.
+  Full: a top bar with five sections (chat, library, models, settings, activity), the conversation as
+  bubbles and cards with the Markdown a model writes (headings, lists, bold, code blocks with a copy button),
+  and a drawer with what she runs on, the machine's load and her orb. The accent colour is one named colour
+  that follows the brain; the conversation's text size is changed with Ctrl and + or - (or the wheel) and
+  remembered. A model's answer is escaped before any of its Markdown is turned into markup.
 
 Run it by hand: `cd avatar && cargo run --release -- --show`. Tests: `cargo test`.
 

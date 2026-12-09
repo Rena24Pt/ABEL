@@ -41,17 +41,19 @@ impl Tab {
         }
     }
 
-    /// As written on the tab.
-    pub fn label(self) -> String {
-        self.name().to_uppercase()
-    }
-
-    /// Ctrl+1 … Ctrl+9 are the first nine, Ctrl+0 the tenth.
-    pub fn from_key(digit: u32) -> Option<Tab> {
-        match digit {
-            1..=9 => Some(Tab::ALL[digit as usize - 1]),
-            0 => Some(Tab::ALL[9]),
-            _ => None,
+    /// As written on the small row inside a section that has several pages.
+    pub fn title(self) -> &'static str {
+        match self {
+            Tab::Chat => "Chat",
+            Tab::Chats => "Saved chats",
+            Tab::Memory => "Memory",
+            Tab::Brains => "Brains",
+            Tab::Models => "Local models",
+            Tab::Voice => "Voice",
+            Tab::Behaviour => "Behaviour",
+            Tab::Privacy => "Privacy",
+            Tab::Log => "Log",
+            Tab::About => "About",
         }
     }
 
@@ -64,6 +66,52 @@ impl Tab {
     /// Pages that have a filter line at the top.
     pub fn filtered(self) -> bool {
         matches!(self, Tab::Memory | Tab::Log)
+    }
+}
+
+/// The five sections the window's top bar shows: fewer, clearer places than one tab per page.
+/// Each holds one or more of the pages.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Section {
+    Chat,
+    Library,
+    Models,
+    Settings,
+    Activity,
+}
+
+impl Section {
+    pub const ALL: [Section; 5] = [Section::Chat, Section::Library, Section::Models, Section::Settings, Section::Activity];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Section::Chat => "Chat",
+            Section::Library => "Library",
+            Section::Models => "Models",
+            Section::Settings => "Settings",
+            Section::Activity => "Activity",
+        }
+    }
+
+    /// The pages in this section, in the order they are offered; the first is shown when the section is chosen.
+    pub fn tabs(self) -> &'static [Tab] {
+        match self {
+            Section::Chat => &[Tab::Chat],
+            Section::Library => &[Tab::Chats, Tab::Memory],
+            Section::Models => &[Tab::Brains, Tab::Models],
+            Section::Settings => &[Tab::Voice, Tab::Behaviour, Tab::Privacy],
+            Section::Activity => &[Tab::Log, Tab::About],
+        }
+    }
+
+    /// The section a page is in.
+    pub fn of(tab: Tab) -> Section {
+        Section::ALL.into_iter().find(|section| section.tabs().contains(&tab)).unwrap_or(Section::Chat)
+    }
+
+    /// Ctrl+1 … Ctrl+5.
+    pub fn from_key(digit: u32) -> Option<Section> {
+        (1..=5).contains(&digit).then(|| Section::ALL[digit as usize - 1])
     }
 }
 
@@ -140,19 +188,30 @@ mod tests {
     fn there_are_ten_tabs_each_with_its_own_name() {
         let names: std::collections::HashSet<_> = Tab::ALL.iter().map(|tab| tab.name()).collect();
         assert_eq!((Tab::ALL.len(), names.len()), (10, 10));
-        assert_eq!((Tab::Chat.label(), Tab::About.label()), ("CHAT".to_string(), "ABOUT".to_string()));
+        assert_eq!((Tab::Chat.title(), Tab::Chats.title(), Tab::Models.title()), ("Chat", "Saved chats", "Local models"));
         assert!(Tab::Memory.filtered() && Tab::Log.filtered() && !Tab::Chats.filtered());
     }
 
     #[test]
     fn the_number_keys_and_tab_reach_every_tab() {
-        assert_eq!((Tab::from_key(1), Tab::from_key(9), Tab::from_key(0), Tab::from_key(10)), (Some(Tab::Chat), Some(Tab::Log), Some(Tab::About), None));
+        assert_eq!((Section::from_key(1), Section::from_key(5), Section::from_key(0), Section::from_key(6)), (Some(Section::Chat), Some(Section::Activity), None, None));
         assert_eq!((Tab::Chat.next(false), Tab::About.next(false), Tab::Chat.next(true), Tab::Chats.next(true)), (Tab::Chats, Tab::Chat, Tab::About, Tab::Chat));
         let mut tab = Tab::Chat;
         for _ in 0..10 {
             tab = tab.next(false);
         }
         assert_eq!(tab, Tab::Chat);
+    }
+
+    #[test]
+    fn five_sections_hold_every_page_exactly_once() {
+        let all: Vec<Tab> = Section::ALL.iter().flat_map(|section| section.tabs().iter().copied()).collect();
+        assert_eq!(all.len(), Tab::ALL.len());
+        assert!(Tab::ALL.iter().all(|tab| all.contains(tab)));
+        assert_eq!((Section::of(Tab::Chat), Section::of(Tab::Memory), Section::of(Tab::Models), Section::of(Tab::Privacy), Section::of(Tab::About)),
+                   (Section::Chat, Section::Library, Section::Models, Section::Settings, Section::Activity));
+        assert_eq!((Section::Library.tabs()[0], Section::Settings.tabs().len(), Section::Chat.tabs()), (Tab::Chats, 3, &[Tab::Chat][..]));
+        assert!(Tab::ALL.iter().all(|tab| !tab.title().is_empty()) && Section::ALL.iter().all(|section| !section.label().is_empty()));
     }
 
     #[test]

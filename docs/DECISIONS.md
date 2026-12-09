@@ -500,3 +500,24 @@ desktop (wandering, sitting on windows, a speech bubble over his head) is gone; 
   per word at the pace the voice reported.
 - **Kept:** the core, the tools, the rules, the audit log, saved chats, memory, voice, images, the panel's
   pages. **Dropped with the character:** the behaviour engine, sprites and faces, the tray icon.
+
+## 2026-12-09: The chat window redesigned: a top bar, five sections, a drawer with her in it
+
+The owner found the old window (a flat terminal-style panel, ten text tabs, the character in a left column)
+dated. Three layouts were mocked up in a web page first (a rail, a top bar with a drawer, an orb stage); the
+owner chose the top bar with a drawer, with her orb moved from the bar's corner to the bottom of the drawer.
+
+- **Five sections instead of ten tabs** (`pages::Section`): Chat; Library (saved chats, memory); Models
+  (brains, local models); Settings (voice, behaviour, privacy); Activity (log, about). The ten pages and what
+  the core sends for them are unchanged: a section is only a grouping in the avatar, tested to hold every
+  page exactly once.
+- **The accent is one named colour** (`@abel_accent`), defined in a style of its own that is reloaded when
+  the core names the brain's colour: every other rule refers to it, so nothing else is recoloured by hand.
+  Warnings moved from red to amber, because red is now a brain's colour.
+- **Zoom** is a percentage on the conversation only (70 to 220, steps of 10), again a one-line style of its
+  own, kept in the avatar's state file.
+- **Markdown** grew from bold and code to headings, list items, slanted text and links (a link is spelled
+  out as "words (address)", never something to click). The rule stays: escape first, then add only tags this
+  code writes; a test checks that the result nests properly for awkward input, and what is inside a code span
+  is left exactly as written.
+- Still GTK labels and boxes: no web view, no new dependency. Fade-ins are CSS animations.

@@ -118,6 +118,7 @@ impl Abel {
 
         let remembered = state::load();
         let chat = chat::Chat::new(app, options.say.clone(), options.type_first.clone(), (remembered.chat_width, remembered.chat_height));
+        chat.set_zoom(remembered.zoom);
         let bubble = bubble::Bubble::new(app);
         // In the full panel she is there too: a second, smaller orb in its side column.
         let inside = orb::Orb::new(panel::STUDIO_WIDTH - 44);
@@ -319,6 +320,11 @@ impl Abel {
             chat::Body::Resized(width, height) => {
                 let mut remembered = self.remembered.borrow_mut();
                 (remembered.chat_width, remembered.chat_height) = (width, height);
+                state::save(&remembered);
+            }
+            chat::Body::Zoom(percent) => {
+                let mut remembered = self.remembered.borrow_mut();
+                remembered.zoom = percent;
                 state::save(&remembered);
             }
             chat::Body::Mood(mood) => {

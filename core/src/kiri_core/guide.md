@@ -587,17 +587,20 @@ overlay ever takes the keyboard or a click: you type and click through it as if 
 - **The chat line:** `kiri chat` (a second key) opens the chat box under her and puts the cursor in it. This
   is the only time she takes the keyboard, and Esc gives it back. The box shows the newest few messages and
   puts itself away about a minute after you last used it.
-- **The full panel:** Ctrl+M in the chat box (or `kiri panel`) makes it large, in the middle of the screen,
-  with her orb on the left and the readouts under it. It takes the keyboard like any window does and gives
-  it up when you click another window; Esc closes it.
-- **Pages:** at the full size a row of tabs is under the header; a click, Ctrl+1 to Ctrl+0, or Ctrl+Tab
-  switches. CHAT is the conversation. CHATS: your saved chats by folder (open, move, delete; a folder's
-  instructions and brain). MEMORY: the facts and conversation notes she keeps, with a filter, a line to add a
-  fact and a Forget button on each. BRAINS: every brain's settings, its key (set, never shown), add and
-  remove. MODELS: the local models, load and unload. VOICE: how she sounds and listens. BEHAVIOUR: how she
-  addresses you, rest mode, do not disturb. PRIVACY: private places, local-only folders, budgets, and what
-  she may do without asking. LOG: what she did, newest first, and today's spend (read-only). ABOUT: services,
-  keys, where the settings files are, and this guide.
+- **The full panel:** Ctrl+M in the chat box (or `kiri panel`) makes it large, in the middle of the screen:
+  a bar with five sections on top, the conversation under it, and a drawer on the right with what she runs
+  on, the machine's load, and her orb. Its colour follows the brain that answers. It takes the keyboard like
+  any window does and gives it up when you click another window; Esc closes it.
+- **Text size:** Ctrl and + or - (or Ctrl and the mouse wheel over the conversation) makes the
+  conversation's text larger or smaller; Ctrl+0 puts it back. It is remembered.
+- **Sections:** a click, Ctrl+1 to Ctrl+5, or Ctrl+Tab (page by page) switches. A section with several pages
+  shows them in a small row. CHAT is the conversation. LIBRARY: your saved chats by folder (open, move,
+  delete; a folder's instructions and brain), and memory: the facts and conversation notes she keeps, with a
+  filter, a line to add a fact and a Forget button on each. MODELS: every brain's settings, its key (set,
+  never shown), add and remove; and the local models, load and unload. SETTINGS: voice (how she sounds and
+  listens), behaviour (how she addresses you, rest mode, her corner), privacy (private places, local-only
+  folders, budgets, and what she may do without asking). ACTIVITY: the log of what she did, newest first,
+  with today's spend (read-only), and about: services, keys, where the settings files are, and this guide.
   A button does exactly what its command does when typed, and a setting that loosens something still shows
   its card first. Buttons that remove something are pressed twice ("Sure?"). A button that needs a word
   from you (Move to, Instructions) puts the start of the command in the entry line for you to finish.

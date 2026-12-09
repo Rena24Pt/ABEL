@@ -30,30 +30,30 @@ pub enum Act {
 pub type Tell = Rc<dyn Fn(Act)>;
 
 pub const CSS: &str = "
-.kiri-tabs { padding: 2px 0 0 0; }
-.kiri-tabs button { background: none; border: none; box-shadow: none; border-radius: 0; color: #8f8f98; font-family: monospace; font-size: 10px; letter-spacing: 1px; padding: 3px 9px; min-height: 0; border-bottom: 2px solid transparent; }
-.kiri-tabs button:hover { color: #ececec; }
-.kiri-tabs button.shown { color: #ececec; border-bottom-color: #ff3b47; }
-.kiri-page { padding: 6px 4px 10px 2px; }
-.kiri-page-title { color: #2fb8b8; font-family: monospace; font-size: 10px; letter-spacing: 1px; margin-top: 10px; }
-.kiri-page-text { color: #b9b9c2; font-size: 12px; }
-.kiri-page-text.warn, .kiri-page-row.warn .kiri-row-text { color: #ff3b47; }
-.kiri-page-text.dim, .kiri-page-row.dim .kiri-row-text { color: #8f8f98; }
-.kiri-page-row { padding: 3px 6px; border-bottom: 1px solid #1d1d23; }
-.kiri-row-text { color: #ececec; font-size: 12px; }
-.kiri-row-note { color: #8f8f98; font-size: 11px; }
-.kiri-page button.act, .kiri-page button.pick { background: #1b1b21; color: #d6d6dc; border: 1px solid #33333b; border-radius: 4px; padding: 1px 9px; min-height: 0; font-size: 11px; box-shadow: none; }
-.kiri-page button.act:hover, .kiri-page button.pick:hover { background: #26262e; }
-.kiri-page button.sure { border-color: #ff3b47; color: #ff3b47; }
-.kiri-page button.pick.on { border-color: #2fb8b8; color: #2fb8b8; }
-.kiri-page entry, .kiri-page textview, .kiri-filter { background: #17171c; color: #ececec; border: 1px solid #2c2c31; border-radius: 4px; padding: 2px 6px; min-height: 0; font-size: 12px; }
-.kiri-page textview text { background: none; color: #ececec; }
-.kiri-page entry.bad { border-color: #ff3b47; }
-.kiri-page dropdown > button { background: #1b1b21; color: #d6d6dc; border: 1px solid #33333b; border-radius: 4px; padding: 1px 8px; min-height: 0; font-size: 11px; box-shadow: none; }
-.kiri-fold { border-bottom: 1px solid #1d1d23; padding: 4px 2px; }
-.kiri-fold > title { color: #8f8f98; }
-.kiri-fold-title { color: #2fb8b8; font-family: monospace; font-size: 10px; letter-spacing: 1px; }
-.kiri-page-said { color: #2fb8b8; font-size: 12px; padding: 3px 6px; }
+.kiri-tabs { padding: 0 0 6px 0; }
+.kiri-tabs button { background: none; border: none; box-shadow: none; border-radius: 8px; color: #8d92a3; font-size: 12px; padding: 3px 11px; min-height: 0; }
+.kiri-tabs button:hover { color: #e8e9ee; }
+.kiri-tabs button.shown { color: #e8e9ee; background-color: #1b1e26; }
+.kiri-page { padding: 6px 4px 10px 2px; animation: kiri-in 160ms ease-out; }
+.kiri-outer label.kiri-page-title { color: @abel_accent; font-size: 10px; font-weight: bold; letter-spacing: 1px; margin-top: 12px; }
+.kiri-outer label.kiri-page-text { color: #b9bcc8; font-size: 12px; }
+.kiri-outer label.kiri-page-text.warn, .kiri-page-row.warn label.kiri-row-text { color: #ffb347; }
+.kiri-outer label.kiri-page-text.dim, .kiri-page-row.dim label.kiri-row-text { color: #8d92a3; }
+.kiri-page-row { padding: 4px 8px; border-bottom: 1px solid #1b1e26; }
+.kiri-outer label.kiri-row-text { color: #e8e9ee; font-size: 12px; }
+.kiri-outer label.kiri-row-note { color: #8d92a3; font-size: 11px; }
+.kiri-page button.act, .kiri-page button.pick { background-color: #15171d; color: #d6d8e0; border: 1px solid #262a35; border-radius: 8px; padding: 2px 10px; min-height: 0; font-size: 11px; box-shadow: none; }
+.kiri-page button.act:hover, .kiri-page button.pick:hover { background-color: #1f222b; }
+.kiri-page button.sure { border-color: #ffb347; color: #ffb347; }
+.kiri-page button.pick.on { border-color: @abel_accent; color: @abel_accent; }
+.kiri-page entry, .kiri-page textview, .kiri-panel entry.kiri-filter { background-color: #15171d; color: #e8e9ee; border: 1px solid #262a35; border-radius: 8px; padding: 2px 8px; min-height: 0; font-size: 12px; }
+.kiri-page textview text { background: none; color: #e8e9ee; }
+.kiri-page entry.bad { border-color: #ffb347; }
+.kiri-page dropdown > button { background-color: #15171d; color: #d6d8e0; border: 1px solid #262a35; border-radius: 8px; padding: 1px 8px; min-height: 0; font-size: 11px; box-shadow: none; }
+.kiri-fold { border-bottom: 1px solid #1b1e26; padding: 5px 2px; }
+.kiri-fold > title { color: #8d92a3; }
+.kiri-outer label.kiri-fold-title { color: @abel_accent; font-size: 11px; font-weight: bold; letter-spacing: 1px; }
+.kiri-outer label.kiri-page-said { color: @abel_accent; font-size: 12px; padding: 3px 8px; }
 ";
 
 fn label(text: &str, class: &str, chars: i32) -> gtk::Label {

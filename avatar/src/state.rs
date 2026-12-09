@@ -24,11 +24,22 @@ pub struct Remembered {
     pub chat_height: i32,
     /// She is in the top-left corner (else the top-right one).
     pub corner_left: bool,
+    /// How large the conversation's text is, in percent.
+    pub zoom: i32,
+}
+
+/// The conversation's text size, in percent: its limits, and the step of one key press or scroll notch.
+pub const ZOOM: (i32, i32) = (70, 220);
+pub const ZOOM_STEP: i32 = 10;
+
+/// The zoom after `steps` presses (negative: smaller); 0 steps keeps it, inside the limits.
+pub fn zoomed(now: i32, steps: i32) -> i32 {
+    (now.clamp(ZOOM.0, ZOOM.1) + steps.clamp(-20, 20) * ZOOM_STEP).clamp(ZOOM.0, ZOOM.1)
 }
 
 impl Default for Remembered {
     fn default() -> Self {
-        Remembered { chat_width: 380, chat_height: 340, corner_left: false }
+        Remembered { chat_width: 380, chat_height: 340, corner_left: false, zoom: 100 }
     }
 }
 
@@ -40,11 +51,11 @@ impl Remembered {
         let usual = Remembered::default();
         let number = |key: &str, usual: i32| found.get(key).and_then(serde_json::Value::as_i64).and_then(|n| i32::try_from(n).ok()).unwrap_or(usual);
         let (chat_width, chat_height) = chat_size(number("chat_width", usual.chat_width), number("chat_height", usual.chat_height));
-        Remembered { chat_width, chat_height, corner_left: found.get("corner_left").and_then(serde_json::Value::as_bool).unwrap_or(false) }
+        Remembered { chat_width, chat_height, corner_left: found.get("corner_left").and_then(serde_json::Value::as_bool).unwrap_or(false), zoom: zoomed(number("zoom", usual.zoom), 0) }
     }
 
     pub fn to_json(&self) -> String {
-        serde_json::json!({ "chat_width": self.chat_width, "chat_height": self.chat_height, "corner_left": self.corner_left }).to_string()
+        serde_json::json!({ "chat_width": self.chat_width, "chat_height": self.chat_height, "corner_left": self.corner_left, "zoom": self.zoom }).to_string()
     }
 }
 
@@ -74,13 +85,21 @@ mod tests {
 
     #[test]
     fn what_is_remembered_survives_a_round_trip_and_odd_files() {
-        let mine = Remembered { chat_width: 500, chat_height: 300, corner_left: true };
+        let mine = Remembered { chat_width: 500, chat_height: 300, corner_left: true, zoom: 130 };
         assert_eq!(Remembered::parse(&mine.to_json()), mine);
         assert_eq!(Remembered::parse("not json"), Remembered::default());
-        assert_eq!(Remembered::parse(r#"{"chat_width": 99999, "chat_height": -4, "corner_left": "yes"}"#), Remembered { chat_width: CHAT_WIDTH.1, chat_height: CHAT_HEIGHT.0, corner_left: false });
+        assert_eq!(Remembered::parse(r#"{"chat_width": 99999, "chat_height": -4, "corner_left": "yes"}"#), Remembered { chat_width: CHAT_WIDTH.1, chat_height: CHAT_HEIGHT.0, corner_left: false, zoom: 100 });
+        assert_eq!(Remembered::parse(r#"{"zoom": 5000}"#).zoom, ZOOM.1);
         // A file from when she was a drawn character: its other fields are simply not hers any more.
         let old = r#"{"head_mode":true,"head_x":40,"hidden":true,"monitor":"DP-2","chat_width":420,"chat_height":360,"quiet":true,"body_x":900}"#;
-        assert_eq!(Remembered::parse(old), Remembered { chat_width: 420, chat_height: 360, corner_left: false });
+        assert_eq!(Remembered::parse(old), Remembered { chat_width: 420, chat_height: 360, corner_left: false, zoom: 100 });
+    }
+
+    #[test]
+    fn zoom_moves_in_steps_and_stays_inside_its_limits() {
+        assert_eq!((zoomed(100, 1), zoomed(100, -1), zoomed(100, 0), zoomed(100, 3)), (110, 90, 100, 130));
+        assert_eq!((zoomed(ZOOM.1, 1), zoomed(ZOOM.0, -1), zoomed(100, 999), zoomed(100, -999)), (ZOOM.1, ZOOM.0, ZOOM.1, ZOOM.0));
+        assert_eq!((zoomed(-40, 0), zoomed(100_000, 0)), (ZOOM.0, ZOOM.1));
     }
 
     #[test]

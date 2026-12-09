@@ -32,11 +32,93 @@ fn pairs(line: &str, marker: &str, open: &str, close: &str) -> String {
     out
 }
 
-/// The answer as Pango markup: escaped, with bold and code spans.
+/// `*slanted*` inside a line: a star with a letter right inside it on both ends. A star with a
+/// space beside it ("2 * 3 * 4") is a star.
+fn italics(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let star = |at: usize| chars[at] == '*' && (at == 0 || chars[at - 1] != '*') && (at + 1 >= chars.len() || chars[at + 1] != '*');
+    let mut out = String::new();
+    let mut at = 0;
+    while at < chars.len() {
+        if star(at) && at + 2 < chars.len() && !chars[at + 1].is_whitespace() {
+            // A span never crosses a tag written for bold: the result must nest properly.
+            let close = (at + 2..chars.len()).find(|&end| star(end) && !chars[end - 1].is_whitespace());
+            if let Some(close) = close.filter(|&close| !chars[at + 1..close].contains(&'<')) {
+                out.push_str("<i>");
+                out.extend(&chars[at + 1..close]);
+                out.push_str("</i>");
+                at = close + 1;
+                continue;
+            }
+        }
+        out.push(chars[at]);
+        at += 1;
+    }
+    out
+}
+
+/// `[words](https://address)` becomes "words (address)": shown, never something to click.
+fn links(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(open) = rest.find('[') {
+        let after = &rest[open + 1..];
+        let found = after.find("](").and_then(|middle| after[middle + 2..].find(')').map(|end| (middle, middle + 2 + end)));
+        match found {
+            Some((middle, end)) if !after[..middle].contains('[') && after[middle + 2..end].starts_with("http") && !after[middle + 2..end].contains(char::is_whitespace) => {
+                out.push_str(&rest[..open]);
+                out.push_str(&format!("{} ({})", &after[..middle], &after[middle + 2..end]));
+                rest = &after[end + 1..];
+            }
+            _ => {
+                out.push_str(&rest[..open + 1]);
+                rest = after;
+            }
+        }
+    }
+    out + rest
+}
+
+/// What is not code on a line: links spelled out, then bold, then slanted.
+fn emphasis(text: &str) -> String {
+    italics(&pairs(&links(text), "**", "<b>", "</b>"))
+}
+
+/// One line's bold, slanted and code spans. What is between two backticks is code: shown in a
+/// fixed-width face and otherwise left exactly as it is.
+fn inline(line: &str) -> String {
+    let parts: Vec<&str> = line.split('`').collect();
+    let complete = (parts.len() - 1) / 2; // how many full pairs of backticks there are
+    let code = |i: usize| i % 2 == 1 && (i - 1) / 2 < complete && !parts[i].is_empty();
+    let mut out = String::new();
+    for (i, part) in parts.iter().enumerate() {
+        if i > 0 {
+            let inside = if (i - 1) % 2 == 0 { i } else { i - 1 }; // the part this backtick opens or closes
+            out.push_str(if code(inside) { if inside == i { "<tt>" } else { "</tt>" } } else { "`" });
+        }
+        if code(i) { out.push_str(part) } else { out.push_str(&emphasis(part)) }
+    }
+    out
+}
+
+/// The answer as Pango markup: escaped first (nothing in it can be read as markup), then the
+/// Markdown a model uses in a chat: headings, list items, bold, slanted, code spans, links.
 pub fn markup(text: &str) -> String {
     let lines: Vec<String> = escape(text)
         .lines()
-        .map(|line| pairs(&pairs(line, "**", "<b>", "</b>"), "`", "<tt>", "</tt>"))
+        .map(|line| {
+            let body = line.trim_start();
+            let indent = &line[..line.len() - body.len()];
+            let hashes = body.chars().take_while(|c| *c == '#').count();
+            if (1..=6).contains(&hashes) && body[hashes..].starts_with(' ') {
+                let title = inline(body[hashes..].trim());
+                return if hashes <= 2 { format!("<span size=\"larger\"><b>{title}</b></span>") } else { format!("<b>{title}</b>") };
+            }
+            match body.strip_prefix("- ").or_else(|| body.strip_prefix("* ")) {
+                Some(item) => format!("{indent}• {}", inline(item)),
+                None => inline(line),
+            }
+        })
         .collect();
     lines.join("\n")
 }
@@ -102,6 +184,39 @@ mod tests {
         // What is in a block is kept as it is: markup, stars, indentation.
         let Part::Code { body, language } = &parts("```<b>rust</b> extra\n  **x** <i>&\n```")[0] else { panic!() };
         assert_eq!((body.as_str(), language.as_str()), ("  **x** <i>&", "brustbextra")); // the language is only letters and digits
+    }
+
+    #[test]
+    fn headings_lists_slanted_text_and_links_are_shown() {
+        assert_eq!(markup("# Title\n## Smaller\n### Third"), "<span size=\"larger\"><b>Title</b></span>\n<span size=\"larger\"><b>Smaller</b></span>\n<b>Third</b>");
+        assert_eq!(markup("- one\n  * two **bold**\n-not a list\n#hashtag"), "• one\n  • two <b>bold</b>\n-not a list\n#hashtag");
+        assert_eq!(markup("this is *important*, and **this *too* here**"), "this is <i>important</i>, and <b>this <i>too</i> here</b>");
+        assert_eq!(markup("2 * 3 * 4 and a*b"), "2 * 3 * 4 and a*b"); // stars with spaces, or without a partner, are stars
+        assert_eq!(markup("see [the docs](https://example.org/a?b=1&c=2)"), "see the docs (https://example.org/a?b=1&amp;c=2)");
+        assert_eq!(markup("[not a link](file) and [x] (y) and list[0](1)"), "[not a link](file) and [x] (y) and list[0](1)");
+    }
+
+    #[test]
+    fn what_is_in_a_code_span_is_left_exactly_as_it_is() {
+        assert_eq!(markup("run `ls *.md` and `a**b**c`"), "run <tt>ls *.md</tt> and <tt>a**b**c</tt>");
+        assert_eq!(markup("`[x](https://y)` stays"), "<tt>[x](https://y)</tt> stays");
+        assert_eq!(markup("a stray ` here and *this* still works"), "a stray ` here and <i>this</i> still works");
+        // Every result is markup Pango accepts: tags are balanced whatever the model wrote.
+        for odd in ["**a *b** c*", "*a **b* c**", "**this *too***", "*a `b* c`", "# **x", "## *a **b* c**", "- *", "[a](https://b", "***", "`*`*`", "*a*b*c*", "**a** *b **c** d*"] {
+            let made = markup(odd);
+            let mut open: Vec<&str> = Vec::new();
+            let mut rest = made.as_str();
+            while let Some(at) = rest.find('<') {
+                let end = at + rest[at..].find('>').expect("a tag is closed");
+                let tag = &rest[at + 1..end];
+                match tag.strip_prefix('/') {
+                    Some(name) => assert_eq!(open.pop(), Some(name), "{odd}: {made}"),
+                    None => open.push(tag.split(' ').next().unwrap()),
+                }
+                rest = &rest[end + 1..];
+            }
+            assert!(open.is_empty(), "{odd}: {made}");
+        }
     }
 
     #[test]

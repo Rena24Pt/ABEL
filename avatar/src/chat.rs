@@ -1,9 +1,11 @@
 //! The chat box: a small window next to Abel where the user types and reads, and where the
 //! core's questions ("may I do this?") are answered.
 //!
-//! It is styled after him: a dark TV panel with faint scanlines, a small tag that reads STANDBY,
-//! ON AIR (lit red while he works) or NO SIGNAL, and his red and cyan glitch as the mark beside
-//! his answers. Nothing in it animates: it is drawn again only when its content changes.
+//! It is one window at two sizes. Small, it is a box under her for a quick question. Full, it has a
+//! top bar with five sections (chat, library, models, settings, activity), the conversation as
+//! bubbles and cards, and a drawer on the right: what she runs on, the machine's load, and she
+//! herself. The accent colour is the colour of the brain that answers; the conversation's text
+//! can be made larger and smaller (Ctrl and + or -, Ctrl and the wheel), and that is remembered.
 //!
 //! It also owns the connection to the core (a Unix socket, see `protocol.rs`). Everything runs on
 //! GTK's own event loop: reading a line from the socket is asynchronous, so there are no threads
@@ -11,8 +13,8 @@
 //! so and looks for the socket again every few seconds.
 //!
 //! Every text from the core is shown as plain text, exactly as sent. The one exception is the
-//! model's answer, where `**bold**` and `` `code` `` are shown as such, after the whole answer
-//! has been escaped (`text.rs`).
+//! model's answer, where the Markdown a model writes (headings, lists, bold, code) is shown as
+//! such, after the whole answer has been escaped (`text.rs`).
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -39,73 +41,71 @@ const MAX_REMEMBERED_INPUTS: usize = 30;
 const RETRY_SECONDS: u32 = 3;
 
 const CSS: &str = "
+@keyframes kiri-in { from { opacity: 0; } to { opacity: 1; } }
 window.kiri-chat { background: none; }
-.kiri-plus { background: #1b1b21; color: #2fb8b8; border: 1px solid #2c2c31; border-radius: 4px; padding: 0 9px; min-height: 0; font-size: 15px; box-shadow: none; }
-.kiri-plus:hover { background: #26262e; color: #ececec; }
-.kiri-waiting { padding: 2px 6px; border-left: 2px solid #2fb8b8; margin: 2px 0; }
-.kiri-code { background-color: #0b0b0e; border: 1px solid #2c2c31; border-left: 2px solid #2fb8b8; border-radius: 4px; margin: 2px 0; }
-.kiri-code-name { color: #8f8f98; font-family: monospace; font-size: 10px; letter-spacing: 1px; padding: 2px 8px; }
-.kiri-code-copy { background: none; border: none; box-shadow: none; color: #2fb8b8; font-family: monospace; font-size: 10px; padding: 1px 8px; min-height: 0; }
-.kiri-code-copy:hover { color: #ececec; }
-.kiri-code-text { color: #e6e6ea; font-family: monospace; font-size: 12px; padding: 4px 8px 6px 8px; }
-.kiri-outer.kiri-full { border-left: 1px solid #2fb8b8; border-right: 1px solid #ff3b47; border-radius: 7px; }
-.kiri-studio {
-  background-color: #0c0c0f;
-  background-image: repeating-linear-gradient(to bottom, rgba(255,255,255,0.03) 0px, rgba(255,255,255,0.03) 1px, rgba(255,255,255,0) 1px, rgba(255,255,255,0) 3px);
-  border: 2px solid #2c2c31; border-right: none; border-radius: 7px 0 0 7px;
-}
-.kiri-full .kiri-panel { border-radius: 0 7px 7px 0; }
-.kiri-stage { border-bottom: 1px solid #2b2b33; padding-bottom: 14px; }
-.kiri-readouts { padding: 10px 12px 12px 12px; background-color: #141418; border-radius: 0 0 0 5px; }
-.kiri-readout { color: #8f8f98; font-family: monospace; font-size: 10px; letter-spacing: 1px; }
-.kiri-readout.value { color: #ececec; letter-spacing: 0; font-size: 11px; }
-.kiri-readout.warn { color: #ff3b47; }
-.kiri-bar { background-color: #24242b; margin-bottom: 4px; }
-.kiri-bar-fill { background-color: #2fb8b8; }
-.kiri-bar-warn { background-color: #ff3b47; }
-.kiri-sizer { background: none; border: none; box-shadow: none; color: #8f8f98; padding: 0 4px; min-height: 0; min-width: 0; font-size: 12px; }
-.kiri-sizer:hover { color: #ececec; }
-.kiri-panel {
-  background-color: #101013;
-  background-image: repeating-linear-gradient(to bottom, rgba(255,255,255,0.028) 0px, rgba(255,255,255,0.028) 1px, rgba(255,255,255,0) 1px, rgba(255,255,255,0) 3px);
-  border: 2px solid #2c2c31; border-radius: 7px; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.05);
-  padding: 7px 10px 10px 10px;
-}
-.kiri-panel label { color: #ececec; }
-.kiri-tag { font-family: monospace; font-size: 10px; font-weight: bold; letter-spacing: 2px; padding: 1px 7px; border-radius: 2px; background: #1b1b1f; color: #74747d; }
-.kiri-tag.on-air { background: #210c0f; color: #ff3b47; text-shadow: 0 0 6px rgba(255,59,71,0.75); }
-.kiri-tag.no-signal { color: #2fb8b8; }
-.kiri-meter, .kiri-detail, .kiri-note, .kiri-tools { color: #8f8f98; font-size: 11px; }
-.kiri-code { color: #2fb8b8; font-family: monospace; font-size: 10px; letter-spacing: 1px; }
-.kiri-meter { font-family: monospace; font-size: 10px; letter-spacing: 1px; }
-.kiri-grip { color: #5d5d66; font-size: 12px; padding: 0 3px; }
-.kiri-grip:hover { color: #2fb8b8; }
-.kiri-rule { background: #2c2c31; min-height: 1px; }
-.kiri-user { background: rgba(255,255,255,0.07); border: 1px solid #3b3b42; border-radius: 3px; padding: 5px 9px; }
-.kiri-answer { border-left: 2px solid #e23a48; box-shadow: -3px 2px 0 0 #2fb8b8; margin-left: 4px; padding: 1px 0 1px 9px; }
-.kiri-tools { font-family: monospace; font-size: 10px; }
-.kiri-error { color: #ff6b74; }
-.kiri-command { font-family: monospace; font-size: 11px; color: #cfcfd6; }
-.kiri-notice { background: #16161a; border: 1px solid #3b3b42; border-left: 2px solid #e23a48; border-radius: 3px; padding: 6px 9px; }
-.kiri-notice .key { color: #ff3b47; font-size: 10px; font-family: monospace; letter-spacing: 1px; }
-.kiri-confirm { background: #16161a; border: 1px solid #2fb8b8; border-radius: 3px; padding: 8px 9px; }
-.kiri-confirm.cloud { border-color: #e23a48; }
+.kiri-outer { background-color: #0e0f13; border: 1px solid #262a35; border-radius: 14px; }
+.kiri-outer button { transition: background-color 140ms, color 140ms, border-color 140ms; }
+.kiri-outer label { color: #e8e9ee; }
+.kiri-top { padding: 7px 10px; background-color: #15171d; border-bottom: 1px solid #262a35; }
+.kiri-top label.kiri-name { font-weight: bold; font-size: 14px; padding: 0 4px; }
+.kiri-sections button { background: none; border: none; box-shadow: none; border-radius: 999px; color: #8d92a3; padding: 3px 13px; min-height: 0; font-size: 13px; }
+.kiri-sections button:hover { color: #e8e9ee; }
+.kiri-sections button.shown { background-color: alpha(@abel_accent, 0.15); color: @abel_accent; }
+.kiri-top label.kiri-chip { border: 1px solid #262a35; border-radius: 999px; padding: 2px 10px; color: #8d92a3; font-size: 11px; }
+.kiri-top label.kiri-tag { font-size: 10px; letter-spacing: 1px; padding: 2px 9px; border-radius: 999px; background-color: #1b1e26; color: #8d92a3; }
+.kiri-top label.kiri-tag.on-air { background-color: alpha(@abel_accent, 0.15); color: @abel_accent; }
+.kiri-top label.kiri-tag.no-signal { color: #ffb347; }
+.kiri-top label.kiri-meter { color: #8d92a3; font-size: 11px; }
+.kiri-sizer { background: none; border: none; box-shadow: none; color: #8d92a3; padding: 0 4px; min-height: 0; min-width: 0; font-size: 12px; }
+.kiri-sizer:hover { color: #e8e9ee; }
+.kiri-outer label.kiri-grip { color: #5d6170; font-size: 12px; padding: 0 3px; }
+.kiri-outer label.kiri-grip:hover { color: @abel_accent; }
+.kiri-panel { padding: 10px 12px 12px 12px; }
+.kiri-full .kiri-panel { padding: 14px 44px 16px 44px; }
+.kiri-studio { background-color: #15171d; border-left: 1px solid #262a35; padding: 12px 14px 14px 14px; }
+.kiri-outer label.kiri-group { color: #8d92a3; font-size: 10px; font-weight: bold; letter-spacing: 1px; margin-top: 12px; margin-bottom: 3px; }
+.kiri-outer label.kiri-readout { color: #8d92a3; font-size: 12px; }
+.kiri-outer label.kiri-readout.value { color: #e8e9ee; }
+.kiri-outer label.kiri-readout.warn { color: #ffb347; }
+.kiri-bar { background-color: #262a35; border-radius: 2px; margin-bottom: 6px; }
+.kiri-bar-fill { background-color: @abel_accent; border-radius: 2px; }
+.kiri-bar-warn { background-color: #ffb347; border-radius: 2px; }
+.kiri-log > * { animation: kiri-in 180ms ease-out; }
+.kiri-user { background-color: alpha(@abel_accent, 0.14); border: 1px solid alpha(@abel_accent, 0.35); border-radius: 14px 14px 4px 14px; padding: 7px 12px; }
+.kiri-answer { background-color: #15171d; border: 1px solid #262a35; border-radius: 12px; padding: 9px 13px; }
+.kiri-outer label.kiri-detail, .kiri-outer label.kiri-note, .kiri-outer label.kiri-tools { color: #8d92a3; font-size: 0.85em; }
+.kiri-outer label.kiri-tools { font-family: monospace; font-size: 0.8em; }
+.kiri-outer label.kiri-elsewhere { color: @abel_accent; font-size: 11px; }
+.kiri-outer label.kiri-error { color: #ff8a80; }
+.kiri-outer label.kiri-command { font-family: monospace; font-size: 0.85em; color: #cfd1da; }
+.kiri-code { background-color: #0a0b0e; border: 1px solid #262a35; border-left: 2px solid @abel_accent; border-radius: 8px; margin: 2px 0; }
+.kiri-outer label.kiri-code-name { color: #8d92a3; font-family: monospace; font-size: 0.75em; padding: 3px 10px; }
+.kiri-code-copy { background: none; border: none; box-shadow: none; color: @abel_accent; font-size: 0.8em; padding: 1px 10px; min-height: 0; }
+.kiri-code-copy:hover { color: #e8e9ee; }
+.kiri-outer label.kiri-code-text { color: #e6e7ec; font-family: monospace; font-size: 0.92em; padding: 4px 10px 8px 10px; }
+.kiri-notice { background-color: #15171d; border: 1px solid #262a35; border-left: 2px solid @abel_accent; border-radius: 10px; padding: 7px 11px; }
+.kiri-notice .key { color: @abel_accent; font-size: 10px; letter-spacing: 1px; }
+.kiri-confirm { background-color: #15171d; border: 1px solid alpha(@abel_accent, 0.55); border-radius: 12px; padding: 10px 13px; }
+.kiri-confirm.cloud { border-color: #ffb347; }
 .kiri-confirm .title { font-weight: bold; }
-.kiri-confirm .key { color: #8f8f98; font-size: 10px; font-family: monospace; letter-spacing: 1px; }
-.kiri-confirm button { background: #1f1f24; color: #ececec; border: 1px solid #3b3b42; border-radius: 3px; box-shadow: none; padding: 3px 12px; min-height: 0; }
-.kiri-confirm button.yes { border-color: #2fb8b8; }
-.kiri-confirm button:hover { background: #2a2a31; }
-.kiri-suggest button { background: none; border: none; box-shadow: none; padding: 2px 6px; border-radius: 3px; min-height: 0; }
-.kiri-suggest button.chosen, .kiri-suggest button:hover { background: rgba(47,184,184,0.20); }
-.kiri-suggest .what { color: #8f8f98; font-size: 11px; }
-.kiri-picker { border: 1px solid #2b2b33; border-radius: 3px; padding: 3px; background: #131317; }
-.kiri-panel .kiri-picker label.kiri-picker-head { color: #2fb8b8; font-family: monospace; font-size: 10px; letter-spacing: 1px; padding: 2px 6px; }
-.kiri-picker .note { color: #8f8f98; font-size: 11px; padding: 0 6px 2px 6px; }
-.kiri-picker button { border-radius: 0; }
-.kiri-picker button.chosen, .kiri-picker button.chosen:hover { background: #2a1517; box-shadow: inset 2px 0 0 #ff3b47; }
-.kiri-picker button:hover { background: rgba(255,255,255,0.05); }
-.kiri-panel entry { background: #18181c; color: #ececec; border: 1px solid #34343a; border-radius: 3px; box-shadow: none; min-height: 28px; }
-.kiri-panel entry:focus-within { border-color: #2fb8b8; }
+.kiri-confirm .key { color: #8d92a3; font-size: 10px; letter-spacing: 1px; }
+.kiri-confirm button { background: none; color: #e8e9ee; border: 1px solid #262a35; border-radius: 8px; box-shadow: none; padding: 3px 14px; min-height: 0; }
+.kiri-confirm button.yes { border-color: @abel_accent; color: @abel_accent; }
+.kiri-confirm button:hover { background-color: #1f222b; }
+.kiri-waiting { padding: 3px 8px; border-left: 2px solid @abel_accent; margin: 2px 0; }
+.kiri-suggest button { background: none; border: none; box-shadow: none; padding: 3px 8px; border-radius: 8px; min-height: 0; }
+.kiri-suggest button.chosen, .kiri-suggest button:hover { background-color: alpha(@abel_accent, 0.15); }
+.kiri-suggest .what { color: #8d92a3; font-size: 11px; }
+.kiri-picker { border: 1px solid #262a35; border-radius: 10px; padding: 4px; background-color: #15171d; }
+.kiri-panel .kiri-picker label.kiri-picker-head { color: @abel_accent; font-size: 10px; letter-spacing: 1px; padding: 2px 8px; }
+.kiri-picker .note { color: #8d92a3; font-size: 11px; padding: 0 8px 2px 8px; }
+.kiri-picker button { border-radius: 8px; }
+.kiri-picker button.chosen, .kiri-picker button.chosen:hover { background-color: alpha(@abel_accent, 0.15); box-shadow: inset 2px 0 0 @abel_accent; }
+.kiri-picker button:hover { background-color: rgba(255,255,255,0.05); }
+.kiri-plus { background-color: #15171d; color: @abel_accent; border: 1px solid #262a35; border-radius: 12px; padding: 0 11px; min-height: 0; font-size: 16px; box-shadow: none; }
+.kiri-plus:hover { background-color: #1f222b; }
+.kiri-panel entry { background-color: #15171d; color: #e8e9ee; border: 1px solid #262a35; border-radius: 12px; box-shadow: none; min-height: 34px; padding: 0 10px; outline: none; }
+.kiri-panel entry:focus-within { border-color: @abel_accent; }
 ";
 
 /// Where the chat box goes on the monitor.
@@ -142,6 +142,8 @@ pub enum Body {
     Bubble,
     /// The box was resized to this width and list height.
     Resized(i32, i32),
+    /// The conversation's text size changed (percent): to be remembered.
+    Zoom(i32),
     /// What he is doing changed (for his face and his tie).
     Mood(Mood),
     /// The box was opened (true) or closed.
@@ -230,6 +232,13 @@ pub struct Chat {
     /// The pages (full size only): the tab row, which tab is shown, where a page is drawn, the
     /// filter line of the pages that have one, and the last thing that happened on the page.
     tabs: gtk::Box,
+    /// The five sections in the top bar, and the model's name beside them.
+    sections: gtk::Box,
+    chip: gtk::Label,
+    /// The accent colour (the brain's) and the conversation's text size, each as a style of its own.
+    accent_css: gtk::CssProvider,
+    zoom_css: gtk::CssProvider,
+    zoom: Cell<i32>,
     tab: Cell<Tab>,
     page: gtk::ScrolledWindow,
     filter: gtk::Entry,
@@ -295,7 +304,14 @@ fn chars_for(width: i32) -> i32 {
 }
 
 /// How long a readout's bar is, in pixels (the studio's width less its padding).
-const READOUT_BAR: i32 = panel::STUDIO_WIDTH - 28;
+const READOUT_BAR: i32 = panel::STUDIO_WIDTH - 30;
+
+/// The accent colour as a style: every other style names it, so one line recolours the window.
+fn accent_style(colour: overlay::Colour) -> String {
+    let (red, green, blue) = colour.rgb();
+    let part = |share: f32| (share.clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!("@define-color abel_accent #{:02x}{:02x}{:02x};", part(red), part(green), part(blue))
+}
 
 /// What the empty entry line says.
 const ENTRY_HINT: &str = "Ask Abel…   / for commands";
@@ -312,10 +328,15 @@ fn body_command(text: &str) -> Option<Body> {
 impl Chat {
     pub fn new(app: &gtk::Application, say_first: Option<String>, type_first: Option<String>, size: (i32, i32)) -> Rc<Chat> {
         let size = state::chat_size(size.0, size.1);
+        let accent_css = gtk::CssProvider::new();
+        accent_css.load_from_string(&accent_style(overlay::Colour::default()));
+        let zoom_css = gtk::CssProvider::new();
         let css = gtk::CssProvider::new();
         css.load_from_string(&format!("{CSS}{}", crate::page_view::CSS));
         if let Some(display) = gdk::Display::default() {
-            gtk::style_context_add_provider_for_display(&display, &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+            for provider in [&accent_css, &css, &zoom_css] {
+                gtk::style_context_add_provider_for_display(&display, provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+            }
         }
 
         let window = gtk::Window::builder().application(app).decorated(false).resizable(false).build();
@@ -341,24 +362,39 @@ impl Chat {
         grips[1].set_text("◥");
         grips[1].set_cursor_from_name(Some("nesw-resize"));
 
-        let tag = gtk::Label::new(Some("STANDBY"));
+        let tag = gtk::Label::new(Some("READY"));
         tag.add_css_class("kiri-tag");
+        let name = gtk::Label::new(Some("Abel"));
+        name.add_css_class("kiri-name");
+        let sections = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+        sections.add_css_class("kiri-sections");
+        sections.set_visible(false);
+        for section in pages::Section::ALL {
+            let button = gtk::Button::with_label(section.label());
+            button.set_focus_on_click(false);
+            sections.append(&button);
+        }
+        let chip = gtk::Label::new(None);
+        chip.add_css_class("kiri-chip");
+        chip.set_visible(false);
         let meter = gtk::Label::new(None);
         meter.add_css_class("kiri-meter");
         meter.set_hexpand(true);
         meter.set_xalign(1.0);
-        let header = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        header.add_css_class("kiri-top");
         header.append(&grips[0]);
+        header.append(&name);
+        header.append(&sections);
         header.append(&tag);
         header.append(&meter);
+        header.append(&chip);
         let sizer = gtk::Button::with_label("▢");
         sizer.add_css_class("kiri-sizer");
         sizer.set_focus_on_click(false);
         sizer.set_tooltip_text(Some("Full size · Ctrl+M"));
         header.append(&sizer);
         header.append(&grips[1]);
-        let rule = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        rule.add_css_class("kiri-rule");
         let detail = gtk::Label::new(None);
         detail.set_xalign(0.0);
         detail.set_wrap(true);
@@ -367,10 +403,11 @@ impl Chat {
         let code = gtk::Label::new(None);
         code.set_xalign(0.0);
         code.set_wrap(true);
-        code.add_css_class("kiri-code");
+        code.add_css_class("kiri-elsewhere");
         code.set_visible(false);
 
-        let log = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        let log = gtk::Box::new(gtk::Orientation::Vertical, 10);
+        log.add_css_class("kiri-log");
         let scroller = gtk::ScrolledWindow::new();
         scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
         scroller.set_propagate_natural_height(true);
@@ -426,13 +463,11 @@ impl Chat {
 
         let panel = gtk::Box::new(gtk::Orientation::Vertical, 7);
         panel.add_css_class("kiri-panel");
-        panel.append(&header);
-        panel.append(&rule);
         let tabs = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         tabs.add_css_class("kiri-tabs");
         tabs.set_visible(false);
         for tab in Tab::ALL {
-            let button = gtk::Button::with_label(&tab.label());
+            let button = gtk::Button::with_label(tab.title());
             button.set_focus_on_click(false);
             tabs.append(&button);
         }
@@ -462,24 +497,28 @@ impl Chat {
         panel.append(&waiting);
         panel.append(&suggest);
         panel.append(&footer);
-        // The studio: only at full size. His picture is put on the stage; the readouts are under it.
+        // The drawer on the right, only at full size: what she runs on and the machine's load, and
+        // under them she herself (her orb is put on the stage).
         let stage = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        stage.add_css_class("kiri-stage");
         stage.set_vexpand(true);
-        stage.set_valign(gtk::Align::Fill);
-        let readouts = gtk::Box::new(gtk::Orientation::Vertical, 3);
-        readouts.add_css_class("kiri-readouts");
+        stage.set_valign(gtk::Align::End);
+        stage.set_halign(gtk::Align::Center);
+        let readouts = gtk::Box::new(gtk::Orientation::Vertical, 2);
         let studio = gtk::Box::new(gtk::Orientation::Vertical, 0);
         studio.add_css_class("kiri-studio");
         studio.set_size_request(panel::STUDIO_WIDTH, -1);
-        studio.append(&stage);
         studio.append(&readouts);
+        studio.append(&stage);
         studio.set_visible(false);
         panel.set_hexpand(true);
-        let outer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        let beside = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        beside.append(&panel);
+        beside.append(&studio);
+        let outer = gtk::Box::new(gtk::Orientation::Vertical, 0);
         outer.add_css_class("kiri-outer");
-        outer.append(&studio);
-        outer.append(&panel);
+        outer.set_overflow(gtk::Overflow::Hidden); // the round corners cut what is inside
+        outer.append(&header);
+        outer.append(&beside);
         window.set_child(Some(&outer));
 
         let chat = Rc::new(Chat {
@@ -509,6 +548,11 @@ impl Chat {
             newest_chars: Cell::new(0),
             earlier,
             tabs,
+            sections,
+            chip,
+            accent_css,
+            zoom_css,
+            zoom: Cell::new(100),
             tab: Cell::new(Tab::Chat),
             page,
             filter,
@@ -566,6 +610,35 @@ impl Chat {
                 });
             }
         }
+        let mut button = chat.sections.first_child();
+        for section in pages::Section::ALL {
+            let Some(widget) = button else { break };
+            button = widget.next_sibling();
+            let weak = Rc::downgrade(&chat);
+            if let Some(widget) = widget.downcast_ref::<gtk::Button>() {
+                widget.connect_clicked(move |_| {
+                    if let Some(chat) = weak.upgrade()
+                        && pages::Section::of(chat.tab.get()) != section
+                    {
+                        chat.show_tab(section.tabs()[0]);
+                    }
+                });
+            }
+        }
+        // Ctrl and the wheel over the conversation: its text larger or smaller.
+        let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL | gtk::EventControllerScrollFlags::DISCRETE);
+        wheel.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(&chat);
+        wheel.connect_scroll(move |wheel, _, down| {
+            match weak.upgrade() {
+                Some(chat) if wheel.current_event_state().contains(gdk::ModifierType::CONTROL_MASK) => {
+                    chat.zoom_by(if down < 0.0 { 1 } else { -1 });
+                    glib::Propagation::Stop
+                }
+                _ => glib::Propagation::Proceed,
+            }
+        });
+        chat.scroller.add_controller(wheel);
         let weak = Rc::downgrade(&chat);
         chat.filter.connect_changed(move |_| {
             if let Some(chat) = weak.upgrade() {
@@ -658,12 +731,25 @@ impl Chat {
                     _ => glib::Propagation::Proceed,
                 };
             }
+            if modifiers.contains(gdk::ModifierType::CONTROL_MASK) {
+                // The conversation's text: Ctrl and + or - (0 puts it back).
+                let steps = match key {
+                    gdk::Key::plus | gdk::Key::equal | gdk::Key::KP_Add => Some(1),
+                    gdk::Key::minus | gdk::Key::KP_Subtract => Some(-1),
+                    gdk::Key::_0 | gdk::Key::KP_0 => Some(0),
+                    _ => None,
+                };
+                if let Some(steps) = steps {
+                    if steps == 0 { chat.zoom_to(100) } else { chat.zoom_by(steps) }
+                    return glib::Propagation::Stop;
+                }
+            }
             if modifiers.contains(gdk::ModifierType::CONTROL_MASK) && chat.panel_size.get() == panel::Size::Full {
-                // The pages: Ctrl+1 … Ctrl+0, and Ctrl+Tab to the next one (with Shift, back).
+                // The sections: Ctrl+1 … Ctrl+5, and Ctrl+Tab to the next page (with Shift, back).
                 let tab = match key {
                     gdk::Key::Tab => Some(chat.tab.get().next(false)),
                     gdk::Key::ISO_Left_Tab => Some(chat.tab.get().next(true)),
-                    _ => key.to_unicode().and_then(|c| c.to_digit(10)).and_then(Tab::from_key),
+                    _ => key.to_unicode().and_then(|c| c.to_digit(10)).and_then(pages::Section::from_key).map(|section| section.tabs()[0]),
                 };
                 if let Some(tab) = tab {
                     chat.show_tab(tab);
@@ -757,7 +843,7 @@ impl Chat {
     /// The window as the full panel: in the middle of the monitor, with the studio, holding the keyboard.
     fn become_full(&self) {
         self.panel_size.set(panel::Size::Full);
-        self.tabs.set_visible(true);
+        self.sections.set_visible(true);
         self.stay(); // the full size never puts itself away: this stops the timer
         self.show_entries();
         self.outer.add_css_class("kiri-full");
@@ -835,9 +921,19 @@ impl Chat {
         self.end_key_entry();
         let tab = if self.panel_size.get() == panel::Size::Full { tab } else { Tab::Chat };
         let changed = self.tab.replace(tab) != tab;
+        // The section in the top bar, and under it the pages of that section when it has several.
+        let section = pages::Section::of(tab);
+        let mut button = self.sections.first_child();
+        for one in pages::Section::ALL {
+            let Some(widget) = button else { break };
+            if one == section { widget.add_css_class("shown") } else { widget.remove_css_class("shown") }
+            button = widget.next_sibling();
+        }
+        self.tabs.set_visible(section.tabs().len() > 1 && self.panel_size.get() == panel::Size::Full);
         let mut button = self.tabs.first_child();
         for one in Tab::ALL {
             let Some(widget) = button else { break };
+            widget.set_visible(section.tabs().contains(&one));
             if one == tab { widget.add_css_class("shown") } else { widget.remove_css_class("shown") }
             button = widget.next_sibling();
         }
@@ -921,7 +1017,7 @@ impl Chat {
 
     fn leave_full(&self) {
         self.show_tab(Tab::Chat);
-        self.tabs.set_visible(false);
+        self.sections.set_visible(false);
         self.outer.remove_css_class("kiri-full");
         self.outer.set_size_request(-1, -1);
         self.studio.set_visible(false);
@@ -952,19 +1048,36 @@ impl Chat {
             self.readouts.remove(&child);
         }
         self.readouts_shown.replace(lines.clone());
+        let mut group = "";
         for line in lines {
-            let label = gtk::Label::new(Some(line.label));
-            label.set_xalign(0.0);
-            label.add_css_class("kiri-readout");
+            if panel::group(line.label) != group {
+                group = panel::group(line.label);
+                let heading = gtk::Label::new(Some(group));
+                heading.set_xalign(0.0);
+                heading.add_css_class("kiri-group");
+                self.readouts.append(&heading);
+            }
             let value = gtk::Label::new(Some(&line.value)); // plain text: nothing in it is interpreted
-            value.set_xalign(0.0);
             value.set_wrap(true);
             value.set_wrap_mode(gtk::pango::WrapMode::WordChar);
-            value.set_max_width_chars(30);
+            value.set_max_width_chars(24);
             value.add_css_class("kiri-readout");
             value.add_css_class(if line.warn { "warn" } else { "value" });
-            self.readouts.append(&label);
-            self.readouts.append(&value);
+            if panel::group(line.label).eq_ignore_ascii_case(line.label) {
+                value.set_xalign(0.0); // a group of one line: the heading is its name
+                self.readouts.append(&value);
+            } else {
+                let label = gtk::Label::new(Some(&line.label.to_lowercase()));
+                label.set_xalign(0.0);
+                label.set_valign(gtk::Align::Start);
+                label.set_hexpand(true);
+                label.add_css_class("kiri-readout");
+                value.set_xalign(1.0);
+                let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                row.append(&label);
+                row.append(&value);
+                self.readouts.append(&row);
+            }
             if let Some(full) = line.bar {
                 // A plain bar: a dark track with a coloured piece as long as the share says.
                 let filled = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -979,6 +1092,32 @@ impl Chat {
                 self.readouts.append(&bar);
             }
         }
+    }
+
+    /// The brain that answers: its name in the top bar, its colour as the window's accent.
+    fn show_brain(&self, name: &str, colour: overlay::Colour) {
+        self.accent_css.load_from_string(&accent_style(colour));
+        self.chip.set_markup(&format!("<span foreground=\"{}\">●</span> {}", accent_style(colour).trim_start_matches("@define-color abel_accent ").trim_end_matches(';'), glib::markup_escape_text(name)));
+        self.chip.set_visible(!name.trim().is_empty());
+    }
+
+    /// The conversation's text size, in percent (kept inside its limits).
+    pub fn set_zoom(&self, percent: i32) {
+        let zoom = state::zoomed(percent, 0);
+        self.zoom.set(zoom);
+        self.zoom_css.load_from_string(&format!(".kiri-log {{ font-size: {zoom}%; }}"));
+    }
+
+    fn zoom_to(&self, percent: i32) {
+        let before = self.zoom.get();
+        self.set_zoom(percent);
+        if self.zoom.get() != before {
+            self.tell_body(Body::Zoom(self.zoom.get())); // remembered for next time
+        }
+    }
+
+    fn zoom_by(&self, steps: i32) {
+        self.zoom_to(state::zoomed(self.zoom.get(), steps));
     }
 
     /// Have this said in his speech bubble.
@@ -1114,7 +1253,8 @@ impl Chat {
         let (width, height) = self.size.get();
         if self.panel_size.get() == panel::Size::Full {
             let (_, _, full_width, full_height) = panel::full_area(self.monitor.get());
-            self.panel.set_size_request(full_width - panel::STUDIO_WIDTH, full_height);
+            self.panel.set_size_request(full_width - panel::STUDIO_WIDTH, -1);
+            self.panel.set_vexpand(true);
             self.scroller.set_max_content_height(-1);
             self.scroller.set_propagate_natural_height(false);
             self.scroller.set_vexpand(true); // the list fills what is there
@@ -1122,6 +1262,7 @@ impl Chat {
             self.window.set_default_size(full_width, full_height);
         } else {
             self.panel.set_size_request(width, -1);
+            self.panel.set_vexpand(false);
             self.scroller.set_vexpand(false);
             self.scroller.set_propagate_natural_height(true);
             self.scroller.set_max_content_height(height);
@@ -1188,6 +1329,9 @@ impl Chat {
         label.set_selectable(true);
         label.set_max_width_chars(chars_for(self.text_width()));
         label.add_css_class(class);
+        if class == "kiri-user" {
+            label.set_halign(gtk::Align::End); // what you said is on the right, what she says fills the width
+        }
         label
     }
 
@@ -1344,10 +1488,10 @@ impl Chat {
 
     fn set_tag(&self, tag: Tag, detail: &str) {
         let (text, class) = match tag {
-            Tag::Standby => ("STANDBY", None),
-            Tag::OnAir => ("ON AIR", Some("on-air")),
-            Tag::NoSignal => ("NO SIGNAL", Some("no-signal")),
-            Tag::Resting => ("BE RIGHT BACK", Some("no-signal")),
+            Tag::Standby => ("READY", None),
+            Tag::OnAir => ("WORKING", Some("on-air")),
+            Tag::NoSignal => ("NO MODEL", Some("no-signal")),
+            Tag::Resting => ("RESTING", Some("no-signal")),
         };
         self.tag.set_text(text);
         for known in ["on-air", "no-signal"] {
@@ -1909,11 +2053,12 @@ impl Chat {
                 if pieces.iter().any(|piece| matches!(piece, crate::text::Part::Code { .. })) {
                     // An answer with code: the text as usual, each block in a box of its own with
                     // a button that copies exactly that block. Shown whole (not typed out).
-                    let whole = gtk::Box::new(gtk::Orientation::Vertical, 4);
+                    let whole = gtk::Box::new(gtk::Orientation::Vertical, 6);
+                    whole.add_css_class("kiri-answer"); // one card: the words and the code inside it
                     for piece in pieces {
                         match piece {
                             crate::text::Part::Text(words) => {
-                                let label = self.text_label(&words, "kiri-answer");
+                                let label = self.text_label(&words, "kiri-answer-text");
                                 let marked = crate::text::markup(&words);
                                 if gtk::pango::parse_markup(&marked, '\0').is_ok() {
                                     label.set_markup(&marked);
@@ -2056,7 +2201,10 @@ impl Chat {
                 };
                 self.tell_body(Body::Overlay(event));
             }
-            FromCore::Brain { colour, .. } => self.tell_body(Body::Colour(overlay::Colour::named(&colour))),
+            FromCore::Brain { name, colour } => {
+                self.show_brain(&name, overlay::Colour::named(&colour));
+                self.tell_body(Body::Colour(overlay::Colour::named(&colour)));
+            }
             FromCore::Word => self.tell_body(Body::Word),
             FromCore::SettingsDone { field, ok } => {
                 if let Some(name) = field.strip_prefix("keys.").filter(|_| ok) {
