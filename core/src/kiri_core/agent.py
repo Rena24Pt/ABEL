@@ -57,6 +57,7 @@ from kiri_core.tools.notes import AddNote, ReplaceInNote, WriteNote
 from kiri_core.tools.opening import ListApps, OpenApp, Opener, OpenNote, OpenPath, OpenUrl
 from kiri_core.tools.reminders import AddReminder, CancelReminder, ListReminders
 from kiri_core.tools.system import DiskUsage, SystemMap, SystemStatus, TopApps
+from kiri_core.tools.tunnel import Tunnel, TunnelStatus, TunnelSwitch
 from kiri_core.tools.search import FindFiles, SearchText
 
 SYSTEM_PROMPT = """\
@@ -236,6 +237,10 @@ def build_registry(
         registry.register(TopApps(policy))
         if brains is not None:
             registry.register(SwitchBrain(brains))  # "switch to the cloud": asked first, done after the answer
+        if policy.tunnel is not None:
+            tunnel = Tunnel(policy.tunnel)
+            registry.register(TunnelStatus(tunnel))
+            registry.register(TunnelSwitch(tunnel))
         if policy.system_map is not None:
             registry.register(SystemMap(policy))
     if assistant and allowed("notes"):

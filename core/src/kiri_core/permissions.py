@@ -159,6 +159,7 @@ class Policy:
     notes_file: Path | None = None  # the one file add_note appends to
     editable_paths: tuple[Path, ...] = ()  # folders where the note-editing tools may write (after asking)
     address: str | None = None  # how Mr. Kiri addresses the user ("sir" when not set)
+    tunnel: str | None = None  # the name of the one VPN connection she may switch (see tools/tunnel.py)
     dont_ask: frozenset[str] = frozenset()  # tools that may run without the question (see DONT_ASK_TOOLS)
     max_results: int = DEFAULT_MAX_RESULTS
     max_read_bytes: int = DEFAULT_MAX_READ_BYTES
@@ -217,6 +218,7 @@ class Policy:
             deny_paths=self.deny_paths + self.local_only_paths,
             local_only_paths=(),
             system_map=None,
+            tunnel=None,  # this machine's network is not for a model somewhere else to switch
             notes_file=None if notes is not None and self.is_local_only(notes) else notes,
             editable_paths=tuple(p for p in self.editable_paths if not self.is_local_only(p)),
         )
@@ -355,9 +357,9 @@ def _parse_config(
     assistant = data.get("assistant", {})
     if not all(isinstance(section, dict) for section in (deny, local_only, assistant)):
         raise fail("[deny], [local_only] and [assistant] must be tables")
-    unknown = set(assistant) - {"system_map", "notes_file", "editable", "address"}
+    unknown = set(assistant) - {"system_map", "notes_file", "editable", "address", "tunnel"}
     if unknown:
-        raise fail(f"unknown key(s) {sorted(unknown)} in [assistant]; use 'system_map', 'notes_file', 'editable' and 'address'")
+        raise fail(f"unknown key(s) {sorted(unknown)} in [assistant]; use 'system_map', 'notes_file', 'editable', 'address' and 'tunnel'")
 
     def place(key: str, value: object) -> Path:
         if not isinstance(value, str) or not (value.startswith("~/") or os.path.isabs(value)):
@@ -372,6 +374,13 @@ def _parse_config(
             places["address"] = check_address(assistant["address"])
         except ValueError as exc:
             raise fail(f"assistant.address {exc}") from None
+    if "tunnel" in assistant:
+        from kiri_core.tools.tunnel import check_name  # here: that module has no need of this one
+
+        try:
+            places["tunnel"] = check_name(assistant["tunnel"])
+        except ValueError as exc:
+            raise fail(f"assistant.tunnel {exc}") from None
     if "editable" in assistant:
         if not isinstance(assistant["editable"], list):
             raise fail("assistant.editable must be a list of folders")

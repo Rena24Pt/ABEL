@@ -159,6 +159,7 @@ WIDENS: dict[str, Rule] = {
     "assistant.address": NEVER,
     "assistant.editable": ADDED,
     "assistant.notes_file": SET,
+    "assistant.tunnel": SET,
     "deny.paths": REMOVED,
     "deny.names": REMOVED,
     "local_only.paths": REMOVED,
@@ -196,6 +197,7 @@ def rule_for(field: str) -> Rule:
 _LETS = {
     "assistant.editable": "He may write notes in that folder (after asking each time).",
     "assistant.notes_file": "Quick notes are added to that file.",
+    "assistant.tunnel": "She may turn that VPN tunnel on and off when you ask (asking each time), and say whether it is on.",
     "deny.paths": "He, and any brain you share a parent folder with, can read what was private until now.",
     "deny.names": "Files with such names are no longer hidden from him or from cloud brains.",
     "local_only.paths": "That folder may be sent to cloud brains like any other.",
@@ -265,6 +267,7 @@ _POLICY_SPECS: tuple[_Spec, ...] = (
     _Spec("assistant.notes_file", "assistant", "Notes file", "text", "policy", "assistant", "notes_file", "The one file quick notes are added to."),
     _Spec("assistant.editable", "assistant", "Folders he may write notes in", "folders", "policy", "assistant", "editable", "Only .md and .txt files, and only after a yes."),
     _Spec("assistant.system_map", "assistant", "Documents about this machine", "text", "policy", "assistant", "system_map", "A folder of notes about this PC that he may consult."),
+    _Spec("assistant.tunnel", "assistant", "VPN tunnel she may switch", "text", "policy", "assistant", "tunnel", "The name of your WireGuard connection in NetworkManager. Not set: she cannot touch the network."),
     _Spec("deny.paths", "deny", "Extra private folders and files", "folders", "policy", "deny", "paths", "Added to the built-in private places, which cannot be changed."),
     _Spec("deny.names", "deny", "Extra private file names", "list", "policy", "deny", "names", 'Name patterns such as "*.secret", private wherever they are.'),
     _Spec("local_only.paths", "local_only", "Local-only folders", "folders", "policy", "local_only", "paths", "He may read these; they are never sent to a cloud brain unless you share them."),
