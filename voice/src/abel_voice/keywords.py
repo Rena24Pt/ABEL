@@ -34,6 +34,10 @@ PHRASES: dict[str, str] = {
 }
 SAID = {"appear": "Abel, appear", "disappear": "Abel, disappear", "listen": "Abel, listen"}
 BOOST, THRESHOLD = 1.5, 0.15  # how much a phrase is favoured, and how sure the model must be (0 to 1)
+# "Abel, listen" is the one the owner's own voice was heard least reliably on, so it is favoured more.
+# Measured on the synthetic clips, this setting found the same phrases and fired on the same few look-alikes.
+OWN = {"listen": (2.0, 0.10)}
+LOOSE = (3.0, 0.05)  # a far more sensitive setting, only for `abel-voice try`: "would a looser setting have found it?"
 SETTLE_S = 1.0  # quiet for this long after talk: the model starts afresh
 LOUD = 0.010  # a frame at least this loud (root mean square) counts as talk
 BEFORE_FRAMES = 25  # half a second of sound kept from before the first loud frame
@@ -60,9 +64,11 @@ class KeywordsError(Exception):
 # --- the rules -------------------------------------------------------------------------------------
 
 
-def keyword_line(word: str, boost: float = BOOST, threshold: float = THRESHOLD) -> str:
-    """One phrase as the model's keywords format: pieces, then ``:boost`` and ``#threshold``."""
-    return f"{PHRASES[word]} :{boost} #{threshold}"
+def keyword_line(word: str, boost: float | None = None, threshold: float | None = None) -> str:
+    """One phrase as the model's keywords format: pieces, then ``:boost`` and ``#threshold``. Without
+    numbers, the phrase's own setting (``OWN``) or the general one."""
+    own = OWN.get(word, (BOOST, THRESHOLD))
+    return f"{PHRASES[word]} :{own[0] if boost is None else boost} #{own[1] if threshold is None else threshold}"
 
 
 def word_of(result: str) -> str | None:
@@ -175,7 +181,7 @@ class Spotter:
     """Sound in, a command word (or None) out. The model is loaded on the first sound; each phrase
     has a stream of its own, because finding one phrase resets a stream and would swallow another."""
 
-    def __init__(self, folder: Path, boost: float = BOOST, threshold: float = THRESHOLD) -> None:
+    def __init__(self, folder: Path, boost: float | None = None, threshold: float | None = None) -> None:
         self.folder, self.boost, self.threshold = folder, boost, threshold
         self._engine = None
         self._streams: list = []
@@ -189,7 +195,9 @@ class Spotter:
         import sherpa_onnx  # here: importing it is what costs the memory
 
         words = list(PHRASES)
-        first = self.folder / "keywords.txt"  # the model wants a file; the other phrases are added per stream
+        # The model wants a file (the other phrases are added per stream). One per setting, so that two
+        # spotters with different settings (``abel-voice try``) never read each other's.
+        first = self.folder / f"keywords-{self.boost}-{self.threshold}.txt"
         first.write_text(keyword_line(words[0], self.boost, self.threshold) + "\n", encoding="utf-8")
         self._engine = sherpa_onnx.KeywordSpotter(
             tokens=str(self.folder / TOKENS), encoder=str(self.folder / ENCODER), decoder=str(self.folder / DECODER),
@@ -238,3 +246,33 @@ class Spotter:
         if self._engine is not None:
             for stream in self._streams:
                 self._engine.reset_stream(stream)
+
+
+# --- trying it out -------------------------------------------------------------------------------
+
+
+def try_out(frames: Iterable, normal, loose, tell: Callable[[str], None]) -> dict[str, int]:
+    """``abel-voice try``: listen for a while and say, for every stretch of talk, what was found: with
+    her usual setting, only with a far more sensitive one, or not at all. Nothing is recorded; the
+    counts are returned. ``normal`` and ``loose`` are two spotters fed the same sound."""
+    counts = {"found": 0, "loose": 0, "nothing": 0}
+    settled = Settled()
+    talking, found, nearly = False, None, None
+    for frame in frames:
+        loud = _level(frame)
+        ended = settled.clear_now(loud)
+        talking = talking or loud >= settled.loud
+        found = normal.feed(frame) or found
+        nearly = loose.feed(frame) or nearly
+        if ended and talking:
+            if found:
+                counts["found"] += 1
+                tell(f'  heard: "{SAID[found]}"')
+            elif nearly:
+                counts["loose"] += 1
+                tell(f'  not heard ("{SAID[nearly]}" only with a much more sensitive setting)')
+            else:
+                counts["nothing"] += 1
+                tell("  talk, but none of her phrases")
+            talking, found, nearly = False, None, None
+    return counts

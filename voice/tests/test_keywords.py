@@ -21,6 +21,8 @@ def test_every_phrase_is_two_words_and_begins_with_her_name() -> None:
 
 def test_a_phrase_is_written_as_the_model_wants_it() -> None:
     assert keyword_line("appear", 1.5, 0.15) == "▁A B EL ▁APP E AR :1.5 #0.15"
+    assert keyword_line("appear").endswith(f" :{keywords.BOOST} #{keywords.THRESHOLD}")
+    assert keyword_line("listen").endswith(" :2.0 #0.1")  # her least reliably heard phrase is favoured more
     assert " :" in keyword_line("listen") and ": " not in keyword_line("listen") and "# " not in keyword_line("listen")
 
 
@@ -212,3 +214,20 @@ def test_the_install_command_puts_the_model_in_her_data_folder(tmp_path: Path, m
     monkeypatch.setattr(keywords, "unpack", lambda archive, folder, sha256=hashlib.sha256(data).hexdigest(), real=keywords.unpack: real(archive, folder, sha256))
     assert program.install_keywords() == 0 and "Abel, appear" in capsys.readouterr().out
     assert installed(tmp_path / "abel" / "voice" / "keywords")
+
+
+class Finds:
+    def __init__(self, at: dict[int, str]) -> None:
+        self.at, self.n = at, 0
+
+    def feed(self, frame):
+        self.n += 1
+        return self.at.get(self.n)
+
+
+def test_trying_it_out_says_for_each_stretch_of_talk_what_was_found() -> None:
+    stretch = [TALK] * 20 + [QUIET] * 60  # talk, then over a second of quiet
+    said: list[str] = []
+    counts = keywords.try_out(stretch * 3 + [QUIET] * 100, Finds({10: "listen"}), Finds({10: "listen", 90: "appear"}), said.append)
+    assert counts == {"found": 1, "loose": 1, "nothing": 1}  # the quiet at the end is no stretch
+    assert said == ['  heard: "Abel, listen"', '  not heard ("Abel, appear" only with a much more sensitive setting)', "  talk, but none of her phrases"]

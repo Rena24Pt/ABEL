@@ -40,7 +40,8 @@ pub struct Say {
     pub ask: Option<Vec<String>>,
     /// Which question that is: the answer given in the bubble is for this one and no other.
     pub ask_id: Option<String>,
-    /// It stays until the user puts it away (a notice). Else it goes by itself once read.
+    /// A notice: she stays on screen after it until the user puts her away. Its card goes by
+    /// itself like any other, only later (`notice_seconds`).
     pub stay: bool,
 }
 
@@ -78,6 +79,11 @@ pub const NOT_WHOLE: &str = "all of it: click her";
 /// How long the bubble stays once its text is complete: 10 to 15 seconds, by length.
 pub fn stays_seconds(chars: usize) -> u64 {
     10 + (chars as u64 / 40).min(5)
+}
+
+/// A notice's card: 20 to 25 seconds. It came unasked, so it gets twice the time of an answer.
+pub fn notice_seconds(chars: usize) -> u64 {
+    stays_seconds(chars) + 10
 }
 
 /// The text as the bubble shows it: whole when short, else cut at a word with a mark that there is more.
@@ -274,11 +280,10 @@ impl Bubble {
         }
     }
 
-    /// Its text is whole: unless it stays, it goes after a while that fits its length.
+    /// Its text is whole: it goes after a while that fits its length. A notice is given a little
+    /// longer (nobody was looking when it came); she herself stays after it, the card does not.
     fn read_and_go(self: &Rc<Self>, chars: usize) {
-        if !self.stay.get() {
-            self.leave_in(Duration::from_secs(stays_seconds(chars)));
-        }
+        self.leave_in(Duration::from_secs(if self.stay.get() { notice_seconds(chars) } else { stays_seconds(chars) }));
     }
 
     pub fn say(self: &Rc<Self>, say: Say) {
@@ -389,6 +394,7 @@ mod tests {
         assert_eq!(stays_seconds(120), 13);
         assert_eq!(stays_seconds(200), 15);
         assert_eq!(stays_seconds(100_000), 15);
+        assert_eq!((notice_seconds(20), notice_seconds(100_000)), (20, 25)); // a notice's card goes too, later
     }
 
     #[test]

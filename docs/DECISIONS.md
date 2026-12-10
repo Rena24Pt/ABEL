@@ -589,3 +589,16 @@ The owner wanted her to appear and disappear by voice with no language model loa
   so a spoken yes after it does not count.
 - **Synthetic voices are not the owner's voice.** The sensitivity (`BOOST`, `THRESHOLD` in `keywords.py`) is
   to be tuned once the owner has tried it.
+
+## 2026-12-10: After the owner's first try of the overlay and the spoken commands
+
+- **A notice's card leaves by itself** (20 to 25 seconds, twice an answer's time). She still stays on screen
+  after a notice until dismissed, as designed; the card under her did too, and sat over the owner's work.
+- **Her card says when she is listening.** "Abel, listen" and "Abel, appear" looked the same: she appeared.
+  The card is replaced by what she heard, or taken away when nothing was said.
+- **"Abel, listen" is favoured more than the other two phrases** (`keywords.OWN`). The owner, not a native
+  English speaker, was heard on it less reliably than on the others; on the synthetic clips the looser
+  setting found the same phrases and the same few look-alikes.
+- **`abel-voice try`** listens for 45 seconds and prints, for each stretch of talk, whether a phrase was found,
+  found only with a far more sensitive setting, or not at all. It records nothing: tuning is done from what
+  it prints, not from stored audio.

@@ -25,6 +25,7 @@ import stat
 import struct
 import sys
 import threading
+import time
 from pathlib import Path
 
 from abel_voice.engines import Blipper, Config, ConfigError, Ears, Microphone, Mouth, Speaker, sound_file, voice_name, data_dir
@@ -215,6 +216,40 @@ def install_keywords() -> int:
     return 0
 
 
+def try_keywords(seconds: int = 45) -> int:
+    """Listen for a while and print which of her spoken commands were found. Nothing is recorded."""
+    from abel_voice import keywords
+
+    folder = data_dir() / "keywords"
+    if not keywords.installed(folder):
+        print("abel-voice: the keyword model is not installed. Run:  abel-voice install keywords", file=sys.stderr)
+        return 1
+    try:
+        config = Config.load()
+        microphone = Microphone(config.microphone)
+    except (ConfigError, OSError) as exc:
+        print(f"abel-voice: {exc}", file=sys.stderr)
+        return 1
+    said = ", ".join(f'"{phrase}"' for phrase in keywords.SAID.values())
+    print(f"Listening for {seconds} seconds. Say {said}: one at a time, with a pause of two seconds between them.\n"
+          "(She reacts as usual meanwhile. Nothing is recorded.)", flush=True)
+    end = time.monotonic() + seconds
+
+    def frames():
+        while time.monotonic() < end:
+            frame = microphone.read()
+            if frame is None:
+                return
+            yield frame
+
+    try:
+        counts = keywords.try_out(frames(), keywords.Spotter(folder), keywords.Spotter(folder, *keywords.LOOSE), lambda line: print(line, flush=True))
+    finally:
+        microphone.close()
+    print(f"Done: {counts['found']} heard, {counts['loose']} only with the more sensitive setting, {counts['nothing']} not at all.")
+    return 0
+
+
 def install(name: str) -> int:
     """Download a Piper voice by name into the voice data folder."""
     if voice_name(name) is None:
@@ -264,12 +299,15 @@ def cli() -> int:
     args = sys.argv[1:]
     if args == ["install", "keywords"]:
         return install_keywords()
+    if args == ["try"]:
+        return try_keywords()
     if args[:1] == ["install"] and len(args) == 2:
         return install(args[1])
     if args[:1] == ["use"] and len(args) == 2:
         return use(args[1])
     if args:
         print("usage: abel-voice [install NAME | use NAME]\n\n  (no argument)  run the voice service\n"
+              "  try            listen for 45 seconds and say which spoken commands were found (to check how she hears you)\n"
               "  install keywords   download the small model for her spoken commands (Abel, appear / disappear / listen)\n"
               "  install NAME   download a Piper voice (names and samples: https://rhasspy.github.io/piper-samples/)\n"
               "  use NAME       make an installed voice her", file=sys.stderr)  # fmt: skip

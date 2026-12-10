@@ -447,6 +447,8 @@ Talking to ABEL and hearing her answer. Everything runs on this PC.
   not enough on purpose (it sounds like "table" and "label"). A request that began with "Abel, listen" is
   not the same as the key: anyone in the room can say it, so a spoken yes after it does not count. Install
   the model once with `abel-voice install keywords` (about 14 MB), switch it on, restart the voice service.
+  While she listens after "Abel, listen" (or the key) her card says so. To check how she hears you, run
+  `abel-voice try`: it listens for 45 seconds and prints which phrases it found; nothing is recorded.
 - **Settings** are in `voice.toml` next to the other settings files (all optional):
 
 ```toml
