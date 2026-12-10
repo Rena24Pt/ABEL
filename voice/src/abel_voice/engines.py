@@ -18,7 +18,7 @@ import subprocess
 import tempfile
 import tomllib
 import wave
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -49,6 +49,7 @@ class Config:
     speak: str = "spoken"  # which answers are said aloud: those asked by voice, all, or none
     microphone: str = ""  # a PipeWire source name; empty: the default microphone
     model: str = "base.en"
+    words: tuple[str, ...] = ()  # names and terms the user says often: told to the recogniser beforehand
     volume: float = 0.4  # how loud she speaks, 0.05 to 1.0 (1.0 is as loud as the system volume allows)
     sound: str = "blips"  # how she "talks": blips in step with the text, or a spoken voice
     blip_pitch: float = 300.0  # how high the blips are, in Hz: 150 (low) to 800 (high)
@@ -71,7 +72,7 @@ class Config:
             data = tomllib.loads(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
             raise ConfigError(f"Cannot read {path}: {exc}") from exc
-        unknown = set(data) - {"voice", "wake_word", "speak", "microphone", "model", "volume", "pace", "expression", "sound", "blip_pitch",
+        unknown = set(data) - {"voice", "wake_word", "speak", "microphone", "model", "words", "volume", "pace", "expression", "sound", "blip_pitch",
                                "eleven_voice", "eleven_model", "eleven_monthly_chars"}
         if unknown:
             raise ConfigError(f"{path}: unknown key(s) {sorted(unknown)}")
@@ -95,7 +96,10 @@ class Config:
                 raise ConfigError(f"{path}: {key} must be a number from {low} to {high}")
         if config.model not in _WHISPER_MODELS:
             raise ConfigError(f"{path}: model must be one of {', '.join(_WHISPER_MODELS)}")
-        return config
+        words = config.words
+        if not isinstance(words, (list, tuple)) or len(words) > MAX_WORDS or not all(isinstance(w, str) and _WORD_RE.fullmatch(w) for w in words):
+            raise ConfigError(f"{path}: words must be a list of at most {MAX_WORDS} short names or terms (letters, digits, spaces, . ' + -)")
+        return replace(config, words=tuple(words))
 
 
 _NOT_WORDS_RE = re.compile(r"[\[(][^\])]*[\])]")  # "[BLANK_AUDIO]", "(wind blowing)": the recogniser's own remarks
@@ -112,11 +116,22 @@ def clean_heard(text: str) -> str:
 
 
 HEARING_HINT = "A conversation with Abel, a desktop assistant. Abel."
+MAX_WORDS = 40  # the recogniser reads only a short text beforehand: more than this would push her name out of it
+_WORD_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 .'+-]{0,29}")
+
+
+def hearing_hint(words: tuple[str, ...] | list[str] = ()) -> str:
+    """What the recogniser is told beforehand: who is spoken to, and the user's own words. It leans
+    towards words it has just read, so a name it does not know ("Hyprland") is heard and spelt right."""
+    if not words:
+        return HEARING_HINT
+    return f"{HEARING_HINT} Words that come up: {', '.join(words)}."
 
 
 class Ears:
-    def __init__(self, model: str = "base.en", folder: Path | None = None) -> None:
+    def __init__(self, model: str = "base.en", folder: Path | None = None, words: tuple[str, ...] = ()) -> None:
         self.model_name, self.folder, self._model = model, folder or data_dir() / "whisper", None
+        self.words = tuple(words)  # may be replaced while running (the settings were read again)
 
     def hear(self, audio: np.ndarray) -> str:
         if len(audio) < RATE // 4:
@@ -128,7 +143,8 @@ class Ears:
             self._model = Model(self.model_name, models_dir=str(self.folder), redirect_whispercpp_logs_to=None,
                                 print_realtime=False, print_progress=False, n_threads=4)  # fmt: skip
         # Her name is not a word the recogniser knows ("Kati", "Kitty"): told beforehand, it hears it.
-        segments = self._model.transcribe(audio.astype(np.float32), initial_prompt=HEARING_HINT)
+        # The same goes for the user's own words.
+        segments = self._model.transcribe(audio.astype(np.float32), initial_prompt=hearing_hint(self.words))
         return clean_heard(" ".join(segment.text for segment in segments))
 
     def unload(self) -> None:

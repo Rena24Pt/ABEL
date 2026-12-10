@@ -602,3 +602,19 @@ The owner wanted her to appear and disappear by voice with no language model loa
 - **`abel-voice try`** listens for 45 seconds and prints, for each stretch of talk, whether a phrase was found,
   found only with a far more sensitive setting, or not at all. It records nothing: tuning is done from what
   it prints, not from stored audio.
+
+## 2026-12-10: Misheard speech: the owner's words, and a model that knows it was spoken
+
+The owner's spoken requests were misheard ("iperland" for Hyprland, "our" for "hour") and her brain took
+the text literally. Three measures, cheapest first:
+
+- **The model is told when a request was spoken** (`ipc.SPOKEN_NOTE`, for that request only): words may be
+  replaced by ones that sound alike, read for what was most probably said, ask only when two readings would
+  lead to different actions. This is a hint about the user's own words, not about content she read.
+- **A list of the owner's words** (`voice.words`, at most 40 short entries, checked the same way by the core
+  and the voice service) is given to the recogniser as part of its initial prompt. It never leaves the PC.
+- **The hearing model stays `base.en`.** Measured on 32 synthetic sentences with the troublesome names
+  (4 Piper voices, CPU, 4 threads): base.en found the key word in 16 without the list and 20 with it, at
+  0.5 s a sentence; small.en 13 without and 24 with, at 1.9 s and about 1 GB while loaded. The list is what
+  helps; the bigger model is a choice on the Voice page for whoever accepts the delay. Synthetic voices do
+  not have the owner's accent, so their own try decides.

@@ -325,7 +325,7 @@ def main() -> int:
         new = Config.load()
         return {"mouth": Mouth(new.voice, pace=new.pace, expression=new.expression), "speaker": Speaker(new.volume),
                 "blipper": Blipper(new.blip_pitch) if new.sound == "blips" else None, "speak": new.speak,
-                "microphone": lambda: Microphone(new.microphone),
+                "microphone": lambda: Microphone(new.microphone), "words": new.words,
                 "restart": new.wake_word != config.wake_word or new.model != config.model}  # fmt: skip
 
     spotter = None
@@ -336,7 +336,7 @@ def main() -> int:
             spotter = Spotter(data_dir() / "keywords")
         else:
             print("abel-voice: her spoken commands are switched on but the keyword model is not installed. Run:  abel-voice install keywords", file=sys.stderr, flush=True)
-    voice = Voice(ears=Ears(config.model), mouth=Mouth(config.voice, pace=config.pace, expression=config.expression), microphone=lambda: Microphone(config.microphone),
+    voice = Voice(ears=Ears(config.model, words=config.words), mouth=Mouth(config.voice, pace=config.pace, expression=config.expression), microphone=lambda: Microphone(config.microphone),
                   speaker=Speaker(config.volume), report=report_to_core, sound_file=sound_file, speak=config.speak, wake_word=config.wake_word,
                   spotter=spotter, overlay=overlay_to_core,
                   blipper=Blipper(config.blip_pitch) if config.sound == "blips" else None, reload=again)  # fmt: skip

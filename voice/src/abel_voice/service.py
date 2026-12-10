@@ -51,6 +51,8 @@ class Voice:
         parts = (new["mouth"], new["speaker"], new["blipper"], new["speak"], new["microphone"])  # all there, or nothing changes
         with self._lock:
             self.mouth, self.speaker, self.blipper, self.speak_policy, self._microphone = parts
+            if "words" in new:
+                self.ears.words = tuple(new["words"])  # from the next thing she hears
         return new.get("restart") is True
 
     # --- listening on request ------------------------------------------------------------------

@@ -447,6 +447,11 @@ Talking to ABEL and hearing her answer. Everything runs on this PC.
   not enough on purpose (it sounds like "table" and "label"). A request that began with "Abel, listen" is
   not the same as the key: anyone in the room can say it, so a spoken yes after it does not count. Install
   the model once with `abel-voice install keywords` (about 14 MB), switch it on, restart the voice service.
+  **When she mishears you:** add the names and terms you say often (Hyprland, an app, a project) under
+  Settings → Voice → "Words she should know when listening" (`words = [...]` in `voice.toml`, at most 40): the
+  recogniser is told them beforehand and then hears and spells them right. Her brain is also told when a
+  request was spoken, so that a word that only sounds right ("our" for "hour") is read as what you meant.
+  A bigger hearing model (`small.en`, same page) hears better and takes about a second and a half longer.
   While she listens after "Abel, listen" (or the key) her card says so. To check how she hears you, run
   `abel-voice try`: it listens for 45 seconds and prints which phrases it found; nothing is recorded.
 - **Settings** are in `voice.toml` next to the other settings files (all optional):

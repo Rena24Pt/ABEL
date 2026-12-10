@@ -155,6 +155,17 @@ _YES_WORDS = frozenset({"yes", "yeah", "yep", "yes please", "yes do it", "do it"
 _NO_WORDS = frozenset({"no", "nope", "no thanks", "no thank you", "cancel", "stop", "dont", "do not", "never mind", "nevermind"})
 
 
+# Said to the model with a request that was spoken. The recogniser is small and the user's accent is
+# not what it was trained on: without this a misheard name is taken literally ("iperland").
+SPOKEN_NOTE = (
+    "The user's message this time was SPOKEN and turned into text by a speech recogniser that mishears: a word may "
+    "have been replaced by one that sounds alike (\"iperland\" for Hyprland, \"our\" for hour, \"right\" for write), "
+    "and names of apps, files and tools suffer most. Read the message for what they most probably said, given this "
+    "PC, its apps and the conversation, and act on that reading without remarking on the mistake. Only when two "
+    "readings would lead to different actions, ask which one they meant."
+)
+
+
 def spoken_answer(text: str) -> bool | None:
     """Is what was heard a plain yes or a plain no? Only the whole utterance counts ("yes", "No.",
     "go ahead"): a sentence that merely contains the word is neither, and so is anything unclear."""
@@ -479,6 +490,7 @@ class IpcServer:
         self._before_rest: str | None = None  # the brain she had before a chat brain stood in for her rest
         agent.rest.on_change = self._rest_changed
         agent.about = self._about
+        self._spoken_now = False
         self.confirm_timeout_s = confirm_timeout_s
         self._brain_told: dict[str, Any] | None = None  # the last brain message the avatar was sent
         self._pulse = 0  # which answer's words are being counted out
@@ -807,8 +819,9 @@ class IpcServer:
     def _about(self) -> str:
         """What the model is told about its own body and voice (true of this running setup)."""
         text = (
-            "About yourself, for when the user asks: you appear on their desktop as an animated character "
-            "(a gentleman with a TV for a head) with a chat box, and you get everything as text."
+            "About yourself, for when the user asks: you appear on their desktop as a soft glowing orb in a "
+            "corner of the screen (green on a local model, blue on a cloud one), with a card under it and a "
+            "chat window, and you get everything as text."
         )
         try:
             has_voice = self.voice_path is not None and stat.S_ISSOCK(os.lstat(self.voice_path).st_mode)
@@ -833,6 +846,8 @@ class IpcServer:
             )
         else:
             text += " You have no voice right now: the voice service is not running."
+        if self._spoken_now:
+            text += " " + SPOKEN_NOTE
         return text
 
     # --- other agents' sessions -----------------------------------------------------------------
@@ -1407,7 +1422,11 @@ class IpcServer:
             self.agent.pending_images, self._attached = taken, []
             link.send(self._attached_message())
         try:
-            reply = self.agent.handle(text)
+            self._spoken_now = spoken  # for this request only: the model is told that the words were heard, not typed
+            try:
+                reply = self.agent.handle(text)
+            finally:
+                self._spoken_now = False
             if taken and reply.error_code == "no_images":
                 # This brain cannot see them: they wait on, so that after changing brain the same
                 # message can simply be sent again.

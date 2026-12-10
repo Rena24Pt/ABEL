@@ -404,7 +404,7 @@ def test_the_abel_command_talks_to_the_voice_service(tmp_path: Path, monkeypatch
 def test_he_is_told_about_his_own_body_and_voice(running, tmp_path: Path) -> None:
     server, agent, _ = running
     prompt = agent.system_prompt
-    assert "About yourself" in prompt and "animated character" in prompt
+    assert "About yourself" in prompt and "glowing orb" in prompt and "TV for a head" not in prompt
     assert "no voice right now" in prompt and "You do have a voice" not in prompt  # no voice service here
     listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     listener.bind(str(tmp_path / "abel-voice.sock"))
@@ -418,6 +418,29 @@ def test_he_is_told_about_his_own_body_and_voice(running, tmp_path: Path) -> Non
     (tmp_path / "not-a-socket").write_text("x")
     server.voice_path = tmp_path / "not-a-socket"
     assert "no voice right now" in agent.system_prompt
+
+
+def test_a_spoken_request_tells_the_model_that_words_may_be_misheard_and_a_typed_one_does_not(running) -> None:
+    from abel_core.ipc import SPOKEN_NOTE
+
+    server, agent, _ = running
+    seen: list[bool] = []
+    real = agent.handle
+
+    def handle(text: str):
+        seen.append(SPOKEN_NOTE in agent.system_prompt)
+        return real(text)
+
+    class Link:
+        def send(self, message) -> None:
+            pass
+
+    agent.handle = handle
+    server._speak = lambda text, spoken: None
+    server._answer(Link(), "open iperland config", spoken=True)
+    server._answer(Link(), "open hyprland config")
+    assert seen == [True, False] and SPOKEN_NOTE not in agent.system_prompt  # for that request only
+    assert "sounds alike" in SPOKEN_NOTE and "ask which" in SPOKEN_NOTE
 
 
 def test_a_failing_self_description_does_not_stop_him(running) -> None:

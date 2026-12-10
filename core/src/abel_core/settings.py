@@ -310,6 +310,7 @@ def _voice(key: str, label: str, kind: str, help_: str, **more: Any) -> _Spec:
     return _Spec(f"voice.{key}", "voice", label, kind, "voice", "", key, help_, **{"optional": False, **more})
 
 
+_HEARD_WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9 .'+-]{0,29}")  # the voice service checks the same (engines._WORD_RE)
 _VOICE_SPECS: tuple[_Spec, ...] = (
     _voice("sound", "How she talks", "choice", "Blips in step with the text, or a spoken voice.", choices=("blips", "voice", "elevenlabs"), default="blips"),
     _voice("eleven_voice", "Online voice: which one", "text", "The voice's id at ElevenLabs (from its voice library). Needed for the online voice.", optional=True, pattern=_ELEVEN_ID),
@@ -323,6 +324,7 @@ _VOICE_SPECS: tuple[_Spec, ...] = (
     _voice("speak", "Which answers she says aloud", "choice", "Those you asked by voice, all of them, or none.", choices=("spoken", "all", "none"), default="spoken"),
     _voice("wake_word", "Listen for her spoken commands", "switch", "On: the microphone is listened to all the time, on this PC only, for \"Abel, appear\", \"Abel, disappear\" and \"Abel, listen\". Needs the keyword model (abel-voice install keywords). Off: she listens only when you press the key. Takes effect when the voice service restarts."),
     _voice("microphone", "Microphone", "text", "A PipeWire source name. Not set: the default microphone.", optional=True, pattern=_SOURCE_NAME),
+    _voice("words", "Words she should know when listening", "list", "Names and terms you say often that she mishears, such as Hyprland: the recogniser is told them beforehand. At most 40, short.", pattern=_HEARD_WORD, limits=(0, 40)),
     _voice("model", "Hearing model", "choice", "Bigger hears better and is slower. Takes effect when the voice service restarts.", choices=("tiny.en", "base.en", "small.en"), default="base.en"),
 )  # fmt: skip
 _SECTION_TITLES["voice"] = "Her voice"
@@ -551,6 +553,10 @@ def _check_kind(spec: _Spec, value: Any) -> None:
     elif spec.kind in ("list", "folders"):
         if not isinstance(value, list) or not all(isinstance(item, str) for item in value) or len(value) > 200:
             raise bad("this is a list of text")
+        if spec.limits is not None and not spec.limits[0] <= len(value) <= spec.limits[1]:
+            raise bad(f"at most {spec.limits[1]:g} entries")
+        if spec.pattern is not None and not all(spec.pattern.fullmatch(item) for item in value):
+            raise bad("an entry does not look right: short, and only letters, digits, spaces and . ' + -")
     elif spec.kind == "number":
         if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))):
             raise bad("this is a number")
