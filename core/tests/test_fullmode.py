@@ -346,7 +346,8 @@ local_only = true
 
 # A stand-in for Claude Code: it finds the helper's socket and token in the MCP config it was given,
 # asks the gate about two steps the way the helper would, and prints a result.
-FAKE_CLAUDE = r'''#!/usr/bin/env python3
+# Started by the Python that runs the tests: a machine need not have one of its own on the PATH.
+FAKE_CLAUDE = "#!" + sys.executable + r'''
 import json, socket, sys
 args = sys.argv[1:]
 open(sys.argv[0] + ".args", "w").write(json.dumps(args))
