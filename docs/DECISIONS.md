@@ -543,3 +543,20 @@ to change some of the model server's settings from the panel.
 - **Context size is not offered.** It is an engine option fixed in the server's run config when a model is
   installed; the server's interface does not expose it. Changing it would mean editing another project's
   file by hand.
+
+## 2026-12-10: The internal names follow the rename
+
+Everything that was called `kiri` inside is `abel` now: the packages `abel_core` and `abel_voice`, the `abel`
+command, the binary `abel-avatar`, the sockets (`abel.sock`, `abel-notify.sock`, `abel-voice.sock`), the
+settings, state and data folders, the unit names, the environment variables (`ABEL_LLM_BASE_URL`). Entries
+above this one use the names of their time.
+
+- **Done in one step, with no second set of names.** A program that answers to two names keeps both forever.
+  On the owner's machine the folders were moved, the services replaced and the key binds and hooks edited by
+  hand, each with a backup; there is one user, so no migration code was written for it.
+- **One exception: sealed keys.** A key file is bound to the credential name it was sealed under, which
+  contained the old word. Re-sealing would have meant opening every key just to rename it, so a key that does
+  not open under the new name is tried under the old one; a key stored from now on gets the new name.
+- **The wake phrase** is "Mister Abel" for now, with the old rule (the bare name is too close to ordinary
+  words for a speech recogniser's transcript). It is off by default and is replaced by keyword spotting in the
+  next phase.
