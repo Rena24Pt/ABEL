@@ -45,7 +45,7 @@ class ConfigError(ValueError):
 @dataclass(frozen=True)
 class Config:
     voice: str = "en_GB-alan-medium"
-    wake_word: bool = False  # listen all the time for "ABEL" (off: only when asked to listen)
+    wake_word: bool = False  # listen all the time for her spoken commands ("Abel, appear" ...); off: only the key
     speak: str = "spoken"  # which answers are said aloud: those asked by voice, all, or none
     microphone: str = ""  # a PipeWire source name; empty: the default microphone
     model: str = "base.en"

@@ -1,0 +1,240 @@
+"""Her spoken commands: three short phrases found in the microphone's sound by a small keyword
+model, with no speech recogniser and no language model involved.
+
+- "Abel, appear" shows her, "Abel, disappear" hides her, "Abel, listen" makes her listen for a
+  request (as the talk key does).
+- The phrases are two words on purpose. Measured on synthetic voices, her bare name fired on
+  "table", "cable" and "label", and "appear" on "a pair"; the two-word phrases were found about
+  nine times in ten and almost never by mistake.
+- The model (sherpa-onnx keyword spotting, English, about 14 MB on disk) is not shipped: ``abel-voice
+  install keywords`` downloads it, checks it against a pinned hash and unpacks only the files named
+  here. Nothing that is heard is kept: sound goes into the model and a word, or nothing, comes out.
+
+The rules (which phrase means what, how often she may act, what is unpacked) are plain functions;
+``Spotter`` is the only part that touches the model.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import tarfile
+from collections import deque
+from collections.abc import Callable, Iterable
+from pathlib import Path
+
+RATE = 16000
+
+# Each phrase in the model's own word pieces (from its ``bpe.model``; worked out once, so that
+# the tokeniser is not needed at run time).
+PHRASES: dict[str, str] = {
+    "appear": "▁A B EL ▁APP E AR",
+    "disappear": "▁A B EL ▁DIS A P PE AR",
+    "listen": "▁A B EL ▁LI S T EN",
+}
+SAID = {"appear": "Abel, appear", "disappear": "Abel, disappear", "listen": "Abel, listen"}
+BOOST, THRESHOLD = 1.5, 0.15  # how much a phrase is favoured, and how sure the model must be (0 to 1)
+SETTLE_S = 1.0  # quiet for this long after talk: the model starts afresh
+LOUD = 0.010  # a frame at least this loud (root mean square) counts as talk
+BEFORE_FRAMES = 25  # half a second of sound kept from before the first loud frame
+PAUSE_S = 2.0  # at most one command in this time: an echo or a repeat does not act twice
+
+MODEL = "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
+ARCHIVE_URL = f"https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/{MODEL}.tar.bz2"
+ARCHIVE_SHA256 = "f170013b4716e41b62b9bfd809687c207cef798ef9bc6534d524e17af9b6561a"
+MAX_ARCHIVE_BYTES = 40 * 1024 * 1024
+ENCODER, DECODER, JOINER, TOKENS = (
+    "encoder-epoch-12-avg-2-chunk-16-left-64.onnx",
+    "decoder-epoch-12-avg-2-chunk-16-left-64.onnx",
+    "joiner-epoch-12-avg-2-chunk-16-left-64.onnx",
+    "tokens.txt",
+)
+FILES = (ENCODER, DECODER, JOINER, TOKENS)
+MAX_FILE_BYTES = 32 * 1024 * 1024
+
+
+class KeywordsError(Exception):
+    pass
+
+
+# --- the rules -------------------------------------------------------------------------------------
+
+
+def keyword_line(word: str, boost: float = BOOST, threshold: float = THRESHOLD) -> str:
+    """One phrase as the model's keywords format: pieces, then ``:boost`` and ``#threshold``."""
+    return f"{PHRASES[word]} :{boost} #{threshold}"
+
+
+def word_of(result: str) -> str | None:
+    """Which command a result of the model is ("ABEL APPEAR" -> "appear"); None for anything else."""
+    said = "".join(ch for ch in result.upper() if ch.isalpha())
+    for word, pieces in PHRASES.items():
+        if said == "".join(ch for ch in pieces if ch.isalpha()):
+            return word
+    return None
+
+
+def chosen(words: Iterable[str | None]) -> str | None:
+    """Of what was found at the same moment, the one she acts on. Hiding wins: if in doubt she goes away."""
+    found = {w for w in words if w in PHRASES}
+    return next((w for w in ("disappear", "appear", "listen") if w in found), None)
+
+
+class Pause:
+    """At most one command every ``seconds``."""
+
+    def __init__(self, seconds: float = PAUSE_S) -> None:
+        self.seconds, self._last = seconds, None
+
+    def may(self, now: float) -> bool:
+        if self._last is not None and now - self._last < self.seconds:
+            return False
+        self._last = now
+        return True
+
+
+class Settled:
+    """Says when the model's memory of the sound should be cleared: once, after ``seconds`` of quiet
+    that follow something loud. Measured: on one endless stream the model finds a phrase far less
+    often when other talk came shortly before it; cleared after a second of quiet it finds it as
+    well as on a fresh stream. Not sooner: it reports a phrase up to 0.7 s after it ended."""
+
+    def __init__(self, seconds: float = SETTLE_S, frame_s: float = 0.02, loud: float = LOUD) -> None:
+        self.frames, self.loud = max(1, round(seconds / frame_s)), loud
+        self._quiet, self._heard = 0, False
+
+    def clear_now(self, level: float) -> bool:
+        if level >= self.loud:
+            self._quiet, self._heard = 0, True
+            return False
+        self._quiet += 1
+        if self._heard and self._quiet >= self.frames:
+            self._heard = False
+            return True
+        return False
+
+
+# --- the model's files ----------------------------------------------------------------------------
+
+
+def installed(folder: Path) -> bool:
+    return all((folder / name).is_file() for name in FILES)
+
+
+def unpack(archive: bytes, folder: Path, sha256: str = ARCHIVE_SHA256) -> None:
+    """Check the downloaded archive against the pinned hash, then write only the files named above,
+    under their plain names. Nothing else in the archive is touched, whatever its path says."""
+    if hashlib.sha256(archive).hexdigest() != sha256:
+        raise KeywordsError("The downloaded keyword model is not the file that was expected (its hash differs). Nothing was installed.")
+    wanted = {f"{MODEL}/{name}": name for name in FILES}
+    found: dict[str, bytes] = {}
+    try:
+        with tarfile.open(fileobj=io.BytesIO(archive), mode="r:bz2") as tar:
+            for member in tar:
+                name = wanted.get(member.name)
+                if name is None or not member.isfile() or member.size > MAX_FILE_BYTES:
+                    continue
+                source = tar.extractfile(member)
+                if source is not None:
+                    found[name] = source.read(MAX_FILE_BYTES + 1)[:MAX_FILE_BYTES]
+    except (tarfile.TarError, OSError, EOFError) as exc:
+        raise KeywordsError(f"The keyword model archive cannot be read: {exc}") from exc
+    if set(found) != set(FILES):
+        raise KeywordsError("The keyword model archive does not hold the files that were expected.")
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, data in found.items():
+        (folder / name).write_bytes(data)
+
+
+def download(fetch: Callable[[str], bytes] | None = None) -> bytes:
+    """The archive's bytes, from the one fixed address."""
+    if fetch is not None:
+        return fetch(ARCHIVE_URL)
+    import urllib.request
+
+    request = urllib.request.Request(ARCHIVE_URL, headers={"User-Agent": "abel-voice"})
+    try:
+        with urllib.request.urlopen(request, timeout=60) as answer:  # noqa: S310  (a fixed https address)
+            data = answer.read(MAX_ARCHIVE_BYTES + 1)
+    except OSError as exc:
+        raise KeywordsError(f"The keyword model could not be downloaded: {exc}") from exc
+    if len(data) > MAX_ARCHIVE_BYTES:
+        raise KeywordsError("The keyword model download is larger than expected. Nothing was installed.")
+    return data
+
+
+# --- the model -------------------------------------------------------------------------------------
+
+
+def _level(samples) -> float:
+    count = len(samples)
+    return (sum(float(x) * float(x) for x in samples) / count) ** 0.5 if count else 0.0
+
+
+class Spotter:
+    """Sound in, a command word (or None) out. The model is loaded on the first sound; each phrase
+    has a stream of its own, because finding one phrase resets a stream and would swallow another."""
+
+    def __init__(self, folder: Path, boost: float = BOOST, threshold: float = THRESHOLD) -> None:
+        self.folder, self.boost, self.threshold = folder, boost, threshold
+        self._engine = None
+        self._streams: list = []
+        self._settled = Settled()
+        self._awake = False  # the model is only run from the first loud sound until it is quiet again
+        self._before: deque = deque(maxlen=BEFORE_FRAMES)
+
+    def _load(self) -> None:
+        if not installed(self.folder):
+            raise KeywordsError(f"The keyword model is not installed in {self.folder}. Install it with:  abel-voice install keywords")
+        import sherpa_onnx  # here: importing it is what costs the memory
+
+        words = list(PHRASES)
+        first = self.folder / "keywords.txt"  # the model wants a file; the other phrases are added per stream
+        first.write_text(keyword_line(words[0], self.boost, self.threshold) + "\n", encoding="utf-8")
+        self._engine = sherpa_onnx.KeywordSpotter(
+            tokens=str(self.folder / TOKENS), encoder=str(self.folder / ENCODER), decoder=str(self.folder / DECODER),
+            joiner=str(self.folder / JOINER), keywords_file=str(first), num_threads=1, provider="cpu",
+        )  # fmt: skip
+        self._streams = [self._engine.create_stream()] + [self._engine.create_stream(keyword_line(w, self.boost, self.threshold)) for w in words[1:]]
+
+    def feed(self, samples) -> str | None:
+        """Give it the next piece of sound (floats, 16 kHz). The command that was just completed, if any.
+
+        While the room is quiet the model is not run at all: the last half second is kept aside, and
+        when something loud comes that half second goes in first, so the start of a phrase is not lost."""
+        loud = _level(samples)
+        if self._settled.clear_now(loud):
+            self.reset()
+            self._awake = False
+        if not self._awake:
+            if loud < self._settled.loud:
+                self._before.append(samples)
+                return None
+            self._awake = True
+            pieces = [*self._before, samples]
+            self._before.clear()
+        else:
+            pieces = [samples]
+        if self._engine is None:
+            self._load()
+        heard: list[str | None] = []
+        for piece in pieces:
+            for stream in self._streams:
+                stream.accept_waveform(RATE, piece)
+                while self._engine.is_ready(stream):
+                    self._engine.decode_stream(stream)
+                    result = self._engine.get_result(stream)
+                    if result:
+                        heard.append(word_of(result))
+                        self._engine.reset_stream(stream)
+        word = chosen(heard)
+        if word is not None:
+            self.reset()
+        return word
+
+    def reset(self) -> None:
+        """Forget the sound so far (she spoke herself, or a command was just taken)."""
+        self._before.clear()
+        if self._engine is not None:
+            for stream in self._streams:
+                self._engine.reset_stream(stream)

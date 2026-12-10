@@ -440,16 +440,20 @@ Talking to ABEL and hearing her answer. Everything runs on this PC.
   box types the text out in step with them. `sound = "voice"` gives her a spoken voice instead. `speak`
   says which answers get sound at all. `abel hush` stops her at once; `abel say "text"` makes her say
   something.
-- **Wake phrase (optional).** With `wake_word = true` she listens all the time for a sentence that begins with
-  "ABEL" ("ABEL, how much disk space is free?"; or just "ABEL", and then your request). Other talk
-  is recognised on this PC and dropped at once. It is off unless you turn it on.
+- **Spoken commands (optional).** With `wake_word = true` the microphone is listened to all the time for three
+  phrases: "Abel, appear" shows her, "Abel, disappear" hides her, "Abel, listen" makes her listen for a
+  request, as the talk key does. They work with no model loaded: a small keyword model in the voice service
+  finds them in the sound itself, nothing is transcribed and nothing that is heard is kept. Her bare name is
+  not enough on purpose (it sounds like "table" and "label"). A request that began with "Abel, listen" is
+  not the same as the key: anyone in the room can say it, so a spoken yes after it does not count. Install
+  the model once with `abel-voice install keywords` (about 14 MB), switch it on, restart the voice service.
 - **Settings** are in `voice.toml` next to the other settings files (all optional):
 
 ```toml
 sound = "blips"               # "blips" (short sounds in step with the text) or "voice" (spoken)
 blip_pitch = 300              # how high the blips are, in Hz: 150 (low) to 800 (high)
 voice = "en_GB-alan-medium"   # for sound = "voice": a Piper voice installed in the voice data folder
-wake_word = false             # true: listen all the time for "ABEL ..."
+wake_word = false             # true: listen all the time for "Abel, appear / disappear / listen"
 speak = "spoken"              # which answers get sound: "spoken" (asked aloud), "all" or "none"
 microphone = ""               # a PipeWire source name; empty: the default microphone
 volume = 0.4                  # how loud she speaks, 0.05 to 1.0

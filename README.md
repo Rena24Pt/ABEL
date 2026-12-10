@@ -341,10 +341,13 @@ hears goes into ABEL's chat box as text, exactly as if it had been typed, and wh
   same again ends it early. She comes to the monitor you are on, opens her chat box and shows a microphone on
   her screen for as long as she listens. Speech is recognised by whisper.cpp (`base.en`, on the CPU, about half a second for
   a sentence).
-- **A wake phrase, if you want one:** with `wake_word = true` in `~/.config/abel/voice.toml` the microphone is
-  listened to all the time, on this machine only, and a sentence that begins with "ABEL" is taken as a
-  request. Everything else is recognised and thrown away at once: it is not kept, logged or sent anywhere. Off
-  by default.
+- **Spoken commands, if you want them:** with `wake_word = true` in `~/.config/abel/voice.toml` the microphone
+  is listened to all the time for three phrases, "Abel, appear", "Abel, disappear" and "Abel, listen", found
+  in the sound by a small keyword model (`voice/src/abel_voice/keywords.py`, sherpa-onnx). They work with no
+  language model loaded, nothing is transcribed and nothing heard is kept. The phrases are two words because
+  the bare name fired on "table" and "label" when measured. The model is downloaded on request from one
+  fixed address, checked against a pinned hash, and only its four named files are unpacked. A request
+  started by voice is marked as such: a spoken "yes" after it does not count as the owner's. Off by default.
 - **Blips, by default:** instead of a spoken voice she "talks" in short soft sounds, one for the letters of her
   answer, while the chat box types the text out in step with them (as characters do in some games). The
   sound is made from numbers by the voice program itself: no voice model, nothing downloaded. `blip_pitch`
@@ -382,7 +385,7 @@ she addresses the owner is a local setting.
 | 5 | Memory and personality | done: facts about the user that survive a restart, saved and removed only with a yes; a short note about each earlier conversation; `/memory`; her persona, with an expression chosen for every answer |
 | 6 | Proactive messages and reminders | done: `abel notify "..."` lets your scripts speak through her (she comes over, waves and shows it; shown only, never read by a model), and due reminders are said by her, with a desktop notification as the fallback |
 | 7 | Rest mode while gaming (free the GPU, a stand-in brain answers) | done: a brain you name as the rest brain answers meanwhile, asked or not as its own trust setting says; a fullscreen window with a busy GPU sends her to rest (the model is unloaded); a question meanwhile is offered to the cloud agent after a yes; `/rest on`, `/rest off` |
-| 8 | Voice (local speech-to-text and text-to-speech) | done: push-to-talk on a key, an optional wake phrase ("ABEL, ..."), answers to spoken questions said aloud; whisper.cpp and Piper, both on the CPU |
+| 8 | Voice (local speech-to-text and text-to-speech) | done: push-to-talk on a key, optional spoken commands ("Abel, appear / disappear / listen", by local keyword spotting, no model needed), answers to spoken questions said aloud; whisper.cpp and Piper, both on the CPU |
 | 9 | Cloud full mode, each risky step approved through the avatar | done: `/cloud --mode full` lets a brain whose profile lists it work in your current folder; every step that changes or runs something is a card; root, system settings, forced pushes and writes outside the folder are refused by rule, and a sandbox keeps the private places unreadable and writes inside the folder |
 | 10 | The avatar as the body of running coding-agent sessions | done on her side: a coding agent's hooks call `abel session working\|waiting\|done\|error\|gone`; she shows who is at work, and comes over with a card when one needs your OK, finished a real piece of work, or failed. Only the state and the project folder's name are passed on |
 | Later | A control panel: one window, opened and closed with a key, with everything she remembers (facts and conversation notes), settings for her, the model server and the cloud brains, a bigger chat, and information about the project | planned for the end of the roadmap Design: `docs/control-panel-design.md`. All five parts are done (5: the full panel has a row of tabs: saved chats, memory, brains, models, voice, behaviour, privacy, the log and an about page, each described by the core and drawn by one view; 4: the chat box has a full size, opened with `abel panel`, with her own studio beside the conversation and live readouts; 3: conversations can be saved, sorted into folders with their own instructions and brain, and continued later, each with its own context): commands open a picker (arrows, Enter, Esc) instead of needing typed arguments; every setting can be read and changed through the core, with a card whenever a change widens what she or a brain may do; low-risk actions can be set to "don't ask"; brains and API keys can be added from the chat box |

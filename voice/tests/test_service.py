@@ -216,16 +216,34 @@ def test_he_does_not_talk_over_himself_or_listen_while_talking(tmp_path: Path) -
     assert speaker.stopped == 1 and voice.status() == "idle"
 
 
-# --- the wake phrase -----------------------------------------------------------------------------
+# --- her spoken commands -------------------------------------------------------------------------
 
 
-def run_wake(tmp_path: Path, heard: list[str], utterances: int):
-    parts: list[np.ndarray] = []
-    for _ in range(utterances):
-        parts += frames(0.3, 0.002) + frames(1.0, 0.2) + frames(1.2, 0.002)
-    ears = Ears(*heard)
+class Spotter:
+    """Stands in for the keyword model: finds the queued word at the queued frame."""
+
+    def __init__(self, found: dict[int, str], fails: bool = False) -> None:
+        self.found, self.fails, self.fed, self.resets, self.tried, self.on_feed = found, fails, 0, 0, 0, None
+
+    def feed(self, frame):
+        self.tried += 1
+        if self.fails:
+            raise RuntimeError("no model")
+        self.fed += 1
+        if self.on_feed:
+            self.on_feed(self.fed)
+        return self.found.get(self.fed)
+
+    def reset(self) -> None:
+        self.resets += 1
+
+
+def run_commands(tmp_path: Path, spotter, mic_frames: int = 40, clock=None, before=None):
+    shown: list[str] = []
     follow_up = Mic(SPEECH)
-    voice, events = make(tmp_path, mics=[Mic(parts), follow_up, Mic([])], ears=ears, wake_word=True)
+    kw = {"clock": clock} if clock else {}
+    voice, events = make(tmp_path, mics=[Mic(frames(mic_frames * 0.02, 0.002)), follow_up, Mic([])], ears=Ears("open my downloads folder"),
+                         wake_word=True, spotter=spotter, overlay=shown.append, **kw)  # fmt: skip
     original = Mic.read
 
     def read_then_close(self):
@@ -236,30 +254,91 @@ def run_wake(tmp_path: Path, heard: list[str], utterances: int):
 
     Mic.read = read_then_close
     try:
+        if before:
+            before(voice)
         thread = threading.Thread(target=voice.wake_loop)
         thread.start()
         thread.join(5)
+        assert not thread.is_alive()
     finally:
         Mic.read = original
-    return voice, events, ears
+    return voice, events, shown
 
 
-def test_only_talk_that_starts_with_his_name_reaches_the_core(tmp_path: Path) -> None:
-    voice, events, ears = run_wake(tmp_path, ["I think we should order pizza tonight", "Mister Abel, what time is it?", "pass the salt"], 3)
-    assert events == [("heard", "what time is it?")]  # the other two sentences went nowhere
-    assert len(ears.heard) == 3
+def test_appear_and_disappear_show_and_hide_her_and_reach_no_recogniser(tmp_path: Path) -> None:
+    now = [0.0]
+
+    def clock() -> float:
+        now[0] += 3.0  # each look at the clock is seconds later: the two commands are well apart
+        return now[0]
+
+    spotter = Spotter({5: "appear", 30: "disappear"})
+    voice, events, shown = run_commands(tmp_path, spotter, clock=clock)
+    assert shown == ["show", "hide"]
+    assert voice.ears.heard == [] and events == []  # nothing was transcribed, nothing was told as heard
 
 
-def test_his_name_alone_makes_him_listen_for_the_request(tmp_path: Path) -> None:
-    voice, events, ears = run_wake(tmp_path, ["Mister Abel.", "open my downloads folder"], 1)
-    time.sleep(0.2)
-    assert ("listening", None) in events and events[-1] == ("heard", "open my downloads folder")
+def test_listen_starts_a_capture_like_the_key_but_marked_as_her_name(tmp_path: Path) -> None:
+    voice, events, shown = run_commands(tmp_path, Spotter({3: "listen"}))
+    wait_for(lambda: ("heard", "open my downloads folder") in events)
+    assert shown == [] and ("listening", None) in events
+    assert "key" not in origins  # a spoken yes after this does not count as the user's key
+
+
+def test_a_repeat_right_after_a_command_does_nothing(tmp_path: Path) -> None:
+    voice, events, shown = run_commands(tmp_path, Spotter({5: "appear", 6: "disappear", 7: "appear"}), clock=lambda: 100.0)
+    assert shown == ["show"]
+
+
+def test_while_she_speaks_nothing_is_fed_and_the_sound_is_forgotten_after(tmp_path: Path) -> None:
+    spotter = Spotter({1: "disappear"})
+
+    def speaking(voice) -> None:
+        voice._speaking = True
+
+    voice, events, shown = run_commands(tmp_path, spotter, before=speaking)
+    assert spotter.fed == 0 and shown == []
+    spotter = Spotter({})
+    run_commands(tmp_path, spotter, mic_frames=10)
+    assert spotter.resets == 1 and spotter.fed == 10  # forgotten once at the start, then every frame heard
+
+
+def test_after_she_spoke_the_sound_before_is_forgotten(tmp_path: Path) -> None:
+    spotter = Spotter({})
+    holder: list = []
+
+    def at(fed: int) -> None:
+        if fed == 3:
+            holder[0]._speaking = True  # she starts to speak
+            threading.Timer(0.05, lambda: setattr(holder[0], "_speaking", False)).start()
+
+    spotter.on_feed = at
+    original = Mic.read
+
+    def slow_read(self):
+        time.sleep(0.004)  # so that her speaking spans several frames
+        return original(self)
+
+    Mic.read = slow_read
+    try:
+        run_commands(tmp_path, spotter, mic_frames=60, before=holder.append)
+    finally:
+        Mic.read = original
+    assert 3 < spotter.fed < 60 and spotter.resets == 2  # at the start, and once more after she spoke
+
+
+def test_without_a_keyword_model_the_loop_ends_instead_of_spinning(tmp_path: Path) -> None:
+    spotter = Spotter({}, fails=True)
+    voice, events, shown = run_commands(tmp_path, spotter)
+    assert shown == [] and events == [] and spotter.tried == 1  # one try, not one per frame
+    voice, events = make(tmp_path, wake_word=True)  # no spotter at all
+    voice.wake_loop()  # returns at once
 
 
 # --- housekeeping --------------------------------------------------------------------------------
 
 
-def test_idle_models_are_dropped_but_the_wake_ear_stays(tmp_path: Path) -> None:
+def test_idle_models_are_dropped_with_spoken_commands_on_too(tmp_path: Path) -> None:
     now = [0.0]
     ears, mouth = Ears(), Mouth()
     voice, _ = make(tmp_path, ears=ears, mouth=mouth, clock=lambda: now[0])
@@ -269,7 +348,7 @@ def test_idle_models_are_dropped_but_the_wake_ear_stays(tmp_path: Path) -> None:
     ears, mouth = Ears(), Mouth()
     voice, _ = make(tmp_path, ears=ears, mouth=mouth, clock=lambda: now[0], wake_word=True)
     now[0] += IDLE_UNLOAD_S + 1
-    assert voice.tidy() is True and (ears.unloaded, mouth.unloaded) == (0, 1)
+    assert voice.tidy() is True and (ears.unloaded, mouth.unloaded) == (1, 1)  # her spoken commands need no recogniser
 
 
 def test_the_recognisers_remarks_are_not_words() -> None:

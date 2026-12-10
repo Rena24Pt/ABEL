@@ -27,7 +27,7 @@ import sys
 import threading
 from pathlib import Path
 
-from abel_voice.engines import Blipper, Config, ConfigError, Ears, Microphone, Mouth, Speaker, sound_file, voice_name
+from abel_voice.engines import Blipper, Config, ConfigError, Ears, Microphone, Mouth, Speaker, sound_file, voice_name, data_dir
 from abel_voice.service import Voice
 
 SOCKET_NAME = "abel-voice.sock"
@@ -77,6 +77,18 @@ def report_to_core(event: str, text: str | None, by: str | None = None) -> None:
             sock.settimeout(2)
             sock.connect(str(runtime_dir() / CORE_SOCKET_NAME))
             sock.sendall(json.dumps(message).encode("utf-8") + b"\n")
+            sock.recv(1024)
+    except OSError:
+        pass
+
+
+def overlay_to_core(action: str) -> None:
+    """Ask the core to show or hide her (what ``abel show`` and ``abel hide`` do). Silent when the core is not there."""
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(2)
+            sock.connect(str(runtime_dir() / CORE_SOCKET_NAME))
+            sock.sendall(json.dumps({"type": "overlay", "action": "show" if action == "show" else "hide"}).encode("utf-8") + b"\n")
             sock.recv(1024)
     except OSError:
         pass
@@ -188,6 +200,21 @@ def serve(voice: Voice, path: Path, stop: threading.Event) -> None:
             pass
 
 
+def install_keywords() -> int:
+    """Download the small model that finds her spoken commands, check it, and unpack it."""
+    from abel_voice import keywords
+
+    folder = data_dir() / "keywords"
+    try:
+        keywords.unpack(keywords.download(), folder)
+    except keywords.KeywordsError as exc:
+        print(f"abel-voice: {exc}", file=sys.stderr)
+        return 1
+    print(f"Installed the keyword model in {folder}.\nSwitch \"Listen for her spoken commands\" on (VOICE page), then say: "
+          + ", ".join(f'"{said}"' for said in keywords.SAID.values()) + ".")
+    return 0
+
+
 def install(name: str) -> int:
     """Download a Piper voice by name into the voice data folder."""
     if voice_name(name) is None:
@@ -235,12 +262,15 @@ def use(name: str) -> int:
 def cli() -> int:
     """``abel-voice``: run the service, or ``install NAME`` / ``use NAME`` for voices."""
     args = sys.argv[1:]
+    if args == ["install", "keywords"]:
+        return install_keywords()
     if args[:1] == ["install"] and len(args) == 2:
         return install(args[1])
     if args[:1] == ["use"] and len(args) == 2:
         return use(args[1])
     if args:
         print("usage: abel-voice [install NAME | use NAME]\n\n  (no argument)  run the voice service\n"
+              "  install keywords   download the small model for her spoken commands (Abel, appear / disappear / listen)\n"
               "  install NAME   download a Piper voice (names and samples: https://rhasspy.github.io/piper-samples/)\n"
               "  use NAME       make an installed voice her", file=sys.stderr)  # fmt: skip
         return 2
@@ -260,8 +290,17 @@ def main() -> int:
                 "microphone": lambda: Microphone(new.microphone),
                 "restart": new.wake_word != config.wake_word or new.model != config.model}  # fmt: skip
 
+    spotter = None
+    if config.wake_word:
+        from abel_voice.keywords import Spotter, installed
+
+        if installed(data_dir() / "keywords"):
+            spotter = Spotter(data_dir() / "keywords")
+        else:
+            print("abel-voice: her spoken commands are switched on but the keyword model is not installed. Run:  abel-voice install keywords", file=sys.stderr, flush=True)
     voice = Voice(ears=Ears(config.model), mouth=Mouth(config.voice, pace=config.pace, expression=config.expression), microphone=lambda: Microphone(config.microphone),
                   speaker=Speaker(config.volume), report=report_to_core, sound_file=sound_file, speak=config.speak, wake_word=config.wake_word,
+                  spotter=spotter, overlay=overlay_to_core,
                   blipper=Blipper(config.blip_pitch) if config.sound == "blips" else None, reload=again)  # fmt: skip
     stop = threading.Event()
 
@@ -270,10 +309,10 @@ def main() -> int:
 
     signal.signal(signal.SIGTERM, end)
     signal.signal(signal.SIGINT, end)
-    if config.wake_word:
+    if spotter is not None:
         threading.Thread(target=voice.wake_loop, daemon=True).start()
     how = "blips" if config.sound == "blips" else f"voice {config.voice}"
-    print(f"ABEL's voice is ready ({how}; wake word: {'on' if config.wake_word else 'off'}).", flush=True)
+    print(f"ABEL's voice is ready ({how}; spoken commands: {'on' if spotter is not None else 'off'}).", flush=True)
     try:
         serve(voice, runtime_dir() / SOCKET_NAME, stop)
     finally:

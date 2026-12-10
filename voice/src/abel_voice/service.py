@@ -1,4 +1,4 @@
-"""The voice service: listens when asked (or for the wake phrase), and says answers aloud.
+"""The voice service: listens when asked (or for her spoken commands), and says answers aloud.
 
 It decides nothing. What it hears goes to ABEL's core as text (and from there into the chat
 box, exactly as if it had been typed); what the core gives it to say, it says. One thing happens
@@ -14,17 +14,20 @@ import threading
 import time
 from collections.abc import Callable
 
-from abel_voice.hearing import Listener, after_wake, speakable
+from abel_voice.hearing import Listener, speakable
+from abel_voice.keywords import Pause
 
 IDLE_UNLOAD_S = 180.0  # models are dropped after this long without use
-WAKE_FOLLOW_UP_S = 6.0  # after "ABEL" alone: how long she waits for the request
 MAX_HEARD_CHARS = 1000
 
 
 class Voice:
     def __init__(self, *, ears, mouth, microphone: Callable[[], object], speaker, report: Callable[[str, str | None], None],
                  sound_file: Callable[[], object], speak: str = "spoken", wake_word: bool = False,
-                 clock: Callable[[], float] = time.monotonic, blipper=None, reload: Callable[[], dict] | None = None) -> None:  # fmt: skip
+                 clock: Callable[[], float] = time.monotonic, blipper=None, reload: Callable[[], dict] | None = None,
+                 spotter=None, overlay: Callable[[str], None] | None = None) -> None:  # fmt: skip
+        self.spotter = spotter  # finds her spoken commands in the sound; None: she has none
+        self._overlay = overlay or (lambda action: None)  # asks the core to show or hide her
         self._reload = reload  # reads the settings file again and builds the parts that depend on it
         self.blipper = blipper  # with one, she "talks" in blips in step with the text instead of a voice
         self.ears, self.mouth, self.speaker = ears, mouth, speaker
@@ -93,44 +96,54 @@ class Voice:
             self._last_use = self.clock()
         self._tell("heard", text, by) if text else self._tell("quiet")
 
-    # --- the wake phrase -------------------------------------------------------------------------
+    # --- her spoken commands ---------------------------------------------------------------------
 
     def wake_loop(self) -> None:
-        """Listen all the time for "ABEL ..." (run in a thread of its own; ends with ``close``)."""
+        """Listen all the time for "Abel, appear", "Abel, disappear" and "Abel, listen" (run in a
+        thread of its own; ends with ``close``). Only the keyword model hears this sound: nothing
+        is transcribed and nothing is kept."""
+        if self.spotter is None:
+            return
+        pause = Pause()
         while not self._closed:
             try:
                 microphone = self._microphone()
             except Exception:  # noqa: BLE001
                 time.sleep(5)
                 continue
-            listener = Listener(give_up_s=None, end_silence_s=0.8, max_s=15.0)
+            deaf = True  # the sound so far is to be forgotten before the next piece counts
             try:
                 while not self._closed:
                     frame = microphone.read()
                     if frame is None:
                         break
                     if self._speaking or self._listening is not None:
-                        listener.reset()  # her own voice, or a capture that was asked for: not for this ear
+                        deaf = True  # her own voice, or a capture that was asked for: not for this ear
                         continue
-                    if listener.feed(frame) is None:
-                        continue
-                    audio = listener.audio()
-                    listener.reset()
                     try:
-                        rest = after_wake(self.ears.hear(audio))
-                    except Exception:  # noqa: BLE001
-                        rest = None
-                    if rest is None:
-                        continue  # other people's talk: heard by nobody, kept nowhere
+                        if deaf:
+                            self.spotter.reset()
+                            deaf = False
+                        word = self.spotter.feed(frame)
+                    except Exception:  # noqa: BLE001  (no keyword model: there is nothing to listen with)
+                        return
+                    if word is None or not pause.may(self.clock()):
+                        continue
                     self._last_use = self.clock()
-                    if rest:
-                        self._tell("heard", rest[:MAX_HEARD_CHARS], "wake")
+                    if word == "listen":
+                        self.listen("start", by="wake")
                     else:
-                        self.listen("start", by="wake")  # only her name: now she listens for what you want
+                        self._show("show" if word == "appear" else "hide")
             finally:
                 microphone.close()
             if not self._closed:
                 time.sleep(1)  # the microphone went away: try again
+
+    def _show(self, action: str) -> None:
+        try:
+            self._overlay(action)
+        except Exception:  # noqa: BLE001  (the core is not there)
+            pass
 
     # --- speaking ----------------------------------------------------------------------------------
 
@@ -219,8 +232,7 @@ class Voice:
         if self._speaking or self._listening is not None or self.clock() - self._last_use < IDLE_UNLOAD_S:
             return False
         self.mouth.unload()
-        if not self.wake_word:  # the wake phrase needs the ears all the time
-            self.ears.unload()
+        self.ears.unload()  # her spoken commands do not use the recogniser
         return True
 
     def status(self) -> str:

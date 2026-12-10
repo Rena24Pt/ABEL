@@ -1,11 +1,11 @@
-"""Tests for finding speech in microphone samples, the wake phrase, and text made speakable."""
+"""Tests for finding speech in microphone samples, and text made speakable."""
 
 from __future__ import annotations
 
 import numpy as np
 import pytest
 
-from abel_voice.hearing import FRAME, MAX_SPOKEN_CHARS, RATE, Listener, after_wake, level, speakable
+from abel_voice.hearing import FRAME, MAX_SPOKEN_CHARS, RATE, Listener, level, speakable
 
 
 def frames(seconds: float, loud: float, seed: int = 0) -> list[np.ndarray]:
@@ -79,31 +79,6 @@ def test_reset_starts_over() -> None:
     listener.reset()
     assert len(listener.audio()) == 0
     assert run(listener, frames(1.0, 0.2), frames(1.0, 0.002))[0] == "done"
-
-
-# --- the wake phrase ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(("heard", "rest"), [
-    ("Mr. Abel, how much disk space is free?", "how much disk space is free?"),
-    ("Mister Abel what time is it", "what time is it"),
-    ("Hey, Mr Abel! Open my notes.", "Open my notes."),
-    ("mr. kitty, are you there", "are you there"),          # how the recogniser may spell the name
-    (" Mister Curie: remind me at six", "remind me at six"),
-    ("Mr. Abel.", ""),                                  # only the name: she listens for what comes next
-    ("OK Mister Kerry", ""),
-])  # fmt: skip
-def test_the_wake_phrase_is_found_at_the_start(heard: str, rest: str) -> None:
-    assert after_wake(heard) == rest
-
-
-@pytest.mark.parametrize("heard", [
-    "", "how much disk space is free?", "Abel, what time is it",   # the bare name is not enough
-    "I told mister Abel yesterday", "Mr. Smith, hello", "mysterious kitty", "Mister", "Mr.Abelll is here",
-    "the kitty is on the mister",
-])  # fmt: skip
-def test_other_talk_does_not_wake_him(heard: str) -> None:
-    assert after_wake(heard) is None
 
 
 # --- speakable text ------------------------------------------------------------------------------

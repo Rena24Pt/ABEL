@@ -560,3 +560,32 @@ above this one use the names of their time.
 - **The wake phrase** is "Mister Abel" for now, with the old rule (the bare name is too close to ordinary
   words for a speech recogniser's transcript). It is off by default and is replaced by keyword spotting in the
   next phase.
+
+## 2026-12-10: Spoken commands by keyword spotting, as two-word phrases
+
+The owner wanted her to appear and disappear by voice with no language model loaded, and a wake word.
+
+- **Measured before choosing** (about 800 synthetic clips from the nine installed voices, clean and noisy).
+  The speech recogniser she already had heard "Abel" 76%, "appear" 29% and "disappear" 90% of the time, at
+  about 680 MB: too unreliable and too heavy to run all the time. A keyword-spotting model (sherpa-onnx, its
+  small English model; both Apache 2.0) found the bare words 55 to 94% of the time but fired on "table",
+  "cable", "label" and "a pair": one in six short look-alike phrases.
+- **Two-word phrases instead** ("Abel, appear", "Abel, disappear", "Abel, listen"): found about nine times
+  in ten, with false triggers only on phrases built to sound like them ("the label glistens"). The owner
+  accepted the phrases in place of the bare words. Her bare name does nothing.
+- **One model, a stream per phrase.** Finding a phrase resets a stream, which swallowed a second phrase on
+  the same stream.
+- **The model's memory is cleared after a second of quiet, and it is not run in a quiet room.** On one
+  endless stream it found far fewer phrases when other talk came shortly before; cleared after a second of
+  quiet it did as well as on a fresh stream (sooner than that loses phrases: it reports one up to 0.7 s
+  after it ended). While nothing is loud it is not run at all, with half a second kept from before the
+  first loud frame: a quiet room costs under 0.1% of a core, talk about 2 to 4%, about 93 MB in all.
+- **The model is fetched on request** (`abel-voice install keywords`) from one fixed address, checked
+  against a pinned SHA-256, and only its four named files are written, under plain names: nothing else in
+  the archive is unpacked, whatever its path says.
+- **Nothing is transcribed.** Sound goes into the keyword model and one of three words, or nothing, comes
+  out; the old wake phrase, which ran the recogniser on everything said in the room, is gone. "Abel,
+  listen" starts the same capture as the key but is marked as not the key: anyone in the room can say it,
+  so a spoken yes after it does not count.
+- **Synthetic voices are not the owner's voice.** The sensitivity (`BOOST`, `THRESHOLD` in `keywords.py`) is
+  to be tuned once the owner has tried it.

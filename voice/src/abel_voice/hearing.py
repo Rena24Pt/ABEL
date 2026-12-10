@@ -1,4 +1,4 @@
-"""Finding speech in a stream of microphone samples, and a spoken wake phrase in a transcript.
+"""Finding speech in a stream of microphone samples, and making text speakable.
 
 Nothing here touches a microphone or a model: it is arithmetic on numbers and text, so all of it
 is covered by tests.
@@ -6,7 +6,6 @@ is covered by tests.
 - ``Listener`` is fed 20 ms frames (16 kHz, mono, floats from -1 to 1). It learns how loud the
   room is, notices when someone starts to speak, and says when they have stopped (a pause of
   ``end_silence_s``), or when the utterance has reached its longest allowed length.
-- ``after_wake`` looks for the wake phrase at the start of what was heard and returns the rest.
 """
 
 from __future__ import annotations
@@ -83,27 +82,6 @@ class Listener:
     def reset(self) -> None:
         self.frames, self._speech_frames, self._quiet_frames, self._started, self._heard = [], 0, 0, False, 0
         self._loudness = 0.0  # what was learnt about the room (noise) is kept
-
-
-# --- the wake phrase ---------------------------------------------------------------------------
-
-# What a speech recogniser makes of "ABEL": the name is not a word it knows.
-_NAMES = ("abel", "kiry", "abele", "keery", "keeri", "kiddy", "kitty", "curie", "kerry", "abel's", "kirri", "cary", "carey", "kiwi")
-_WAKE_RE = re.compile(
-    r"^\s*(?:hey|hi|hello|ok|okay)?[\s,]*(?:mister|mr\.?|mr)[\s,]*(" + "|".join(re.escape(n) for n in _NAMES) + r")\b[\s,.!?:;-]*",
-    re.IGNORECASE,
-)
-
-
-def after_wake(heard: str) -> str | None:
-    """If what was heard starts with "ABEL" (as a recogniser might spell it), the rest of it
-    (possibly empty: only the name was said). None when it does not start with the name.
-
-    "Mister" is required: the bare name alone is too close to ordinary words to wake her by."""
-    match = _WAKE_RE.match(heard)
-    if match is None:
-        return None
-    return heard[match.end() :].strip()
 
 
 # --- text to be spoken ---------------------------------------------------------------------------

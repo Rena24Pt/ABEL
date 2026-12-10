@@ -321,7 +321,7 @@ _VOICE_SPECS: tuple[_Spec, ...] = (
     _voice("pace", "How slowly she speaks", "number", "0.7 (fast) to 1.5 (slow). For the spoken voice.", default=1.0, limits=(0.7, 1.5)),
     _voice("expression", "How much her tone varies", "number", "0.2 (flat) to 1.2 (lively). For the spoken voice.", default=0.667, limits=(0.2, 1.2)),
     _voice("speak", "Which answers she says aloud", "choice", "Those you asked by voice, all of them, or none.", choices=("spoken", "all", "none"), default="spoken"),
-    _voice("wake_word", "Listen all the time for her name", "switch", "Off: she listens only when you press the key. Takes effect when the voice service restarts."),
+    _voice("wake_word", "Listen for her spoken commands", "switch", "On: the microphone is listened to all the time, on this PC only, for \"Abel, appear\", \"Abel, disappear\" and \"Abel, listen\". Needs the keyword model (abel-voice install keywords). Off: she listens only when you press the key. Takes effect when the voice service restarts."),
     _voice("microphone", "Microphone", "text", "A PipeWire source name. Not set: the default microphone.", optional=True, pattern=_SOURCE_NAME),
     _voice("model", "Hearing model", "choice", "Bigger hears better and is slower. Takes effect when the voice service restarts.", choices=("tiny.en", "base.en", "small.en"), default="base.en"),
 )  # fmt: skip

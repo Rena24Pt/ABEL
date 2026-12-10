@@ -235,7 +235,7 @@ def _voice(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     sections = _sections(files, home)
     if sections is None:
         return [_text(_NO_SETTINGS, "warn")]
-    blocks = [_text("How she sounds and when she listens. Changing the wake word or the hearing model needs the voice service restarted."), *_fields(sections, "voice")]
+    blocks = [_text("How she sounds and when she listens. Switching her spoken commands on or off, or changing the hearing model, needs the voice service restarted."), *_fields(sections, "voice")]
     # The online voice: whether its key is stored (never the key), and how much of this month is used.
     from abel_core import keys, speech  # noqa: PLC0415
 
