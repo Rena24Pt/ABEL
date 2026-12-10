@@ -538,8 +538,9 @@ def _about(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
         model = "not answering"
     services = (Row("Core", "running (it is answering you)"), Row("Voice", "running" if _is_socket(runtime / "abel-voice.sock") else "not running"),
                 Row("Local model", model))  # fmt: skip
-    keys = (Row("Open or close this panel", "the key bound to `abel panel`"), Row("Small and full size", "Ctrl+M"), Row("Pages", "Ctrl+1 to Ctrl+0, Ctrl+Tab"),
-            Row("Close", "Esc"), Row("Talk to her", "the key bound to `abel listen`"))  # fmt: skip
+    keys = (Row("Show or hide her", "the key bound to `abel show`"), Row("Open the chat", "the key bound to `abel chat`"),
+            Row("Talk to her", "the key bound to `abel listen`"), Row("Small and full size", "Ctrl+M"),
+            Row("Sections", "Ctrl+1 to Ctrl+5, Ctrl+Tab"), Row("Text size", "Ctrl and +, - or 0; Ctrl and the wheel"), Row("Close", "Esc"))  # fmt: skip
     blocks = [_text(f"ABEL {version}, protocol {PROTOCOL}. A desktop companion with a local brain and cloud brains you choose."),
               Block("rows", "Services", rows=services), Block("rows", "Keys", rows=keys)]  # fmt: skip
     if files is not None:

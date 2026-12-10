@@ -625,3 +625,25 @@ Turning on "Listen for her spoken commands" makes the microphone listened to all
 PC and nothing is kept, but it is the one voice setting that changes what the machine does while the owner is
 not using her, so it now asks like the other widening settings (`WIDENS["voice.wake_word"] = TURNED_ON`).
 Switching it off never asks.
+
+## 2026-12-10: Pages as tiles (part 1 of the interface redesign)
+
+Design: `docs/interface-redesign-design.md`; plan: `docs/plans/2026-12-10-live-pages.md`. Protocol 10.
+
+- **The core still decides everything.** A page says how a setting should be drawn (`control`, range,
+  options, badges); that is presentation. What a change may do is judged when `settings_set` arrives, as
+  before. Undo is an ordinary change, so taking back a tightening asks like any other loosening.
+- **A slider only for a number with limits no wider than 10,000**, in steps of a round figure; budgets and
+  the monthly character limit stay fields to type in.
+- **Quick actions are asked for by the avatar** (`quick_get`), not pushed after every state: a pushed message
+  would arrive in the middle of every exchange an older avatar or a test reads in order.
+- **The time under an answer is the model's own working time**, so the speed is right even when a
+  confirmation card waited in between.
+- **Measured** (release build, against a second core beside the running one, the same way for the build
+  before this work and after it): hidden 0% of a core and 36.6 / 36.9 MB (before / after); full window on the
+  brains page 58.1 / 61.4 MB; on the voice page 59.4 / 58.2 MB and about 3% of a core (her orb moving in the
+  drawer; 3.07 / 3.02); after closing the window the memory stays where it was in both builds. The numbers in
+  that test session are higher than on the owner's desktop session (its own D-Bus session, no settings
+  portal); the comparison between the two builds is what counts.
+- **Not tried by hand** (an agent cannot click): every control on a page, choosing a brain card, Use, the
+  saved line and Undo, a refused change going back, Copy, the quick actions.

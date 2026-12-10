@@ -604,6 +604,16 @@ overlay ever takes the keyboard or a click: you type and click through it as if 
   any window does and gives it up when you click another window; Esc closes it.
 - **Text size:** Ctrl and + or - (or Ctrl and the mouse wheel over the conversation) makes the
   conversation's text larger or smaller; Ctrl+0 puts it back. It is remembered.
+- **Under an answer:** a small line with the model that wrote it, how long it took and how fast it wrote;
+  with the pointer on the answer, a Copy button for the answer's text.
+- **Quick actions:** the small buttons above the entry line are commands worth one click right now (load
+  the model you used last, wake her, your saved chats, a new conversation). A button is its command, typed.
+- **Pages are tiles.** A setting is changed in place: a switch, a few choices side by side, cards to pick
+  from, a slider, or a chip per item of a list (the × removes one, "+ add" and Enter adds one). The change
+  is made at once; a line says what was saved, with Undo for a few seconds. A setting marked ASKS FIRST shows
+  a card before it loosens something, and when you say no the page goes back to what it was. NEEDS A RESTART:
+  it counts when the voice service starts again. On the Brains page every brain is a card in its colour:
+  click one to see its settings below, "Use" switches to it.
 - **Sections:** a click, Ctrl+1 to Ctrl+5, or Ctrl+Tab (page by page) switches. A section with several pages
   shows them in a small row. CHAT is the conversation. LIBRARY: your saved chats by folder (open, move,
   delete; a folder's instructions and brain), and memory: the facts and conversation notes she keeps, with a

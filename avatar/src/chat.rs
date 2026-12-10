@@ -82,8 +82,8 @@ window.abel-chat { background: none; }
 .abel-outer label.abel-code-name { color: #8d92a3; font-family: monospace; font-size: 0.75em; padding: 3px 10px; }
 .abel-code-copy { background: none; border: none; box-shadow: none; color: @abel_accent; font-size: 0.8em; padding: 1px 10px; min-height: 0; }
 .abel-code-copy:hover { color: #e8e9ee; }
-.abel-outer label.abel-facts { color: #6c7182; font-family: monospace; font-size: 11px; padding-left: 4px; }
-.abel-copy { background: none; border: none; box-shadow: none; color: #8d92a3; font-size: 11px; padding: 0 8px; min-height: 0; opacity: 0; transition: opacity 150ms; }
+.abel-outer label.abel-facts { color: #6c7182; font-family: monospace; font-size: 0.78em; padding-left: 4px; }
+.abel-copy { background: none; border: none; box-shadow: none; color: #8d92a3; font-size: 0.78em; padding: 0 8px; min-height: 0; opacity: 0; transition: opacity 150ms; }
 .abel-turn:hover .abel-copy { opacity: 1; }
 .abel-copy:hover { color: @abel_accent; }
 .abel-quick { padding: 2px 0 4px 0; }

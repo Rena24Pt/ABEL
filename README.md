@@ -401,7 +401,15 @@ nothing on the system.
   bubbles and cards with the Markdown a model writes (headings, lists, bold, code blocks with a copy button),
   and a drawer with what she runs on, the machine's load and her orb. The accent colour is one named colour
   that follows the brain; the conversation's text size is changed with Ctrl and + or - (or the wheel) and
-  remembered. A model's answer is escaped before any of its Markdown is turned into markup.
+  remembered. A model's answer is escaped before any of its Markdown is turned into markup. Under each answer
+  a small line says which model wrote it, how long it took and how fast; above the entry line sit a few
+  one-click commands that follow her state (load the last model, wake, saved chats, a new conversation).
+- **The pages** (`pages.rs`, `page_view.rs`) are tiles, described by the core and drawn by one generic view:
+  the core says which control a setting gets (a switch, a few choices side by side, cards to pick from, a
+  slider with its range, a chip per list item) and marks what asks first or needs a restart; each brain is a
+  card in its own colour. A change is sent the moment it is made, one at a time; the core alone decides
+  whether it may be made, and a refused change puts the page back. A saved change shows a line with Undo,
+  which is an ordinary change judged like any other.
 - **The direct chat** (`core/src/abel_core/direct.py`, a page in the Models section): straight to the local
   model with nothing added: no persona, no working rules, no tools, no memory. Its own sampling values and
   system text, a conversation that lives in memory only, and a log entry with sizes, never the text. It is

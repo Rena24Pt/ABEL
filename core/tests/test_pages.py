@@ -376,3 +376,11 @@ def test_a_page_message_carries_how_each_field_is_shown() -> None:
     sent = pages.as_message("voice", [block])["blocks"][0]["fields"][0]
     assert sent["control"] == "slider" and sent["id"] == "voice.volume" and sent["value"] == 0.4
     json.dumps(sent)
+
+
+def test_the_about_page_names_the_keys_as_they_are_now(world) -> None:
+    agent, files, home, _ = world
+    keys = {r.text: r.note for r in block(pages.build(agent, files, home, "about"), "Keys").rows}
+    assert keys["Show or hide her"] == "the key bound to `abel show`" and keys["Open the chat"] == "the key bound to `abel chat`"
+    assert keys["Sections"] == "Ctrl+1 to Ctrl+5, Ctrl+Tab" and keys["Text size"] == "Ctrl and +, - or 0; Ctrl and the wheel"
+    assert "abel panel" not in json.dumps(pages.as_message("about", pages.build(agent, files, home, "about")))
