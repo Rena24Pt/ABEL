@@ -240,20 +240,74 @@ def test_a_fact_can_be_added_by_hand_and_a_secret_cannot(world) -> None:
     assert "memory_add" in logged and "tea" not in logged
 
 
-def test_the_busy_pages_come_folded_with_a_summary_line(world) -> None:
+def test_the_settings_pages_are_tiles_and_nothing_on_them_shows_a_key(world) -> None:
     agent, files, home, _ = world
-    brains = pages.build(agent, files, home, "brains")
-    local = block(brains, next(b.title for b in brains if b.fields and b.fields[0].id.startswith("brains.local.")))
-    assert local.folded and local.summary == "on this machine · the server's own model"
-    assert not block(brains, next(b.title for b in brains if b.fields and b.fields[0].id.startswith("defaults."))).folded
     privacy = [b for b in pages.build(agent, files, home, "privacy") if b.fields]
-    assert len(privacy) == 5 and all(b.folded and b.summary for b in privacy)
-    switches = next(b for b in privacy if b.fields[0].id.startswith("dont_ask."))
-    assert switches.summary == "3 of 8 on"  # opening an app, a file and a note are on unless switched off
-    sent = pages.as_message("privacy", privacy)["blocks"][0]
-    assert sent["folded"] is True and sent["summary"]
-    for b in brains + privacy:  # a summary never shows a key, only whether one is stored
-        assert "sk-" not in b.summary
+    assert [b.layout for b in privacy] == ["major", "minor", "major", "minor", "wide"] and not any(b.folded for b in privacy)
+    assert [b.fields[0].id.split(".")[0] for b in privacy] == ["deny", "local_only", "assistant", "dont_ask", "cloud"]
+    behaviour = pages.build(agent, files, home, "behaviour")
+    assert behaviour[0].title == "With you" and behaviour[0].layout == "major"
+    for page in ("brains", "voice", "privacy", "behaviour"):
+        for b in pages.build(agent, files, home, page):
+            assert "sk-" not in b.summary + b.help + "".join(c.title + c.sub + "".join(c.badges) for c in b.cards)
+
+
+TWO_BRAINS = ('[brains.local]\nkind = "tools"\nurl = "http://127.0.0.1:8080/v1"\n'
+              '[brains.haiku]\nkind = "tools"\nlocation = "remote"\nurl = "https://api.example.org/v1/"\nmodel = "small-one"\n'
+              'key = "haiku"\nask = "never"\ncolour = "red"\n')
+
+
+def test_the_voice_page_is_four_tiles_and_the_online_voice(world) -> None:
+    agent, files, home, _ = world
+    blocks = pages.build(agent, files, home, "voice")
+    assert [b.title for b in blocks] == ["How she talks", "Listening", "Words she should know", "Hearing model", "Online voice"]
+    assert [b.layout for b in blocks] == ["major", "minor", "major", "minor", "wide"]
+    ids = [f.id for b in blocks for f in b.fields]
+    everything = [f.id for s in settings.snapshot(files, home) for f in s.fields if f.id.startswith("voice.")]
+    assert sorted(ids) == sorted(everything) and len(set(ids)) == len(ids)
+    assert [f.id for f in blocks[0].fields][:2] == ["voice.sound", "voice.volume"]
+    assert [r.text for r in blocks[1].rows] == ['"Abel, appear"', '"Abel, disappear"', '"Abel, listen"']
+
+
+def test_the_brains_page_has_a_card_per_brain_and_its_fields_belong_to_it(world) -> None:
+    agent, files, home, _ = world
+    files.brains.write_text(TWO_BRAINS)
+    blocks = pages.build(agent, files, home, "brains")
+    cards = next(b for b in blocks if b.kind == "cards" and b.title == "Brains").cards
+    assert [c.id for c in cards] == ["local", "haiku"] and [c.colour for c in cards] == ["green", "red"]
+    assert cards[1].sub == "small-one" and "never asks" in cards[1].badges and "on another machine" in cards[1].badges
+    for card in cards:
+        own = [b for b in blocks if b.of == card.id]
+        assert len(own) == 1 and own[0].fields and all(f.id.startswith(f"brains.{card.id}.") for f in own[0].fields)
+        assert any(a.run == f"/brain key {card.id}" for r in own[0].rows for a in r.actions)
+        assert card.actions == (() if card.current else (pages.Action("Use", f"/brain {card.id}"),))
+    assert sum(c.current for c in cards) <= 1
+    assert all(b.of in ("", "local", "haiku") for b in blocks)
+    assert any(a.run == "/brain add" for b in blocks for r in b.rows for a in r.actions)
+
+
+def test_a_card_never_carries_a_key(world) -> None:
+    from abel_core import keys
+
+    agent, files, home, _ = world
+    files.brains.write_text(TWO_BRAINS)
+    made_up = "made" + "-up-" + "value"  # assembled: a stand-in for an API key, not one
+    keys.save_key("haiku", made_up, files.keys)
+    sent = json.dumps(pages.as_message("brains", pages.build(agent, files, home, "brains")))
+    assert made_up not in sent and "key stored" in sent
+
+
+def test_as_message_sends_the_new_parts() -> None:
+    card = pages.Card("x", "Title", "sub", "blue", tuple(f"badge number {n} that is long" for n in range(9)), ("of the daily budget", 140),
+                      (pages.Action("Use", "/brain x"),), True)  # fmt: skip
+    sent = pages.as_message("brains", [pages.Block("cards", "Brains", layout="minor", of="x", help="h", cards=(card,)), pages.Block("text", text="t")])
+    first, second = sent["blocks"]
+    assert (first["layout"], first["of"], first["help"]) == ("minor", "x", "h") and (second["layout"], second["of"], second["cards"]) == ("wide", "", [])
+    one = first["cards"][0]
+    assert one["stat"] == {"label": "of the daily budget", "percent": 100} and one["current"] is True and one["colour"] == "blue"
+    assert len(one["badges"]) == 6 and all(len(b) <= 24 for b in one["badges"]) and one["actions"][0]["run"] == "/brain x"
+    assert pages.as_message("x", [pages.Block("cards", cards=(pages.Card("y", "T"),))])["blocks"][0]["cards"][0]["stat"] is None
+    json.dumps(sent)
 
 
 def test_the_voice_page_shows_the_online_voices_state_and_never_its_key(world) -> None:

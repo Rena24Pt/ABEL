@@ -59,3 +59,9 @@ def test_a_hostile_chat_title_arrives_plain_and_cut(world) -> None:  # noqa: F81
     rows = [r for b in w.her.until("page")["blocks"] for r in b["rows"]]
     title = next(r["text"] for r in rows if r["text"].startswith("<b>x</b>"))
     assert len(title) <= pages.MAX_TEXT and not any(ord(c) < 0x20 for c in title)
+
+
+def test_hello_says_protocol_10(world) -> None:  # noqa: F811
+    from abel_core.ipc import PROTOCOL
+
+    assert PROTOCOL == 10

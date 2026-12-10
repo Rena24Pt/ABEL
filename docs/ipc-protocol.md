@@ -1,6 +1,6 @@
 # IPC protocol: avatar ↔ core
 
-Version 9. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
+Version 10. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
 user typed or clicked. They talk over a Unix socket.
 
 - **Socket:** `$XDG_RUNTIME_DIR/abel.sock`, created by the core with mode 600. Start the core with
@@ -102,6 +102,19 @@ Since version 6. The full panel's pages are described by the core and drawn by t
     about and logged like that command; `sure` asks the avatar to have the button pressed twice.
   - `fields`: settings fields as in `settings`; a change is sent with `settings_set`.
   - `entry`: an optional action whose `run` ends in a space: a one-line input, sent as `run` + what was typed.
+- **How it is laid out and drawn (since version 10).** Presentation only: what a change may do is still decided
+  when `settings_set` arrives. An avatar ignores what it does not know.
+  - Every block has a `layout`: `wide` (a whole row), `major` (7 of 12 columns) or `minor` (5 of 12), a `help`
+    line for under its title, and `of`: when not empty, the block is shown only while the card with that id is
+    the chosen one.
+  - A block of kind `cards` has `cards`: each an `id`, a `title`, a `sub` line, a `colour` (`green`, `blue`,
+    `red` or empty), up to six short `badges`, a `stat` (`{label, percent}` or null, drawn as a ring), `actions`
+    and `current` (the one in use). Choosing a card is the avatar's own business; nothing is sent.
+  - Every field has a `control`: `switch`, `segment` (a few short choices side by side), `pick` (choices as
+    cards: `options`, each `{value, title, help, tone}`, tone `out` for one that sends data off the machine),
+    `slider` (with `min`, `max`, `step`, `unit`), `chips` (a list, one chip per item), `list` (a drop-down),
+    `text`, `number` or `secret`; and `badges`: `asks_first` (a change in some direction shows a card) and
+    `restart` (it takes effect when the voice service restarts).
 - Every text is one plain line of at most 300 characters; a block has at most 200 rows and says how many more
   there are. No key, no file content and no tool parameter is on any page; the log page shows a fixed list of
   fields per kind of event.

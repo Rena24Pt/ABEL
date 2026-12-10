@@ -102,7 +102,7 @@ def start(tmp_path: Path):
 
 def test_hello_names_the_commands_the_chat_box_can_offer(start) -> None:
     client, _, _ = start()
-    assert client.hello["protocol"] == PROTOCOL == 9
+    assert client.hello["protocol"] == PROTOCOL == 10
     names = [c["name"] for c in client.hello["commands"]]
     assert {"/help", "/reset", "/load", "/unload", "/model", "/brain", "/guide", "/cd", "/cloud"} <= set(names)
     assert all(c["help"] for c in client.hello["commands"])

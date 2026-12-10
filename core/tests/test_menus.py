@@ -407,7 +407,7 @@ def test_a_menu_that_fails_to_build_falls_back_to_running_the_command(served, mo
 
 def test_hello_says_the_version_and_a_menus_value_that_is_not_a_boolean_is_refused(served) -> None:
     her, _ = served
-    assert her.hello["protocol"] == PROTOCOL == 9
+    assert her.hello["protocol"] == PROTOCOL == 10
     for bad in ["yes", 1, None, [True]]:
         her.send({"type": "command", "text": "/rest", "menus": bad})
         assert her.until("error")["code"] == "bad_message"

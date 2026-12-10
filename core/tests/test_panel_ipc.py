@@ -82,7 +82,7 @@ def quiet_for(her: Client, seconds: float, kind: str = "status") -> bool:
 def test_abel_panel_reaches_the_avatar(served) -> None:
     server, _, tmp_path = served
     her = Client(tmp_path / "abel.sock")
-    assert her.hello["protocol"] == PROTOCOL == 9
+    assert her.hello["protocol"] == PROTOCOL == 10
     for action in ("toggle", "open", "close"):
         assert notice(tmp_path, {"type": "panel", "action": action}) == {"type": "panel_done", "shown": True}
         assert her.until("panel") == {"type": "panel", "action": action}

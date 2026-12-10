@@ -69,8 +69,27 @@ class Row:
 
 
 @dataclass(frozen=True)
+class Card:
+    """One thing among several of its kind, shown as a card (a brain). Blocks whose ``of`` is this
+    card's id are shown while it is the chosen one."""
+
+    id: str
+    title: str
+    sub: str = ""
+    colour: str = ""  # "green", "blue", "red", or none
+    badges: tuple[str, ...] = ()  # a few plain words each
+    stat: tuple[str, int] | None = None  # a label and a percentage, drawn as a ring
+    actions: tuple[Action, ...] = ()
+    current: bool = False  # the one in use now
+
+
+MAX_BADGES, MAX_BADGE_CHARS, MAX_CARDS = 6, 24, 24
+LAYOUTS = ("wide", "major", "minor")
+
+
+@dataclass(frozen=True)
 class Block:
-    kind: str  # "text", "rows" or "fields"
+    kind: str  # "text", "rows", "fields" or "cards"
     title: str = ""
     text: str = ""
     rows: tuple[Row, ...] = ()
@@ -81,6 +100,11 @@ class Block:
     # for pages with much on them, so that the page is first a list and only then the details.
     folded: bool = False
     summary: str = ""
+    # How much of a row the block's tile takes: all of it, the larger part, or the smaller part.
+    layout: str = "wide"
+    of: str = ""  # shown only while the card with this id is the chosen one
+    help: str = ""  # one line under the tile's title
+    cards: tuple[Card, ...] = ()
 
 
 # A choice shown as cards to pick from: per value its title, a line of help, and a tone
@@ -145,8 +169,14 @@ def as_message(page: str, blocks: list[Block]) -> dict[str, Any]:
             rows.append(asdict(Row(f"… {len(block.rows) - MAX_ROWS} more", tone="dim")))
         fields = [{"id": f.id, "label": f.label, "kind": f.kind, "value": f.value, "choices": list(f.choices), "help": f.help, "asks": f.asks,
                    **shown_as(f)} for f in block.fields]  # fmt: skip
+        cards = [{"id": clean(c.id, 60), "title": clean(c.title, 60), "sub": clean(c.sub, 80), "colour": c.colour if c.colour in ("green", "blue", "red") else "",
+                  "badges": [clean(b, MAX_BADGE_CHARS) for b in c.badges[:MAX_BADGES]],
+                  "stat": {"label": clean(c.stat[0], 40), "percent": max(0, min(100, int(c.stat[1])))} if c.stat else None,
+                  "actions": [asdict(a) for a in c.actions], "current": c.current} for c in block.cards[:MAX_CARDS]]  # fmt: skip
         out.append({"kind": block.kind, "title": block.title, "text": block.text, "tone": block.tone, "rows": rows, "fields": fields,
-                    "entry": asdict(block.entry) if block.entry else None, "folded": block.folded, "summary": clean(block.summary, 160)})  # fmt: skip
+                    "entry": asdict(block.entry) if block.entry else None, "folded": block.folded, "summary": clean(block.summary, 160),
+                    "layout": block.layout if block.layout in LAYOUTS else "wide", "of": clean(block.of, 60), "help": clean(block.help, 200),
+                    "cards": cards})  # fmt: skip
     return {"type": "page", "page": page, "blocks": out}
 
 
@@ -265,41 +295,88 @@ def _fields(sections: dict[str, settings.Section], *names: str, folded: bool = F
             for name in names if name in sections]  # fmt: skip
 
 
+def _brain_card(agent: Any, brain: str, fields: tuple[settings.Field, ...]) -> Card:
+    by_end = {f.id.rsplit(".", 1)[-1]: f for f in fields}
+    remote = "ask" in by_end
+    chosen = by_end.get("colour")
+    colour = str(chosen.value) if chosen is not None and chosen.value in ("green", "blue", "red") else ("blue" if remote else "green")
+    model, kind = by_end.get("model"), by_end.get("kind")
+    sub = " · ".join(part for part in (_value(model) if model is not None and model.value else "the server's own model",
+                                       _value(kind) if kind is not None else "") if part)  # fmt: skip
+    current = getattr(getattr(agent, "brain", None), "name", None) == brain
+    return Card(brain, brain, sub, colour, tuple(_brain_summary(fields).split(" · ")), None,
+                () if current else (Action("Use", f"/brain {brain}"),), current)  # fmt: skip
+
+
+def _today(agent: Any) -> Block | None:
+    """What the cloud brains cost today, of the one daily budget they share."""
+    cloud = getattr(agent, "cloud", None)
+    if cloud is None:
+        return None
+    spent, cap, money = cloud.spent_today(), cloud.config.budget_per_day_usd, cloud.config.money
+    percent = round(100 * spent / cap) if cap > 0 else 0
+    card = Card("", "Cloud spend", f"{money(spent)} of {money(cap)}", "", (), ("of today's budget", percent))
+    return Block("cards", "Today", cards=(card,), layout="minor", help="All cloud brains share one budget for the day.")
+
+
 def _brains(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     sections = _sections(files, home)
     if sections is None:
         return [_text(_NO_SETTINGS, "warn")]
-    blocks = [_text("Which brain does what, then one line per brain: open one to see and change its settings. "
-                    "Loosening what a brain may see or do asks first, with a card."), *_fields(sections, "defaults")]  # fmt: skip
+    blocks = [Block("fields", "Which brain does what", fields=sections["defaults"].fields,
+                    help="Loosening what a brain may see or do asks first, with a card.")] if "defaults" in sections else []  # fmt: skip
+    cards, own = [], []
     for name, section in sections.items():
         if not name.startswith("brains."):
             continue
         brain = name.removeprefix("brains.")
+        cards.append(_brain_card(agent, brain, section.fields))
         rows = (Row("This brain", "", (Action("Set key", f"/brain key {brain}"), Action("Remove", f"/brain remove {brain}")), "dim"),)
-        current = getattr(getattr(agent, "brain", None), "name", None) == brain
-        about = _brain_summary(section.fields)
-        blocks.append(Block("fields", section.title, fields=section.fields, rows=rows, folded=True, summary=("in use now · " if current else "") + about))
-    blocks.append(Block("rows", "More", rows=(Row("Another brain", "a local server, a remote one, Claude Code or Codex", (Action("Add a brain", "/brain add"),)),)))
+        own.append(Block("fields", section.title, fields=section.fields, rows=rows, of=brain))
+    blocks.append(Block("cards", "Brains", cards=tuple(cards), help="Choose a card to see and change that brain's settings."))
+    blocks.extend(own)
+    more = Block("rows", "More", rows=(Row("Another brain", "a local server, a remote one, Claude Code or Codex", (Action("Add a brain", "/brain add"),)),),
+                 layout="major")  # fmt: skip
+    today = _today(agent)
+    blocks.extend([more, today] if today is not None else [more])
     return blocks
+
+
+_PHRASES = ('"Abel, appear"', '"Abel, disappear"', '"Abel, listen"')
+_VOICE_TILES = (
+    ("How she talks", "major", "Blips are made on this machine. The online voice sends the answer's text out.",
+     ("sound", "volume", "blip_pitch", "speak", "pace", "expression", "voice")),
+    ("Listening", "minor", "The talk key always works. Her spoken commands keep the microphone open.", ("wake_word", "microphone")),
+    ("Words she should know", "major", "Names and terms the recogniser gets wrong.", ("words",)),
+    ("Hearing model", "minor", "Bigger hears better and answers later.", ("model",)),
+    ("Online voice", "wide", "", ("eleven_voice", "eleven_model", "eleven_monthly_chars")),
+)  # fmt: skip
 
 
 def _voice(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     sections = _sections(files, home)
-    if sections is None:
+    if sections is None or "voice" not in sections:
         return [_text(_NO_SETTINGS, "warn")]
-    blocks = [_text("How she sounds and when she listens. Switching her spoken commands on or off, or changing the hearing model, needs the voice service restarted."), *_fields(sections, "voice")]
+    fields = {f.id.removeprefix("voice."): f for f in sections["voice"].fields}
     # The online voice: whether its key is stored (never the key), and how much of this month is used.
     from abel_core import keys, speech  # noqa: PLC0415
 
-    values = {f.id.removeprefix("voice."): f.value for f in sections["voice"].fields} if "voice" in sections else {}
+    values = {name: f.value for name, f in fields.items()}
     stored = keys.has_key(speech.KEY_NAME, files.keys)
     state = ("stored, sealed" if keys.is_sealed(speech.KEY_NAME, files.keys) else "stored, not sealed") if stored else "none"
     used = speech.Usage(agent.audit.path.parent / "speech-usage.json").used()
-    chosen = "in use" if values.get("sound") == "elevenlabs" else "not chosen (set \"How she talks\" to elevenlabs)"
-    rows = (Row("ElevenLabs", f"{chosen} · key: {state}", (Action("Set key", f"/brain key {speech.KEY_NAME}"),)),
-            Row("This month", f"{used} of {values.get('eleven_monthly_chars', 20000)} characters sent", tone="dim"),
-            Row("What is sent", "only answers you asked for by voice, as plain words, at most 600 characters each; never one from your local-only notes", tone="dim"))  # fmt: skip
-    blocks.append(Block("rows", "Online voice", rows=rows))
+    chosen = "in use" if values.get("sound") == "elevenlabs" else "not chosen (set \"How she talks\" to Online)"
+    online = (Row("ElevenLabs", f"{chosen} · key: {state}", (Action("Set key", f"/brain key {speech.KEY_NAME}"),)),
+              Row("This month", f"{used} of {values.get('eleven_monthly_chars', 20000)} characters sent", tone="dim"),
+              Row("What is sent", "only answers you asked for by voice, as plain words, at most 600 characters each; never one from your local-only notes", tone="dim"))  # fmt: skip
+    rows = {"Listening": tuple(Row(phrase, tone="dim") for phrase in _PHRASES), "Online voice": online}
+    placed = {name for _, _, _, names in _VOICE_TILES for name in names}
+    blocks = []
+    for title, layout, help_, names in _VOICE_TILES:
+        mine = tuple(fields[name] for name in names if name in fields)
+        if title == "Online voice":  # a setting added later and placed nowhere still shows, here
+            mine += tuple(f for name, f in fields.items() if name not in placed)
+        blocks.append(Block("fields", title, fields=mine, rows=rows.get(title, ()), layout=layout, help=help_))
     return blocks
 
 
@@ -308,21 +385,26 @@ def _privacy(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     if sections is None:
         return [_text(_NO_SETTINGS, "warn")]
     places = settings.Section("assistant", sections["assistant"].title, tuple(f for f in sections["assistant"].fields if f.id != "assistant.address"))
-    return [_text("Five groups, each closed until you open it: what she may never read, what never leaves this machine, "
-                  "her own places, what cloud tasks may cost and reach, and what she may do without asking first."),
-            *_fields(sections, "deny", "local_only", folded=True),
-            Block("fields", places.title, fields=places.fields, folded=True, summary=_summary(places.fields)),
-            *_fields(sections, "cloud", "dont_ask", folded=True)]  # fmt: skip
+    tiles = (("deny", "major", "What nobody reads: not her, not any brain."), ("local_only", "minor", "What never leaves this machine."),
+             ("assistant", "major", "Her own places."), ("dont_ask", "minor", "What she may do without asking first."),
+             ("cloud", "wide", "What cloud tasks may cost and reach."))  # fmt: skip
+    blocks = []
+    for name, layout, help_ in tiles:
+        section = places if name == "assistant" else sections.get(name)
+        if section is not None:
+            blocks.append(Block("fields", section.title, fields=section.fields, layout=layout, help=help_))
+    return blocks
 
 
 def _behaviour(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     blocks: list[Block] = []
     sections = _sections(files, home)
     if sections is not None and "assistant" in sections:
-        blocks.append(Block("fields", "With you", fields=tuple(f for f in sections["assistant"].fields if f.id == "assistant.address")))
+        blocks.append(Block("fields", "With you", fields=tuple(f for f in sections["assistant"].fields if f.id == "assistant.address"), layout="major"))
     rest = getattr(agent, "rest", None)
     if rest is not None:
-        blocks.append(Block("rows", "Rest mode", clean(rest.describe()), (Row("Rest now, or wake", "", (Action("Rest", "/rest on"), Action("Wake", "/rest off"))),)))
+        blocks.append(Block("rows", "Rest mode", clean(rest.describe()), (Row("Rest now, or wake", "", (Action("Rest", "/rest on"), Action("Wake", "/rest off"))),),
+                            layout="minor"))  # fmt: skip
     return blocks or [_text("Nothing to set here on this side.", "dim")]
 
 
