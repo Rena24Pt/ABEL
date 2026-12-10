@@ -177,6 +177,7 @@ fn field(field: &Field, chars: i32, tell: &Tell) -> gtk::Box {
         }
         "number" | "text" => {
             let entry = gtk::Entry::new();
+            entry.set_widget_name(&format!("{FIELD}{}", field.id)); // found again when the page is redrawn (`typed`)
             entry.set_text(&now);
             entry.set_width_chars(if field.kind == "number" { 8 } else { 28 });
             entry.set_valign(gtk::Align::Center);
@@ -187,6 +188,7 @@ fn field(field: &Field, chars: i32, tell: &Tell) -> gtk::Box {
         }
         "list" | "folders" => {
             let text = gtk::TextView::new();
+            text.set_widget_name(&format!("{FIELD}{}", field.id));
             text.buffer().set_text(&now);
             text.set_size_request(300, 44);
             text.set_monospace(true);
@@ -203,6 +205,48 @@ fn field(field: &Field, chars: i32, tell: &Tell) -> gtk::Box {
         _ => line.append(&label(&now, "abel-row-note", 30)), // a key's state, or a kind not known here: shown, not changed
     }
     line
+}
+
+const FIELD: &str = "field:";
+
+/// Every setting field on a page that takes typed text, with what stands in it now.
+fn text_fields(root: &gtk::Widget, found: &mut Vec<(String, gtk::Widget)>) {
+    if let Some(id) = root.widget_name().strip_prefix(FIELD) {
+        found.push((id.to_string(), root.clone()));
+        return; // what is inside a field is its own business
+    }
+    let mut child = root.first_child();
+    while let Some(widget) = child {
+        text_fields(&widget, found);
+        child = widget.next_sibling();
+    }
+}
+
+/// What stands in each typed field of a page: the setting's id and the text.
+pub fn typed(root: &impl IsA<gtk::Widget>) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    text_fields(root.as_ref(), &mut found);
+    found.into_iter().filter_map(|(id, widget)| {
+        if let Some(entry) = widget.downcast_ref::<gtk::Entry>() {
+            return Some((id, entry.text().to_string()));
+        }
+        let buffer = widget.downcast_ref::<gtk::TextView>()?.buffer();
+        Some((id, buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).to_string()))
+    }).collect()
+}
+
+/// Put texts back into a page's typed fields (what was half typed when the page was drawn again).
+pub fn retype(root: &impl IsA<gtk::Widget>, texts: &[(String, String)]) {
+    let mut found = Vec::new();
+    text_fields(root.as_ref(), &mut found);
+    for (id, widget) in found {
+        let Some((_, text)) = texts.iter().find(|(of, _)| *of == id) else { continue };
+        if let Some(entry) = widget.downcast_ref::<gtk::Entry>() {
+            entry.set_text(text);
+        } else if let Some(view) = widget.downcast_ref::<gtk::TextView>() {
+            view.buffer().set_text(text);
+        }
+    }
 }
 
 /// The whole page. `own` are rows the avatar adds itself (her behaviour), `said` the last thing

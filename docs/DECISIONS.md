@@ -618,3 +618,10 @@ the text literally. Three measures, cheapest first:
   0.5 s a sentence; small.en 13 without and 24 with, at 1.9 s and about 1 GB while loaded. The list is what
   helps; the bigger model is a choice on the Voice page for whoever accepts the delay. Synthetic voices do
   not have the owner's accent, so their own try decides.
+
+## 2026-12-10: Switching the spoken commands on asks with a card
+
+Turning on "Listen for her spoken commands" makes the microphone listened to all the time. Nothing leaves the
+PC and nothing is kept, but it is the one voice setting that changes what the machine does while the owner is
+not using her, so it now asks like the other widening settings (`WIDENS["voice.wake_word"] = TURNED_ON`).
+Switching it off never asks.

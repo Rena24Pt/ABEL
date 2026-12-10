@@ -246,6 +246,8 @@ pub struct Chat {
     direct_scroller: gtk::ScrolledWindow,
     filter: gtk::Entry,
     page_said: RefCell<String>,
+    /// The page that is drawn and what its fields showed when it was: to keep what is half typed.
+    page_drawn: RefCell<(String, std::collections::HashMap<String, String>)>,
     /// The folded blocks the user opened (page/title), so that a redraw leaves them open.
     opened: RefCell<std::collections::HashSet<String>>,
     /// Which corner she is in (for the behaviour page), and whether her overlay wants the readouts.
@@ -262,7 +264,7 @@ pub struct Chat {
     follow: Rc<Cell<bool>>,
     entry: gtk::Entry,
     /// The three corners the box can be resized from; the one away from its anchored corner shows.
-    grips: [gtk::Label; 3],
+    grips: [gtk::Label; 4],
     place: Cell<Place>,
     /// Width of the box and height of its message list.
     size: Cell<(i32, i32)>,
@@ -366,10 +368,12 @@ impl Chat {
             grip.set_visible(false);
             grip
         };
-        let grips = [grip("Drag to resize"), grip("Drag to resize"), grip("Drag to resize")];
+        let grips = [grip("Drag to resize"), grip("Drag to resize"), grip("Drag to resize"), grip("Drag to resize")];
         grips[0].set_text("◤");
         grips[1].set_text("◥");
         grips[1].set_cursor_from_name(Some("nesw-resize"));
+        grips[3].set_text("◣"); // bottom-left: for the box under her in the right corner
+        grips[3].set_cursor_from_name(Some("nesw-resize"));
 
         let tag = gtk::Label::new(Some("READY"));
         tag.add_css_class("abel-tag");
@@ -466,6 +470,7 @@ impl Chat {
         plus.add_css_class("abel-plus");
         plus.set_focus_on_click(false);
         plus.set_tooltip_text(Some("Show her an image (or paste one with Ctrl+V)"));
+        footer.append(&grips[3]);
         footer.append(&plus);
         footer.append(&entry);
         footer.append(&grips[2]);
@@ -576,6 +581,7 @@ impl Chat {
             page,
             filter,
             page_said: RefCell::new(String::new()),
+            page_drawn: RefCell::new((String::new(), std::collections::HashMap::new())),
             opened: RefCell::new(std::collections::HashSet::new()),
             corner_left: Cell::new(false),
             overlay_watches: Cell::new(false),
@@ -1014,7 +1020,18 @@ impl Chat {
         let chars = chars_for(self.text_width()) - 8;
         let (tab, opened) = (self.tab.get().name(), self.opened.borrow());
         let open = |title: &str| opened.contains(&format!("{tab}/{title}"));
-        self.page.set_child(Some(&page_view::build(blocks, &own, &self.page_said.borrow(), chars, &open, &tell)));
+        // What the user had typed into other fields and not applied stays when the same page is drawn again.
+        let drafts = {
+            let drawn = self.page_drawn.borrow();
+            match self.page.child() {
+                Some(old) if drawn.0 == page => pages::kept_drafts(&drawn.1, page_view::typed(&old)),
+                _ => Vec::new(),
+            }
+        };
+        let built = page_view::build(blocks, &own, &self.page_said.borrow(), chars, &open, &tell);
+        page_view::retype(&built, &drafts);
+        self.page.set_child(Some(&built));
+        self.page_drawn.replace((page.to_string(), pages::shown_values(blocks)));
         let adjustment = self.page.vadjustment();
         glib::idle_add_local_once(move || adjustment.set_value(at));
     }
@@ -1267,7 +1284,7 @@ impl Chat {
         let free = match self.place.get() {
             Place::Corner { .. } => 0, // anchored bottom-right: grows up and to the left
             Place::Below { .. } => 2,  // anchored top-left: grows down and to the right
-            Place::TopRight { .. } => 99, // anchored top-right: there is no grip in its free corner
+            Place::TopRight { .. } => 3, // anchored top-right: grows down and to the left
         };
         for (index, grip) in self.grips.iter().enumerate() {
             grip.set_visible(index == free);
@@ -1330,6 +1347,7 @@ impl Chat {
             let wanted = match corner {
                 0 => (width - dx, height - dy),
                 1 => (width + dx, height - dy),
+                3 => (width - dx, height + dy),
                 _ => (width + dx, height + dy),
             };
             let size = state::chat_size(wanted.0, wanted.1);

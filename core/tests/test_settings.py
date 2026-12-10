@@ -374,7 +374,7 @@ def test_every_voice_setting_is_listed_with_its_value_and_never_asks(files, home
     assert fields["voice.pace"].value == 1.0 and fields["voice.wake_word"].value is False and fields["voice.microphone"].value is None  # what applies when not written
     assert fields["voice.sound"].choices == ("blips", "voice", "elevenlabs") and fields["voice.speak"].choices == ("spoken", "all", "none")
     asking = {name for name, f in fields.items() if f.asks}
-    assert asking == {"voice.sound", "voice.eleven_monthly_chars"}  # only what sends text out, or lets more of it out
+    assert asking == {"voice.sound", "voice.eleven_monthly_chars", "voice.wake_word"}  # what sends text out, lets more of it out, or opens the microphone for good
     assert all(f.label and f.help for f in fields.values())
 
 
@@ -383,7 +383,7 @@ def test_every_voice_setting_is_listed_with_its_value_and_never_asks(files, home
 def test_a_voice_change_is_written_flat_and_reads_back(files, home, field, new) -> None:
     files.voice.write_text(VOICE_TOML)
     planned = settings.plan(files, home, field, new)
-    assert planned.widens is False
+    assert planned.widens is (field == "voice.wake_word")  # only opening the microphone for good asks
     settings.write(planned)
     data = tomllib.loads(files.voice.read_text())
     assert data[field.split(".")[1]] == new and data["sound"] in ("blips", "voice") and not any(isinstance(v, dict) for v in data.values())  # no tables: the voice service reads flat keys
@@ -474,6 +474,14 @@ def test_text_that_cannot_be_written_is_a_bad_value_not_a_crash(files, home, val
     with pytest.raises(SettingsError) as refused:
         settings.plan(files, home, "assistant.notes_file", value)
     assert refused.value.code == "bad_value" and not files.policy.exists()
+
+
+def test_switching_the_spoken_commands_on_asks_and_off_does_not(files, home) -> None:
+    files.voice.write_text(VOICE_TOML)
+    on = settings.plan(files, home, "voice.wake_word", True)
+    assert on.widens and "microphone" in str(on.details)
+    settings.write(on)
+    assert not settings.plan(files, home, "voice.wake_word", False).widens
 
 
 def test_choosing_the_online_voice_asks_and_going_back_does_not(files, home) -> None:

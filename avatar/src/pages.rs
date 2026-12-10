@@ -153,6 +153,18 @@ pub fn value_text(field: &Field) -> String {
     }
 }
 
+/// What a page's fields show, by setting: kept while the page is up, to tell typed text from shown text.
+pub fn shown_values(blocks: &[crate::protocol::Block]) -> std::collections::HashMap<String, String> {
+    blocks.iter().flat_map(|block| &block.fields).map(|field| (field.id.clone(), value_text(field))).collect()
+}
+
+/// Which of the texts standing in a page's fields were typed by the user and not applied yet: those
+/// that differ from what the page showed there. They are put back when the same page is drawn again
+/// (after another field's change, or a button), so that nothing half typed is lost.
+pub fn kept_drafts(shown: &std::collections::HashMap<String, String>, typed: Vec<(String, String)>) -> Vec<(String, String)> {
+    typed.into_iter().filter(|(id, text)| shown.get(id).is_some_and(|was| was != text)).collect()
+}
+
 /// What to send for a change the user made to a field, or None when it is not a value of that
 /// kind. A key is never sent this way: it goes through the masked field only.
 pub fn change(field: &Field, input: &str) -> Option<Value> {
@@ -288,4 +300,17 @@ mod tests {
         assert_eq!(ToCore::PageGet { page: "log".into(), filter: "cloud".into() }.line(), "{\"type\":\"page_get\",\"page\":\"log\",\"filter\":\"cloud\"}\n");
         assert_eq!(ToCore::SettingsSet { field: "voice.volume".into(), value: Value::from(0.4) }.line(), "{\"type\":\"settings_set\",\"field\":\"voice.volume\",\"value\":0.4}\n");
     }
+
+    #[test]
+    fn what_was_half_typed_is_kept_when_the_page_is_drawn_again() {
+        let shown: std::collections::HashMap<String, String> =
+            [("voice.volume", "0.4"), ("voice.words", "Hyprland"), ("assistant.address", "")].into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let typed = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<Vec<_>>();
+        // Untouched fields are not drafts (the new page's own value must show); typed ones are.
+        assert_eq!(kept_drafts(&shown, typed(&[("voice.volume", "0.4"), ("voice.words", "Hyprland\nSteam"), ("assistant.address", "Cre")])),
+                   typed(&[("voice.words", "Hyprland\nSteam"), ("assistant.address", "Cre")]));
+        assert!(kept_drafts(&shown, typed(&[("brains.x.url", "http://a")])).is_empty()); // not a field of the page that was drawn
+        assert!(kept_drafts(&std::collections::HashMap::new(), typed(&[("voice.volume", "0.9")])).is_empty()); // another page
+    }
+
 }

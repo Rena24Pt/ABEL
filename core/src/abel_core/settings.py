@@ -181,6 +181,7 @@ WIDENS: dict[str, Rule] = {
     "brains.*.url": SET,
     "brains.*.colour": NEVER,
     "voice.sound": ONLINE_VOICE,
+    "voice.wake_word": TURNED_ON,
     "voice.eleven_monthly_chars": RAISED,
     "voice.*": NEVER,
 }
@@ -204,6 +205,7 @@ _LETS = {
     "deny.names": "Files with such names are no longer hidden from her or from cloud brains.",
     "local_only.paths": "That folder may be sent to cloud brains like any other.",
     "dont_ask.*": "She does this without showing you a card first (not right after reading something).",
+    "voice.wake_word": "The microphone is listened to all the time for her three spoken commands. The sound stays on this PC and is not kept.",
     "defaults.cloud": "Tasks sent with /cloud go to this brain when you name none.",
     "defaults.rest": "While she rests, your questions go to this brain, which is not on this machine.",
     "cloud.allowed_domains": "Commands of a cloud agent in workspace or full mode can reach that site.",
