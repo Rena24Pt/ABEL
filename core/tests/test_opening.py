@@ -243,10 +243,16 @@ def test_a_line_past_the_end_of_the_file_is_its_last_line(line_registry, home, l
     assert result.data["verified"] is True and result.data["at_line"] == 3
 
 
-def test_the_editor_is_asked_with_one_fixed_question() -> None:
+def test_the_editor_is_asked_with_one_fixed_question(monkeypatch) -> None:
     import subprocess
 
+    from abel_core.tools import opening
     from abel_core.tools.opening import landed_on
+
+    # The test must not depend on Neovim being installed on the machine that runs it.
+    monkeypatch.setattr(opening.shutil, "which", lambda name, path=None: None)
+    assert landed_on("/run/user/1/s.sock", wait_s=0.05, sleep=lambda s: None) is None  # no Neovim: nothing is asked
+    monkeypatch.setattr(opening.shutil, "which", lambda name, path=None: f"/usr/bin/{name}")
 
     ran = []
 

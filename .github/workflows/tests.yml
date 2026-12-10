@@ -1,0 +1,67 @@
+name: tests
+
+# Every job runs in an Arch Linux container: the system the project is built and used on, so the
+# tools the tests call (fd, ripgrep, git, GTK) are the versions it is developed against.
+# Nothing here needs a model server, a cloud account, a microphone or a screen.
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core:
+    name: core (Python)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container: archlinux:latest
+    steps:
+      - name: Install the tools the core calls
+        run: pacman -Syu --noconfirm --needed git uv fd ripgrep bubblewrap socat xdg-utils
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The permission tests are about what an ordinary user may read: they must not run as root.
+      - name: Run the tests as an ordinary user
+        run: |
+          useradd --create-home ci
+          chown -R ci: .
+          runuser -l ci -c "cd '$PWD/core' && uv sync --locked && uv run pytest -q"
+
+  voice:
+    name: voice (Python)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container: archlinux:latest
+    steps:
+      - name: Install uv
+        run: pacman -Syu --noconfirm --needed git uv
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the tests as an ordinary user
+        run: |
+          useradd --create-home ci
+          chown -R ci: .
+          runuser -l ci -c "cd '$PWD/voice' && uv sync --locked && uv run pytest -q"
+
+  avatar:
+    name: avatar (Rust)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: archlinux:latest
+    steps:
+      - name: Install Rust and GTK
+        run: pacman -Syu --noconfirm --needed git rust gcc pkgconf gtk4 gtk4-layer-shell
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and run the tests
+        run: cd avatar && cargo test --locked

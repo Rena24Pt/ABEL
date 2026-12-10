@@ -1,5 +1,7 @@
 # ABEL
 
+[![tests](https://github.com/Rena24Pt/ABEL/actions/workflows/tests.yml/badge.svg)](https://github.com/Rena24Pt/ABEL/actions/workflows/tests.yml)
+
 **A.B.E.L.: Adaptive Bridge for Edge and Local models.** A personal AI system for the desktop: a local model
 for everyday questions, cloud brains for the hard ones, typed tools instead of a shell, and security by design.
 On the screen she is a quiet orb in a corner that appears when called and never gets in the way.
@@ -357,6 +359,9 @@ ABEL_LIVE_CLOUD=1 uv run pytest tests/test_live.py -k cloud -v -s   # the real c
 
 The voice (`cd voice && uv run pytest`) and the avatar (`cd avatar && cargo test`) have their own suites; the
 avatar's cover its pure rules (when she shows, what a page accepts, how text becomes markup), not the drawing.
+
+All three suites run on every push ([`.github/workflows/tests.yml`](.github/workflows/tests.yml)), in an Arch Linux
+container and, for the Python parts, as an ordinary user.
 
 Many of the core's tests are malicious cases: path traversal, symlinks into `~/.ssh`, files swapped during a read, FIFOs,
 option injection (`--exec=...`), prompt injection, secrets in outgoing tasks, terminal escape sequences,
