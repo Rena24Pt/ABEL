@@ -496,3 +496,10 @@ def test_choosing_the_online_voice_asks_and_going_back_does_not(files, home) -> 
     for field, bad in [("voice.eleven_voice", "../x"), ("voice.eleven_voice", "has space"), ("voice.eleven_model", "Bad-Model"), ("voice.eleven_monthly_chars", -1)]:
         with pytest.raises(settings.SettingsError):
             settings.plan(files, home, field, bad)
+
+
+def test_fields_carry_their_limits_and_restart(tmp_path) -> None:
+    files = settings.Files.default(tmp_path)
+    fields = {f.id: f for section in settings.snapshot(files, tmp_path) for f in section.fields}
+    assert fields["voice.volume"].limits == (0.05, 1.0) and fields["cloud.budget_per_day"].limits is None
+    assert {f.id for f in fields.values() if f.restart} == {"voice.wake_word", "voice.model"}

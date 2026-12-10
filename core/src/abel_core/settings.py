@@ -63,6 +63,17 @@ class Field:
     choices: tuple[str, ...] = ()
     help: str = ""
     asks: str = ""  # when a change shows a card; empty: never
+    limits: tuple[float, float] | None = None  # for a number: lowest and highest
+    restart: bool = False  # takes effect only after the voice service restarts
+
+
+# Settings the voice service reads only when it starts.
+RESTART = frozenset({"voice.wake_word", "voice.model"})
+
+
+def _limits(spec: Any) -> tuple[float, float] | None:
+    """A number's lowest and highest, for the page that shows it (a list's limits count its items)."""
+    return (float(spec.limits[0]), float(spec.limits[1])) if spec.kind == "number" and spec.limits else None
 
 
 @dataclass(frozen=True)
@@ -600,9 +611,10 @@ def snapshot(files: Files, home: Path) -> tuple[Section, ...]:
             name = _get(raw[spec.file], dataclasses.replace(spec, key="key"))
             stored = isinstance(name, str) and keys.has_key(name, files.keys)
             value: Any = ("stored, sealed" if keys.is_sealed(name, files.keys) else "stored, not sealed") if stored else "none"
-            field = Field(spec.id, spec.label, spec.kind, value, (), spec.help, "")
+            field = Field(spec.id, spec.label, spec.kind, value, (), spec.help, "", _limits(spec), spec.id in RESTART)
         else:
-            field = Field(spec.id, spec.label, spec.kind, _get(raw[spec.file], spec), spec.choices, spec.help, _ASKS[spec.rule or rule_for(spec.id)])
+            field = Field(spec.id, spec.label, spec.kind, _get(raw[spec.file], spec), spec.choices, spec.help, _ASKS[spec.rule or rule_for(spec.id)],
+                          _limits(spec), spec.id in RESTART)
         sections.setdefault(spec.section, []).append(field)
     return tuple(Section(name, _SECTION_TITLES.get(name, name), tuple(fields)) for name, fields in sections.items())
 

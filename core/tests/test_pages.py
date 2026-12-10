@@ -267,3 +267,56 @@ def test_the_voice_page_shows_the_online_voices_state_and_never_its_key(world) -
     assert "key: stored" in online.rows[0].note and online.rows[0].actions[0].run == "/brain key elevenlabs"
     assert online.rows[1].note == "321 of 20000 characters sent"
     assert made_up not in json.dumps(pages.as_message("voice", pages.build(agent, files, home, "voice")))
+
+
+# --- how each field is shown ------------------------------------------------------------------------
+
+
+def _field(**keys):
+    return settings.Field(**{"id": "x.y", "label": "L", "kind": "text", "value": "", **keys})
+
+
+def test_each_kind_of_field_gets_its_control() -> None:
+    assert pages.shown_as(_field(kind="switch", value=True))["control"] == "switch"
+    assert pages.shown_as(_field(kind="choice", value="a", choices=("a", "b", "c")))["control"] == "segment"
+    assert pages.shown_as(_field(kind="choice", value="a", choices=tuple("abcde")))["control"] == "list"
+    assert pages.shown_as(_field(kind="choice", value="a", choices=("a" * 30, "b" * 30)))["control"] == "list"
+    assert pages.shown_as(_field(kind="list", value=["a"]))["control"] == "chips"
+    assert pages.shown_as(_field(kind="folders", value=[]))["control"] == "chips"
+    assert pages.shown_as(_field(kind="secret", value="stored"))["control"] == "secret"
+    assert pages.shown_as(_field(kind="text", value="x"))["control"] == "text"
+    assert pages.shown_as(_field(kind="hologram", value="x"))["control"] == "text"
+
+
+def test_a_number_with_limits_is_a_slider_with_its_range() -> None:
+    shown = pages.shown_as(settings.Field("voice.volume", "How loud she is", "number", 0.4, limits=(0.05, 1.0)))
+    assert (shown["control"], shown["min"], shown["max"]) == ("slider", 0.05, 1.0) and 0 < shown["step"] <= 0.01
+    pitch = pages.shown_as(settings.Field("voice.blip_pitch", "L", "number", 300.0, limits=(150, 800)))
+    assert pitch["control"] == "slider" and pitch["unit"] == "Hz" and pitch["step"] >= 1
+
+
+def test_a_number_outside_its_limits_is_not_a_slider() -> None:
+    for value in (7.0, None, "abc", True):
+        assert pages.shown_as(settings.Field("voice.volume", "L", "number", value, limits=(0.05, 1.0)))["control"] == "number"
+    assert pages.shown_as(settings.Field("cloud.budget_per_day", "L", "number", 2.0))["control"] == "number"
+    # A range too wide to drag through (characters a month) stays a number to type.
+    assert pages.shown_as(settings.Field("voice.eleven_monthly_chars", "L", "number", 20000, limits=(0, 2_000_000)))["control"] == "number"
+
+
+def test_the_way_she_talks_is_picked_from_cards_and_the_online_one_is_marked() -> None:
+    shown = pages.shown_as(settings.Field("voice.sound", "How she talks", "choice", "blips", choices=("blips", "voice", "elevenlabs")))
+    assert shown["control"] == "pick" and [o["value"] for o in shown["options"]] == ["blips", "voice", "elevenlabs"]
+    assert [o["tone"] for o in shown["options"]] == ["plain", "plain", "out"]
+    assert all(o["title"] and o["help"] for o in shown["options"])
+
+
+def test_badges_say_what_asks_first_and_what_needs_a_restart() -> None:
+    assert pages.shown_as(settings.Field("a.b", "L", "switch", False, asks="when switched on", restart=True))["badges"] == ["asks_first", "restart"]
+    assert pages.shown_as(_field())["badges"] == []
+
+
+def test_a_page_message_carries_how_each_field_is_shown() -> None:
+    block = pages.Block("fields", "T", fields=(settings.Field("voice.volume", "L", "number", 0.4, limits=(0.05, 1.0)),))
+    sent = pages.as_message("voice", [block])["blocks"][0]["fields"][0]
+    assert sent["control"] == "slider" and sent["id"] == "voice.volume" and sent["value"] == 0.4
+    json.dumps(sent)

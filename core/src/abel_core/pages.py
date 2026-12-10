@@ -13,6 +13,8 @@ ever put on a page.
 
 from __future__ import annotations
 
+import math
+
 import os
 import stat
 from dataclasses import asdict, dataclass
@@ -81,6 +83,56 @@ class Block:
     summary: str = ""
 
 
+# A choice shown as cards to pick from: per value its title, a line of help, and a tone
+# ("out": choosing it sends data off this machine).
+PICKS: dict[str, dict[str, tuple[str, str, str]]] = {
+    "voice.sound": {
+        "blips": ("Blips", "Soft sounds in step with the text. Made here.", "plain"),
+        "voice": ("Voice", "A spoken voice, on the CPU.", "plain"),
+        "elevenlabs": ("Online", "ElevenLabs. Text leaves the machine; asks first.", "out"),
+    },
+}
+UNITS = {"voice.blip_pitch": "Hz"}
+SEGMENT_CHOICES, SEGMENT_CHARS = 4, 40
+SLIDER_WIDEST = 10_000  # a range wider than this is typed, not dragged
+
+
+def _step(low: float, high: float) -> float:
+    """A hundredth of the range, as one significant digit (0.0095 -> 0.01, 6.5 -> 7)."""
+    rough = (high - low) / 100
+    digits = -math.floor(math.log10(rough))
+    return round(rough, digits) or 10.0 ** -digits
+
+
+def shown_as(field: settings.Field) -> dict[str, Any]:
+    """How the avatar should draw one setting: the control, with what that control needs.
+    Presentation only: what a change may do is decided when it is sent (settings.plan)."""
+    badges = (["asks_first"] if field.asks else []) + (["restart"] if field.restart else [])
+    shown: dict[str, Any] = {"control": "text", "badges": badges}
+    if field.kind == "switch":
+        shown["control"] = "switch"
+    elif field.kind == "choice":
+        picks = PICKS.get(field.id)
+        if picks and all(choice in picks for choice in field.choices):
+            shown["control"] = "pick"
+            shown["options"] = [{"value": c, "title": picks[c][0], "help": picks[c][1], "tone": picks[c][2]} for c in field.choices]
+        elif len(field.choices) <= SEGMENT_CHOICES and sum(len(c) for c in field.choices) <= SEGMENT_CHARS:
+            shown["control"] = "segment"
+        else:
+            shown["control"] = "list"
+    elif field.kind == "number":
+        shown["control"] = "number"
+        value, limits = field.value, field.limits
+        if limits and isinstance(value, (int, float)) and not isinstance(value, bool) and limits[0] < limits[1] \
+                and limits[0] <= value <= limits[1] and limits[1] - limits[0] <= SLIDER_WIDEST:
+            shown.update(control="slider", min=limits[0], max=limits[1], step=_step(*limits), unit=UNITS.get(field.id, ""))
+    elif field.kind in ("list", "folders"):
+        shown["control"] = "chips"
+    elif field.kind == "secret":
+        shown["control"] = "secret"
+    return shown
+
+
 def _text(text: str, tone: str = "", title: str = "") -> Block:
     return Block("text", title=title, text=clean(text, 1000), tone=tone)
 
@@ -91,8 +143,8 @@ def as_message(page: str, blocks: list[Block]) -> dict[str, Any]:
         rows = [asdict(row) for row in block.rows[:MAX_ROWS]]
         if len(block.rows) > MAX_ROWS:
             rows.append(asdict(Row(f"… {len(block.rows) - MAX_ROWS} more", tone="dim")))
-        fields = [{"id": f.id, "label": f.label, "kind": f.kind, "value": f.value, "choices": list(f.choices), "help": f.help, "asks": f.asks}
-                  for f in block.fields]  # fmt: skip
+        fields = [{"id": f.id, "label": f.label, "kind": f.kind, "value": f.value, "choices": list(f.choices), "help": f.help, "asks": f.asks,
+                   **shown_as(f)} for f in block.fields]  # fmt: skip
         out.append({"kind": block.kind, "title": block.title, "text": block.text, "tone": block.tone, "rows": rows, "fields": fields,
                     "entry": asdict(block.entry) if block.entry else None, "folded": block.folded, "summary": clean(block.summary, 160)})  # fmt: skip
     return {"type": "page", "page": page, "blocks": out}
