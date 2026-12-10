@@ -285,6 +285,65 @@ pub struct Field {
     pub help: String,
     #[serde(default)]
     pub asks: String,
+    /// How the core wants it drawn (see `pages::control_of`); empty from an older core.
+    #[serde(default)]
+    pub control: String,
+    #[serde(default)]
+    pub min: Option<f64>,
+    #[serde(default)]
+    pub max: Option<f64>,
+    #[serde(default)]
+    pub step: Option<f64>,
+    #[serde(default)]
+    pub unit: String,
+    #[serde(default)]
+    pub options: Vec<PickOption>,
+    #[serde(default)]
+    pub badges: Vec<String>,
+}
+
+/// One choice of a field that is picked from cards.
+#[derive(Debug, Clone, PartialEq, Deserialize, Default)]
+pub struct PickOption {
+    #[serde(default)]
+    pub value: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub help: String,
+    /// "out": choosing it sends data off this machine.
+    #[serde(default)]
+    pub tone: String,
+}
+
+/// A number drawn as a ring.
+#[derive(Debug, Clone, PartialEq, Deserialize, Default)]
+pub struct Stat {
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub percent: u8,
+}
+
+/// One thing among several of its kind, shown as a card (a brain).
+#[derive(Debug, Clone, PartialEq, Deserialize, Default)]
+pub struct Card {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub sub: String,
+    #[serde(default)]
+    pub colour: String,
+    #[serde(default)]
+    pub badges: Vec<String>,
+    #[serde(default)]
+    pub stat: Option<Stat>,
+    #[serde(default)]
+    pub actions: Vec<PageAction>,
+    #[serde(default)]
+    pub current: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Default)]
@@ -308,6 +367,16 @@ pub struct Block {
     pub folded: bool,
     #[serde(default)]
     pub summary: String,
+    /// How much of a row its tile takes: "wide", "major" or "minor".
+    #[serde(default)]
+    pub layout: String,
+    /// Shown only while the card with this id is the chosen one.
+    #[serde(default)]
+    pub of: String,
+    #[serde(default)]
+    pub help: String,
+    #[serde(default)]
+    pub cards: Vec<Card>,
 }
 
 /// What the avatar sends.
@@ -770,5 +839,21 @@ mod tests {
         assert_eq!(ToCore::Complete { text: "/lo".into() }.line(), "{\"type\":\"complete\",\"text\":\"/lo\"}\n");
         assert!(matches!(typed(&"x".repeat(4001)), Typed::Notice(_)));
         assert!(matches!(typed(&"é".repeat(4000)), Typed::Send(_))); // counted in characters, like the core does
+    }
+    #[test]
+    fn a_page_with_cards_and_controls_is_read() {
+        let line = r#"{"type":"page","page":"brains","blocks":[{"kind":"cards","title":"Brains","layout":"minor","of":"","help":"h","cards":[{"id":"local","title":"local","sub":"m","colour":"green","badges":["a","b"],"stat":{"label":"of today","percent":12},"actions":[{"label":"Use","run":"/brain local"}],"current":true},{"title":"no id"}]},{"kind":"fields","of":"local","fields":[{"id":"voice.volume","kind":"number","value":0.4,"control":"slider","min":0.05,"max":1.0,"step":0.01,"unit":"","badges":["asks_first"],"options":[{"value":"v","title":"T","help":"H","tone":"out"}]}]},{"kind":"hologram"}]}"#;
+        let Some(FromCore::Page { blocks, .. }) = parse(line) else { panic!("not a page") };
+        let card = &blocks[0].cards[0];
+        assert_eq!((blocks[0].layout.as_str(), blocks[0].help.as_str(), blocks[0].cards.len()), ("minor", "h", 2));
+        assert_eq!((card.id.as_str(), card.colour.as_str(), card.current, card.stat.as_ref().map(|s| s.percent)), ("local", "green", true, Some(12)));
+        assert_eq!((blocks[0].cards[1].id.as_str(), blocks[0].cards[1].stat.is_none()), ("", true));
+        let field = &blocks[1].fields[0];
+        assert_eq!((blocks[1].of.as_str(), field.control.as_str(), field.min, field.max, field.step), ("local", "slider", Some(0.05), Some(1.0), Some(0.01)));
+        assert_eq!((field.badges.len(), field.options[0].tone.as_str()), (1, "out"));
+        // An older core sends none of this: everything has its empty value.
+        let old = r#"{"type":"page","page":"voice","blocks":[{"kind":"fields","fields":[{"id":"a","kind":"switch","value":true}]}]}"#;
+        let Some(FromCore::Page { blocks, .. }) = parse(old) else { panic!("not a page") };
+        assert_eq!((blocks[0].layout.as_str(), blocks[0].cards.len(), blocks[0].fields[0].control.as_str(), blocks[0].fields[0].min), ("", 0, "", None));
     }
 }

@@ -6,7 +6,7 @@
 
 use serde_json::Value;
 
-use crate::protocol::{self, Field, PageAction as Action, Row};
+use crate::protocol::{self, Block, Field, PageAction as Action, Row};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tab {
@@ -195,6 +195,158 @@ pub fn own_behaviour(corner_left: bool) -> Vec<Row> {
     vec![Row { text: "Her corner".to_string(), note: format!("top {} of the screen", if corner_left { "left" } else { "right" }), actions: vec![other], tone: String::new() }]
 }
 
+/// The widget a setting is changed with.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Control {
+    Switch,
+    /// A few short choices side by side.
+    Segment,
+    /// Choices as cards, each with a title and a line of help.
+    Pick,
+    Slider { min: f64, max: f64, step: f64 },
+    /// A list, one chip per item.
+    Chips,
+    Text,
+    Number,
+    /// Shown, never changed here.
+    Secret,
+    /// A drop-down.
+    List,
+}
+
+/// How to draw a field: what the core asked for when that can be drawn, else by the field's kind
+/// (an older core names no control). Drawing only: the core judges every change when it arrives.
+pub fn control_of(field: &Field) -> Control {
+    let by_kind = || match field.kind.as_str() {
+        "switch" => Control::Switch,
+        "choice" if field.choices.len() <= 4 => Control::Segment,
+        "choice" => Control::List,
+        "number" => Control::Number,
+        "text" => Control::Text,
+        "list" | "folders" => Control::Chips,
+        _ => Control::Secret,
+    };
+    match field.control.as_str() {
+        "switch" => Control::Switch,
+        "segment" => Control::Segment,
+        "pick" if !field.options.is_empty() => Control::Pick,
+        "pick" => by_kind(),
+        "slider" => match (field.min, field.max) {
+            (Some(min), Some(max)) if min.is_finite() && max.is_finite() && min < max => {
+                let step = field.step.filter(|step| step.is_finite() && *step > 0.0 && *step < max - min).unwrap_or((max - min) / 100.0);
+                Control::Slider { min, max, step }
+            }
+            _ => Control::Number,
+        },
+        "chips" => Control::Chips,
+        "text" => Control::Text,
+        "number" => Control::Number,
+        "secret" => Control::Secret,
+        "list" => Control::List,
+        _ => by_kind(),
+    }
+}
+
+/// How many digits after the point a slider with this step shows and sends.
+fn decimals(step: f64) -> usize {
+    if step >= 1.0 { 0 } else { (-step.log10()).ceil().clamp(0.0, 6.0) as usize }
+}
+
+fn snapped(field: &Field, at: f64) -> Option<(f64, usize)> {
+    let Control::Slider { min, max, step } = control_of(field) else { return None };
+    let at = if at.is_finite() { at.clamp(min, max) } else { min };
+    let places = decimals(step);
+    let scale = 10f64.powi(places as i32);
+    let value = (min + ((at - min) / step).round() * step).clamp(min, max);
+    Some((if step >= 1.0 { (value / step).round() * step } else { (value * scale).round() / scale }, places))
+}
+
+/// The value a slider sends where it was let go: on its step, inside its range, a whole number
+/// when the step is whole.
+pub fn slider_value(field: &Field, at: f64) -> Value {
+    match snapped(field, at) {
+        Some((value, 0)) => Value::from(value.round() as i64),
+        Some((value, _)) => serde_json::Number::from_f64(value).map_or(Value::Null, Value::Number),
+        None => Value::Null,
+    }
+}
+
+/// The same value as the words beside the slider.
+pub fn slider_text(field: &Field, at: f64, unit: &str) -> String {
+    let Some((value, places)) = snapped(field, at) else { return String::new() };
+    let number = format!("{value:.places$}");
+    if unit.is_empty() { number } else { format!("{number} {unit}") }
+}
+
+/// A list field's items.
+pub fn chips_of(field: &Field) -> Vec<String> {
+    match &field.value {
+        Value::Array(items) => items.iter().filter_map(|item| item.as_str().map(str::to_string)).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The list without one item.
+pub fn chips_without(field: &Field, item: &str) -> Value {
+    Value::Array(chips_of(field).into_iter().filter(|one| one != item).map(Value::String).collect())
+}
+
+/// The list with one more item (its first line, trimmed), or None when there is nothing to add.
+pub fn chips_with(field: &Field, item: &str) -> Option<Value> {
+    let item = item.lines().next().unwrap_or("").trim();
+    let mut items = chips_of(field);
+    if item.is_empty() || items.iter().any(|one| one == item) {
+        return None;
+    }
+    items.push(item.to_string());
+    Some(Value::Array(items.into_iter().map(Value::String).collect()))
+}
+
+/// Blocks as rows of tiles on twelve columns: each block's index and how many columns it takes.
+/// "wide" is a row of its own; a "major" (7) and a "minor" (5) share one; what is left alone in
+/// a row takes all of it, and tiles that do not fill their row share it evenly.
+pub fn tile_rows(layouts: &[&str]) -> Vec<Vec<(usize, u8)>> {
+    let span = |layout: &str| match layout {
+        "major" => 7u8,
+        "minor" => 5,
+        _ => 12,
+    };
+    let mut rows: Vec<Vec<(usize, u8)>> = Vec::new();
+    for (at, layout) in layouts.iter().enumerate() {
+        let wants = span(layout);
+        match rows.last_mut() {
+            Some(row) if row.iter().map(|(_, span)| *span).sum::<u8>() + wants <= 12 => row.push((at, wants)),
+            _ => rows.push(vec![(at, wants)]),
+        }
+    }
+    for row in &mut rows {
+        let (count, used) = (row.len() as u8, row.iter().map(|(_, span)| *span).sum::<u8>());
+        if used < 12 {
+            row.iter_mut().for_each(|(_, span)| *span = 12 / count);
+        }
+    }
+    rows
+}
+
+/// Which blocks are shown while this card is the chosen one: those of no card, and its own.
+pub fn shown_blocks(blocks: &[Block], chosen: &str) -> Vec<usize> {
+    blocks.iter().enumerate().filter(|(_, block)| block.of.is_empty() || block.of == chosen).map(|(at, _)| at).collect()
+}
+
+/// The card a page starts on: the one in use, else the first that can be chosen.
+pub fn first_card(blocks: &[Block]) -> String {
+    let cards = || blocks.iter().flat_map(|block| &block.cards).filter(|card| !card.id.is_empty());
+    cards().find(|card| card.current).or_else(|| cards().next()).map(|card| card.id.clone()).unwrap_or_default()
+}
+
+/// The chosen card: the one the user chose on this page while it still exists, else `first_card`.
+pub fn chosen_card(remembered: Option<&str>, blocks: &[Block]) -> String {
+    match remembered {
+        Some(id) if blocks.iter().flat_map(|block| &block.cards).any(|card| card.id == id && !id.is_empty()) => id.to_string(),
+        _ => first_card(blocks),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -313,4 +465,98 @@ mod tests {
         assert!(kept_drafts(&std::collections::HashMap::new(), typed(&[("voice.volume", "0.9")])).is_empty()); // another page
     }
 
+    fn shown(control: &str, kind: &str, choices: usize) -> Field {
+        Field { control: control.into(), kind: kind.into(), choices: (0..choices).map(|n| n.to_string()).collect(), ..Default::default() }
+    }
+
+    #[test]
+    fn the_core_names_the_control_and_an_old_core_still_gets_one() {
+        for (name, control) in [("switch", Control::Switch), ("segment", Control::Segment), ("chips", Control::Chips),
+                                ("text", Control::Text), ("number", Control::Number), ("secret", Control::Secret), ("list", Control::List)] {
+            assert_eq!(control_of(&shown(name, "text", 0)), control, "{name}");
+        }
+        for (kind, choices, control) in [("switch", 0, Control::Switch), ("choice", 3, Control::Segment), ("choice", 5, Control::List), ("number", 0, Control::Number),
+                                         ("text", 0, Control::Text), ("list", 0, Control::Chips), ("folders", 0, Control::Chips), ("secret", 0, Control::Secret),
+                                         ("hologram", 0, Control::Secret)] {
+            assert_eq!(control_of(&shown("", kind, choices)), control, "{kind}");
+            assert_eq!(control_of(&shown("hologram", kind, choices)), control, "unknown control, {kind}");
+        }
+        let cards = Field { control: "pick".into(), kind: "choice".into(), options: vec![crate::protocol::PickOption::default()], ..Default::default() };
+        assert_eq!(control_of(&cards), Control::Pick);
+        // A pick without its cards falls back to plain choices.
+        assert_eq!(control_of(&shown("pick", "choice", 3)), Control::Segment);
+    }
+
+    #[test]
+    fn a_slider_without_limits_is_a_number_field() {
+        let slider = |min, max, step| Field { control: "slider".into(), kind: "number".into(), min, max, step, ..Default::default() };
+        assert_eq!(control_of(&slider(Some(0.05), Some(1.0), Some(0.01))), Control::Slider { min: 0.05, max: 1.0, step: 0.01 });
+        assert_eq!(control_of(&slider(None, Some(1.0), Some(0.01))), Control::Number);
+        assert_eq!(control_of(&slider(Some(1.0), Some(1.0), Some(0.01))), Control::Number);
+        assert_eq!(control_of(&slider(Some(0.0), Some(f64::NAN), Some(0.01))), Control::Number);
+        // No step, or a senseless one: a hundredth of the range.
+        assert_eq!(control_of(&slider(Some(0.0), Some(10.0), None)), Control::Slider { min: 0.0, max: 10.0, step: 0.1 });
+        assert_eq!(control_of(&slider(Some(0.0), Some(10.0), Some(-3.0))), Control::Slider { min: 0.0, max: 10.0, step: 0.1 });
+    }
+
+    #[test]
+    fn a_slider_reports_once_when_it_is_let_go() {
+        let volume = Field { control: "slider".into(), kind: "number".into(), min: Some(0.05), max: Some(1.0), step: Some(0.01), ..Default::default() };
+        assert_eq!(slider_value(&volume, 0.403), serde_json::json!(0.4));
+        assert_eq!(slider_value(&volume, 7.0), serde_json::json!(1.0));
+        assert_eq!(slider_value(&volume, -1.0), serde_json::json!(0.05));
+        let pitch = Field { control: "slider".into(), kind: "number".into(), min: Some(150.0), max: Some(800.0), step: Some(10.0), ..Default::default() };
+        assert_eq!(slider_value(&pitch, 304.0), serde_json::json!(300));
+        assert!(slider_value(&pitch, 304.0).is_i64());
+        assert_eq!(slider_text(&volume, 0.403, ""), "0.40");
+        assert_eq!(slider_text(&pitch, 304.0, "Hz"), "300 Hz");
+    }
+
+    #[test]
+    fn chips_send_whole_items() {
+        let list = Field { kind: "list".into(), value: serde_json::json!(["a b", "c,d"]), ..Default::default() };
+        assert_eq!(chips_of(&list), vec!["a b".to_string(), "c,d".to_string()]);
+        assert_eq!(chips_without(&list, "c,d"), serde_json::json!(["a b"]));
+        assert_eq!(chips_without(&list, "not there"), serde_json::json!(["a b", "c,d"]));
+        assert_eq!(chips_with(&list, " e f "), Some(serde_json::json!(["a b", "c,d", "e f"])));
+        assert_eq!(chips_with(&list, "a b"), None);
+        assert_eq!(chips_with(&list, "  "), None);
+        assert_eq!(chips_with(&list, "two\nlines"), Some(serde_json::json!(["a b", "c,d", "two"])));
+        let empty = Field { kind: "folders".into(), value: Value::Null, ..Default::default() };
+        assert_eq!(chips_with(&empty, "~/Notes"), Some(serde_json::json!(["~/Notes"])));
+    }
+
+    #[test]
+    fn tiles_fill_rows_of_twelve() {
+        assert_eq!(tile_rows(&["major", "minor", "major", "minor", "wide"]), vec![vec![(0, 7), (1, 5)], vec![(2, 7), (3, 5)], vec![(4, 12)]]);
+        assert_eq!(tile_rows(&["minor", "wide"]), vec![vec![(0, 12)], vec![(1, 12)]]);
+        assert_eq!(tile_rows(&["hologram"]), vec![vec![(0, 12)]]);
+        assert_eq!(tile_rows(&["minor", "major"]), vec![vec![(0, 5), (1, 7)]]);
+        assert_eq!(tile_rows(&["major", "major"]), vec![vec![(0, 12)], vec![(1, 12)]]);
+        assert_eq!(tile_rows(&["minor", "minor", "minor"]), vec![vec![(0, 6), (1, 6)], vec![(2, 12)]]);
+        assert!(tile_rows(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_card_shows_only_its_own_fields() {
+        let of = |of: &str, id: &str| Block { of: of.into(), fields: vec![Field { id: id.into(), ..Default::default() }], ..Default::default() };
+        let card = |id: &str, current: bool| crate::protocol::Card { id: id.into(), current, ..Default::default() };
+        let cards = Block { kind: "cards".into(), cards: vec![card("local", false), card("haiku", true)], ..Default::default() };
+        let blocks = vec![cards, of("local", "brains.local.ask"), of("haiku", "brains.haiku.ask")];
+        assert_eq!(shown_blocks(&blocks, "haiku"), vec![0, 2]);
+        assert!(shown_blocks(&blocks, "haiku").iter().flat_map(|at| &blocks[*at].fields).all(|field| field.id.starts_with("brains.haiku.")));
+        assert_eq!(shown_blocks(&blocks, ""), vec![0]);
+        assert_eq!(first_card(&blocks), "haiku");
+        assert_eq!(first_card(&[Block { cards: vec![card("", false), card("a", false), card("b", false)], ..Default::default() }]), "a");
+        assert_eq!(first_card(&[]), "");
+    }
+
+    #[test]
+    fn choosing_a_card_is_remembered_per_page() {
+        let card = |id: &str, current: bool| crate::protocol::Card { id: id.into(), current, ..Default::default() };
+        let blocks = vec![Block { cards: vec![card("local", true), card("haiku", false)], ..Default::default() }];
+        assert_eq!(chosen_card(Some("haiku"), &blocks), "haiku");
+        assert_eq!(chosen_card(Some("removed"), &blocks), "local");
+        assert_eq!(chosen_card(None, &blocks), "local");
+    }
 }
