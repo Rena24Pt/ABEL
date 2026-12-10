@@ -489,3 +489,9 @@ Ideas for later, none started:
 The companion-over-an-agent idea comes from [capri-syn](https://github.com/HaseebKhalid1507/capri-syn) and
 [capri-desktop](https://github.com/lachydotmcg/capri-desktop) (ideas only: no code or art from either). Where
 the old art and the voice models come from is in [`ASSETS.md`](ASSETS.md).
+
+## Licence
+
+[MIT](LICENSE). The voice program depends on [Piper](https://github.com/OHF-Voice/piper1-gpl) (`piper-tts`,
+GPL-3.0-or-later), which is installed as a dependency and not included here: whoever redistributes the voice
+program together with Piper has to follow the GPL for that combination.

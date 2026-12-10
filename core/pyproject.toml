@@ -2,6 +2,7 @@
 name = "abel-core"
 version = "0.0.1"
 description = "Core of the ABEL local desktop assistant"
+license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
     "openai>=1.40",

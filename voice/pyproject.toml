@@ -2,6 +2,7 @@
 name = "abel-voice"
 version = "0.0.1"
 description = "Voice for the ABEL desktop assistant: speech to text, sound for her answers and spoken commands"
+license = "MIT"
 requires-python = ">=3.12,<3.14"
 dependencies = [
     "piper-tts>=1.3",
