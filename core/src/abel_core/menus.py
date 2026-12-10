@@ -81,6 +81,33 @@ def as_message(menu: Menu, line: str) -> dict:
     return {"type": "menu", "for": line, "title": menu.title, "note": menu.note, "items": items}
 
 
+MAX_QUICK = 4
+
+
+def quick(agent: Agent) -> list[Item]:
+    """The few things worth one click right now, for the row above the entry line. Each is a
+    command the user could type: it runs, asks and is logged as that command."""
+    items: list[Item] = []
+    rest = getattr(agent, "rest", None)
+    if rest is not None and rest.active:
+        items.append(Item("Wake", run="/rest off"))
+    elif agent.models is not None and getattr(getattr(agent, "brain", None), "location", "local") == "local":
+        try:
+            found = agent.models.list()
+        except Exception:  # noqa: BLE001  (the server is down: nothing to offer about loading)
+            found = None
+        if found and not any(m.status == "loaded" for m in found):
+            remembered = getattr(agent.llm, "remembered_model", None)
+            last = remembered([m.id for m in found]) if callable(remembered) else None
+            items.append(Item(f"Load {last}", run=f"/load {last}") if last else Item("Load a model", fill="/load "))
+    items += [Item("Saved chats", run="/chats"), Item("New conversation", run="/reset")]
+    return items[:MAX_QUICK]
+
+
+def quick_message(agent: Agent) -> dict:
+    return {"type": "quick", "items": [{"label": i.label, **({"run": i.run} if i.run is not None else {"fill": i.fill})} for i in quick(agent)]}
+
+
 def menu(agent: Agent, line: str) -> Menu | None:
     """The menu for this partial command, or None when it should simply run."""
     line = line.strip()

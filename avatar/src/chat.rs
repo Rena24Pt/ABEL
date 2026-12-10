@@ -82,6 +82,13 @@ window.abel-chat { background: none; }
 .abel-outer label.abel-code-name { color: #8d92a3; font-family: monospace; font-size: 0.75em; padding: 3px 10px; }
 .abel-code-copy { background: none; border: none; box-shadow: none; color: @abel_accent; font-size: 0.8em; padding: 1px 10px; min-height: 0; }
 .abel-code-copy:hover { color: #e8e9ee; }
+.abel-outer label.abel-facts { color: #6c7182; font-family: monospace; font-size: 11px; padding-left: 4px; }
+.abel-copy { background: none; border: none; box-shadow: none; color: #8d92a3; font-size: 11px; padding: 0 8px; min-height: 0; opacity: 0; transition: opacity 150ms; }
+.abel-turn:hover .abel-copy { opacity: 1; }
+.abel-copy:hover { color: @abel_accent; }
+.abel-quick { padding: 2px 0 4px 0; }
+.abel-quick button { background: none; border: 1px solid #262a35; border-radius: 999px; box-shadow: none; color: #8d92a3; font-size: 12px; padding: 2px 12px; min-height: 0; }
+.abel-quick button:hover { color: @abel_accent; border-color: alpha(@abel_accent, 0.38); }
 .abel-outer label.abel-code-text { color: #e6e7ec; font-family: monospace; font-size: 0.92em; padding: 4px 10px 8px 10px; }
 .abel-notice { background-color: #15171d; border: 1px solid #262a35; border-left: 2px solid @abel_accent; border-radius: 10px; padding: 7px 11px; }
 .abel-notice .key { color: @abel_accent; font-size: 10px; letter-spacing: 1px; }
@@ -102,7 +109,7 @@ window.abel-chat { background: none; }
 .abel-picker button { border-radius: 8px; }
 .abel-picker button.chosen, .abel-picker button.chosen:hover { background-color: alpha(@abel_accent, 0.15); box-shadow: inset 2px 0 0 @abel_accent; }
 .abel-picker button:hover { background-color: rgba(255,255,255,0.05); }
-.abel-plus { background-color: #15171d; color: @abel_accent; border: 1px solid #262a35; border-radius: 12px; padding: 0 11px; min-height: 0; font-size: 16px; box-shadow: none; }
+.abel-plus { background-image: none; background-color: #15171d; color: @abel_accent; border: 1px solid #262a35; border-radius: 12px; padding: 0 11px; min-height: 0; font-size: 16px; box-shadow: none; }
 .abel-plus:hover { background-color: #1f222b; }
 .abel-panel entry { background-color: #15171d; color: #e8e9ee; border: 1px solid #262a35; border-radius: 12px; box-shadow: none; min-height: 34px; padding: 0 10px; outline: none; }
 .abel-panel entry:focus-within { border-color: @abel_accent; }
@@ -201,6 +208,9 @@ pub struct Chat {
     /// Who is at work elsewhere (Claude Code, Codex): shown under the header while there is anyone.
     code: gtk::Label,
     waiting: gtk::Box,
+    /// The quick actions above the entry line, and whether this core can be asked for them.
+    quick: gtk::Box,
+    quick_ok: Cell<bool>,
     pastes: Cell<u32>,
     plus: gtk::Button,
     /// "CTX 22%": how full the model's memory of the conversation is.
@@ -530,6 +540,10 @@ impl Chat {
         waiting.add_css_class("abel-waiting");
         waiting.set_visible(false);
         panel.append(&waiting);
+        let quick = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        quick.add_css_class("abel-quick");
+        quick.set_visible(false);
+        panel.append(&quick);
         panel.append(&suggest);
         panel.append(&footer);
         // The drawer on the right, only at full size: what she runs on and the machine's load, and
@@ -563,6 +577,8 @@ impl Chat {
             detail,
             code,
             waiting,
+            quick,
+            quick_ok: Cell::new(false),
             pastes: Cell::new(0),
             plus,
             meter,
@@ -1462,6 +1478,64 @@ impl Chat {
         label
     }
 
+    /// The quick actions: one small button each, above the entry line. A button is its command, typed.
+    fn show_quick(&self, items: Vec<protocol::MenuItem>) {
+        while let Some(child) = self.quick.first_child() {
+            self.quick.remove(&child);
+        }
+        self.quick.set_visible(!items.is_empty());
+        for item in items {
+            let button = gtk::Button::with_label(&item.label);
+            button.set_focus_on_click(false);
+            let weak = self.me.borrow().clone();
+            button.connect_clicked(move |_| {
+                let Some(chat) = weak.upgrade() else { return };
+                if let Some(line) = &item.run {
+                    chat.typed(line);
+                } else if let Some(start) = &item.fill {
+                    chat.entry.set_text(start);
+                    chat.entry.grab_focus();
+                    chat.entry.set_position(-1);
+                }
+            });
+            self.quick.append(&button);
+        }
+    }
+
+    /// An answer with what stands under it: the facts line, and a button that copies the answer's
+    /// own text (shown while the pointer is on the answer).
+    fn with_foot(&self, answer: &impl IsA<gtk::Widget>, text: &str, facts: &str) -> gtk::Box {
+        let turn = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        turn.add_css_class("abel-turn");
+        turn.append(answer);
+        let foot = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let line = gtk::Label::new(Some(facts)); // plain text
+        line.add_css_class("abel-facts");
+        line.set_xalign(0.0);
+        line.set_hexpand(true);
+        line.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        foot.append(&line);
+        let copy = gtk::Button::with_label("Copy");
+        copy.add_css_class("abel-copy");
+        copy.set_focus_on_click(false);
+        let text = text.to_string();
+        copy.connect_clicked(move |button| {
+            if let Some(display) = gdk::Display::default() {
+                display.clipboard().set_text(&text); // the user's own click: this answer, nothing else
+                button.set_label("Copied");
+                let weak = button.downgrade();
+                glib::timeout_add_local_once(std::time::Duration::from_millis(1500), move || {
+                    if let Some(button) = weak.upgrade() {
+                        button.set_label("Copy");
+                    }
+                });
+            }
+        });
+        foot.append(&copy);
+        turn.append(&foot);
+        turn
+    }
+
     /// The line of images that wait to go with the next message.
     fn show_waiting(&self, images: &[protocol::Waiting]) {
         while let Some(child) = self.waiting.first_child() {
@@ -2159,6 +2233,8 @@ impl Chat {
                 self.set_tag(Tag::NoSignal, "ABEL's core speaks another version of the protocol: restart both.");
             }
             FromCore::Hello { .. } => {
+                self.quick_ok.set(true);
+                self.send(&ToCore::QuickGet);
                 // A new connection knows nothing: if something shows the readouts, ask for them again.
                 self.watching.set(false);
                 self.sync_watch();
@@ -2185,6 +2261,9 @@ impl Chat {
             FromCore::State { value } => {
                 // While she works the small panel does not put itself away; the wait starts when she is done.
                 self.busy.set(matches!(value.as_str(), "thinking" | "confirm_request" | "listening" | "speaking"));
+                if self.quick_ok.get() && matches!(value.as_str(), "idle" | "resting" | "offline") {
+                    self.send(&ToCore::QuickGet); // what is worth one click may have changed
+                }
                 self.stay();
                 match value.as_str() {
                 "thinking" => {
@@ -2229,7 +2308,8 @@ impl Chat {
                     self.show_suggestions(protocol::merged(items, protocol::body_suggestions(&typed)));
                 }
             }
-            FromCore::AssistantMessage { text, source, actions, cost_usd, context_used, context_size, face, typing_ms } => {
+            FromCore::AssistantMessage { text, source, actions, cost_usd, context_used, context_size, face, typing_ms, seconds, tokens_out, model } => {
+                let facts = panel::facts_line(model.as_deref(), seconds, tokens_out, &source);
                 if let Some(face) = face.as_deref().and_then(protocol::face_name) {
                     self.tell_body(Body::Face(face));
                 }
@@ -2270,7 +2350,7 @@ impl Chat {
                             crate::text::Part::Code { language, body } => whole.append(&self.code_block(&language, &body)),
                         }
                     }
-                    self.add(&whole);
+                    self.add(&self.with_foot(&whole, &text, &facts));
                     return self.cost_note(&source, cost_usd);
                 }
                 let answer = self.text_label(&text, "abel-answer");
@@ -2285,7 +2365,7 @@ impl Chat {
                         }
                     }
                 }
-                self.add(&answer);
+                self.add(&self.with_foot(&answer, &text, &facts));
                 self.cost_note(&source, cost_usd);
             }
             FromCore::ConfirmRequest { id, level, summary, details, .. } => {
@@ -2308,6 +2388,7 @@ impl Chat {
                 self.tell_body(Body::Mood(Mood::Trouble));
             }
             FromCore::Attached { images } => self.show_waiting(&images),
+            FromCore::Quick { items } => self.show_quick(protocol::quick_items(items)),
             FromCore::CodeSessions { line, working, waiting } => {
                 self.code.set_text(&line);
                 self.code.set_visible(!line.is_empty());
@@ -2487,6 +2568,8 @@ impl Chat {
 
     /// No core: say so, drop what was open, and look again in a few seconds.
     fn lost(self: &Rc<Self>, why: &str) {
+        self.quick_ok.set(false);
+        self.show_quick(Vec::new());
         self.changes.borrow_mut().clear(); // nothing that was waiting for an answer will get one
         self.saved.take();
         self.connection.replace(None);

@@ -141,6 +141,18 @@ def test_a_question_gets_states_and_an_answer(start) -> None:
     assert client.read() == {"type": "state", "value": "idle"}
 
 
+def test_an_answer_says_how_long_it_took(start) -> None:
+    _, _, path = start(text("Four."))
+    client = Client(path)
+    client.read()
+    client.send({"type": "user_message", "text": "two plus two?"})
+    answer = client.until("assistant_message")
+    assert {"seconds", "tokens_out", "model"} <= set(answer)
+    assert isinstance(answer["seconds"], float) and 0 <= answer["seconds"] < 5
+    assert answer["tokens_out"] is None or isinstance(answer["tokens_out"], int)
+    assert answer["model"] is None or isinstance(answer["model"], str)
+
+
 def test_the_answer_lists_the_tools_that_really_ran(start, home) -> None:
     (home / "a.txt").write_text("hello\n")
     _, _, path = start(calls(("read_file", {"path": "~/a.txt"})), text("It says hello."))

@@ -548,3 +548,39 @@ def test_a_long_list_of_chats_is_cut_and_all_of_it_can_be_shown(agent, tmp_path)
     m = menus.menu(agent, "/chats")
     assert len(m.items) == menus.MAX_ITEMS and m.items[-1].label == "show all" and m.items[-1].run == "/chats" and "more" in m.note
     assert m.items[1].label == "30: chat 29"  # the newest first
+
+
+# --- quick actions ------------------------------------------------------------------------------------
+
+
+def test_quick_actions_follow_her_state(tmp_path: Path) -> None:
+    agent = agent_with(tmp_path)
+    labels = lambda: [item.label for item in menus.quick(agent)]  # noqa: E731
+    assert labels() == ["Saved chats", "New conversation"]  # a model is loaded: nothing to load
+    agent.models.unload()
+    agent.llm.remembered_model = lambda installed: "big-q3" if "big-q3" in installed else None
+    first = menus.quick(agent)[0]
+    assert first.label == "Load big-q3" and first.run == "/load big-q3"
+    agent.llm.remembered_model = lambda installed: None
+    first = menus.quick(agent)[0]
+    assert first.label == "Load a model" and first.fill == "/load "
+    agent.rest.active = True
+    assert "Wake" in labels() and next(i for i in menus.quick(agent) if i.label == "Wake").run == "/rest off"
+    assert not any(label.startswith("Load") for label in labels())  # resting: the model stays out
+    for item in menus.quick(agent):
+        assert (item.run is None) != (item.fill is None) and item.more is None
+    assert len(menus.quick(agent)) <= menus.MAX_QUICK == 4
+    agent.models.down = True  # the model server does not answer: no guess about loading
+    agent.rest.active = False
+    assert labels() == ["Saved chats", "New conversation"]
+    sent = menus.quick_message(agent)
+    assert sent["type"] == "quick" and sent["items"][0] == {"label": "Saved chats", "run": "/chats"}
+
+
+def test_the_quick_actions_are_sent_when_asked_for(served) -> None:
+    her, _ = served
+    her.send({"type": "quick_get"})
+    answer = her.read()
+    assert answer["type"] == "quick" and [i["label"] for i in answer["items"]] == ["Saved chats", "New conversation"]
+    her.send({"type": "quick_get", "extra": 1})
+    assert her.read()["type"] == "error"

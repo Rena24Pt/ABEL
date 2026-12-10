@@ -27,7 +27,7 @@ import uuid
 import re
 import time
 from collections.abc import Callable, Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
@@ -192,6 +192,8 @@ class AgentReply:
     cost_usd: float | None = None  # estimated cost of a cloud answer
     context_tokens: int | None = None  # tokens the model's context held at its last call, if reported
     face: str | None = None  # the expression the model chose for this answer (one of persona.FACES)
+    seconds: float | None = None  # how long the model worked on it (a cloud task: the whole run)
+    tokens_out: int | None = None  # tokens the model wrote for it, when the backend says
 
 
 def build_registry(
@@ -344,12 +346,16 @@ class Agent:
         self.max_history_turns = max_history_turns
         self.max_history_chars = max_history_chars
         self._context_tokens: int | None = None  # how full the model's context was at the last call
+        self._model_seconds = 0.0  # this request: time spent in model calls, and tokens written
+        self._tokens_out: int | None = None
         self.history: list[tuple[str, str]] = []  # (question, answer) of successful requests
 
     def handle(self, user_text: str) -> AgentReply:
         request_id = new_request_id()
+        self._model_seconds, self._tokens_out = 0.0, None
         try:
-            return self._handle(request_id, user_text)
+            reply = self._handle(request_id, user_text)
+            return replace(reply, seconds=round(self._model_seconds, 2), tokens_out=self._tokens_out)
         except AuditError as exc:
             # Fail closed: without an audit log, nothing happens (not even a model call).
             return AgentReply(f"I can't write my audit log, so I won't do anything. ({exc})", request_id,
@@ -785,6 +791,9 @@ class Agent:
         self._check_budget()
         start = time.monotonic()
         reply = self.llm.chat(messages, tools=tools)
+        self._model_seconds += time.monotonic() - start
+        if reply.completion_tokens is not None:
+            self._tokens_out = (self._tokens_out or 0) + reply.completion_tokens
         if reply.prompt_tokens is not None:
             self._context_tokens = reply.prompt_tokens + (reply.completion_tokens or 0)
         cost: dict[str, Any] = {}

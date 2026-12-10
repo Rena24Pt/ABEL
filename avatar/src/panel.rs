@@ -213,6 +213,26 @@ pub fn readouts(status: &Status, context: Option<(u64, u64)>, elsewhere: &str) -
     lines
 }
 
+/// The small line under an answer: which model wrote it, how long it took, how fast it wrote, and
+/// where it ran. Only what is known is said; nothing known, nothing shown.
+pub fn facts_line(model: Option<&str>, seconds: Option<f64>, tokens_out: Option<u32>, source: &str) -> String {
+    let seconds = seconds.filter(|s| s.is_finite() && *s >= 0.0);
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(model) = model.map(str::trim).filter(|model| !model.is_empty()) {
+        parts.push(model.to_string());
+    }
+    if let Some(s) = seconds {
+        parts.push(if s < 10.0 { format!("{s:.1} s") } else { format!("{s:.0} s") });
+    }
+    if let (Some(s), Some(tokens)) = (seconds.filter(|s| *s > 0.2), tokens_out.filter(|tokens| *tokens > 0)) {
+        parts.push(format!("{:.0} tok/s", f64::from(tokens) / s));
+    }
+    if !source.is_empty() {
+        parts.push(source.to_string());
+    }
+    parts.join(" · ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -341,5 +361,16 @@ mod tests {
         assert_eq!(labels(&Status { gpu_used_mb: Some(5), gpu_total_mb: Some(0), ram_used_mb: Some(1), ram_total_mb: Some(0), ..Status::default() }, Some((5, 0))), Vec::<&str>::new());
         let over = readouts(&Status { gpu_used_mb: Some(u64::MAX), gpu_total_mb: Some(1), cpu_percent: Some(9000), ..Status::default() }, Some((u64::MAX, 1)), "");
         assert!(over.iter().all(|l| l.bar.is_none_or(|bar| (0.0..=1.0).contains(&bar))));
+    }
+    #[test]
+    fn the_facts_line_shows_only_what_is_known() {
+        assert_eq!(facts_line(Some("Inkling 2 Mini"), Some(5.2), Some(369), "local"), "Inkling 2 Mini · 5.2 s · 71 tok/s · local");
+        assert_eq!(facts_line(Some("Inkling 2 Mini"), Some(5.2), None, "local"), "Inkling 2 Mini · 5.2 s · local");
+        assert_eq!(facts_line(None, Some(0.1), Some(40), "cloud"), "0.1 s · cloud"); // too short a time to make a speed of
+        assert_eq!(facts_line(None, None, Some(40), ""), "");
+        assert_eq!(facts_line(None, None, None, ""), "");
+        assert_eq!(facts_line(Some(""), Some(f64::NAN), Some(3), "local"), "local");
+        assert_eq!(facts_line(None, Some(-2.0), None, ""), "");
+        assert_eq!(facts_line(None, Some(75.0), Some(0), ""), "75 s");
     }
 }

@@ -46,6 +46,15 @@ pub struct MenuItem {
     pub fill: Option<String>,
 }
 
+/// How many quick actions are shown at most.
+pub const MAX_QUICK: usize = 4;
+
+/// The quick actions that can be shown: those with a name that run a command or fill the entry
+/// line, the first few.
+pub fn quick_items(items: Vec<MenuItem>) -> Vec<MenuItem> {
+    items.into_iter().filter(|item| !item.label.trim().is_empty() && (item.run.is_some() || item.fill.is_some())).take(MAX_QUICK).collect()
+}
+
 /// What choosing a menu row does.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step {
@@ -114,6 +123,18 @@ pub enum FromCore {
         /// milliseconds, so that letters and sound go together. Absent: show it at once.
         #[serde(default)]
         typing_ms: Option<f64>,
+        /// How long the model worked on it, how many tokens it wrote, and which model it was.
+        #[serde(default)]
+        seconds: Option<f64>,
+        #[serde(default)]
+        tokens_out: Option<u32>,
+        #[serde(default)]
+        model: Option<String>,
+    },
+    /// The few commands worth one click right now, for the row above the entry line.
+    Quick {
+        #[serde(default)]
+        items: Vec<MenuItem>,
     },
     /// The choices a command still needs: answered to a command sent with `menus`.
     Menu(Menu),
@@ -406,6 +427,8 @@ pub enum ToCore {
     Complete { text: String },
     /// A line for the direct chat: to the local model as it is, with nothing of hers added.
     DirectMessage { text: String },
+    /// Which quick actions to offer right now (reading only).
+    QuickGet,
     /// One of the panel's pages, as it is now (reading only).
     PageGet {
         page: String,
@@ -855,5 +878,17 @@ mod tests {
         let old = r#"{"type":"page","page":"voice","blocks":[{"kind":"fields","fields":[{"id":"a","kind":"switch","value":true}]}]}"#;
         let Some(FromCore::Page { blocks, .. }) = parse(old) else { panic!("not a page") };
         assert_eq!((blocks[0].layout.as_str(), blocks[0].cards.len(), blocks[0].fields[0].control.as_str(), blocks[0].fields[0].min), ("", 0, "", None));
+    }
+    #[test]
+    fn a_quick_message_is_read() {
+        let line = r#"{"type":"quick","items":[{"label":"Load big-q3","run":"/load big-q3"},{"label":"Load a model","fill":"/load "},{"label":"nothing to do"},{"label":"","run":"/x"},{"label":"A menu","more":"/brain"},{"label":"c","run":"/c"},{"label":"d","run":"/d"},{"label":"e","run":"/e"}]}"#;
+        let Some(FromCore::Quick { items }) = parse(line) else { panic!("not quick") };
+        let shown = quick_items(items);
+        assert_eq!(shown.iter().map(|item| item.label.as_str()).collect::<Vec<_>>(), vec!["Load big-q3", "Load a model", "c", "d"]);
+        assert_eq!((shown[0].run.as_deref(), shown[1].fill.as_deref()), (Some("/load big-q3"), Some("/load ")));
+        assert!(matches!(parse(r#"{"type":"quick"}"#), Some(FromCore::Quick { items }) if items.is_empty()));
+        assert_eq!(serde_json::to_string(&ToCore::QuickGet).unwrap(), r#"{"type":"quick_get"}"#);
+        let answer = parse(r#"{"type":"assistant_message","text":"x","seconds":5.2,"tokens_out":369,"model":"m"}"#);
+        assert!(matches!(answer, Some(FromCore::AssistantMessage { seconds: Some(s), tokens_out: Some(369), model: Some(m), .. }) if s == 5.2 && m == "m"));
     }
 }

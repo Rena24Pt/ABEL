@@ -279,6 +279,12 @@ class _PageGet(_Strict):
     filter: str = Field(default="", max_length=100)
 
 
+class _QuickGet(_Strict):
+    """The chat asks which quick actions to offer right now (menus.quick). Reading only."""
+
+    type: Literal["quick_get"]
+
+
 class _SettingsSet(_Strict):
     """The user changes one setting (see settings.py). The core decides whether it must ask first."""
 
@@ -337,9 +343,9 @@ _INCOMING = {"user_message": _UserMessage, "confirm_response": _ConfirmResponse,
              "complete": _Complete, "notify": _Notify, "voice": _Voice, "session": _SessionEvent,
              "settings_get": _SettingsGet, "settings_set": _SettingsSet, "key_set": _KeySet,
              "panel": _Panel, "watch": _Watch, "page_get": _PageGet, "attach_part": _AttachPart, "overlay": _Overlay,
-             "direct_message": _Direct}  # fmt: skip
+             "direct_message": _Direct, "quick_get": _QuickGet}  # fmt: skip
 # What only the avatar's own connection may send; the notice socket refuses these.
-_MAIN_ONLY = (_SettingsGet, _SettingsSet, _KeySet, _PageGet, _AttachPart, _Direct)
+_MAIN_ONLY = (_SettingsGet, _SettingsSet, _KeySet, _PageGet, _AttachPart, _Direct, _QuickGet)
 
 
 def _parse(line: bytes) -> _Strict | None:
@@ -714,6 +720,11 @@ class IpcServer:
                 self._watching(link, message.on)
             elif isinstance(message, _PageGet):
                 self._page(link, message)
+            elif isinstance(message, _QuickGet):
+                try:
+                    link.send(command_menus.quick_message(self.agent))
+                except Exception:  # noqa: BLE001  (a convenience: never worth an error)
+                    link.send({"type": "quick", "items": []})
             elif isinstance(message, _AttachPart):
                 self._attach_part(link, message)
             elif isinstance(message, _Direct):
@@ -1393,7 +1404,7 @@ class IpcServer:
         if self.agent.cloud is None:
             link.send({
                 "type": "assistant_message", "source": "local", "actions": [], "cost_usd": None, "request_id": "",
-                "context_used": None, "context_size": None, "face": "tired",
+                "context_used": None, "context_size": None, "face": "tired", "seconds": None, "tokens_out": None, "model": None,
                 "text": "I am resting while your game runs, so the model is not loaded, and there is no cloud "
                         "brain set up to answer instead. /rest off wakes me.",
             })  # fmt: skip
@@ -1502,6 +1513,20 @@ class IpcServer:
 
         threading.Thread(target=run, name="abel-words", daemon=True).start()
 
+    def _answered_by(self, reply: AgentReply) -> str | None:
+        """The model that wrote this answer, when that is known for sure; else nothing is said."""
+        agent, brain = self.agent, self.agent.brain
+        if brain is None or reply.source != "local":
+            return None
+        try:
+            if brain.location == "local":
+                name = next((m.id for m in agent.models.list() if m.status == "loaded"), None) if agent.models is not None else None
+            else:
+                name = agent.model_reported or brain.model
+        except Exception:  # noqa: BLE001  (the server did not say)
+            return None
+        return sanitize(str(name))[:80] if name else None
+
     def _send_reply(self, link: _Link, reply: AgentReply, typing_ms: float | None = None) -> None:
         self._tell_brain(link)
         if reply.error_code:
@@ -1516,5 +1541,6 @@ class IpcServer:
             "face": reply.face,
             "typing_ms": typing_ms,
             "context_size": self._model_context() if reply.context_tokens is not None else None,
+            "seconds": reply.seconds, "tokens_out": reply.tokens_out, "model": self._answered_by(reply),
         })  # fmt: skip
         link.send({"type": "state", "value": self._at_ease()})

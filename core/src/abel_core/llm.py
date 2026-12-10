@@ -151,6 +151,10 @@ class LocalLLM:
         self._remember(name)
         return name
 
+    def remembered_model(self, installed: list[str]) -> str | None:
+        """The model a question would bring back when none is loaded, of those the server has."""
+        return self._last_model(installed)
+
     def _last_model(self, installed: list[str]) -> str | None:
         """The model to bring back when none is loaded: the one this brain names, else the one that
         answered last. Only a model the server still has; None when there is nothing to go by."""
