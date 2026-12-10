@@ -27,6 +27,8 @@ pub enum Act {
     Fold { title: String, open: bool },
     /// A card was chosen: the blocks that belong to it are shown. Nothing is sent.
     Choose { card: String },
+    /// The change the saved line tells of is taken back.
+    Undo,
 }
 
 pub type Tell = Rc<dyn Fn(Act)>;
@@ -82,6 +84,7 @@ pub const CSS: &str = "
 .abel-page scale highlight { background-color: @abel_accent; border: none; border-radius: 2px; }
 .abel-page scale slider { background-color: #e8e9ee; border: 2px solid @abel_accent; box-shadow: none; border-radius: 999px; min-width: 10px; min-height: 10px; margin: -5px; }
 .abel-outer label.abel-slider-value { color: #e8e9ee; font-family: monospace; font-size: 12px; }
+.abel-saved { background-color: alpha(@abel_accent, 0.08); border: 1px solid alpha(@abel_accent, 0.3); border-radius: 10px; padding: 4px 10px; }
 .abel-cards { padding: 0; }
 .abel-cards flowboxchild { padding: 0; }
 .abel-card { border: 1px solid #262a35; border-radius: 16px; padding: 14px 16px; background-image: linear-gradient(170deg, alpha(#8d92a3, 0.10), #15171d 55%); transition: border-color 200ms, box-shadow 200ms; }
@@ -509,11 +512,23 @@ fn tile(block: &Block, chars: i32, open: &dyn Fn(&str) -> bool, tell: &Tell) -> 
 /// The whole page, as rows of tiles on twelve columns (`pages::tile_rows`). `chosen` is the card
 /// whose own blocks are shown, `own` are rows the avatar adds itself (her behaviour), `said` the
 /// last thing that happened on this page (a command's answer).
-pub fn build(blocks: &[Block], chosen: &str, own: &[Row], said: &str, chars: i32, open: &dyn Fn(&str) -> bool, tell: &Tell) -> gtk::Box {
+pub fn build(blocks: &[Block], chosen: &str, own: &[Row], said: &str, undo: bool, chars: i32, open: &dyn Fn(&str) -> bool, tell: &Tell) -> gtk::Box {
     let whole = gtk::Box::new(gtk::Orientation::Vertical, 8);
     whole.add_css_class("abel-page");
     if !said.is_empty() {
-        whole.append(&label(said, "abel-page-said", chars));
+        let line = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        let words = label(said, "abel-page-said", chars - 12);
+        line.append(&words);
+        if undo {
+            line.add_css_class("abel-saved");
+            let back = gtk::Button::with_label("Undo");
+            back.add_css_class("act");
+            back.set_focus_on_click(false);
+            let tell = tell.clone();
+            back.connect_clicked(move |_| tell(Act::Undo));
+            line.append(&back);
+        }
+        whole.append(&line);
     }
     let own_block = Block { title: "On the desktop".to_string(), rows: own.to_vec(), layout: "minor".to_string(), ..Default::default() };
     let mut shown: Vec<&Block> = pages::shown_blocks(blocks, chosen).into_iter().map(|at| &blocks[at]).collect();

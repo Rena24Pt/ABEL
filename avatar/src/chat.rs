@@ -253,6 +253,12 @@ pub struct Chat {
     /// The card chosen on each page (by page name), and the blocks of the page that is up: choosing
     /// a card redraws from these, with nothing asked of the core.
     card_chosen: RefCell<std::collections::HashMap<String, String>>,
+    /// Changes made on a page that the core has not answered yet, oldest first: the first one is
+    /// the one sent, the rest go one at a time, in order.
+    changes: RefCell<std::collections::VecDeque<(String, pages::Change)>>,
+    /// The change the saved line tells of (Undo takes it back), and which showing of the line this is.
+    saved: RefCell<Option<pages::Change>>,
+    saved_turn: Cell<u32>,
     page_blocks: RefCell<Vec<protocol::Block>>,
     /// Which corner she is in (for the behaviour page), and whether her overlay wants the readouts.
     corner_left: Cell<bool>,
@@ -301,6 +307,9 @@ pub struct Chat {
     /// Text to put into the entry, unsent, once the core says hello (`--type`; for trying things out).
     type_first: RefCell<Option<String>>,
 }
+
+/// How long the line that tells of a saved change stays, with its Undo.
+const SAVED_LINE_S: u64 = 6;
 
 fn socket_path() -> Option<PathBuf> {
     let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|p| p.is_absolute())?;
@@ -588,6 +597,9 @@ impl Chat {
             page_drawn: RefCell::new((String::new(), std::collections::HashMap::new())),
             opened: RefCell::new(std::collections::HashSet::new()),
             card_chosen: RefCell::new(std::collections::HashMap::new()),
+            changes: RefCell::new(std::collections::VecDeque::new()),
+            saved: RefCell::new(None),
+            saved_turn: Cell::new(0),
             page_blocks: RefCell::new(Vec::new()),
             corner_left: Cell::new(false),
             overlay_watches: Cell::new(false),
@@ -1035,7 +1047,7 @@ impl Chat {
             }
         };
         let chosen = pages::chosen_card(self.card_chosen.borrow().get(page).map(String::as_str), blocks);
-        let built = page_view::build(blocks, &chosen, &own, &self.page_said.borrow(), chars, &open, &tell);
+        let built = page_view::build(blocks, &chosen, &own, &self.page_said.borrow(), self.saved.borrow().is_some(), chars, &open, &tell);
         page_view::retype(&built, &drafts);
         self.page.set_child(Some(&built));
         self.page_drawn.replace((page.to_string(), pages::shown_values(blocks)));
@@ -1063,7 +1075,14 @@ impl Chat {
                 self.entry.grab_focus();
                 self.entry.set_position(-1);
             }
-            page_view::Act::Set { field, value } => self.send(&ToCore::SettingsSet { field, value }),
+            page_view::Act::Set { field, value } => self.change(field, value),
+            page_view::Act::Undo => {
+                if let Some(change) = self.saved.take() {
+                    self.page_said.replace(String::new());
+                    let (field, value) = pages::undo_of(&change);
+                    self.change(field, value);
+                }
+            }
             page_view::Act::Choose { card } => {
                 let page = self.tab.get().name().to_string();
                 self.card_chosen.borrow_mut().insert(page.clone(), card);
@@ -1075,6 +1094,50 @@ impl Chat {
                 let mut opened = self.opened.borrow_mut();
                 if open { opened.insert(key); } else { opened.remove(&key); }
             }
+        }
+    }
+
+    /// A setting was changed on a page: kept until the core answers, and sent when it is its turn.
+    fn change(&self, field: String, value: serde_json::Value) {
+        let (label, before) = {
+            let blocks = self.page_blocks.borrow();
+            pages::field_on(&blocks, &field).map_or((String::new(), serde_json::Value::Null), |found| (found.label.clone(), found.value.clone()))
+        };
+        let first = {
+            let mut changes = self.changes.borrow_mut();
+            changes.push_back((label, pages::Change { field: field.clone(), before, after: value.clone() }));
+            changes.len() == 1
+        };
+        if first {
+            self.send(&ToCore::SettingsSet { field, value });
+        }
+    }
+
+    /// The core answered the change that was sent: it went through or it did not. The next one goes.
+    fn change_answered(&self, ok: bool) {
+        let Some((label, change)) = self.changes.borrow_mut().pop_front() else { return };
+        match pages::after_answer(ok, &label, &change) {
+            pages::AfterAnswer::Saved(line) => {
+                self.page_said.replace(line);
+                self.saved.replace(Some(change));
+                self.saved_turn.set(self.saved_turn.get().wrapping_add(1));
+                let (weak, turn) = (self.me.borrow().clone(), self.saved_turn.get());
+                glib::timeout_add_local_once(std::time::Duration::from_secs(SAVED_LINE_S), move || {
+                    let Some(chat) = weak.upgrade() else { return };
+                    if chat.saved_turn.get() == turn && chat.saved.take().is_some() {
+                        chat.page_said.replace(String::new());
+                        let blocks = chat.page_blocks.borrow().clone();
+                        chat.draw_page(chat.tab.get().name(), &blocks);
+                    }
+                });
+            }
+            pages::AfterAnswer::PutBack => {
+                self.saved.take();
+            }
+        }
+        let next = self.changes.borrow().front().map(|(_, change)| (change.field.clone(), change.after.clone()));
+        if let Some((field, value)) = next {
+            self.send(&ToCore::SettingsSet { field, value });
         }
     }
 
@@ -2233,6 +2296,7 @@ impl Chat {
                 self.drop_picker();
                 self.add(&self.text_label(&message, "abel-error"));
                 self.page_said.replace(message.chars().take(200).collect());
+                self.change_answered(false); // a change that was waiting did not go through
                 // The page shows what is really so, and why nothing changed. Not when asking for the
                 // page is what failed: asking again would go round for ever.
                 if !matches!(code.as_str(), "bad_message" | "unknown_page" | "not_available") {
@@ -2365,7 +2429,11 @@ impl Chat {
                 if let Some(name) = field.strip_prefix("keys.").filter(|_| ok) {
                     self.note(&format!("Key {name}: stored."));
                 }
-                self.page_said.replace(if ok { format!("Changed: {field}.") } else { String::new() });
+                if field.starts_with("keys.") {
+                    self.page_said.replace(String::new());
+                } else {
+                    self.change_answered(ok);
+                }
                 self.refresh_page();
             }
             FromCore::ResetDone => {
@@ -2419,6 +2487,8 @@ impl Chat {
 
     /// No core: say so, drop what was open, and look again in a few seconds.
     fn lost(self: &Rc<Self>, why: &str) {
+        self.changes.borrow_mut().clear(); // nothing that was waiting for an answer will get one
+        self.saved.take();
         self.connection.replace(None);
         self.heard.take();
         self.busy.set(false);

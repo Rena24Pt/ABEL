@@ -347,6 +347,63 @@ pub fn chosen_card(remembered: Option<&str>, blocks: &[Block]) -> String {
     }
 }
 
+/// One change the user made on a page, kept until the core has answered it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Change {
+    pub field: String,
+    /// What the page showed before, for Undo.
+    pub before: Value,
+    pub after: Value,
+}
+
+/// The longest a saved line gets.
+const SAVED_CHARS: usize = 80;
+
+fn said_value(value: &Value) -> String {
+    match value {
+        Value::Bool(on) => if *on { "on" } else { "off" }.to_string(),
+        Value::String(text) if text.is_empty() => "nothing".to_string(),
+        Value::String(text) => text.lines().next().unwrap_or("").to_string(),
+        Value::Array(items) if items.is_empty() => "nothing".to_string(),
+        Value::Array(items) => items.iter().map(said_value).collect::<Vec<_>>().join(", "),
+        Value::Null => "nothing".to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// The line shown after a change went through: the setting by its name on the page, and what it is now.
+pub fn saved_line(label: &str, change: &Change) -> String {
+    let line = format!("Saved: {} → {}", if label.is_empty() { &change.field } else { label }, said_value(&change.after));
+    if line.chars().count() <= SAVED_CHARS {
+        return line;
+    }
+    line.chars().take(SAVED_CHARS - 1).chain(std::iter::once('…')).collect()
+}
+
+/// What Undo sends: the same setting, with the value from before. An ordinary change: the core
+/// judges it like any other, and may ask.
+pub fn undo_of(change: &Change) -> (String, Value) {
+    (change.field.clone(), change.before.clone())
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum AfterAnswer {
+    /// It went through: this line is shown, with Undo.
+    Saved(String),
+    /// It did not: the page is read again from the core, so every control shows what really holds.
+    PutBack,
+}
+
+/// What the page does when the core has answered a change.
+pub fn after_answer(ok: bool, label: &str, change: &Change) -> AfterAnswer {
+    if ok { AfterAnswer::Saved(saved_line(label, change)) } else { AfterAnswer::PutBack }
+}
+
+/// A setting on the page that is up, by its id.
+pub fn field_on<'a>(blocks: &'a [Block], id: &str) -> Option<&'a Field> {
+    blocks.iter().flat_map(|block| &block.fields).find(|field| field.id == id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -560,5 +617,40 @@ mod tests {
         assert_eq!(chosen_card(Some("haiku"), &blocks), "haiku");
         assert_eq!(chosen_card(Some("removed"), &blocks), "local");
         assert_eq!(chosen_card(None, &blocks), "local");
+    }
+    fn volume_change() -> Change {
+        Change { field: "voice.volume".into(), before: serde_json::json!(0.4), after: serde_json::json!(0.55) }
+    }
+
+    #[test]
+    fn the_saved_line_names_the_setting_and_its_new_value() {
+        assert_eq!(saved_line("How loud she is", &volume_change()), "Saved: How loud she is → 0.55");
+        let on = Change { field: "voice.wake_word".into(), before: Value::Bool(false), after: Value::Bool(true) };
+        assert_eq!(saved_line("Listen for her spoken commands", &on), "Saved: Listen for her spoken commands → on");
+        let list = Change { field: "voice.words".into(), before: serde_json::json!([]), after: serde_json::json!(["Hyprland", "PolyStrata"]) };
+        assert_eq!(saved_line("Words", &list), "Saved: Words → Hyprland, PolyStrata");
+        let long = Change { field: "x".into(), before: Value::Null, after: Value::String("y".repeat(300)) };
+        assert_eq!(saved_line("A setting", &long).chars().count(), 80);
+        assert!(saved_line("A setting", &long).ends_with('…'));
+        assert_eq!(saved_line("", &volume_change()), "Saved: voice.volume → 0.55");
+    }
+
+    #[test]
+    fn undo_sends_the_value_from_before() {
+        assert_eq!(undo_of(&volume_change()), ("voice.volume".to_string(), serde_json::json!(0.4)));
+    }
+
+    #[test]
+    fn a_refused_change_puts_the_control_back() {
+        assert_eq!(after_answer(false, "How loud she is", &volume_change()), AfterAnswer::PutBack);
+        assert_eq!(after_answer(true, "How loud she is", &volume_change()), AfterAnswer::Saved("Saved: How loud she is → 0.55".into()));
+    }
+
+    #[test]
+    fn a_field_on_the_page_is_found_with_its_name_and_value() {
+        let field = Field { id: "voice.volume".into(), label: "How loud she is".into(), value: serde_json::json!(0.4), ..Default::default() };
+        let blocks = vec![Block::default(), Block { fields: vec![field], ..Default::default() }];
+        assert_eq!(field_on(&blocks, "voice.volume").map(|f| f.label.as_str()), Some("How loud she is"));
+        assert!(field_on(&blocks, "voice.pace").is_none());
     }
 }
