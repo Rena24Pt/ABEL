@@ -1028,7 +1028,8 @@ impl Chat {
                 _ => Vec::new(),
             }
         };
-        let built = page_view::build(blocks, &own, &self.page_said.borrow(), chars, &open, &tell);
+        let chosen = pages::chosen_card(None, blocks);
+        let built = page_view::build(blocks, &chosen, &own, &self.page_said.borrow(), chars, &open, &tell);
         page_view::retype(&built, &drafts);
         self.page.set_child(Some(&built));
         self.page_drawn.replace((page.to_string(), pages::shown_values(blocks)));

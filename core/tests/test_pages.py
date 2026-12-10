@@ -346,7 +346,8 @@ def test_a_number_with_limits_is_a_slider_with_its_range() -> None:
     shown = pages.shown_as(settings.Field("voice.volume", "How loud she is", "number", 0.4, limits=(0.05, 1.0)))
     assert (shown["control"], shown["min"], shown["max"]) == ("slider", 0.05, 1.0) and 0 < shown["step"] <= 0.01
     pitch = pages.shown_as(settings.Field("voice.blip_pitch", "L", "number", 300.0, limits=(150, 800)))
-    assert pitch["control"] == "slider" and pitch["unit"] == "Hz" and pitch["step"] >= 1
+    assert pitch["control"] == "slider" and pitch["unit"] == "Hz" and pitch["step"] == 5
+    assert shown["step"] == 0.01 and pages._step(0.7, 1.5) == 0.01 and pages._step(0.2, 1.2) == 0.01 and pages._step(0, 30) == 0.2
 
 
 def test_a_number_outside_its_limits_is_not_a_slider() -> None:

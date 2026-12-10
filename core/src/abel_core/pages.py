@@ -122,10 +122,12 @@ SLIDER_WIDEST = 10_000  # a range wider than this is typed, not dragged
 
 
 def _step(low: float, high: float) -> float:
-    """A hundredth of the range, as one significant digit (0.0095 -> 0.01, 6.5 -> 7)."""
+    """About a hundredth of the range, as a round figure: 1, 2 or 5 times a power of ten
+    (0.0095 -> 0.01, 0.008 -> 0.01, 6.5 -> 5)."""
     rough = (high - low) / 100
-    digits = -math.floor(math.log10(rough))
-    return round(rough, digits) or 10.0 ** -digits
+    power = 10.0 ** math.floor(math.log10(rough))
+    nearest = min((1, 2, 5, 10), key=lambda times: abs(times * power - rough))
+    return round(nearest * power, 10)
 
 
 def shown_as(field: settings.Field) -> dict[str, Any]:

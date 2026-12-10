@@ -249,7 +249,7 @@ pub fn control_of(field: &Field) -> Control {
 
 /// How many digits after the point a slider with this step shows and sends.
 fn decimals(step: f64) -> usize {
-    if step >= 1.0 { 0 } else { (-step.log10()).ceil().clamp(0.0, 6.0) as usize }
+    if step >= 1.0 { 0 } else { (-step.log10() - 1e-9).ceil().clamp(0.0, 6.0) as usize }
 }
 
 fn snapped(field: &Field, at: f64) -> Option<(f64, usize)> {
@@ -509,6 +509,8 @@ mod tests {
         assert_eq!(slider_value(&pitch, 304.0), serde_json::json!(300));
         assert!(slider_value(&pitch, 304.0).is_i64());
         assert_eq!(slider_text(&volume, 0.403, ""), "0.40");
+        let near = Field { step: Some(0.010000000000000002), ..volume.clone() }; // a step that is a hair over its digits
+        assert_eq!(slider_text(&near, 0.403, ""), "0.40");
         assert_eq!(slider_text(&pitch, 304.0, "Hz"), "300 Hz");
     }
 
