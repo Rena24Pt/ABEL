@@ -158,7 +158,7 @@ class Policy:
     system_map: Path | None = None  # folder of documents about this machine, for the system_map tool only
     notes_file: Path | None = None  # the one file add_note appends to
     editable_paths: tuple[Path, ...] = ()  # folders where the note-editing tools may write (after asking)
-    address: str | None = None  # how ABEL addresses the user ("sir" when not set)
+    address: str | None = None  # how ABEL addresses the user ("Creator" when not set)
     tunnel: str | None = None  # the name of the one VPN connection she may switch (see tools/tunnel.py)
     dont_ask: frozenset[str] = frozenset()  # tools that may run without the question (see DONT_ASK_TOOLS)
     max_results: int = DEFAULT_MAX_RESULTS

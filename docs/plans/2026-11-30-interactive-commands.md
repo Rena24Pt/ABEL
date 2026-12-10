@@ -1,6 +1,8 @@
 # Interactive Commands Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **History.** This document was written when the project was still Mr. Kiri, a sprite character, and uses
+> the names of that time (`kiri`, "he", the studio, sitting on the panel). What it describes was built and
+> most of it is still how ABEL works; the README and `docs/ipc-protocol.md` describe the present state.
 
 **Goal:** Pressing Enter on a command that still needs a choice (`/model`, `/brain`, `/cloud`, `/rest`, `/memory`, `/guide`, `/cd`, or a bare `/`) opens a picker in the chat box (arrow keys, Enter, click, Esc) instead of printing a list or a usage line.
 

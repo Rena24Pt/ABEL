@@ -1,6 +1,8 @@
 # Saved Chats in Folders Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **History.** This document was written when the project was still Mr. Kiri, a sprite character, and uses
+> the names of that time (`kiri`, "he", the studio, sitting on the panel). What it describes was built and
+> most of it is still how ABEL works; the README and `docs/ipc-protocol.md` describe the present state.
 
 **Goal:** The owner can save a conversation (`/save`), sort saved chats into folders that carry their own instructions and brain, and resume one later (`/chats`); every saved chat keeps its own context.
 

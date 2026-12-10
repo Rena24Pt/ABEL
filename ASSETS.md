@@ -1,5 +1,8 @@
 # Assets: origin and licences
 
+> ABEL herself has no art: her orb is drawn by code (`avatar/src/orb.rs`). The pictures in `assets/` belong to
+> the project's first form, Mr. Kiri (tag `kiri-v1`), and are not used by the current program.
+
 Every asset the project uses or was derived from. The concept art (`assets/concept/`) is source
 material kept outside the repository; it is listed because the faces and sprites were made from it.
 
@@ -14,9 +17,10 @@ material kept outside the repository; it is listed because the faces and sprites
 
 ## Voice models (not in this repository)
 
-Downloaded to `~/.local/share/kiri/voice/` on the machine that runs the voice; nothing of them is committed here.
+Downloaded to `~/.local/share/abel/voice/` on the machine that runs the voice; nothing of them is committed here.
 
 | Model | From | Licence | Use |
 |---|---|---|---|
-| Piper voice `en_GB-alan-medium` | `rhasspy/piper-voices` on Hugging Face; its model card names the dataset `mimic3-voices` `en_UK/apope_low` (a volunteer's recordings made for open-source speech synthesis) | "see dataset URL" in the model card: to be checked before any recording of his voice is published | his speaking voice (default; other installed Piper voices can be set in `voice.toml`) |
+| Piper voice `en_GB-alan-medium` | `rhasspy/piper-voices` on Hugging Face; its model card names the dataset `mimic3-voices` `en_UK/apope_low` (a volunteer's recordings made for open-source speech synthesis) | "see dataset URL" in the model card: to be checked before any recording of the voice is published | a speaking voice, when `sound = "voice"` is chosen (other Piper voices can be installed and set in `voice.toml`) |
 | whisper.cpp `ggml-base.en` | downloaded by `pywhispercpp` from the whisper.cpp model repository | MIT (OpenAI Whisper weights) | speech recognition |
+| Keyword model `sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01` | the `kws-models` release of `k2-fsa/sherpa-onnx` on GitHub (fixed address, pinned SHA-256) | as stated on that release: to be checked before the model is redistributed | the three spoken commands |

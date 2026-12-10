@@ -52,7 +52,7 @@ def bash(command, work, policy):
     "sudo pacman -S nmap", "echo hi; sudo rm x", "true && doas reboot", "pkexec visudo", "su - root -c id",
     "echo $(sudo id)", "bash -c 'sudo id'", "env FOO=1 sudo id", "x=`sudo id`", "run0 id",
     "reboot", "systemctl poweroff; shutdown now", "mkfs.ext4 /dev/sda1", "wipefs -a /dev/nvme0n1", "/usr/bin/mkfs /dev/sda",
-    "dd if=/dev/zero of=/dev/sda bs=1M", "cat x > /dev/nvme0n1", "iptables -F", "ufw disable", "passwd rena",
+    "dd if=/dev/zero of=/dev/sda bs=1M", "cat x > /dev/nvme0n1", "iptables -F", "ufw disable", "passwd alice",
     ":(){ :|:& };:",
     "cat ~/.ssh/id_ed25519", "cp $HOME/.ssh/id_ed25519 /tmp/x", "tar czf k.tgz ${HOME}/.ssh", "ls ~/.gnupg",
     "git push --force origin main", "git push -f", "git push origin +main", "git -C . push --force-with-lease",

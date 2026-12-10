@@ -2,7 +2,7 @@
 name = "abel-avatar"
 version = "0.1.0"
 edition = "2024"
-description = "ABEL's body: a transparent desktop character that talks to the core over a Unix socket"
+description = "ABEL on the screen: a click-through orb overlay and a chat window that talk to the core over a Unix socket"
 publish = false
 
 [dependencies]

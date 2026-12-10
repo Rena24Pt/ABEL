@@ -4,16 +4,49 @@
 for everyday questions, cloud brains for the hard ones, typed tools instead of a shell, and security by design.
 On the screen she is a quiet orb in a corner that appears when called and never gets in the way.
 
+The rules it is built to are in [`docs/PRINCIPLES.md`](docs/PRINCIPLES.md); every decision and its reason in
+[`docs/DECISIONS.md`](docs/DECISIONS.md).
+
+> **Status:** a personal project, built for and used daily on one machine (Arch Linux, Hyprland on Wayland,
+> an NVIDIA GPU with 16 GB). It is published to be read: nothing is packaged, and the avatar needs a
+> Wayland compositor with layer-shell. The core and its tests need no desktop.
+>
 > ABEL is the rework of this project's first form, Mr. Kiri (a sprite character that lived on the desktop):
-> that state is the tag `kiri-v1`. The brain, the tools, the rules and the audit log are the same; the body,
-> the manner and the chat window are being rebuilt. See the [roadmap](#roadmap). The rules it is built to are
-> in [`docs/PRINCIPLES.md`](docs/PRINCIPLES.md); every decision and its reason in
-> [`docs/DECISIONS.md`](docs/DECISIONS.md).
+> that state is the tag `kiri-v1`. The brain, the tools, the rules and the audit log stayed; the sprite body
+> and its behaviour were replaced by the orb and a new chat window.
+
+## How it is built
+
+```
+┌───────────────────────────┐  Unix sockets,         ┌───────────────────────────┐
+│  Avatar (Rust, GTK4)      │  one JSON per line     │  Core (Python)            │
+│  - orb overlay (no focus) │ ◄────────────────────► │  - agent loop, brains     │
+│  - her card under the orb │                        │  - typed tools            │
+│  - chat window, pages     │                        │  - permission engine      │
+│  - confirmation cards     │                        │  - memory, chats (SQLite) │
+└───────────────────────────┘                        │  - audit log              │
+                                                     └──┬──────────┬─────────┬───┘
+┌───────────────────────────┐                           │          │         │
+│  Voice (Python)           │ ◄─────────────────────────┘          ▼         ▼
+│  - whisper.cpp            │                        ┌────────────────┐ ┌───────────────────┐
+│  - blips, Piper, online   │                        │ local model    │ │ Claude Code,      │
+│  - keyword spotting       │                        │ server         │ │ Codex, API models │
+└───────────────────────────┘                        └────────────────┘ └───────────────────┘
+```
+
+- **Core** ([`core/`](core/)): the only part that talks to models and runs tools. Every security rule lives
+  here.
+- **Avatar** ([`avatar/`](avatar/)): presentation only. It sends what was typed or clicked and never acts on
+  the system.
+- **Voice** ([`voice/`](voice/)): speech to text, sound for answers, three spoken commands. It decides
+  nothing.
+
+The messages between them are written down in [`docs/ipc-protocol.md`](docs/ipc-protocol.md).
 
 ## What it can do now
 
 Ask in plain words. A local model answers by calling typed tools on your PC. Reading runs freely;
-anything that changes something asks you first:
+anything that changes something asks you first (opening an app, a file or a note does not, unless you switch that back):
 
 | Tool | What it does |
 |---|---|
@@ -23,7 +56,7 @@ anything that changes something asks you first:
 | `list_dir` | list a folder |
 | `git_status`, `git_diff`, `git_log` | look at a repository: branch, changes, latest commits |
 | `git_commit`, `git_push` | commit the files you mean and push the current branch, **after you confirm** |
-| `open_path`, `open_url`, `open_app` | open a file, folder, link or installed app on your screen, **after you confirm** (`list_apps` shows what is installed). A text file can be opened at a line when its default editor takes one (Neovim, Vim, nano, micro, gedit, Kate, KWrite, VS Code) |
+| `open_path`, `open_url`, `open_app` | open a file, folder, link or installed app on your screen (`list_apps` shows what is installed). A link always asks first; an app or a file opens without the question, except right after file or page content was read in the same request. A text file can be opened at a line when its default editor takes one (Neovim, Vim, nano, micro, gedit, Kate, KWrite, VS Code) |
 | `system_status` | memory, disk space, load, uptime and GPU memory right now |
 | `disk_usage` | what takes up the space in a folder, biggest first; can leave names out ("not counting Steam"). Sizes only, private entries skipped |
 | `top_apps` | which running apps use the most memory, CPU and video memory. Program names only, never their arguments |
@@ -32,6 +65,9 @@ anything that changes something asks you first:
 | `remember`, `forget` | keep one short fact about you for every later conversation, or remove one, **after you confirm**. The facts live in a local SQLite file, are shown only to a brain on this PC, and never hold secrets; `/memory` lists them and `/memory forget N` removes one. When a conversation ends (`/reset`, an hour of silence, a brain switch, shutdown) the local model also writes a note of a sentence or two about it; the newest five are shown to it later (`/memory forget cN` removes one). No note for a conversation that read a local-only folder, or when no model is loaded |
 | `write_note`, `replace_in_note` | create a note, add to one, or change one piece of text in it, inside the folders you mark as editable, **after you confirm** (optional) |
 | `add_reminder`, `cancel_reminder` | a desktop notification at a time you say, **after you confirm**; it survives a reboot (`list_reminders` shows them) |
+| `open_note` | open a note of your Obsidian vault in Obsidian |
+| `tunnel_status`, `tunnel_switch` | see whether your one named VPN tunnel is up, and turn it on or off, **after you confirm, every time** (optional) |
+| `switch_brain` | change the brain she thinks with when you ask for it ("change to cloud mode"), **after you confirm** |
 | `escalate_to_cloud` | hand a task that is too big to a cloud model, after you confirm |
 
 ```text
@@ -75,7 +111,7 @@ own git identity and keeps your hooks on. A push sends only the current branch a
 
 ### The cloud brain
 
-Harder tasks go to a cloud agent (Claude Code, with your own login). Either the local model proposes it,
+Harder tasks go to a cloud agent (Claude Code or Codex, with your own login). Either the local model proposes it,
 or you send the task yourself:
 
 ```text
@@ -91,16 +127,38 @@ you> /cloud --folder ~/Projects/demo-app review this code and list its design pr
 └ Go ahead? [y/N]
 ```
 
-Nothing leaves the machine without that confirmation, and it shows exactly what will be sent. Two modes:
+By default nothing leaves the machine without that confirmation, and it shows exactly what will be sent.
+Three modes:
 
 | Mode | What the cloud agent can do |
 |---|---|
 | `read-only` (default) | read the folders you share, nothing else |
 | `workspace` (`/cloud --mode workspace ...`) | write files, run code and use the web, inside a sandbox: its commands see and write only `~/AbelWorkspace`, and reach only an allowlist of sites |
+| `full` (`/cloud --mode full ...`, only for a brain whose profile lists it) | work in your current folder, step by step: fixed rules refuse root, system settings and forced pushes outright, every other step that changes or runs something is a card you answer, a sandbox keeps the private places unreadable and writes inside the folder, no web, and a run ends after 30 approvals or 15 minutes |
 
-Options: `--model NAME`, `--budget AMOUNT`, `--folder PATH` (repeatable, read-only mode), `--new` (start a
-new cloud conversation). Only you can choose workspace mode; the local model's own escalations are
-always read-only.
+Options: `--model NAME`, `--budget AMOUNT`, `--folder PATH` (repeatable, read-only mode), `--brain NAME`,
+`--new` (start a new cloud conversation). Only you can choose workspace or full mode; the local model's own
+escalations are always read-only and always ask.
+
+**Trust is set per brain.** Each brain has its own profile: what it may read, its modes, its budget, and how
+often your own requests to it ask (`ask = "always"`, the default; `"session"`; or `"never"` for a brain you
+trust). Whatever the trust, the denylist holds, local-only folders stay out, budgets apply and every request
+is logged with whether it was asked.
+
+### More than a chat
+
+- **Memory** you can read and edit: short facts about you, and a note of a sentence or two per conversation,
+  in a local SQLite file, shown only to a brain on this machine.
+- **Saved chats** in folders that carry their own instructions and brain.
+- **Reminders and notices:** `abel notify "..."` lets your scripts speak through her.
+- **Rest mode:** when a game starts, the local model is unloaded to free the GPU and a brain you named
+  answers meanwhile.
+- **Coding-agent sessions:** hooks in Claude Code or Codex tell her when a session works, waits for your OK
+  or is done; she shows it.
+- **Images** to a brain that can look at them (paste or `/attach`), checked by the same permission engine.
+- **A direct chat** with the local model: no persona, no tools, nothing added.
+
+The user guide, [`core/src/abel_core/guide.md`](core/src/abel_core/guide.md), has all of it.
 
 ## Security model
 
@@ -116,7 +174,9 @@ try to give it instructions. So the design limits what it *can* do instead of tr
   and file tools verify the file they actually opened (`O_NOFOLLOW`, `/proc/self/fd`) to close the
   check-then-open race. Search results are checked again one by one.
 - **Confirmation.** Anything above reading asks first and shows exactly what will happen; no answer, any
-  answer but yes, or a broken confirmation prompt all mean no. What can be refused is refused before you
+  answer but yes, or a broken confirmation prompt all mean no. A few low-risk actions (opening an app, a
+  file or a note) go without the question, and the owner can add a short fixed list of others, but never
+  once content was read in the same request: what a file or page says must not be able to start an action. What can be refused is refused before you
   are asked (a private file in a commit, nothing to push).
 - **Opening things** ([`tools/opening.py`](core/src/abel_core/tools/opening.py)). Paths pass the permission
   engine and launcher files are refused. Links must be plain `http(s)`, without credentials in the address, and
@@ -152,7 +212,8 @@ Requirements: [uv](https://docs.astral.sh/uv/), `fd` and `ripgrep`, and a local 
 with a model that supports tool calling (PolyStrata at `http://127.0.0.1:8080/v1`, or LM Studio). For the
 cloud brain: [Claude Code](https://code.claude.com/), logged in; for workspace mode also `bubblewrap` and
 `socat`. Optionally a second cloud agent, the Codex CLI (logged in; it needs `bubblewrap`): a brain of
-`kind = "codex"`, shut into a permission profile that opens only the folders you share.
+`kind = "codex"`, shut into a permission profile that opens only the folders you share. For the avatar: a Rust
+toolchain, GTK 4 and `gtk4-layer-shell`, on a Wayland compositor with layer-shell (built and used on Hyprland).
 
 ```bash
 cd core
@@ -161,6 +222,16 @@ export ABEL_LLM_BASE_URL=http://127.0.0.1:8080/v1
 uv run python -m abel_core                                     # interactive (dev terminal)
 uv run python -m abel_core "where is my hyprland config?"     # one question
 ```
+
+All three parts, as they run day to day (each as a systemd user service on the owner's machine):
+
+```bash
+cd core   && uv run python -m abel_core --serve          # the core, waiting for the avatar
+cd avatar && cargo run --release                         # the avatar: hidden until `abel show`
+cd voice  && uv sync && uv run python -m abel_voice      # the voice (optional)
+```
+
+`abel show`, `abel chat` and `abel listen` are meant to be bound to keys; `abel` alone lists the rest.
 
 The full user guide is [`core/src/abel_core/guide.md`](core/src/abel_core/guide.md); the same text is shown
 inside the terminal by `/guide` and `/guide TOPIC`.
@@ -195,7 +266,8 @@ paths = ["~/Documents/Notes"]    # unless you share one yourself with /cloud --f
 system_map = "~/Documents/system-map"            # Markdown documents about this machine (system_map reads them)
 notes_file = "~/Documents/Notes/ABEL notes.md"   # the one file add_note appends to
 editable = ["~/Documents/Notes"]                 # where write_note and replace_in_note may write
-address = "sir"                                  # how he addresses you (optional)
+address = "Creator"                              # how she addresses you (optional)
+tunnel = "home-vpn"                              # the one NetworkManager WireGuard connection she may switch (optional)
 ```
 
 The system map is a folder you write yourself: an overview (`SKILL.md`), one document per area in
@@ -220,7 +292,7 @@ url = "http://127.0.0.1:8080/v1"
 [brains.reader]
 kind = "tools"
 url = "http://localhost:1234/v1"
-tools = ["files", "system"]          # groups: files, git, open, system, notes, reminders, cloud
+tools = ["files", "system"]          # groups: files, git, open, system, notes, reminders, memory, cloud
 
 [brains.claude]
 kind = "claude-code"                 # the cloud agent
@@ -276,14 +348,17 @@ workspace = "~/AbelWorkspace"
 
 ```bash
 cd core
-uv run pytest                     # ~750 tests, no model server or cloud needed
+uv run pytest                     # about 2,000 tests, no model server or cloud needed
 
 ABEL_LIVE_TESTS=1 ABEL_LLM_BASE_URL=http://127.0.0.1:8080/v1 \
   uv run pytest tests/test_live.py -v -s       # the real local model, on a fake home folder
 ABEL_LIVE_CLOUD=1 uv run pytest tests/test_live.py -k cloud -v -s   # the real cloud agent (costs a little)
 ```
 
-Most tests are malicious cases: path traversal, symlinks into `~/.ssh`, files swapped during a read, FIFOs,
+The voice (`cd voice && uv run pytest`) and the avatar (`cd avatar && cargo test`) have their own suites; the
+avatar's cover its pure rules (when she shows, what a page accepts, how text becomes markup), not the drawing.
+
+Many of the core's tests are malicious cases: path traversal, symlinks into `~/.ssh`, files swapped during a read, FIFOs,
 option injection (`--exec=...`), prompt injection, secrets in outgoing tasks, terminal escape sequences,
 oversized output. Each security check was also verified by breaking it on purpose and confirming a test
 fails.
@@ -296,8 +371,7 @@ ABEL_LLM_BASE_URL=http://127.0.0.1:8080/v1 uv run python -m abel_core.evaluation
 ```
 
 Every case runs on a fresh fake home folder, and every confirmation is declined, so nothing is changed or
-sent anywhere. Reports are in [`eval/results/`](eval/results/); the latest: Inkling 2 Mini passes 39 of 40
-with 23 tools on offer.
+sent anywhere. Reports are in [`eval/results/`](eval/results/); the latest: Inkling 2 Mini passes 45 of 46.
 
 ## ABEL on the screen
 
@@ -335,11 +409,11 @@ Run it by hand: `cd avatar && cargo run --release -- --show`. Tests: `cargo test
 ## Voice
 
 The voice is a third small program, [`voice/`](voice/) (Python, its own environment). It decides nothing: what it
-hears goes into ABEL's chat box as text, exactly as if it had been typed, and what she answers it says aloud.
+hears goes to the core as text, exactly as if it had been typed, and what she answers it says aloud.
 
 - **Listening when asked:** `abel listen` (bind it to a key) opens the microphone until you stop talking; the
-  same again ends it early. She comes to the monitor you are on, opens her chat box and shows a microphone on
-  her screen for as long as she listens. Speech is recognised by whisper.cpp (`base.en`, on the CPU, about half a second for
+  same again ends it early. She appears on the monitor you are on with a card that says she is listening, and
+  the answer is typed out on that card. Speech is recognised by whisper.cpp (`base.en`, on the CPU, about half a second for
   a sentence).
 - **Spoken commands, if you want them:** with `wake_word = true` in `~/.config/abel/voice.toml` the microphone
   is listened to all the time for three phrases, "Abel, appear", "Abel, disappear" and "Abel, listen", found
@@ -358,6 +432,11 @@ hears goes into ABEL's chat box as text, exactly as if it had been typed, and wh
   `abel say --voice NAME "..."` tries one; `pace` and `expression` shape how she speaks.
   `abel-voice install NAME` downloads another Piper voice (catalogue with samples:
   <https://rhasspy.github.io/piper-samples/>) and `abel-voice use NAME` makes it her.
+- **Or an online voice** (`sound = "elevenlabs"`), for answers to spoken questions only. The text leaves the
+  machine, so choosing it asks with a card, the key is kept sealed, there is a monthly character limit, and
+  it is never used for an answer that read a local-only folder or looks like it holds a secret.
+- **Words she should know:** a short list of your own words (names, programs) is given to the recogniser as
+  a hint, and the model is told when a request was spoken, so that it reads a misheard word as one.
 - **What is heard is not trusted more than what is typed:** it goes through the same agent, tools and
   confirmation cards, and a spoken sentence is never run as a `/command`.
 - **Light when idle:** the models load when first needed and are dropped after three idle minutes (about 35 MB
@@ -373,6 +452,8 @@ she addresses the owner is a local setting.
 
 ## Roadmap
 
+Built, in this order:
+
 | Phase | What | Status |
 |---|---|---|
 | 0 | Connection to the local model server | done |
@@ -380,20 +461,31 @@ she addresses the owner is a local setting.
 | 2 | Cloud brain: confirmation, outgoing check, read-only and workspace modes, budgets, evaluation | done |
 | 2b | Daily assistant: local-only folders, model switching, git with confirmation, opening things, system information, notes and reminders | done |
 | 2c | Brain profiles: settings and permissions per model (local, cloud, self-hosted) | done |
-| 3 | Avatar: a transparent, click-through character on the desktop with a chat box (Rust, Wayland) | in progress (done: the connection on both sides, [`docs/ipc-protocol.md`](docs/ipc-protocol.md); the avatar window, head mode, the chat box with confirmations. Open: commands in the chat box, more animations) |
-| 4 | Behaviour: wandering, perching on windows, napping, asking for attention | in progress (done: the glitch teleport, standing on windows, "not here", wandering, walking short stretches, naps, hiding in fullscreen. Open: coming over for attention, a sleeping animation) |
-| 5 | Memory and personality | done: facts about the user that survive a restart, saved and removed only with a yes; a short note about each earlier conversation; `/memory`; her persona, with an expression chosen for every answer |
-| 6 | Proactive messages and reminders | done: `abel notify "..."` lets your scripts speak through her (she comes over, waves and shows it; shown only, never read by a model), and due reminders are said by her, with a desktop notification as the fallback |
-| 7 | Rest mode while gaming (free the GPU, a stand-in brain answers) | done: a brain you name as the rest brain answers meanwhile, asked or not as its own trust setting says; a fullscreen window with a busy GPU sends her to rest (the model is unloaded); a question meanwhile is offered to the cloud agent after a yes; `/rest on`, `/rest off` |
-| 8 | Voice (local speech-to-text and text-to-speech) | done: push-to-talk on a key, optional spoken commands ("Abel, appear / disappear / listen", by local keyword spotting, no model needed), answers to spoken questions said aloud; whisper.cpp and Piper, both on the CPU |
-| 9 | Cloud full mode, each risky step approved through the avatar | done: `/cloud --mode full` lets a brain whose profile lists it work in your current folder; every step that changes or runs something is a card; root, system settings, forced pushes and writes outside the folder are refused by rule, and a sandbox keeps the private places unreadable and writes inside the folder |
-| 10 | The avatar as the body of running coding-agent sessions | done on her side: a coding agent's hooks call `abel session working\|waiting\|done\|error\|gone`; she shows who is at work, and comes over with a card when one needs your OK, finished a real piece of work, or failed. Only the state and the project folder's name are passed on |
-| Later | A control panel: one window, opened and closed with a key, with everything she remembers (facts and conversation notes), settings for her, the model server and the cloud brains, a bigger chat, and information about the project | planned for the end of the roadmap Design: `docs/control-panel-design.md`. All five parts are done (5: the full panel has a row of tabs: saved chats, memory, brains, models, voice, behaviour, privacy, the log and an about page, each described by the core and drawn by one view; 4: the chat box has a full size, opened with `abel panel`, with her own studio beside the conversation and live readouts; 3: conversations can be saved, sorted into folders with their own instructions and brain, and continued later, each with its own context): commands open a picker (arrows, Enter, Esc) instead of needing typed arguments; every setting can be read and changed through the core, with a card whenever a change widens what she or a brain may do; low-risk actions can be set to "don't ask"; brains and API keys can be added from the chat box |
-| Later | ABEL as an always-on agent on a home server, with cloud models only, reachable from other devices | idea |
-| Later | Image and video brains: `/image` and `/video` through a media service, with a price card first and the result shown in the panel's chat. Designed, then set aside as rarely needed: `docs/media-brains-design.md` | parked |
-| Later | Teaching mode: she teaches a subject towards a goal the owner states. She first finds where the owner's understanding ends, plans the steps from there to the goal (a plan that can be seen and that changes with the answers), teaches each step as predict, explain, check, repairs a confusion before building on it, and gives separate practice sessions. What was taught is kept as plain, readable records, not as ratings. Inspired by [LearnHarness](https://github.com/amosblomqvist/learnharness) (AGPL-3.0; ideas only, no code) | idea |
-| Later | A small model of her own: fine-tune a small local model to be her everyday brain (an assistant that picks the right typed tool, asks when it should and answers briefly), leaving the big local models to the direct chat. First step: many runs of everyday requests with the aim of a near-perfect desktop assistant, each kept as a record (the request, the tools offered, what was called with which arguments, the result, the answer, and whether it was right) to build a training set from | To be designed: the record store (opt-in, local-only, separate from the audit log, which keeps no content on purpose; nothing from the notes vault or private folders); how a record is judged right (the eval cases, a stronger model as the teacher, the owner's corrections); the answers to learn from come from the best teacher available, not from the small model itself, whose own runs are for finding what it gets wrong; which base model, how it is trained, and how it is measured against the eval set |  |
+| 3 | The avatar and the connection to the core (Rust, Wayland), with a chat box and confirmation cards | done (as Mr. Kiri; replaced in the rework) |
+| 4 | Behaviour of the sprite character: wandering, sitting on windows, naps | done as Mr. Kiri, removed in the rework (tag `kiri-v1`) |
+| 5 | Memory and persona: facts that survive a restart, saved and removed only with a yes; a note per conversation | done |
+| 6 | Proactive messages: `abel notify`, reminders said by her | done |
+| 7 | Rest mode while gaming: the GPU is freed and a stand-in brain answers | done |
+| 8 | Voice: push-to-talk, local speech-to-text, blips or a voice for answers | done |
+| 9 | Cloud full mode: each risky step approved on a card | done |
+| 10 | Mirroring running coding-agent sessions | done |
+| Panel | The control panel: pickers for commands, every setting readable and changeable through the core (with a card when a change widens something), saved chats in folders, the full-size window and its pages. Design: [`docs/control-panel-design.md`](docs/control-panel-design.md) | done |
+| Rework | Mr. Kiri becomes ABEL: the orb overlay that never takes focus, the new chat window, the direct chat, the internal rename, spoken commands by keyword spotting | done |
 
-Inspired by [capri-syn](https://github.com/HaseebKhalid1507/capri-syn) and
-[capri-desktop](https://github.com/lachydotmcg/capri-desktop) (ideas only: no code or art from either;
-ABEL is an original character).
+Ideas for later, none started:
+
+- **A small model of her own:** a small local model fine-tuned to be her everyday brain (pick the right
+  typed tool, ask when it should, answer briefly), trained from opt-in, local-only records of everyday runs
+  and measured against the evaluation set.
+- **Teaching mode:** she teaches a subject towards a stated goal: finds where the understanding ends, plans
+  the steps from there, teaches each as predict, explain, check. Inspired by
+  [LearnHarness](https://github.com/amosblomqvist/learnharness) (AGPL-3.0; ideas only, no code).
+- **Image and video brains:** designed, then set aside as rarely needed
+  ([`docs/media-brains-design.md`](docs/media-brains-design.md)).
+- **ABEL on a home server:** an always-on agent with cloud models only, reachable from other devices.
+
+## Credits
+
+The companion-over-an-agent idea comes from [capri-syn](https://github.com/HaseebKhalid1507/capri-syn) and
+[capri-desktop](https://github.com/lachydotmcg/capri-desktop) (ideas only: no code or art from either). Where
+the old art and the voice models come from is in [`ASSETS.md`](ASSETS.md).

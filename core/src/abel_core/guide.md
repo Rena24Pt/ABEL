@@ -621,7 +621,7 @@ overlay ever takes the keyboard or a click: you type and click through it as if 
   from you (Move to, Instructions) puts the start of the command in the entry line for you to finish.
 - **Switching sizes:** Ctrl+M, or the small square in the header, goes from one size to the other. Esc closes either;
   at the small size a second way out is a click on her.
-- **Closing** sends her back to the floor. A question left open when the panel closes counts as "no".
+- **Closing:** a question left open when the panel closes counts as "no".
 - `abel panel open` and `abel panel close` do only the one thing, for scripts.
 - On a monitor too small for the full size (under about 1050 by 670) the key opens the small size instead.
 - While the full size is open the core reports its state every two seconds; closed or small, nothing is sent.
@@ -644,7 +644,7 @@ paths = ["~/Documents/Notes"]
 [assistant]
 notes_file = "~/Documents/Notes/ABEL notes.md"   # where "note that ..." goes
 editable = ["~/Documents/Notes"]                     # where notes may be created and changed
-address = "sir"                                      # how she addresses you (optional; "sir" when left out)
+address = "Creator"                                  # how she addresses you (optional; "Creator" when left out)
 system_map = "~/Documents/system-map"                # documents about this PC, for "how is my PC set up?"
 ```
 
@@ -690,7 +690,7 @@ data out.
 
 ### Changing settings from the avatar
 
-The avatar can list every setting and change one at a time (the control panel will use this). A change that
+The avatar can list every setting and change one at a time (the panel's pages use this). A change that
 widens what she or a brain may do or see shows a card with the value now and after; tightening does not ask.
 The first time she rewrites a file you wrote by hand, your version is kept beside it as `NAME.toml.by-hand`
 (your comments do not survive a rewrite), and the previous version is always kept as `NAME.toml.bak`.

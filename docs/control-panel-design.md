@@ -1,5 +1,9 @@
 # Control panel and interactive commands: design
 
+> **History.** This document was written when the project was still Mr. Kiri, a sprite character, and uses
+> the names of that time (`kiri`, "he", the studio, sitting on the panel). What it describes was built and
+> most of it is still how ABEL works; the README and `docs/ipc-protocol.md` describe the present state.
+
 Status: approved by the owner. Built in five parts; the plans are in `docs/plans/`.
 
 ## Intent
@@ -68,8 +72,8 @@ Image and video brains come after this, and will show their results in the panel
 3. **A web page in an embedded browser.** Easiest rich layout and video, but a browser engine costs hundreds of
    MB and a local web server is reachable by other programs: against the resource rule and the security design.
 
-The owner chose 1, with layout A (studio on the left, channels across the top, chat on the right), mockup:
-`.superpowers/brainstorm/mockups/layout.html` (local, not in git).
+The owner chose 1, with layout A (studio on the left, channels across the top, chat on the right), from a mockup
+kept on the owner's machine (not in git).
 
 ## Decided by the owner
 

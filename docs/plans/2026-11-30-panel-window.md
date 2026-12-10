@@ -1,6 +1,8 @@
 # Panel Window Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **History.** This document was written when the project was still Mr. Kiri, a sprite character, and uses
+> the names of that time (`kiri`, "he", the studio, sitting on the panel). What it describes was built and
+> most of it is still how ABEL works; the README and `docs/ipc-protocol.md` describe the present state.
 
 **Goal:** The chat box becomes the panel: at its small size it is today's chat box with him sitting on its top edge; at its full size it is a large window, opened and closed with a key, with his studio on the left (he teleports inside), live readouts under him, and the chat wide on the right.
 
@@ -8,7 +10,7 @@
 
 **Tech Stack:** Rust, GTK4, `gtk4-layer-shell` in `avatar/`; Python in `core/` for the two additions. No new dependencies.
 
-**Spec:** `docs/control-panel-design.md`, "Part 3: the panel window" (and Goals 4, 7, 8; Anti-goals; Constraints). Layout A: `.superpowers/brainstorm/mockups/layout.html` (local). This is plan 4 of 5; the pages other than the chat are plan 5.
+**Spec:** `docs/control-panel-design.md`, "Part 3: the panel window" (and Goals 4, 7, 8; Anti-goals; Constraints). Layout A (a local mockup, not in git). This is plan 4 of 5; the pages other than the chat are plan 5.
 
 **Not in this plan:** the other pages (memory, chats, brains, models, voice, behaviour, privacy, log, about) and the tab row that switches between them; pictures and video in the chat; any change to what the core decides.
 

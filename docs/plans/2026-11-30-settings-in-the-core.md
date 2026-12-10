@@ -1,6 +1,8 @@
 # Settings in the Core Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **History.** This document was written when the project was still Mr. Kiri, a sprite character, and uses
+> the names of that time (`kiri`, "he", the studio, sitting on the panel). What it describes was built and
+> most of it is still how ABEL works; the README and `docs/ipc-protocol.md` describe the present state.
 
 **Goal:** The core can list every setting and change one at a time on request from the avatar, asking with a confirmation card whenever a change widens what he or a brain may do or see; plus the "don't ask" switches, and `/brain add` and `/brain key` usable from the chat box.
 

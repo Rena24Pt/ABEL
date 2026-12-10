@@ -1,5 +1,8 @@
 # Image and video brains: design
 
+> **History.** Written when the project was still Mr. Kiri, a sprite character, and uses the names of that
+> time (`kiri`, "he"). Nothing in it was built.
+
 Status: **parked by the owner (2026-11-30)**: written and reviewed, not approved for building and not built.
 It would be used too rarely to be worth it now. Kept so it can be picked up later; the service's API should be
 read again first, since it will have changed.

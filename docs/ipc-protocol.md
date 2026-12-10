@@ -1,6 +1,6 @@
 # IPC protocol: avatar ↔ core
 
-Version 5. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
+Version 9. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
 user typed or clicked. They talk over a Unix socket.
 
 - **Socket:** `$XDG_RUNTIME_DIR/abel.sock`, created by the core with mode 600. Start the core with
@@ -262,7 +262,7 @@ the user's own scripts. It is what `abel notify "..."` and a due reminder use.
 
 ## Not in this version yet
 
-Cancelling a running request, `/brain add` and `/brain key`.
+Cancelling a running request.
 
 ## The direct chat (protocol 9)
 
