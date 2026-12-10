@@ -434,7 +434,7 @@ pub fn typed_so_far(elapsed_ms: f64, pace_ms: f64, total: usize) -> usize {
     ((elapsed_ms.max(0.0) / pace_ms) as usize + 1).min(total)
 }
 
-/// The expressions she has a drawing for (`assets/faces/NAME.png`).
+/// The expressions a reply may be tagged with (the names of Mr. Kiri's face drawings; ABEL's orb draws none).
 pub const FACES: [&str; 15] = [
     "neutral", "smirk", "smirk_alt", "curious", "skeptical", "laugh", "laugh_hard", "laugh_wink", "smug_wink", "surprised", "annoyed",
     "sad", "tired", "bored", "playful",
@@ -534,10 +534,6 @@ mod tests {
         assert!(matches!(with, Some(FromCore::AssistantMessage { face: Some(ref f), .. }) if f == "laugh"));
         let without = parse(r#"{"type": "assistant_message", "text": "x", "face": null}"#);
         assert!(matches!(without, Some(FromCore::AssistantMessage { face: None, .. })));
-        // Every face she can be asked for has its drawing.
-        for name in FACES {
-            assert!(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/faces").join(format!("{name}.png")).exists(), "{name}");
-        }
     }
 
     #[test]

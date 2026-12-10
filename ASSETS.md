@@ -1,9 +1,10 @@
 # Assets: origin and licences
 
-> ABEL herself has no art: her orb is drawn by code (`avatar/src/orb.rs`). The pictures in `assets/` belong to
-> the project's first form, Mr. Kiri (tag `kiri-v1`), and are not used by the current program.
+> ABEL herself has no art: her orb is drawn by code (`avatar/src/orb.rs`). The pictures listed here belong to
+> the project's first form, Mr. Kiri. They are no longer on the main branch: `assets/` and the tool that cut
+> sprite strips from videos are in the tag `kiri-v1`.
 
-Every asset the project uses or was derived from. The concept art (`assets/concept/`) is source
+Every asset the project used or that was derived from one. The concept art (`assets/concept/`) is source
 material kept outside the repository; it is listed because the faces and sprites were made from it.
 
 | Asset | Tool / model | Date | Terms | Changes |

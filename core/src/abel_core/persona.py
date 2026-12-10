@@ -21,7 +21,7 @@ from __future__ import annotations
 import re
 from importlib import resources
 
-# The expressions the avatar has a drawing for (``assets/faces/NAME.png``).
+# The expressions a reply may be tagged with (the names of Mr. Kiri's face drawings; ABEL's orb draws none).
 FACES = (
     "neutral", "smirk", "smirk_alt", "curious", "skeptical", "laugh", "laugh_hard", "laugh_wink",
     "smug_wink", "surprised", "annoyed", "sad", "tired", "bored", "playful",
