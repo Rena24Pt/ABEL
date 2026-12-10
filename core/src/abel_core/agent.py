@@ -192,7 +192,7 @@ class AgentReply:
     cost_usd: float | None = None  # estimated cost of a cloud answer
     context_tokens: int | None = None  # tokens the model's context held at its last call, if reported
     face: str | None = None  # the expression the model chose for this answer (one of persona.FACES)
-    seconds: float | None = None  # how long the model worked on it (a cloud task: the whole run)
+    seconds: float | None = None  # how long the model worked on it (a cloud task: not measured)
     tokens_out: int | None = None  # tokens the model wrote for it, when the backend says
 
 

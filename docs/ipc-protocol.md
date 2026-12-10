@@ -16,7 +16,7 @@ user typed or clicked. They talk over a Unix socket.
 |---|---|---|
 | `hello` | `protocol` (number), `state`, `commands` (list of `{name, usage, help}`) | first message after connecting |
 | `state` | `value`: `idle`, `thinking`, `confirm_request`, `offline` | what ABEL is doing; drives the animation |
-| `assistant_message` | `text`, `request_id`, `source` (`local`, `cloud`, ...), `actions`, `cost_usd` (number or null), `context_used` and `context_size` (tokens, or null), `face` (one of his expressions, or null) | the answer, how full the model's context is after it, and the expression he chose for it. With `typing_ms` (a number, or null) the avatar types the text out one character every that many milliseconds, in step with the blips the voice service plays for it; null: shown at once. Since version 10 also `seconds` (how long the model worked on it; for a cloud task the whole run), `tokens_out` (tokens written, or null) and `model` (the model that wrote it when that is known for sure, or null), shown as a small line under the answer. The core only sends a face from its fixed list; the avatar checks the name against its own list again before it becomes a file name |
+| `assistant_message` | `text`, `request_id`, `source` (`local`, `cloud`, ...), `actions`, `cost_usd` (number or null), `context_used` and `context_size` (tokens, or null), `face` (one of his expressions, or null) | the answer, how full the model's context is after it, and the expression he chose for it. With `typing_ms` (a number, or null) the avatar types the text out one character every that many milliseconds, in step with the blips the voice service plays for it; null: shown at once. Since version 10 also `seconds` (how long the model worked on it, or null; not measured for a cloud task), `tokens_out` (tokens written, or null) and `model` (the model that wrote it when that is known for sure, or null), shown as a small line under the answer. The core only sends a face from its fixed list; the avatar checks the name against its own list again before it becomes a file name |
 | `command_result` | `text` | what one of ABEL's own commands had to say |
 | `completions` | `for` (the typed text it answers), `items` (list of `{text, note}`) | suggestions for what is being typed |
 | `panel` | `action`: `toggle`, `open` or `close` | the user asked for the panel (`abel panel`, bound to a key); the avatar shows or hides it |
@@ -93,7 +93,10 @@ Since version 10. `{"type": "quick_get"}` (this socket only) is answered with
 `{"type": "quick", "items": [...]}`: at most four items, each a `label` and either `run` (a complete command,
 sent as a `command` when clicked, so it is handled, asked about and logged as that command) or `fill` (the start
 of a command, put in the entry line). The avatar asks after `hello` and whenever her state returns to `idle`,
-`resting` or `offline`. Reading only: asking changes nothing.
+`resting` or `offline`. Reading only: asking changes nothing; it is also answered while a confirmation is open.
+
+An `error` that answers a `settings_set` (refused, declined, not applied, or dropped because a confirmation
+is open) carries `field`, the setting it was about; no other error does.
 
 ## Pages
 

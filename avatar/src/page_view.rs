@@ -207,22 +207,34 @@ fn field(field: &Field, chars: i32, tell: &Tell) -> gtk::Box {
     }
     head.append(&words);
     whole.append(&head);
+    // What the control holds now: what the page showed, then every value sent since. (Comparing
+    // with what the page showed would swallow a change back to it, made before the page is redrawn.)
     let set = {
-        let (tell, id, was) = (tell.clone(), field.id.clone(), field.value.clone());
+        let (tell, id, held) = (tell.clone(), field.id.clone(), std::cell::RefCell::new(field.value.clone()));
         Rc::new(move |value: Value| {
-            if value != was && !value.is_null() {
+            if value != *held.borrow() && !value.is_null() {
+                held.replace(value.clone());
                 tell(Act::Set { field: id.clone(), value });
             }
         })
     };
+    // The chosen one of several buttons side by side is marked at once, before the page is redrawn.
+    fn mark(chosen: &gtk::Button) {
+        let mut next = chosen.parent().and_then(|parent| parent.first_child());
+        while let Some(one) = next {
+            one.remove_css_class("on");
+            next = one.next_sibling();
+        }
+        chosen.add_css_class("on");
+    }
     // Typed text becomes a value of the field's kind, or is refused in place.
     let typed = {
         let (set, field) = (set.clone(), field.clone());
-        move |input: &str| -> bool {
+        Rc::new(move |input: &str| -> bool {
             let Some(value) = pages::change(&field, input) else { return false };
             set(value);
             true
-        }
+        })
     };
     let now = pages::value_text(field);
     match pages::control_of(field) {
@@ -248,7 +260,10 @@ fn field(field: &Field, chars: i32, tell: &Tell) -> gtk::Box {
                     pick.add_css_class("on");
                 }
                 let (set, option) = (set.clone(), option.clone());
-                pick.connect_clicked(move |_| set(Value::String(option.clone())));
+                pick.connect_clicked(move |pick| {
+                    mark(pick);
+                    set(Value::String(option.clone()));
+                });
                 group.append(&pick);
             }
             head.append(&group);
@@ -272,7 +287,10 @@ fn field(field: &Field, chars: i32, tell: &Tell) -> gtk::Box {
                     pick.add_css_class("on");
                 }
                 let (set, value) = (set.clone(), option.value.clone());
-                pick.connect_clicked(move |_| set(Value::String(value.clone())));
+                pick.connect_clicked(move |pick| {
+                    mark(pick);
+                    set(Value::String(value.clone()));
+                });
                 group.append(&pick);
             }
             whole.append(&group);
@@ -295,10 +313,12 @@ fn field(field: &Field, chars: i32, tell: &Tell) -> gtk::Box {
             scale.connect_value_changed(move |scale| {
                 shown_too.set_text(&pages::slider_text(&field, scale.value(), &field.unit));
                 turn.set(turn.get().wrapping_add(1));
-                let (turn, mine, set, field, scale) = (turn.clone(), turn.get(), set.clone(), field.clone(), scale.downgrade());
+                // The place it stands at is taken now: the page may be redrawn (and this slider gone)
+                // before the moment is over, and what the user set must still be sent.
+                let (turn, mine, set, field, at) = (turn.clone(), turn.get(), set.clone(), field.clone(), scale.value());
                 glib::timeout_add_local_once(Duration::from_millis(SLIDER_STILL_MS), move || {
-                    if let (true, Some(scale)) = (turn.get() == mine, scale.upgrade()) {
-                        set(pages::slider_value(&field, scale.value()));
+                    if turn.get() == mine {
+                        set(pages::slider_value(&field, at));
                     }
                 });
             });
@@ -313,6 +333,9 @@ fn field(field: &Field, chars: i32, tell: &Tell) -> gtk::Box {
             chips.set_row_spacing(4);
             chips.set_column_spacing(4);
             chips.add_css_class("abel-chips");
+            // The list as it is now: each add or remove works on this, so two changes made before the
+            // page is redrawn are both kept.
+            let held = Rc::new(std::cell::RefCell::new(pages::chips_of(field)));
             for item in pages::chips_of(field) {
                 let chip = gtk::Box::new(gtk::Orientation::Horizontal, 2);
                 chip.add_css_class("abel-chip");
@@ -324,8 +347,15 @@ fn field(field: &Field, chars: i32, tell: &Tell) -> gtk::Box {
                 let remove = gtk::Button::with_label("×");
                 remove.set_focus_on_click(false);
                 remove.set_tooltip_text(Some("Remove"));
-                let (set, field) = (set.clone(), field.clone());
-                remove.connect_clicked(move |_| set(pages::chips_without(&field, &item)));
+                let (set, held, gone) = (set.clone(), held.clone(), chip.downgrade());
+                remove.connect_clicked(move |_| {
+                    let left = pages::list_without(&held.borrow(), &item);
+                    held.replace(left.clone());
+                    if let Some(parent) = gone.upgrade().and_then(|chip| chip.parent()) {
+                        parent.set_visible(false); // gone at once; the page is redrawn when the core has answered
+                    }
+                    set(pages::list_value(&left));
+                });
                 chip.append(&remove);
                 chips.insert(&chip, -1);
             }
@@ -335,12 +365,14 @@ fn field(field: &Field, chars: i32, tell: &Tell) -> gtk::Box {
             add.set_width_chars(14);
             add.add_css_class("abel-chip-add");
             add.set_halign(gtk::Align::Start);
-            let field = field.clone();
             add.connect_activate(move |entry| {
-                match pages::chips_with(&field, entry.text().as_str()) {
-                    Some(value) => {
+                let more = pages::list_with(&held.borrow(), entry.text().as_str());
+                match more {
+                    Some(items) => {
                         entry.set_text("");
-                        set(value);
+                        entry.remove_css_class("bad");
+                        held.replace(items.clone());
+                        set(pages::list_value(&items));
                     }
                     None => entry.add_css_class("bad"),
                 }
@@ -369,10 +401,24 @@ fn field(field: &Field, chars: i32, tell: &Tell) -> gtk::Box {
             entry.set_text(&now);
             entry.set_width_chars(if field.kind == "number" { 8 } else { 24 });
             entry.set_valign(gtk::Align::Center);
-            entry.connect_activate(move |entry| {
+            let apply_it = Rc::new(move |entry: &gtk::Entry| {
                 if typed(entry.text().as_str()) { entry.remove_css_class("bad") } else { entry.add_css_class("bad") }
             });
+            let on_enter = apply_it.clone();
+            entry.connect_activate(move |entry| on_enter(entry));
+            // Free text is not applied while it is typed: Enter, or this button.
+            let apply = gtk::Button::with_label("Apply");
+            apply.add_css_class("act");
+            apply.set_focus_on_click(false);
+            apply.set_valign(gtk::Align::Center);
+            let from = entry.downgrade();
+            apply.connect_clicked(move |_| {
+                if let Some(entry) = from.upgrade() {
+                    apply_it(&entry);
+                }
+            });
             head.append(&entry);
+            head.append(&apply);
         }
         Control::Secret => head.append(&label(&now, "abel-row-note", 30)), // a key's state, or a kind not known here: shown, not changed
     }
@@ -420,6 +466,31 @@ pub fn retype(root: &impl IsA<gtk::Widget>, texts: &[(String, String)]) {
             entry.set_text(text);
         } else if let Some(view) = widget.downcast_ref::<gtk::TextView>() {
             view.buffer().set_text(text);
+        }
+    }
+}
+
+/// Take the saved line (with its Undo) off the page that is up, leaving everything else as it is.
+pub fn drop_saved(root: &gtk::Widget) {
+    fn find(widget: &gtk::Widget) -> Option<gtk::Widget> {
+        if widget.has_css_class("abel-saved") {
+            return Some(widget.clone());
+        }
+        let mut next = widget.first_child();
+        while let Some(child) = next {
+            if child.has_css_class("abel-tile") {
+                return None; // the line stands above the tiles: nothing further down
+            }
+            if let Some(found) = find(&child) {
+                return Some(found);
+            }
+            next = child.next_sibling();
+        }
+        None
+    }
+    if let Some(line) = find(root) {
+        if let Some(parent) = line.parent().and_then(|parent| parent.downcast::<gtk::Box>().ok()) {
+            parent.remove(&line);
         }
     }
 }

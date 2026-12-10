@@ -584,3 +584,12 @@ def test_the_quick_actions_are_sent_when_asked_for(served) -> None:
     assert answer["type"] == "quick" and [i["label"] for i in answer["items"]] == ["Saved chats", "New conversation"]
     her.send({"type": "quick_get", "extra": 1})
     assert her.read()["type"] == "error"
+
+
+def test_a_quick_action_never_carries_an_odd_model_name(tmp_path: Path) -> None:
+    for odd in ("bad\nname", "x" * 300, "tab\there"):
+        agent = agent_with(tmp_path, Models("fine", odd))
+        agent.models.unload()
+        agent.llm.remembered_model = lambda installed, odd=odd: odd
+        first = menus.quick(agent)[0]
+        assert first.label == "Load a model" and first.fill == "/load ", odd

@@ -65,3 +65,24 @@ def test_hello_says_protocol_10(world) -> None:  # noqa: F811
     from abel_core.ipc import PROTOCOL
 
     assert PROTOCOL == 10
+
+
+def test_a_refused_change_says_which_setting_it_was(world) -> None:  # noqa: F811
+    w = world(*ADD_NOTE)
+    seen = w.set("dont_ask.add_reminder", True, answer=False)  # a widening change, declined on its card
+    assert seen[-1]["code"] == "declined" and seen[-1]["field"] == "dont_ask.add_reminder"
+    seen = w.set("voice.volume", "loud")  # not a value of that kind
+    assert seen[-1]["type"] == "error" and seen[-1]["field"] == "voice.volume"
+    # A change that arrives while another question's card is open is dropped, and says so by name;
+    # the quick actions can still be read (reading only), and the card stays.
+    w.her.send({"type": "user_message", "text": "note that the dentist is on Monday"})
+    request = w.her.until("confirm_request")
+    w.her.send({"type": "settings_set", "field": "voice.volume", "value": 0.5})
+    dropped = w.her.until("error")
+    assert dropped["code"] == "waiting_for_confirmation" and dropped["field"] == "voice.volume"
+    w.her.send({"type": "quick_get"})
+    assert w.her.until("quick")["items"]
+    w.her.send({"type": "complete", "text": "/"})
+    assert "field" not in w.her.until("error")  # an error that is not about a setting names none
+    w.her.send({"type": "confirm_response", "id": request["id"], "approved": False})
+    assert w.her.until("assistant_message")

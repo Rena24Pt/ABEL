@@ -413,11 +413,13 @@ class _IpcConfirmer:
     """Asks the avatar. Anything but a matching ``confirm_response`` with a literal true is a no."""
 
     def __init__(self, link: _Link, timeout_s: float, watching: Callable[[_Link, bool], None] | None = None,
-                 page: Callable[[_Link, _PageGet], None] | None = None) -> None:  # fmt: skip
+                 page: Callable[[_Link, _PageGet], None] | None = None,
+                 quick: Callable[[_Link], None] | None = None) -> None:  # fmt: skip
         self._link = link
         self._timeout_s = timeout_s
         self._watching = watching  # the panel may start or stop watching while a card is open
         self._page = page  # and a page may be looked at: reading changes nothing
+        self._quick = quick  # the quick actions too
 
     def confirm(self, request: ConfirmRequest) -> bool:
         self._link.send({"type": "state", "value": "confirm_request"})
@@ -445,12 +447,15 @@ class _IpcConfirmer:
                 self._watching(self._link, message.on)  # the panel's size changed: no question, nothing to refuse
             elif isinstance(message, _PageGet) and self._page is not None:
                 self._page(self._link, message)
+            elif isinstance(message, _QuickGet) and self._quick is not None:
+                self._quick(self._link)
             elif isinstance(message, _ConfirmResponse):
                 self._link.send(_error("nothing_to_confirm", "That is not the confirmation that is open."))
             elif message is None:
                 self._link.send(_error("bad_message", "That message is not valid."))
             else:  # a new question or a reset while a confirmation is open: dropped, never queued
-                self._link.send(_error("waiting_for_confirmation", "Answer the open confirmation first."))
+                named = {"field": message.field} if isinstance(message, _SettingsSet) else {}
+                self._link.send(_error("waiting_for_confirmation", "Answer the open confirmation first.", **named))
 
 
 def _error(code: str, message: str, **extra: Any) -> dict[str, Any]:
@@ -671,7 +676,7 @@ class IpcServer:
                 self._avatar = link
                 self._brain_told = None  # a new avatar knows nothing yet
                 self.agent.audit.log("ipc_connect")
-                self.agent.confirmer = _IpcConfirmer(link, self.confirm_timeout_s, self._watching, self._page)
+                self.agent.confirmer = _IpcConfirmer(link, self.confirm_timeout_s, self._watching, self._page, self._quick)
                 self._converse(link)
             finally:
                 self.agent.confirmer = DenyAll()
@@ -721,10 +726,7 @@ class IpcServer:
             elif isinstance(message, _PageGet):
                 self._page(link, message)
             elif isinstance(message, _QuickGet):
-                try:
-                    link.send(command_menus.quick_message(self.agent))
-                except Exception:  # noqa: BLE001  (a convenience: never worth an error)
-                    link.send({"type": "quick", "items": []})
+                self._quick(link)
             elif isinstance(message, _AttachPart):
                 self._attach_part(link, message)
             elif isinstance(message, _Direct):
@@ -1187,8 +1189,10 @@ class IpcServer:
 
     def _settings(self, link: _Link, message: _Strict) -> None:
         """The user's own actions on the settings: list them, change one, store a key."""
+        # A change that is not made says which setting it was, so the page that waits for it knows.
+        named = {"field": message.field} if isinstance(message, _SettingsSet) else {}
         if self.files is None:
-            link.send(_error("not_available", "Settings cannot be read or changed here."))
+            link.send(_error("not_available", "Settings cannot be read or changed here.", **named))
             return
         try:
             if isinstance(message, _SettingsGet):
@@ -1198,9 +1202,9 @@ class IpcServer:
             elif isinstance(message, _KeySet):
                 self._store_key(link, message)
         except settings.SettingsError as exc:
-            link.send(_error(exc.code, str(exc)))
+            link.send(_error(exc.code, str(exc), **named))
         except Exception:  # a bug or an odd value must not take the connection down; nothing was promised
-            link.send(_error("not_applied", "That could not be done, and nothing was changed."))
+            link.send(_error("not_applied", "That could not be done, and nothing was changed.", **named))
 
     def _send_settings(self, link: _Link) -> None:
         sections = settings.snapshot(self.files, self._home())
@@ -1244,17 +1248,17 @@ class IpcServer:
         log = self.agent.audit.log
         if planned.widens or always_ask:
             request = ConfirmRequest(uuid.uuid4().hex[:12], "setting", PermissionLevel.CHANGE, planned.summary, planned.details)
-            approved = _IpcConfirmer(link, self.confirm_timeout_s, self._watching, self._page).confirm(request) is True
+            approved = _IpcConfirmer(link, self.confirm_timeout_s, self._watching, self._page, self._quick).confirm(request) is True
             link.send({"type": "state", "value": self._at_ease()})
             if not approved:
                 log("setting_refused", field=planned.field, code="declined")
-                link.send(_error("declined", "Nothing was changed."))
+                link.send(_error("declined", "Nothing was changed.", field=planned.field))
                 return False
         try:
             settings.write(planned)
         except OSError:
             log("setting_refused", field=planned.field, code="not_applied")
-            link.send(_error("not_applied", "The settings file could not be written, so nothing was changed."))
+            link.send(_error("not_applied", "The settings file could not be written, so nothing was changed.", field=planned.field))
             return False
         try:
             self._take_into_use(planned)
@@ -1263,10 +1267,10 @@ class IpcServer:
                 settings.undo(planned)
             except OSError:
                 log("setting_refused", field=planned.field, code="undo_failed")
-                link.send(_error("not_applied", "That change could not be taken into use, and the settings file could not be put back: check it (the previous version is beside it, ending in .bak)."))
+                link.send(_error("not_applied", "That change could not be taken into use, and the settings file could not be put back: check it (the previous version is beside it, ending in .bak).", field=planned.field))
                 return False
             log("setting_refused", field=planned.field, code="not_applied")
-            link.send(_error("not_applied", "That change could not be taken into use, so it was put back."))
+            link.send(_error("not_applied", "That change could not be taken into use, so it was put back.", field=planned.field))
             return False
         asked = planned.widens or always_ask
         log("setting_changed", field=planned.field, asked=asked, old=planned.old, new=planned.new)
@@ -1512,6 +1516,12 @@ class IpcServer:
                 position += len(word) + 1
 
         threading.Thread(target=run, name="abel-words", daemon=True).start()
+
+    def _quick(self, link: _Link) -> None:
+        try:
+            link.send(command_menus.quick_message(self.agent))
+        except Exception:  # noqa: BLE001  (a convenience: never worth an error)
+            link.send({"type": "quick", "items": []})
 
     def _answered_by(self, reply: AgentReply) -> str | None:
         """The model that wrote this answer, when that is known for sure; else nothing is said."""

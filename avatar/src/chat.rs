@@ -1021,6 +1021,7 @@ impl Chat {
         }
         if changed {
             self.page_said.replace(String::new());
+            self.saved.take(); // the saved line and its Undo belong to the page they were made on
             self.page.set_child(gtk::Widget::NONE);
             if self.filter.text() != "" {
                 return self.filter.set_text(""); // its change asks for the page
@@ -1115,6 +1116,13 @@ impl Chat {
 
     /// A setting was changed on a page: kept until the core answers, and sent when it is its turn.
     fn change(&self, field: String, value: serde_json::Value) {
+        if self.connection.borrow().is_none() {
+            // Nothing is kept for later: a change made now and applied at some other moment would surprise.
+            self.saved.take();
+            self.page_said.replace("ABEL's core is not running, so nothing was changed.".to_string());
+            let blocks = self.page_blocks.borrow().clone();
+            return self.draw_page(self.tab.get().name(), &blocks);
+        }
         let (label, before) = {
             let blocks = self.page_blocks.borrow();
             pages::field_on(&blocks, &field).map_or((String::new(), serde_json::Value::Null), |found| (found.label.clone(), found.value.clone()))
@@ -1130,7 +1138,10 @@ impl Chat {
     }
 
     /// The core answered the change that was sent: it went through or it did not. The next one goes.
-    fn change_answered(&self, ok: bool) {
+    fn change_answered(&self, ok: bool, field: Option<&str>, code: &str) {
+        if !pages::answers(self.changes.borrow().front().map(|(_, change)| change), field, code) {
+            return; // about something else: the change that waits keeps waiting for its own answer
+        }
         let Some((label, change)) = self.changes.borrow_mut().pop_front() else { return };
         match pages::after_answer(ok, &label, &change) {
             pages::AfterAnswer::Saved(line) => {
@@ -1141,9 +1152,11 @@ impl Chat {
                 glib::timeout_add_local_once(std::time::Duration::from_secs(SAVED_LINE_S), move || {
                     let Some(chat) = weak.upgrade() else { return };
                     if chat.saved_turn.get() == turn && chat.saved.take().is_some() {
+                        // Only the line goes: the page itself stays as it is (a control in use, text being typed).
                         chat.page_said.replace(String::new());
-                        let blocks = chat.page_blocks.borrow().clone();
-                        chat.draw_page(chat.tab.get().name(), &blocks);
+                        if let Some(page) = chat.page.child() {
+                            page_view::drop_saved(&page);
+                        }
                     }
                 });
             }
@@ -1490,6 +1503,7 @@ impl Chat {
             let weak = self.me.borrow().clone();
             button.connect_clicked(move |_| {
                 let Some(chat) = weak.upgrade() else { return };
+                chat.end_key_entry(); // a button's line is never taken for a key being typed
                 if let Some(line) = &item.run {
                     chat.typed(line);
                 } else if let Some(start) = &item.fill {
@@ -2234,6 +2248,7 @@ impl Chat {
             }
             FromCore::Hello { .. } => {
                 self.quick_ok.set(true);
+                self.changes.borrow_mut().clear(); // a new connection owes no answers
                 self.send(&ToCore::QuickGet);
                 // A new connection knows nothing: if something shows the readouts, ask for them again.
                 self.watching.set(false);
@@ -2372,11 +2387,11 @@ impl Chat {
                 self.drop_picker();
                 self.ask(id, &level, &summary, &details)
             }
-            FromCore::Error { message, code } => {
+            FromCore::Error { message, code, field } => {
                 self.drop_picker();
                 self.add(&self.text_label(&message, "abel-error"));
                 self.page_said.replace(message.chars().take(200).collect());
-                self.change_answered(false); // a change that was waiting did not go through
+                self.change_answered(false, field.as_deref(), &code); // the change that waited for this did not go through
                 // The page shows what is really so, and why nothing changed. Not when asking for the
                 // page is what failed: asking again would go round for ever.
                 if !matches!(code.as_str(), "bad_message" | "unknown_page" | "not_available") {
@@ -2513,7 +2528,7 @@ impl Chat {
                 if field.starts_with("keys.") {
                     self.page_said.replace(String::new());
                 } else {
-                    self.change_answered(ok);
+                    self.change_answered(ok, Some(&field), "");
                 }
                 self.refresh_page();
             }

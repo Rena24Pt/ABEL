@@ -609,7 +609,8 @@ overlay ever takes the keyboard or a click: you type and click through it as if 
 - **Quick actions:** the small buttons above the entry line are commands worth one click right now (load
   the model you used last, wake her, your saved chats, a new conversation). A button is its command, typed.
 - **Pages are tiles.** A setting is changed in place: a switch, a few choices side by side, cards to pick
-  from, a slider, or a chip per item of a list (the × removes one, "+ add" and Enter adds one). The change
+  from, a slider, or a chip per item of a list (the × removes one, "+ add" and Enter adds one). Text and
+  numbers you type are applied with Enter or the Apply button beside them. Every other change
   is made at once; a line says what was saved, with Undo for a few seconds. A setting marked ASKS FIRST shows
   a card before it loosens something, and when you say no the page goes back to what it was. NEEDS A RESTART:
   it counts when the voice service starts again. On the Brains page every brain is a card in its colour:

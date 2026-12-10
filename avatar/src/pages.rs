@@ -258,7 +258,7 @@ fn snapped(field: &Field, at: f64) -> Option<(f64, usize)> {
     let places = decimals(step);
     let scale = 10f64.powi(places as i32);
     let value = (min + ((at - min) / step).round() * step).clamp(min, max);
-    Some((if step >= 1.0 { (value / step).round() * step } else { (value * scale).round() / scale }, places))
+    Some((if step >= 1.0 { value } else { (value * scale).round() / scale }, places))
 }
 
 /// The value a slider sends where it was let go: on its step, inside its range, a whole number
@@ -286,20 +286,36 @@ pub fn chips_of(field: &Field) -> Vec<String> {
     }
 }
 
-/// The list without one item.
-pub fn chips_without(field: &Field, item: &str) -> Value {
-    Value::Array(chips_of(field).into_iter().filter(|one| one != item).map(Value::String).collect())
+/// A list without one item. The list is the one the control holds now (what the page showed, and
+/// every change made to it since), never only what the page showed.
+pub fn list_without(items: &[String], item: &str) -> Vec<String> {
+    items.iter().filter(|one| *one != item).cloned().collect()
 }
 
-/// The list with one more item (its first line, trimmed), or None when there is nothing to add.
-pub fn chips_with(field: &Field, item: &str) -> Option<Value> {
+/// A list with one more item (its first line, trimmed), or None when there is nothing to add.
+pub fn list_with(items: &[String], item: &str) -> Option<Vec<String>> {
     let item = item.lines().next().unwrap_or("").trim();
-    let mut items = chips_of(field);
     if item.is_empty() || items.iter().any(|one| one == item) {
         return None;
     }
-    items.push(item.to_string());
-    Some(Value::Array(items.into_iter().map(Value::String).collect()))
+    Some(items.iter().cloned().chain(std::iter::once(item.to_string())).collect())
+}
+
+/// A list as the value that is sent.
+pub fn list_value(items: &[String]) -> Value {
+    Value::Array(items.iter().cloned().map(Value::String).collect())
+}
+
+/// The field's list without one item.
+#[cfg(test)]
+pub fn chips_without(field: &Field, item: &str) -> Value {
+    list_value(&list_without(&chips_of(field), item))
+}
+
+/// The field's list with one more item, or None when there is nothing to add.
+#[cfg(test)]
+pub fn chips_with(field: &Field, item: &str) -> Option<Value> {
+    list_with(&chips_of(field), item).map(|items| list_value(&items))
 }
 
 /// Blocks as rows of tiles on twelve columns: each block's index and how many columns it takes.
@@ -397,6 +413,18 @@ pub enum AfterAnswer {
 /// What the page does when the core has answered a change.
 pub fn after_answer(ok: bool, label: &str, change: &Change) -> AfterAnswer {
     if ok { AfterAnswer::Saved(saved_line(label, change)) } else { AfterAnswer::PutBack }
+}
+
+/// Whether a message from the core is the answer to the change that waits: a `settings_done` or an
+/// `error` that names that very setting, or the refusal of a message the core could not read (it
+/// names nothing). Any other error (a question that failed, a request dropped while a card is open)
+/// is about something else, and the change keeps waiting.
+pub fn answers(waiting: Option<&Change>, field: Option<&str>, code: &str) -> bool {
+    match (waiting, field) {
+        (Some(change), Some(field)) => change.field == field,
+        (Some(_), None) => code == "bad_message",
+        (None, _) => false,
+    }
 }
 
 /// A setting on the page that is up, by its id.
@@ -652,5 +680,35 @@ mod tests {
         let blocks = vec![Block::default(), Block { fields: vec![field], ..Default::default() }];
         assert_eq!(field_on(&blocks, "voice.volume").map(|f| f.label.as_str()), Some("How loud she is"));
         assert!(field_on(&blocks, "voice.pace").is_none());
+    }
+    #[test]
+    fn an_answer_counts_only_for_the_change_it_names() {
+        let waiting = volume_change();
+        assert!(answers(Some(&waiting), Some("voice.volume"), "declined"));
+        assert!(answers(Some(&waiting), Some("voice.volume"), ""));
+        assert!(!answers(Some(&waiting), Some("voice.pace"), "")); // another change's answer (a typed command, a key)
+        assert!(!answers(Some(&waiting), None, "llm_unavailable")); // a question that failed
+        assert!(!answers(Some(&waiting), None, "waiting_for_confirmation")); // some other request, dropped under a card
+        assert!(answers(Some(&waiting), None, "bad_message")); // the change itself could not be read: it will get no other answer
+        assert!(!answers(None, Some("voice.volume"), ""));
+    }
+
+    #[test]
+    fn two_chip_changes_in_a_row_keep_both() {
+        let shown = vec!["~/Notes".to_string()];
+        let first = list_with(&shown, "~/a").unwrap();
+        let second = list_with(&first, " ~/b ").unwrap();
+        assert_eq!(second, vec!["~/Notes", "~/a", "~/b"]);
+        assert_eq!(list_without(&list_without(&second, "~/a"), "~/Notes"), vec!["~/b"]);
+        assert_eq!(list_with(&second, "~/a"), None);
+        assert_eq!(list_with(&second, "\n"), None);
+    }
+
+    #[test]
+    fn a_whole_step_is_counted_from_the_lowest_value() {
+        let odd = Field { control: "slider".into(), kind: "number".into(), min: Some(3.0), max: Some(53.0), step: Some(10.0), ..Default::default() };
+        assert_eq!(slider_value(&odd, 3.0), serde_json::json!(3));
+        assert_eq!(slider_value(&odd, 19.0), serde_json::json!(23));
+        assert_eq!(slider_value(&odd, 999.0), serde_json::json!(53));
     }
 }

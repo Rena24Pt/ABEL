@@ -99,7 +99,9 @@ def quick(agent: Agent) -> list[Item]:
         if found and not any(m.status == "loaded" for m in found):
             remembered = getattr(agent.llm, "remembered_model", None)
             last = remembered([m.id for m in found]) if callable(remembered) else None
-            items.append(Item(f"Load {last}", run=f"/load {last}") if last else Item("Load a model", fill="/load "))
+            # A name goes into a command line only when it is a plain, short word.
+            plain = bool(last) and len(last) <= 80 and last.isprintable() and not any(c.isspace() for c in last)
+            items.append(Item(f"Load {last}", run=f"/load {last}") if plain else Item("Load a model", fill="/load "))
     items += [Item("Saved chats", run="/chats"), Item("New conversation", run="/reset")]
     return items[:MAX_QUICK]
 

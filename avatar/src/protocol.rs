@@ -162,6 +162,9 @@ pub enum FromCore {
     Error {
         code: String,
         message: String,
+        /// The setting it is about, when it answers a change of one.
+        #[serde(default)]
+        field: Option<String>,
     },
     ResetDone,
     /// The user asked for the panel (`abel panel`, bound to a key): "toggle", "open" or "close".
@@ -768,7 +771,7 @@ mod tests {
         assert_eq!(parse(r#"{"type": "code_sessions"}"#), Some(FromCore::CodeSessions { line: String::new(), working: 0, waiting: 0 }));
         assert_eq!(
             parse(r#"{"type": "error", "code": "llm_unavailable", "message": "Down.", "request_id": "r1"}"#),
-            Some(FromCore::Error { code: "llm_unavailable".into(), message: "Down.".into() })
+            Some(FromCore::Error { code: "llm_unavailable".into(), message: "Down.".into(), field: None })
         );
         let answer = parse(
             r#"{"type": "assistant_message", "text": "16 GB\nfree", "request_id": "r1", "source": "local",
@@ -890,5 +893,11 @@ mod tests {
         assert_eq!(serde_json::to_string(&ToCore::QuickGet).unwrap(), r#"{"type":"quick_get"}"#);
         let answer = parse(r#"{"type":"assistant_message","text":"x","seconds":5.2,"tokens_out":369,"model":"m"}"#);
         assert!(matches!(answer, Some(FromCore::AssistantMessage { seconds: Some(s), tokens_out: Some(369), model: Some(m), .. }) if s == 5.2 && m == "m"));
+    }
+    #[test]
+    fn an_error_about_a_setting_names_it() {
+        let named = parse(r#"{"type":"error","code":"declined","message":"Nothing was changed.","field":"voice.volume"}"#);
+        assert!(matches!(named, Some(FromCore::Error { field: Some(field), .. }) if field == "voice.volume"));
+        assert!(matches!(parse(r#"{"type":"error","code":"x","message":"y"}"#), Some(FromCore::Error { field: None, .. })));
     }
 }
