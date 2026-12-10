@@ -25,6 +25,8 @@ pub enum Act {
     Set { field: String, value: Value },
     /// A folded block was opened or closed (remembered, so that a redraw keeps it as it was).
     Fold { title: String, open: bool },
+    /// A card was chosen: the blocks that belong to it are shown. Nothing is sent.
+    Choose { card: String },
 }
 
 pub type Tell = Rc<dyn Fn(Act)>;
@@ -80,6 +82,21 @@ pub const CSS: &str = "
 .abel-page scale highlight { background-color: @abel_accent; border: none; border-radius: 2px; }
 .abel-page scale slider { background-color: #e8e9ee; border: 2px solid @abel_accent; box-shadow: none; border-radius: 999px; min-width: 10px; min-height: 10px; margin: -5px; }
 .abel-outer label.abel-slider-value { color: #e8e9ee; font-family: monospace; font-size: 12px; }
+.abel-cards { padding: 0; }
+.abel-cards flowboxchild { padding: 0; }
+.abel-card { border: 1px solid #262a35; border-radius: 16px; padding: 14px 16px; background-image: linear-gradient(170deg, alpha(#8d92a3, 0.10), #15171d 55%); transition: border-color 200ms, box-shadow 200ms; }
+.abel-card.green { background-image: linear-gradient(170deg, alpha(#4df28c, 0.13), #15171d 55%); }
+.abel-card.blue { background-image: linear-gradient(170deg, alpha(#4d9eff, 0.13), #15171d 55%); }
+.abel-card.red { background-image: linear-gradient(170deg, alpha(#ff4d57, 0.13), #15171d 55%); }
+.abel-card.green:hover { border-color: alpha(#4df28c, 0.45); }
+.abel-card.blue:hover { border-color: alpha(#4d9eff, 0.45); }
+.abel-card.red:hover { border-color: alpha(#ff4d57, 0.45); }
+.abel-card.green.chosen { border-color: #4df28c; box-shadow: 0 0 22px -10px #4df28c; }
+.abel-card.blue.chosen { border-color: #4d9eff; box-shadow: 0 0 22px -10px #4d9eff; }
+.abel-card.red.chosen { border-color: #ff4d57; box-shadow: 0 0 22px -10px #ff4d57; }
+.abel-card.plain.chosen { border-color: #8d92a3; }
+.abel-outer label.abel-card-title { color: #e8e9ee; font-size: 15px; font-weight: bold; }
+.abel-outer label.abel-card-sub { color: #8d92a3; font-family: monospace; font-size: 12px; }
 .abel-chips { padding: 0; }
 .abel-chips flowboxchild { padding: 0; min-width: 0; }
 .abel-chip { border: 1px solid #262a35; border-radius: 999px; padding: 0 2px 0 10px; }
@@ -521,9 +538,160 @@ pub fn build(blocks: &[Block], chosen: &str, own: &[Row], said: &str, chars: i32
     whole
 }
 
-/// A block of cards. (Drawn as a plain tile of rows until the card view exists.)
-fn cards(block: &Block, _chosen: &str, chars: i32, tell: &Tell) -> gtk::Widget {
-    let rows = block.cards.iter().map(|card| Row { text: card.title.clone(), note: card.sub.clone(), actions: card.actions.clone(), tone: String::new() }).collect();
-    let open = |_: &str| true;
-    tile(&Block { title: block.title.clone(), help: block.help.clone(), rows, ..Default::default() }, chars, &open, tell)
+fn rgb(colour: &str) -> (f64, f64, f64) {
+    match colour {
+        "green" => (0.302, 0.949, 0.549),
+        "blue" => (0.302, 0.620, 1.0),
+        "red" => (1.0, 0.302, 0.341),
+        _ => (0.553, 0.573, 0.639),
+    }
+}
+
+/// A percentage as a ring, with the figure in its middle.
+fn ring(percent: u8, colour: &str) -> gtk::DrawingArea {
+    let area = gtk::DrawingArea::new();
+    area.set_content_width(46);
+    area.set_content_height(46);
+    area.set_valign(gtk::Align::Center);
+    let (percent, (r, g, b)) = (f64::from(percent.min(100)), rgb(colour));
+    area.set_draw_func(move |_, cr, width, height| {
+        let (x, y, radius) = (f64::from(width) / 2.0, f64::from(height) / 2.0, f64::from(width.min(height)) / 2.0 - 4.0);
+        let top = -std::f64::consts::FRAC_PI_2;
+        cr.set_line_width(4.0);
+        cr.set_source_rgb(0.149, 0.165, 0.208);
+        cr.arc(x, y, radius, 0.0, std::f64::consts::TAU);
+        let _ = cr.stroke();
+        if percent > 0.0 {
+            cr.set_line_cap(gtk::cairo::LineCap::Round);
+            cr.set_source_rgb(r, g, b);
+            cr.arc(x, y, radius, top, top + std::f64::consts::TAU * percent / 100.0);
+            let _ = cr.stroke();
+        }
+        let text = format!("{percent:.0}%");
+        cr.select_font_face("monospace", gtk::cairo::FontSlant::Normal, gtk::cairo::FontWeight::Normal);
+        cr.set_font_size(10.0);
+        cr.set_source_rgb(0.91, 0.914, 0.933);
+        if let Ok(size) = cr.text_extents(&text) {
+            cr.move_to(x - size.width() / 2.0 - size.x_bearing(), y - size.height() / 2.0 - size.y_bearing());
+            let _ = cr.show_text(&text);
+        }
+    });
+    area
+}
+
+/// The small round glow that stands for her orb in a brain's colour.
+fn dot(colour: &str) -> gtk::DrawingArea {
+    let area = gtk::DrawingArea::new();
+    area.set_content_width(32);
+    area.set_content_height(32);
+    area.set_valign(gtk::Align::Start);
+    let (r, g, b) = rgb(colour);
+    area.set_draw_func(move |_, cr, width, height| {
+        let (x, y, radius) = (f64::from(width) / 2.0, f64::from(height) / 2.0, f64::from(width.min(height)) / 2.0);
+        let glow = gtk::cairo::RadialGradient::new(x - radius * 0.25, y - radius * 0.25, 0.0, x, y, radius);
+        glow.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.95);
+        glow.add_color_stop_rgba(0.35, r, g, b, 0.9);
+        glow.add_color_stop_rgba(1.0, r, g, b, 0.0);
+        let _ = cr.set_source(&glow);
+        cr.arc(x, y, radius, 0.0, std::f64::consts::TAU);
+        let _ = cr.fill();
+    });
+    area
+}
+
+/// A block of cards: one per thing (a brain), in its colour. A click on a card that has an id
+/// chooses it (`Act::Choose`); nothing is sent for that.
+fn cards(block: &Block, chosen: &str, chars: i32, tell: &Tell) -> gtk::Widget {
+    let whole = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    if !block.title.is_empty() {
+        whole.append(&label(&block.title, "abel-tile-title", chars));
+    }
+    if !block.help.is_empty() {
+        whole.append(&label(&block.help, "abel-tile-help", chars));
+    }
+    let flow = gtk::FlowBox::new();
+    flow.set_selection_mode(gtk::SelectionMode::None);
+    flow.set_homogeneous(true);
+    flow.set_min_children_per_line(if chars > 90 { 3 } else { 1 });
+    flow.set_max_children_per_line(if chars > 90 { 3 } else { 1 });
+    flow.set_row_spacing(12);
+    flow.set_column_spacing(12);
+    flow.add_css_class("abel-cards");
+    for card in &block.cards {
+        let one = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        one.add_css_class("abel-card");
+        one.add_css_class(match card.colour.as_str() {
+            "green" => "green",
+            "blue" => "blue",
+            "red" => "red",
+            _ => "plain",
+        });
+        if !card.id.is_empty() && card.id == chosen {
+            one.add_css_class("chosen");
+        }
+        let head = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        if !card.id.is_empty() {
+            head.append(&dot(&card.colour));
+        }
+        let words = gtk::Box::new(gtk::Orientation::Vertical, 1);
+        words.set_hexpand(true);
+        let name = gtk::Label::new(Some(&card.title));
+        name.add_css_class("abel-card-title");
+        name.set_xalign(0.0);
+        name.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        words.append(&name);
+        if !card.sub.is_empty() {
+            let sub = gtk::Label::new(Some(&card.sub));
+            sub.add_css_class("abel-card-sub");
+            sub.set_xalign(0.0);
+            sub.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            words.append(&sub);
+        }
+        head.append(&words);
+        if card.current {
+            head.append(&badge("IN USE", "accent", ""));
+        }
+        if let Some(stat) = &card.stat {
+            head.append(&ring(stat.percent, &card.colour));
+        }
+        one.append(&head);
+        if let Some(stat) = card.stat.as_ref().filter(|stat| !stat.label.is_empty()) {
+            one.append(&label(&stat.label, "abel-row-note", 30));
+        }
+        if !card.badges.is_empty() {
+            let badges = gtk::FlowBox::new();
+            badges.set_selection_mode(gtk::SelectionMode::None);
+            badges.set_homogeneous(false);
+            badges.set_max_children_per_line(6);
+            badges.set_row_spacing(4);
+            badges.set_column_spacing(4);
+            badges.add_css_class("abel-chips");
+            for text in &card.badges {
+                let one_badge = badge(text, "", "");
+                one_badge.set_halign(gtk::Align::Start);
+                badges.insert(&one_badge, -1);
+            }
+            one.append(&badges);
+        }
+        if !card.actions.is_empty() {
+            let line = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+            line.set_halign(gtk::Align::End);
+            line.set_valign(gtk::Align::End);
+            line.set_vexpand(true);
+            for action in &card.actions {
+                line.append(&button(action, tell));
+            }
+            one.append(&line);
+        }
+        if !card.id.is_empty() {
+            let click = gtk::GestureClick::new();
+            let (tell, id) = (tell.clone(), card.id.clone());
+            click.connect_released(move |_, _, _, _| tell(Act::Choose { card: id.clone() }));
+            one.add_controller(click);
+            one.set_cursor_from_name(Some("pointer"));
+        }
+        flow.insert(&one, -1);
+    }
+    whole.append(&flow);
+    whole.upcast()
 }

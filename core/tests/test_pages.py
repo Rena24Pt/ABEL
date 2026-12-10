@@ -275,6 +275,7 @@ def test_the_brains_page_has_a_card_per_brain_and_its_fields_belong_to_it(world)
     blocks = pages.build(agent, files, home, "brains")
     cards = next(b for b in blocks if b.kind == "cards" and b.title == "Brains").cards
     assert [c.id for c in cards] == ["local", "haiku"] and [c.colour for c in cards] == ["green", "red"]
+    assert not any("model" in b for c in cards for b in c.badges)  # the model is the card's second line already
     assert cards[1].sub == "small-one" and "never asks" in cards[1].badges and "on another machine" in cards[1].badges
     for card in cards:
         own = [b for b in blocks if b.of == card.id]

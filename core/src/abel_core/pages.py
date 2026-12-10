@@ -306,7 +306,8 @@ def _brain_card(agent: Any, brain: str, fields: tuple[settings.Field, ...]) -> C
     sub = " · ".join(part for part in (_value(model) if model is not None and model.value else "the server's own model",
                                        _value(kind) if kind is not None else "") if part)  # fmt: skip
     current = getattr(getattr(agent, "brain", None), "name", None) == brain
-    return Card(brain, brain, sub, colour, tuple(_brain_summary(fields).split(" · ")), None,
+    badges = tuple(part for part in _brain_summary(fields).split(" · ") if "model" not in part)
+    return Card(brain, brain, sub, colour, badges, None,
                 () if current else (Action("Use", f"/brain {brain}"),), current)  # fmt: skip
 
 

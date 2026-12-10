@@ -250,6 +250,10 @@ pub struct Chat {
     page_drawn: RefCell<(String, std::collections::HashMap<String, String>)>,
     /// The folded blocks the user opened (page/title), so that a redraw leaves them open.
     opened: RefCell<std::collections::HashSet<String>>,
+    /// The card chosen on each page (by page name), and the blocks of the page that is up: choosing
+    /// a card redraws from these, with nothing asked of the core.
+    card_chosen: RefCell<std::collections::HashMap<String, String>>,
+    page_blocks: RefCell<Vec<protocol::Block>>,
     /// Which corner she is in (for the behaviour page), and whether her overlay wants the readouts.
     corner_left: Cell<bool>,
     overlay_watches: Cell<bool>,
@@ -583,6 +587,8 @@ impl Chat {
             page_said: RefCell::new(String::new()),
             page_drawn: RefCell::new((String::new(), std::collections::HashMap::new())),
             opened: RefCell::new(std::collections::HashSet::new()),
+            card_chosen: RefCell::new(std::collections::HashMap::new()),
+            page_blocks: RefCell::new(Vec::new()),
             corner_left: Cell::new(false),
             overlay_watches: Cell::new(false),
             watching: Cell::new(false),
@@ -1028,11 +1034,14 @@ impl Chat {
                 _ => Vec::new(),
             }
         };
-        let chosen = pages::chosen_card(None, blocks);
+        let chosen = pages::chosen_card(self.card_chosen.borrow().get(page).map(String::as_str), blocks);
         let built = page_view::build(blocks, &chosen, &own, &self.page_said.borrow(), chars, &open, &tell);
         page_view::retype(&built, &drafts);
         self.page.set_child(Some(&built));
         self.page_drawn.replace((page.to_string(), pages::shown_values(blocks)));
+        if !std::ptr::eq(blocks.as_ptr(), self.page_blocks.borrow().as_ptr()) {
+            self.page_blocks.replace(blocks.to_vec());
+        }
         let adjustment = self.page.vadjustment();
         glib::idle_add_local_once(move || adjustment.set_value(at));
     }
@@ -1055,6 +1064,12 @@ impl Chat {
                 self.entry.set_position(-1);
             }
             page_view::Act::Set { field, value } => self.send(&ToCore::SettingsSet { field, value }),
+            page_view::Act::Choose { card } => {
+                let page = self.tab.get().name().to_string();
+                self.card_chosen.borrow_mut().insert(page.clone(), card);
+                let blocks = self.page_blocks.borrow().clone();
+                self.draw_page(&page, &blocks);
+            }
             page_view::Act::Fold { title, open } => {
                 let key = format!("{}/{title}", self.tab.get().name());
                 let mut opened = self.opened.borrow_mut();
