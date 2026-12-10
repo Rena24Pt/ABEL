@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core import rest
-from kiri_core.rest import LOOKS_TO_REST, LOOKS_TO_WAKE, RestMode, fullscreen_from, gpu_from
+from abel_core import rest
+from abel_core.rest import LOOKS_TO_REST, LOOKS_TO_WAKE, RestMode, fullscreen_from, gpu_from
 
 
 def mode() -> tuple[RestMode, list[bool]]:
@@ -186,12 +186,12 @@ def test_the_watcher_looks_until_stopped_and_survives_a_failed_look() -> None:
 # --- what the core does while resting ----------------------------------------------------------
 
 
-from kiri_core.agent import Agent, build_registry  # noqa: E402
-from kiri_core.audit import AuditLog  # noqa: E402
-from kiri_core.cloud import CloudConfig, CloudResult, CloudService  # noqa: E402
-from kiri_core.commands import run_text_command  # noqa: E402
-from kiri_core.ipc import IpcServer  # noqa: E402
-from kiri_core.permissions import Policy  # noqa: E402
+from abel_core.agent import Agent, build_registry  # noqa: E402
+from abel_core.audit import AuditLog  # noqa: E402
+from abel_core.cloud import CloudConfig, CloudResult, CloudService  # noqa: E402
+from abel_core.commands import run_text_command  # noqa: E402
+from abel_core.ipc import IpcServer  # noqa: E402
+from abel_core.permissions import Policy  # noqa: E402
 
 from fakes import FakeLLM, text  # noqa: E402
 from test_ipc import Client  # noqa: E402
@@ -231,7 +231,7 @@ def running(tmp_path: Path):
         audit, llm, models, backend = AuditLog(tmp_path / "audit.jsonl"), FakeLLM(*script), Models(), Backend()
         service = CloudService(policy, CloudConfig(), backend, audit) if cloud else None
         agent = Agent(llm, build_registry(policy), audit, policy=policy, models=models, cloud=service)
-        server = IpcServer(agent, tmp_path / f"kiri-{len(servers)}.sock")
+        server = IpcServer(agent, tmp_path / f"abel-{len(servers)}.sock")
         server.start()
         threading.Thread(target=server.serve_forever, daemon=True).start()
         servers.append(server)

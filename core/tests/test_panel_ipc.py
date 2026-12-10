@@ -1,4 +1,4 @@
-"""Tests for the panel's two messages: `kiri panel` reaching the avatar, and the readouts while a panel watches."""
+"""Tests for the panel's two messages: `abel panel` reaching the avatar, and the readouts while a panel watches."""
 
 from __future__ import annotations
 
@@ -10,11 +10,11 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core import cli, ipc
-from kiri_core.agent import Agent, build_registry
-from kiri_core.audit import AuditLog
-from kiri_core.ipc import PROTOCOL, IpcServer
-from kiri_core.permissions import Policy
+from abel_core import cli, ipc
+from abel_core.agent import Agent, build_registry
+from abel_core.audit import AuditLog
+from abel_core.ipc import PROTOCOL, IpcServer
+from abel_core.permissions import Policy
 
 from fakes import FakeLLM
 from test_chat_commands import Client
@@ -44,7 +44,7 @@ def served(tmp_path: Path, monkeypatch):
     policy = Policy.default(home=tmp_path / "home", etc=tmp_path / "etc")
     agent = Agent(FakeLLM(), build_registry(policy), AuditLog(tmp_path / "audit.jsonl"), policy=policy)
     source = Source()
-    server = IpcServer(agent, tmp_path / "kiri.sock", notify_path=tmp_path / "kiri-notify.sock", status=source)
+    server = IpcServer(agent, tmp_path / "abel.sock", notify_path=tmp_path / "abel-notify.sock", status=source)
     server.start()
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield server, source, tmp_path
@@ -54,7 +54,7 @@ def served(tmp_path: Path, monkeypatch):
 def notice(tmp_path: Path, message: dict) -> dict:
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.settimeout(5)
-        sock.connect(str(tmp_path / "kiri-notify.sock"))
+        sock.connect(str(tmp_path / "abel-notify.sock"))
         sock.sendall(json.dumps(message).encode() + b"\n")
         return json.loads(sock.recv(65536).split(b"\n")[0])
 
@@ -79,9 +79,9 @@ def quiet_for(her: Client, seconds: float, kind: str = "status") -> bool:
     return True
 
 
-def test_kiri_panel_reaches_the_avatar(served) -> None:
+def test_abel_panel_reaches_the_avatar(served) -> None:
     server, _, tmp_path = served
-    her = Client(tmp_path / "kiri.sock")
+    her = Client(tmp_path / "abel.sock")
     assert her.hello["protocol"] == PROTOCOL == 9
     for action in ("toggle", "open", "close"):
         assert notice(tmp_path, {"type": "panel", "action": action}) == {"type": "panel_done", "shown": True}
@@ -92,18 +92,18 @@ def test_without_an_avatar_it_says_so_and_the_command_tells_by_its_exit_code(ser
     server, _, _ = served
     assert notice(tmp_path, {"type": "panel", "action": "toggle"}) == {"type": "panel_done", "shown": False}
     assert cli.main(["panel"]) == 1  # the core answered, but nobody showed it
-    her = Client(tmp_path / "kiri.sock")
+    her = Client(tmp_path / "abel.sock")
     assert cli.main(["panel"]) == 0 and her.until("panel")["action"] == "toggle"
     assert cli.main(["panel", "close"]) == 0 and her.until("panel")["action"] == "close"
     assert cli.main(["panel", "sideways"]) == 2
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "nowhere"))
-    assert cli.main(["panel"]) == 1  # Mr. Kiri is not running
+    assert cli.main(["panel"]) == 1  # ABEL is not running
 
 
 @pytest.mark.parametrize("bad", [{"action": "explode"}, {}, {"action": "open", "extra": 1}, {"action": 5}])
 def test_a_bad_panel_message_is_refused(served, bad) -> None:
     server, _, tmp_path = served
-    her = Client(tmp_path / "kiri.sock")
+    her = Client(tmp_path / "abel.sock")
     assert notice(tmp_path, {"type": "panel", **bad})["type"] == "error" and quiet_for(her, 0.2, "panel")
 
 
@@ -116,7 +116,7 @@ def test_panel_messages_are_rate_limited(served, monkeypatch) -> None:
 
 def test_status_comes_at_once_and_then_again_while_watched(served) -> None:
     server, source, tmp_path = served
-    her = Client(tmp_path / "kiri.sock")
+    her = Client(tmp_path / "abel.sock")
     assert quiet_for(her, 0.2) and source.calls == 0  # nothing is looked up while no panel watches
     her.send({"type": "watch", "on": True})
     first = her.until("status")
@@ -130,7 +130,7 @@ def test_status_comes_at_once_and_then_again_while_watched(served) -> None:
 
 def test_watching_twice_does_not_double_the_readouts(served) -> None:
     server, source, tmp_path = served
-    her = Client(tmp_path / "kiri.sock")
+    her = Client(tmp_path / "abel.sock")
     her.send({"type": "watch", "on": True})
     her.send({"type": "watch", "on": True})
     her.until("status")
@@ -140,7 +140,7 @@ def test_watching_twice_does_not_double_the_readouts(served) -> None:
 
 def test_status_stops_when_the_avatar_goes(served) -> None:
     server, source, tmp_path = served
-    her = Client(tmp_path / "kiri.sock")
+    her = Client(tmp_path / "abel.sock")
     her.send({"type": "watch", "on": True})
     her.until("status")
     her.file.close()  # both: a socket with a file object on it stays open until the file is closed too
@@ -152,7 +152,7 @@ def test_status_stops_when_the_avatar_goes(served) -> None:
     again = None
     for _ in range(50):
         try:
-            again = Client(tmp_path / "kiri.sock")
+            again = Client(tmp_path / "abel.sock")
             break
         except OSError:
             time.sleep(0.1)
@@ -162,7 +162,7 @@ def test_status_stops_when_the_avatar_goes(served) -> None:
 def test_a_status_source_that_fails_sends_nulls_not_errors(served) -> None:
     server, source, tmp_path = served
     source.fail = True
-    her = Client(tmp_path / "kiri.sock")
+    her = Client(tmp_path / "abel.sock")
     her.send({"type": "watch", "on": True})
     assert her.until("status") == {"type": "status", **NOTHING}
     source.fail = False
@@ -177,7 +177,7 @@ def test_odd_values_from_the_source_are_cleaned(served) -> None:
     server, source, tmp_path = served
     source.__class__ = type("Odd", (Source,), {"__call__": lambda self: {"brain": 5, "model": "m" * 500, "gpu_used_mb": "many", "gpu_total_mb": -1, "resting": "yes", "extra": 1,
                                                                          "cpu_percent": 250, "gpu_percent": "9", "ram_used_mb": True, "ram_total_mb": 12.6}})  # fmt: skip
-    her = Client(tmp_path / "kiri.sock")
+    her = Client(tmp_path / "abel.sock")
     her.send({"type": "watch", "on": True})
     status = her.until("status")
     assert set(status) == {"type", *NOTHING}
@@ -188,7 +188,7 @@ def test_odd_values_from_the_source_are_cleaned(served) -> None:
 def test_watch_is_refused_on_the_notice_socket_and_a_bad_watch_on_the_main_one(served) -> None:
     server, source, tmp_path = served
     assert notice(tmp_path, {"type": "watch", "on": True})["type"] == "error" and source.calls == 0
-    her = Client(tmp_path / "kiri.sock")
+    her = Client(tmp_path / "abel.sock")
     for bad in [{"type": "watch"}, {"type": "watch", "on": "yes"}, {"type": "watch", "on": True, "every": 0.001}]:
         her.send(bad)
         assert her.until("error")["code"] == "bad_message"
@@ -218,13 +218,13 @@ def test_a_yes_is_passed_on_only_from_the_voice_service_after_the_users_key(serv
     import os
 
     mine = os.getpid()  # the test itself writes to the socket, so it plays the voice service
-    her = Client(served[2] / "kiri.sock")
+    her = Client(served[2] / "abel.sock")
     assert heard_by(her, served, {"text": "Yes.", "by": "key"}, lambda: mine) == {"type": "heard", "text": "Yes.", "answer": True}
     assert heard_by(her, served, {"text": "no", "by": "key"}, lambda: mine)["answer"] is False
 
 
 def test_a_yes_from_any_other_program_is_only_words(served) -> None:
-    her = Client(served[2] / "kiri.sock")
+    her = Client(served[2] / "abel.sock")
     assert "answer" not in heard_by(her, served, {"text": "yes", "by": "key"}, lambda: 1_999_999)  # not the voice service
     assert "answer" not in heard_by(her, served, {"text": "yes", "by": "key"}, lambda: None)  # no voice service at all
 
@@ -233,7 +233,7 @@ def test_a_yes_after_his_name_or_inside_a_sentence_is_only_words(served) -> None
     import os
 
     mine = os.getpid()
-    her = Client(served[2] / "kiri.sock")
+    her = Client(served[2] / "abel.sock")
     assert "answer" not in heard_by(her, served, {"text": "yes", "by": "wake"}, lambda: mine)  # anyone in the room can say her name
     assert "answer" not in heard_by(her, served, {"text": "yes"}, lambda: mine)
     assert "answer" not in heard_by(her, served, {"text": "yes open the config", "by": "key"}, lambda: mine)
@@ -245,14 +245,14 @@ def test_a_yes_after_his_name_or_inside_a_sentence_is_only_words(served) -> None
 @pytest.mark.parametrize(("args", "action"), [(["show"], "toggle"), (["hide"], "hide"), (["chat"], "chat")])
 def test_show_hide_and_chat_reach_the_avatar(served, monkeypatch, args, action) -> None:
     server, _, tmp_path = served
-    her = Client(tmp_path / "kiri.sock")
+    her = Client(tmp_path / "abel.sock")
     assert cli.main(args) == 0
     assert her.until("overlay") == {"type": "overlay", "action": action}
 
 
 def test_overlay_messages_are_fixed_words_and_only_from_the_notice_socket(served) -> None:
     server, _, tmp_path = served
-    her = Client(tmp_path / "kiri.sock")
+    her = Client(tmp_path / "abel.sock")
     for bad in [{"type": "overlay"}, {"type": "overlay", "action": "explode"}, {"type": "overlay", "action": "show", "x": 1}, {"type": "overlay", "action": ["show"]}]:
         assert notice(tmp_path, bad)["type"] == "error"
     her.send({"type": "overlay", "action": "show"})  # not the avatar's to send
@@ -278,7 +278,7 @@ def test_the_machines_load_is_read_from_proc_and_one_fixed_query() -> None:
 
 
 def test_a_brains_colour_is_the_owners_choice_or_follows_where_it_is(tmp_path) -> None:
-    from kiri_core.brains import BrainError, Brains
+    from abel_core.brains import BrainError, Brains
 
     path = tmp_path / "brains.toml"
     base = '[brains.main]\nkind = "tools"\nurl = "http://127.0.0.1:8080/v1"\n{main}\n[brains.far]\nkind = "tools"\nurl = "https://x.example.org/v1"\nlocation = "remote"\n{far}\n'
@@ -295,7 +295,7 @@ def test_a_brains_colour_is_the_owners_choice_or_follows_where_it_is(tmp_path) -
 
 def test_her_words_are_counted_out_at_the_voices_pace(served) -> None:
     server, _, tmp_path = served
-    her = Client(tmp_path / "kiri.sock")
+    her = Client(tmp_path / "abel.sock")
     link = server._avatar
     began = time.monotonic()
     server._pulse_words(link, "All done, Creator. `code` is **not** said `like this`.", 4.0)

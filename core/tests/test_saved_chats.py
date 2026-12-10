@@ -8,12 +8,12 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core import outgoing
-from kiri_core.agent import Agent, build_registry
-from kiri_core.audit import AuditLog
-from kiri_core.chats import Chats, ChatsError
-from kiri_core.memory import Memory
-from kiri_core.permissions import Policy
+from abel_core import outgoing
+from abel_core.agent import Agent, build_registry
+from abel_core.audit import AuditLog
+from abel_core.chats import Chats, ChatsError
+from abel_core.memory import Memory
+from abel_core.permissions import Policy
 
 from fakes import FakeLLM, calls, text
 
@@ -239,7 +239,7 @@ def test_a_cloud_answer_in_a_saved_chat_is_stored_too(make, store) -> None:
 
 # --- opening a chat again, starting one in a folder, the summary of the older part ----------------------
 
-from kiri_core.brains import BrainError  # noqa: E402
+from abel_core.brains import BrainError  # noqa: E402
 
 from test_trust import make as make_session  # noqa: E402
 
@@ -462,7 +462,7 @@ def test_the_summary_is_blanked_and_cut(make, store) -> None:
 
 # --- the commands: /save, /chats, /folder ------------------------------------------------------------------
 
-from kiri_core import chat_commands, commands  # noqa: E402
+from abel_core import chat_commands, commands  # noqa: E402
 
 
 def say(agent: Agent, line: str) -> str:
@@ -587,7 +587,7 @@ def test_opening_a_local_only_chat_on_a_remote_brain_is_refused_in_words(with_br
 def test_the_commands_are_listed_and_explained() -> None:
     names = [name for name, _, _ in commands.COMMANDS]
     assert {"/save", "/chats", "/folder"} <= set(names) and all(word in commands.HELP for word in ("/save", "/chats", "/folder"))
-    from kiri_core import guide
+    from abel_core import guide
 
     topic = guide.topics()["chats"]
     for word in ("/save", "/chats", "/folder", "local-only", "instructions", "not stored"):

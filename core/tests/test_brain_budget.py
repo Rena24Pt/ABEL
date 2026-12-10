@@ -8,15 +8,15 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core.__main__ import main
-from kiri_core.audit import AuditLog
-from kiri_core.brains import BrainError, Brains
-from kiri_core.cloud import CloudConfig, CloudResult, CloudService
-from kiri_core.context import Context
-from kiri_core.llm import ChatReply, ToolCall
-from kiri_core.permissions import Policy
-from kiri_core.session import Session
-from kiri_core.tools import ToolError
+from abel_core.__main__ import main
+from abel_core.audit import AuditLog
+from abel_core.brains import BrainError, Brains
+from abel_core.cloud import CloudConfig, CloudResult, CloudService
+from abel_core.context import Context
+from abel_core.llm import ChatReply, ToolCall
+from abel_core.permissions import Policy
+from abel_core.session import Session
+from abel_core.tools import ToolError
 
 from fakes import FakeLLM
 
@@ -219,7 +219,7 @@ def test_the_terminal_shows_what_an_answer_cost_and_the_prices(tmp_path) -> None
 
 
 def test_the_guide_explains_prices() -> None:
-    from kiri_core import guide
+    from abel_core import guide
 
     section = guide.topics()["brains"]
     assert "usd_per_mtok_in" in section and "usd_per_mtok_out" in section and "budget_per_day" in section

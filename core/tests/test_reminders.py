@@ -12,11 +12,11 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core.agent import Agent, build_registry
-from kiri_core.audit import AuditLog
-from kiri_core.permissions import Policy
-from kiri_core.reminders import Reminders, main
-from kiri_core.tools import PermissionLevel, ToolError, ToolRegistry
+from abel_core.agent import Agent, build_registry
+from abel_core.audit import AuditLog
+from abel_core.permissions import Policy
+from abel_core.reminders import Reminders, main
+from abel_core.tools import PermissionLevel, ToolError, ToolRegistry
 
 from fakes import FakeLLM, text
 
@@ -45,7 +45,7 @@ def dirs(tmp_path: Path) -> dict[str, Path]:
             "bin": tmp_path}  # fmt: skip
 
 
-def make(dirs, *, systemctl_exit: int = 0, busctl_exit: int = 0, python: str = "/opt/my apps/kiri/python") -> Reminders:
+def make(dirs, *, systemctl_exit: int = 0, busctl_exit: int = 0, python: str = "/opt/my apps/abel/python") -> Reminders:
     return Reminders(
         state_dir=dirs["state"],
         unit_dir=dirs["units"],
@@ -72,14 +72,14 @@ def test_add_writes_the_reminder_and_a_persistent_timer(reminders, dirs) -> None
     r = reminders.add("Call the dentist", datetime(2026, 11, 29, 18, 0))
     stored = json.loads((dirs["state"] / f"{r.id}.json").read_text())
     assert stored["text"] == "Call the dentist" and stored["due"] == "2026-11-29T18:00:00"
-    timer = (dirs["units"] / f"kiri-reminder-{r.id}.timer").read_text()
+    timer = (dirs["units"] / f"abel-reminder-{r.id}.timer").read_text()
     assert "OnCalendar=2026-11-29 18:00:00" in timer
     assert "Persistent=true" in timer  # a reminder missed while the PC was off fires at the next login
     assert "WantedBy=timers.target" in timer
-    service = (dirs["units"] / f"kiri-reminder-{r.id}.service").read_text()
+    service = (dirs["units"] / f"abel-reminder-{r.id}.service").read_text()
     assert "Type=oneshot" in service
-    assert f'ExecStart="/opt/my apps/kiri/python" -m kiri_core.reminders fire {r.id}' in service  # the space is quoted
-    assert calls(dirs) == ["--user daemon-reload", f"--user enable --now kiri-reminder-{r.id}.timer"]
+    assert f'ExecStart="/opt/my apps/abel/python" -m abel_core.reminders fire {r.id}' in service  # the space is quoted
+    assert calls(dirs) == ["--user daemon-reload", f"--user enable --now abel-reminder-{r.id}.timer"]
 
 
 def test_the_reminder_text_never_reaches_a_unit_file(reminders, dirs) -> None:
@@ -92,7 +92,7 @@ def test_the_reminder_text_never_reaches_a_unit_file(reminders, dirs) -> None:
 
 def test_paths_with_special_characters_are_escaped_for_systemd(dirs) -> None:
     r = make(dirs, python='/weird/50% "quoted" $HOME/python').add("x", datetime(2026, 11, 29, 18, 0))
-    service = (dirs["units"] / f"kiri-reminder-{r.id}.service").read_text()
+    service = (dirs["units"] / f"abel-reminder-{r.id}.service").read_text()
     assert r'ExecStart="/weird/50%% \"quoted\" $$HOME/python" -m' in service
 
 
@@ -106,7 +106,7 @@ def test_if_systemd_refuses_nothing_is_left_behind(dirs) -> None:
     with pytest.raises(ToolError) as info:
         make(dirs, systemctl_exit=1).add("x", datetime(2026, 11, 29, 18, 0))
     assert info.value.code == "reminder_failed"
-    assert not list(dirs["state"].glob("*.json")) and not list(dirs["units"].glob("kiri-reminder-*"))
+    assert not list(dirs["state"].glob("*.json")) and not list(dirs["units"].glob("abel-reminder-*"))
 
 
 def test_list_is_sorted_and_marks_overdue_ones(reminders) -> None:
@@ -122,8 +122,8 @@ def test_cancel_removes_the_timer_and_the_reminder(reminders, dirs) -> None:
     r = reminders.add("x", datetime(2026, 11, 29, 18, 0))
     reminders.cancel(r.id)
     assert reminders.list() == []
-    assert not list(dirs["units"].glob("kiri-reminder-*"))
-    assert f"--user disable --now kiri-reminder-{r.id}.timer" in calls(dirs)
+    assert not list(dirs["units"].glob("abel-reminder-*"))
+    assert f"--user disable --now abel-reminder-{r.id}.timer" in calls(dirs)
 
 
 @pytest.mark.parametrize("bad", ["nope", "../../etc/passwd", "", "ABCDEF123456", "a" * 13])
@@ -140,8 +140,8 @@ def test_fire_sends_a_notification_and_cleans_up(reminders, dirs) -> None:
     notify = next(line for line in calls(dirs) if "Notify" in line)
     assert "org.freedesktop.Notifications" in notify and "ABEL" in notify
     assert "Call &lt;b&gt;the&lt;/b&gt; dentist &amp; smile" in notify  # markup in the text is shown, not interpreted
-    assert reminders.list() == [] and not list(dirs["units"].glob("kiri-reminder-*"))
-    assert f"--user disable --now kiri-reminder-{r.id}.timer" in calls(dirs)
+    assert reminders.list() == [] and not list(dirs["units"].glob("abel-reminder-*"))
+    assert f"--user disable --now abel-reminder-{r.id}.timer" in calls(dirs)
 
 
 def test_a_reminder_that_could_not_be_shown_is_kept(dirs) -> None:

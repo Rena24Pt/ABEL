@@ -25,7 +25,7 @@ pub enum Size {
 /// Something that asks for the panel.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Request {
-    /// The key (`kiri panel`): it means "the panel", so it opens the full size and closes it again.
+    /// The key (`abel panel`): it means "the panel", so it opens the full size and closes it again.
     Toggle,
     Open,
     Close,

@@ -1,0 +1,700 @@
+# ABEL: user guide
+
+How to use ABEL and how to set her up. Inside the dev terminal, `/guide` lists these topics and
+`/guide TOPIC` shows one of them.
+
+## Start
+
+What you need running, and how to start a conversation.
+
+1. Start your local model server (for example PolyStrata) with a model loaded.
+2. Start ABEL:
+
+   ```bash
+   cd core
+   uv run python -m abel_core
+   ```
+
+   If you have no `brains.toml` yet (see `/guide brains`), tell her where the server is first:
+   `export ABEL_LLM_BASE_URL=http://127.0.0.1:8080/v1`.
+3. Type a question in plain words. Examples:
+   - "Can you find my fish config file?"
+   - "Do you know where the phrase movewindow is? In which file?"
+   - "What's the state of this repo?" (after `/cd` into it)
+   - "Remind me at 18:00 to call the dentist."
+   - "Which folder takes the most space, not counting Steam and its games?"
+   - "Which app is using the most of my system resources?"
+
+Under each answer, the lines starting with `·` are the tools that actually ran. Those lines come from
+ABEL's own record, not from what the model says: trust them over the text.
+
+To ask one question without opening the terminal: `uv run python -m abel_core "where is my hyprland config?"`.
+
+## Commands
+
+Everything that starts with `/` is a command for ABEL herself; it is never sent to the model.
+
+**Choosing instead of typing.** In the chat box, press Enter on a command that still needs something
+(`/model`, `/brain`, `/cloud`, `/rest`, `/memory`, `/guide`, `/cd`, or just `/` for all of them) and she shows
+the choices. Move with the up and down arrows, Enter picks, Backspace or the left arrow goes back a step, Esc
+closes; a click works too. `/cloud` leads you through the brain, the mode and the folder, then leaves the line
+ready for you to type the task. Start typing and the choices go away. Typing a whole command yourself still
+works exactly as before, and a picked command is the same command: same checks, same confirmations, same log.
+
+| Command | What it does |
+|---|---|
+| `/help` | the short list of commands |
+| `/guide`, `/guide TOPIC` | this guide, or one topic of it |
+| `/cd`, `/cd PATH` | show or set the current folder: what "here" and "this repo" mean |
+| `/brain`, `/brain NAME` | list the brains, or switch the one you talk to (starts a new conversation) |
+| `/brain add` | create a new brain: she asks a few questions and writes it after your yes |
+| `/brain key NAME` | store an API key for brains that need one; typed hidden, never shown or logged |
+| `/load`, `/load NAME` | list the local models, or load one. ABEL never picks a model herself: with none loaded, a question brings back the one you used last |
+| `/unload` | free the model's memory (for a game, for example). It stays free until you ask her something or use `/load` |
+| `/model`, `/model NAME`, `/model unload` | list the models on the current brain's server, switch, or free the GPU memory |
+| `/memory`, `/memory forget N` | what she remembers about you, each fact with its number; remove fact number N (see `/guide memory`) |
+| `/rest`, `/rest on`, `/rest off` | is she resting? Rest now (the model leaves the GPU), or wake her. She rests by herself while a game runs: see `/guide rest` |
+| `/cloud [options] TASK` | send a task straight to a cloud agent (see `/guide cloud`) |
+| `/reset` | forget the conversation, including the cloud one |
+| `/clear` | the same as `/reset`: the chat is wiped and the next message starts with an empty context |
+| `/quit` | leave (Ctrl-D works too) |
+
+Ctrl-C cancels the question that is running. It does not close the terminal.
+
+## Confirmations
+
+Reading never asks. Anything that changes something, or sends something out, asks first:
+
+```text
+┌ Confirm: Commit these files?
+│ Repository: ~/Projects/demo
+│ Files: modified: notes.txt
+│ Message: Add dentist reminder to notes
+│ Hooks: pre-commit, commit-msg (in ~/.config/git/hooks)
+└ Go ahead? [y/N]
+```
+
+- Only `y` or `yes` means yes. Enter, anything else, Ctrl-D and Ctrl-C all mean no.
+- The box shows exactly what will happen: the files, the text, the link, the command an app runs.
+- Some requests are refused before you are asked, because they could never be allowed: a private file in
+  a commit, a secret in a cloud task, a path outside the folders she may use.
+- After a no, she tells the model you declined; nothing was done.
+
+What asks: git commit and push, opening files, links and apps, notes, reminders, and every cloud task.
+
+## Brains
+
+A **brain** is a model ABEL can think with. Each brain has a name, its own settings and its own tools,
+so you can give a small or less trusted model fewer abilities than your main one.
+
+You can also just ask her: "change to cloud mode", "go back to the local model", "switch to NAME". She shows
+where that brain is and what will be sent there, and asks first; the change comes right after her answer and
+starts a fresh conversation. Asked which brain or model she is, she says the one she is really using.
+
+There are two kinds:
+
+- `kind = "tools"`: any server that speaks the OpenAI chat API (PolyStrata, LM Studio, llama.cpp, Ollama).
+  You talk to it directly, and it works through ABEL's typed tools.
+- `kind = "claude-code"`: a cloud agent (Claude Code). You do not chat with it; you send it a task with
+  `/cloud`, or the local model proposes one. See `/guide cloud`.
+- `kind = "codex"`: a second cloud agent, OpenAI's Codex, on your ChatGPT login. Used the same way:
+  `/cloud --brain codex TASK`. It has read-only and workspace modes, no full mode. What differs:
+  - it sees **only** the folders you share (the rest of the disk is closed to it, not just the private
+    places), and private files inside a shared folder are closed one by one before it starts;
+  - its commands have no network and it has no web search, in either mode;
+  - it reports tokens, not money, so its runs are not counted in the budget;
+  - none of your own Codex setup is loaded: no config, AGENTS.md, hooks, plugins, skills or memories;
+  - a very large folder, or one holding hundreds of private files, is refused: share a more specific one.
+
+### Creating a brain
+
+Brains live in `~/.config/abel/brains.toml`. Each `[brains.NAME]` block is one brain. A complete example:
+
+```toml
+[defaults]
+chat = "main"                  # the brain you talk to when ABEL starts
+cloud = "claude"               # the cloud agent used when none is named
+
+[brains.main]
+kind = "tools"
+url = "http://127.0.0.1:8080/v1"
+
+[brains.reader]                # a second brain that can only look, never change
+kind = "tools"
+url = "http://localhost:1234/v1"
+model = "qwen-small"           # optional: a model name; empty means "whatever the server has loaded"
+timeout_s = 30                 # optional: seconds to wait for an answer
+tools = ["files", "system"]    # optional: the tool groups it gets; leave out for all of them
+
+[brains.claude]
+kind = "claude-code"
+model = "sonnet"
+budget_per_request = 0.50      # in your currency (see /guide settings)
+
+[brains.strong]
+kind = "claude-code"
+model = "opus"
+modes = ["read_only"]          # this one may only read, never work in the workspace
+budget_per_request = 1.50
+timeout_s = 600
+```
+
+The easy way to add a brain is `/brain add` (or `/brain add NAME`). ABEL asks what kind it is, its
+address or model, which tool groups or modes it gets, and its limits; Enter skips an optional answer. She
+then shows the block she would write and adds it to the file only after you answer `y`. The rest of the
+file, your comments included, stays as it is, and the new brain can be used at once.
+
+By hand: copy a block, give it a new name (lowercase letters, digits, `-` and `_`), change the values,
+and start ABEL again. `/brain` then lists it and `/brain NAME` switches to it.
+
+**From the chat box.** Enter on `/brain`, then "add a brain", and pick the kind; or write it in one line, the
+name last:
+
+```
+/brain add --kind tools --url http://localhost:1234/v1 qwen
+/brain add --kind tools --url https://api.example.com/v1 --model big-1 --key example bigone
+/brain add --kind claude-code --model opus --modes read_only strong
+/brain add --kind codex mycodex
+```
+
+She shows what will be written and adds it after your yes. `/brain remove NAME` takes one away, also after a
+yes; the brain she starts on, the one for `/cloud` and the rest stand-in cannot be removed until you choose
+another for that. An API key is stored with `/brain key NAME`: the line you type it in is masked.
+
+### Tool groups
+
+`tools = [...]` chooses what a `tools` brain is offered. A tool that is not offered cannot be called.
+
+| Group | What it contains |
+|---|---|
+| `files` | find files, search inside files, read a file, list a folder |
+| `git` | status, diff and log; commit and push (those two ask first) |
+| `open` | open a file, folder, link or installed app (asks first); list the installed apps |
+| `system` | memory, disk and GPU right now; what takes up the disk space in a folder; which apps use the most memory, CPU and video memory; the system map, if you have one |
+| `notes` | add a note; create or change notes in your notes folder (asks first) |
+| `reminders` | set, list and cancel reminders (setting and cancelling ask first) |
+| `memory` | remember a fact about you, or forget one (both ask first). Only for brains on this PC |
+| `cloud` | propose sending a hard task to the cloud agent (asks first) |
+
+### Local and remote
+
+A brain counts as **local** only if its address is this machine (`127.0.0.1`, `localhost`). If the server
+is on another machine, even one you own, you must say so:
+
+```toml
+[brains.homelab]
+kind = "tools"
+url = "http://192.0.2.10:8080/v1"
+location = "remote"
+```
+
+A remote brain works like a local one, with the same typed tools, but whatever it is told and whatever
+its tools read is sent over the network. So the cloud rules apply to it:
+
+- `/brain NAME` asks you to confirm first, and shows the address and whether the connection is encrypted
+  (`https`) or not (`http`). Enter means no.
+- Local-only folders do not exist for it: it cannot read, list or search them. It is not offered the
+  system map, nor a notes file or notes folder that lies inside a local-only folder.
+- Text shaped like a secret (a password line, a key, a token) is not sent: a message of yours that contains
+  one is refused, and a tool result that contains one is withheld from the brain.
+- ABEL always starts on a brain on this machine; `defaults.chat` cannot be a remote one.
+- `/model` is not available while you talk to it.
+
+Use `https`, or a private network such as a VPN, when the server is not on your own network.
+
+### Trust
+
+A brain that is not on this PC has a trust setting of its own. You decide which brains you trust and how far:
+
+```toml
+[brains.haiku]
+kind = "claude-code"
+model = "haiku"
+ask = "never"                 # "always" (default), "session" or "never"
+folders = ["~/Projects/demo"] # what it may read without being told each time
+local_only = false            # true: it may be given your local-only folders too
+
+[defaults]
+rest = "haiku"                # who answers while ABEL rests (see /guide rest)
+```
+
+- `ask` is how often you get the "this leaves your machine" card for that brain: every time, the first
+  time after ABEL starts, or never. It only covers sending *your own* request out. A request the local
+  model proposes always asks, and anything that changes something still shows its own card.
+- `folders`: for a cloud agent, folders shared with every read-only task; for a chat brain on another
+  machine, the only folders its tools can see.
+- `local_only`: off unless you turn it on for that brain.
+- Always the same, whatever the trust: the privacy rules (keys, `~/.ssh`, browser profiles), the budgets,
+  and the audit log, which records every request and whether you were asked.
+
+### API keys
+
+Some servers, such as a model provider on the internet, need an API key. The key never goes into
+`brains.toml`. A brain only names it:
+
+```toml
+[brains.venice]
+kind = "tools"
+url = "https://api.example.org/v1"
+location = "remote"
+model = "big-model"            # a brain with a key must name its model
+key = "venice"                 # the name of the key, not the key itself
+```
+
+Store the key with `/brain key venice`. ABEL asks for it and what you type or paste is not shown. It
+is saved **sealed**, one file per key in `~/.config/abel/keys/`: encrypted by systemd with a secret of this PC
+(its TPM chip, where it has one) and bound to your user. Such a file cannot be opened on another machine, from a
+copied or stolen disk, or from a backup, and opening it here needs no password. The folder is one none of her
+tools can read. A program that already runs as you on this PC could still ask for the key: nothing that lets
+her use it unattended can prevent that. On a system that cannot seal, the key goes into a plain file
+(`keys.toml`, readable only by you) and `/brain` says "NOT sealed".
+
+The key is never printed or written to the audit log, and it is sent to that brain's address only: a remote
+brain with a key must use `https`, and redirects to another address are not followed.
+
+`/brain` shows for each brain whether its key is stored or missing. Several brains can share one key
+name, for example two models at the same provider. To replace a key, run `/brain key NAME` again.
+
+### Prices and budget
+
+A model you pay for per token can be given its prices, as providers list them: US dollars per million
+tokens, for what goes in and for what comes out.
+
+```toml
+[brains.venice]
+# ... kind, url, location, model, key as above
+usd_per_mtok_in = 0.50
+usd_per_mtok_out = 2.00
+budget_per_request = 0.10      # optional, in your currency; default: budget_per_request in cloud.toml
+```
+
+With prices set, ABEL counts every call to that brain and shows under each answer about what it
+cost. Two caps apply, the same ones the cloud agent has:
+
+- **per day:** `budget_per_day` in `cloud.toml` is shared by the cloud agent and all priced brains. Once
+  it is reached, a priced brain is not asked again until tomorrow. Brains on your own machine cost
+  nothing and keep working.
+- **per request:** when one request (which can take several calls) reaches its budget, she stops and says
+  so. The check is made between calls, so the last call can go a little over.
+
+The amounts are estimates from the token counts the server reports; your provider's bill is what counts.
+A brain with a key but without prices is not counted at all, and `/brain` says so.
+
+### Rules worth knowing
+
+- The file is read strictly. A typo in a key, an unknown kind or tool group, or a wrong address stops
+  ABEL at start with a message saying what is wrong. Nothing is silently ignored.
+- Switching brains starts a new conversation: what one brain was told is not handed to the next.
+- With no `brains.toml` at all there is one brain called `local`, built from the `ABEL_LLM_BASE_URL`,
+  `ABEL_LLM_MODEL` and `ABEL_LLM_TIMEOUT_S` environment variables, with every tool group.
+- A new model is not automatically good at using tools. Check it first with the evaluation:
+  `uv run python -m abel_core.evaluation --brain NAME` (without `--brain`: the model from the environment
+  variables). It runs everyday requests on a made-up home folder, so none of your files are sent, and
+  writes a report. On a paid brain it costs a little: about 40 short requests.
+
+### Showing her an image
+
+A brain whose model takes images can be shown one. Switch "Can look at images" on for that brain (the BRAINS
+page; it asks once). Then, in the chat:
+
+- the **+** beside the entry line opens the desktop's file window: choose up to four images (the chat steps
+  aside while it is open and comes back when you have chosen or closed it);
+- **Ctrl+V** with a picture on the clipboard (a screenshot, a copied image);
+- typed instead: `/attach` opens the same file window, `/attach PATH` names a file, `/paste` takes the
+  clipboard's picture, `/attach clear` drops what is waiting (so does the "drop" beside the waiting line).
+
+What waits is shown above the entry line and goes with your next message. PNG, JPEG and WebP, up to 5 MB each,
+up to four at a time. She still sees them for your next three questions, then they are let go; `/clear` lets
+them go at once.
+
+To a brain on another machine they are sent only after your yes, on a card that names each image and where it
+goes (as often as that brain asks for anything). A file from one of the private places is refused, and one
+from a local-only folder stays here unless that brain's profile opens those folders. A brain that cannot look
+at images is not sent any: she says so, and the images keep waiting while you change brain. Images are not
+kept in saved chats or notes.
+
+## Cloud
+
+For tasks that are too big for the local model, ABEL can use a cloud agent (Claude Code, with your
+own login). Nothing is sent without a confirmation that shows exactly what leaves your machine.
+
+Two ways to use it:
+
+- The local model proposes it when a task is too big ("review all the code in this project"). You see a
+  confirmation and decide.
+- You send a task yourself:
+
+  ```text
+  /cloud --folder ~/Projects/demo review this code and list its design problems
+  ```
+
+Options for `/cloud`, all before the task text:
+
+| Option | Meaning |
+|---|---|
+| `--brain NAME` | which cloud brain to use (default: `defaults.cloud` in `brains.toml`) |
+| `--mode read-only`, `--mode workspace` or `--mode full` | see below (default: read-only) |
+| `--model NAME` | another model for this one request |
+| `--budget AMOUNT` | a spending cap for this one request, in your currency |
+| `--folder PATH` | a folder it may read; repeat it for more folders (read-only mode) |
+| `--new` | start a new cloud conversation instead of continuing the last one |
+
+The two modes:
+
+- **read-only**: it can read the folders you share and nothing else. It changes nothing.
+- **workspace**: it can write files, run code and use the web, inside a sandbox. Its commands see and write
+  only your workspace folder (`~/AbelWorkspace` by default); the rest of your home folder does not exist
+  for them. Copy what it needs into the workspace first. Only you can choose this mode.
+- **full mode**: a brain you trust works in your real folder, the one you are in (`/cd FOLDER` first). Only you
+  can start it, and only with a brain whose profile lists it (`modes = ["read_only", "full"]`).
+  - Every step that changes or runs something comes to you as a card with the exact command or file. Yes or
+    no; no answer is a no; there is no "yes to everything". Commands that only read (`ls`, `cat`,
+    `git status`) run without a card.
+  - Refused without asking, whatever you would say: root (`sudo`), system settings, disks and power, forced
+    pushes, anything under the privacy rules, and writing outside that folder.
+  - Its commands also run inside a sandbox: they cannot read the private places, cannot write outside the
+    folder, and reach only the allowed domains.
+  - A run ends after 30 approvals or 15 minutes, besides the money budget.
+
+Money: every request has a cap, and there is a cap per day. The amounts shown are estimates. Once the
+day's cap is reached, new cloud requests are refused until tomorrow.
+
+### Notes, and the VPN tunnel
+
+- "Open the note about WAN and LAN": she finds the note's file and opens it in Obsidian (`open_note`). It has
+  to be a `.md` file inside your Obsidian vault.
+- "Turn the VPN on", "is the tunnel up?": set the tunnel's name once (PRIVACY page, "VPN tunnel she may
+  switch": the connection's name as NetworkManager shows it). Then she can say whether it is on, and turn it
+  on or off after your yes. She can touch that one connection and nothing else about the network.
+- Opening an app, a file or a note needs no yes any more, unless she has just read a file's content in the
+  same request. The switches are on the PRIVACY page under "Don't ask first".
+
+## Privacy
+
+What ABEL may and may not touch.
+
+- **Readable:** your home folder and `/etc`.
+- **Never readable:** SSH and GPG keys, keyrings, browser profiles, caches, `.env` files, private key files,
+  password stores, shell history, and whatever you add under `[deny]` in `policy.toml`.
+- **Local-only folders** (`[local_only]`), typically your notes: the local model may read them, but they
+  are never proposed to the cloud. After a conversation has read from one, the model can no longer send
+  anything out from that conversation (no cloud task, no link) until you type `/reset`. You can still share
+  such a folder yourself with `/cloud --folder`.
+- **No shell.** The local model cannot run commands. It can only pick from the typed tools.
+- **The audit log** (`~/.local/state/abel/audit.jsonl`) records every request, tool call, confirmation and
+  cloud run with its cost. It never contains file contents or answers.
+
+## Notes
+
+Notes and reminders.
+
+- "Note that the dentist is on Monday at 10" appends a dated line to your notes file.
+- "Create a note about UDP in my vault" and "in my TCP note, change two-way to three-way" create or change
+  notes inside the folders you marked as editable. A note is never overwritten; a change must match the
+  old text exactly once; a copy of the old note is kept in `~/.local/state/abel/undo/`.
+- "Remind me at 18:00 to call the dentist" or "remind me in 20 minutes" sets a reminder. At that time ABEL
+  appears and shows it on her card; when she is not running you get a desktop notification
+  instead. Reminders survive a restart: one you missed while the PC was off appears when you log in again. "Which reminders do I have?" lists them; "cancel the dentist reminder" removes one.
+
+Where the notes file and the editable folders are is set in `policy.toml` (see `/guide settings`).
+
+**Your own scripts can speak through her.** In a shell, a script or a cron job:
+
+```
+abel notify "The backup is done."
+abel notify --title "Backup" "3 files could not be copied."
+```
+
+She appears on the monitor you are using and shows the text on her card, where it stays until you put her away. The text is only shown: it
+is never read by a model and cannot start anything. Without her running, the same command sends an ordinary
+desktop notification (`--no-fallback` turns that off). At most six notices a minute are shown, 500 characters
+each. With do-not-disturb on (`/quiet`) the notice still appears in the chat box, but she stays where she is.
+
+## Sessions
+
+Other agents at work: ABEL can mirror your coding-agent sessions (Claude Code, Codex).
+
+- While one works, her chat box says so ("Claude Code is working in PROJECT").
+- When one **needs your OK**, she appears and says so on her card.
+- When one finishes a real piece of work (45 seconds or more) or fails, she tells you. A quick answer is not
+  worth a word.
+- She learns this from the agent's own hooks, which call `abel session working`, `waiting`, `done`, `error` or
+  `gone`. That command passes on the state and the name of the project folder and nothing else: not your
+  prompt, not the agent's output, no file. It prints nothing and never fails, so it cannot disturb the agent.
+- For Claude Code the hooks go into its settings file (`~/.claude/settings.json`), each as a background
+  (`"async": true`) command: `UserPromptSubmit` and `PostToolUse` run `abel session working`,
+  `PermissionRequest` runs `abel session waiting`, `Stop` runs `abel session done`, `StopFailure` runs
+  `abel session error`, and `SessionEnd` runs `abel session gone`. `PostToolUse` is what tells her that you
+  answered a permission question and the work goes on.
+
+## Voice
+
+Talking to ABEL and hearing her answer. Everything runs on this PC.
+
+- **Push-to-talk.** Press the key bound to `abel listen`, say what you want, and stop talking: she takes it
+  from there. Press again to end it early. What she heard appears in the chat box with a microphone mark and is
+  handled exactly like a typed message (same confirmations). A spoken sentence is never run as a `/command`.
+- **While she listens** she comes to the monitor you are on, opens the chat box, and shows a microphone on her
+  screen.
+- **How she "talks".** By default in blips: short soft sounds for the letters of her answer, while the chat
+  box types the text out in step with them. `sound = "voice"` gives her a spoken voice instead. `speak`
+  says which answers get sound at all. `abel hush` stops her at once; `abel say "text"` makes her say
+  something.
+- **Wake phrase (optional).** With `wake_word = true` she listens all the time for a sentence that begins with
+  "ABEL" ("ABEL, how much disk space is free?"; or just "ABEL", and then your request). Other talk
+  is recognised on this PC and dropped at once. It is off unless you turn it on.
+- **Settings** are in `voice.toml` next to the other settings files (all optional):
+
+```toml
+sound = "blips"               # "blips" (short sounds in step with the text) or "voice" (spoken)
+blip_pitch = 300              # how high the blips are, in Hz: 150 (low) to 800 (high)
+voice = "en_GB-alan-medium"   # for sound = "voice": a Piper voice installed in the voice data folder
+wake_word = false             # true: listen all the time for "ABEL ..."
+speak = "spoken"              # which answers get sound: "spoken" (asked aloud), "all" or "none"
+microphone = ""               # a PipeWire source name; empty: the default microphone
+volume = 0.4                  # how loud she speaks, 0.05 to 1.0
+pace = 1.0                    # 0.7 (fast) to 1.5 (slow)
+expression = 0.667            # 0.2 (flat, steady) to 1.2 (lively, less even)
+```
+
+  After a change, restart the voice service.
+- **Choosing her voice.** `abel voices` lists the installed voices (her is marked). `abel say --voice NAME
+  "Good evening, sir."` says one sentence in another voice so you can compare. `abel-voice use NAME` makes
+  one her (it sets `voice` in `voice.toml`).
+- **More voices.** Her voice is a Piper voice: one model file per voice, each made from one speaker's
+  recordings. The catalogue, with a sample of every voice to listen to, is at
+  <https://rhasspy.github.io/piper-samples/>. `abel-voice install NAME` downloads one by the name shown there
+  (for example `en_GB-cori-medium`). Names end in the quality: `low`, `medium` or `high`; `high` sounds
+  better where a voice has it and is a little slower to make.
+- If she hears nothing, check that the microphone is not muted (many have a button) and is the default input.
+
+### The online voice (ElevenLabs)
+
+Instead of the voice made on this machine, her spoken answers can be made by ElevenLabs. That sends the
+answer's text to them and is billed by the character, so it is off until you choose it:
+
+1. Store the key: `/brain key elevenlabs` (typed hidden, kept sealed, never shown).
+2. On the VOICE page, set "Online voice: which one" to the voice's id from your ElevenLabs voice library.
+3. Set "How she talks" to `elevenlabs`. This asks with a card, once.
+
+What is sent: only answers she says aloud (with "those you asked by voice", only push-to-talk answers), as
+plain words without code blocks, at most the first 600 characters. What is never sent: an answer from a
+conversation that read your local-only folders, or one that carries something that looks like a secret; she
+says those with the local voice. The same happens when the key is missing or refused, when ElevenLabs does
+not answer within a few seconds, and when the month's characters (a setting, 20,000 unless you change it) are
+used up: she tells you once and carries on with the local voice. The VOICE page shows how much of the month
+is used. ElevenLabs keeps the text it is sent unless you are on a plan with its zero-retention mode.
+
+## Rest
+
+Rest mode: while you play, ABEL gives the graphics card back.
+
+- **By herself.** When a window is fullscreen and the GPU is busy for about 20 seconds, she takes it that a game
+  is running: the local model is unloaded (its video memory is what the game needs) and she rests. A film in
+  fullscreen does not do this: the GPU stays calm. About 30 seconds after nothing is fullscreen any more she is
+  back; the model returns with your next question.
+- **Asking her something meanwhile.** The model stays unloaded. If you named a rest brain (`rest = "NAME"`
+  under `[defaults]` in `brains.toml`), that brain answers in her place: a chat brain on another machine takes
+  over the conversation, a cloud agent answers each question in her manner. Whether you are asked first is that
+  brain's own `ask` setting (see `/guide brains`). Without a rest brain, your question is offered to the default
+  cloud agent with its usual card, and on a no she tells you she is resting.
+- **You decide.** `/rest on` rests now and until `/rest off`. `/rest off` wakes her; if she was wrong about a
+  game, she then leaves that fullscreen window alone until it is gone. `/rest` says which it is.
+- `/load NAME` still loads a model whenever you say so, resting or not.
+
+## Memory
+
+What ABEL remembers about you from one conversation to the next.
+
+- "Remember that my cat is called Miso" or "I prefer short answers, remember that": she shows you the exact
+  sentence she would keep and asks for a yes. Nothing is ever saved without that yes.
+- "Forget that I have a cat" removes a fact, again after a yes. `/memory` lists everything she remembers with
+  its number, and `/memory forget 3` removes fact 3 straight away.
+- A fact is one short sentence (at most 200 characters), and she keeps at most 100 of them. Passwords, keys and
+  tokens are refused; longer things belong in a note.
+- The facts live in `~/.local/state/abel/memory.db` on this PC. They are shown to a brain on this PC with
+  every question, so she knows them without being asked; a brain on another machine never gets them and
+  cannot save any. `/reset` forgets the conversation, not the memory.
+- **Earlier conversations.** When a conversation ends (`/reset`, a new message after more than an hour of
+  silence, switching brains, or ABEL shutting down), the local model writes a note of a sentence or two
+  about what you wanted and what came of it. The newest five are shown to it in later conversations, so she
+  knows what you talked about last time. They appear in `/memory` as `c1`, `c2`, ...; `/memory forget c2`
+  removes one. She keeps the last 50. The model itself decides whether a conversation is worth a note: small
+  talk, jokes and playing around get none. No note is written when no model is loaded at that moment, for a
+  conversation that read your local-only folders, or with a brain on another machine. A note is the model's
+  own wording, so it can be imprecise: it is a reminder of the topic, not a record.
+- This is separate from notes: a note is something you wanted written down in your notes file; a fact is
+  something she should simply know about you.
+- `/memory add TEXT` writes a fact yourself (one short line, no secrets); the panel's memory page has a line
+  for it.
+
+## Chats
+
+Saved chats: conversations you chose to keep, sorted into folders, each with its own context.
+
+- **Saving is your choice.** `/save` keeps the conversation you are in and every turn after it; `/save TITLE`
+  names it. A conversation you do not save ends as always. A chat you start inside a folder
+  (`/chats new FOLDER`) is saved from your first message: choosing the folder is choosing to keep it.
+- **What is stored**: what you typed and what she answered, with the time, in a file only you can read.
+  What is not stored: the contents of files she read, the confirmation cards, and anything shaped like a
+  password or key, which is blanked in the stored copy.
+- **Each chat keeps to itself.** A saved chat sees its own turns and its folder's instructions. It is given
+  none of her notes about other conversations and leaves none. Facts you confirmed with "remember" are
+  still her to use (on brains on this machine, as always).
+- **Folders** have a one-word name and, if you like, their own instructions and their own brain:
+
+  ```
+  /folder add networking
+  /folder instructions networking You are my networking teacher. Quiz me after each topic.
+  /folder brain networking haiku-daily
+  /chats new networking
+  ```
+
+  The instructions are added after her own rules. They shape how she helps; they cannot switch off a
+  confirmation or open a private folder. A folder's brain must be one you chat with, not a cloud agent; one
+  that is not on this machine asks before a chat is opened there, as its own settings say.
+- **Continuing**: `/chats` lists them, `/chats open N` continues one. For a long chat she sends the model the
+  recent part and keeps a summary of the older part.
+- **Local-only chats.** A chat in which she read a local-only folder (your notes vault) is marked for good. It
+  can only be continued on a brain on this machine, even if you move it into a folder that uses another.
+- **Managing**: `/chats rename N TITLE`, `/chats move N FOLDER` (or `unsorted`), `/chats delete N` (for good),
+  `/folder rename NAME NEW`, `/folder delete NAME` (its chats become unsorted). In the chat box, Enter on
+  `/chats` or `/folder` offers all of this as choices, and deleting asks first there.
+- Limits: 500 chats, 50 folders, 2,000 turns in one chat, 2,000 characters of instructions.
+
+## Panel
+
+ABEL is hidden until she is called. On the screen she is an orb of mist in a top corner, and nothing of that
+overlay ever takes the keyboard or a click: you type and click through it as if it were not there.
+
+- **Showing and hiding her:** `abel show` (bind it to a key) brings her to her corner on the monitor you are
+  using; the same key puts her away again. She also appears by herself for a notice, and while you talk to
+  her by voice. `abel hide` only puts her away. `/corner` (or the BEHAVIOUR page) moves her to the other top
+  corner.
+- **Her colour** is the brain that answers: green for one on this machine, blue for a cloud brain, red for a
+  brain you gave that colour (a brain's "Her colour with this brain" setting). While she speaks, she
+  brightens with every word; while she thinks, the mist moves faster.
+- **Her readout**, two small lines under the orb: processor, memory, graphics load and video memory.
+- **Her card:** a notice ("Claude Code is done") appears on a card under her and stays, with her, until you
+  put her away with the key. What you say to her by voice appears there too (what she heard, then her answer
+  as she speaks), and for that she comes and goes by herself: 10 to 15 seconds after the answer she is gone
+  again, unless she was already there to stay. A long answer is cut short on the card and is whole in the
+  chat. When something needs your yes ("open the hyprland config"), the question is on the card with a Yes
+  and a No button; after a spoken request you can also press the talk key and say "yes" or "no" (only those
+  plain words count, only after the key). No answer in a minute and a half is a no. A question about sending
+  something off the machine, or one too long for the card, is shown in the chat box in full, which then
+  appears without taking the keyboard.
+- **The chat line:** `abel chat` (a second key) opens the chat box under her and puts the cursor in it. This
+  is the only time she takes the keyboard, and Esc gives it back. The box shows the newest few messages and
+  puts itself away about a minute after you last used it.
+- **The full panel:** Ctrl+M in the chat box (or `abel panel`) makes it large, in the middle of the screen:
+  a bar with five sections on top, the conversation under it, and a drawer on the right with what she runs
+  on, the machine's load, and her orb. Its colour follows the brain that answers. It takes the keyboard like
+  any window does and gives it up when you click another window; Esc closes it.
+- **Text size:** Ctrl and + or - (or Ctrl and the mouse wheel over the conversation) makes the
+  conversation's text larger or smaller; Ctrl+0 puts it back. It is remembered.
+- **Sections:** a click, Ctrl+1 to Ctrl+5, or Ctrl+Tab (page by page) switches. A section with several pages
+  shows them in a small row. CHAT is the conversation. LIBRARY: your saved chats by folder (open, move,
+  delete; a folder's instructions and brain), and memory: the facts and conversation notes she keeps, with a
+  filter, a line to add a fact and a Forget button on each. MODELS: every brain's settings, its key (set,
+  never shown), add and remove; and the local models, load and unload. Under the local models are the model
+  server's own defaults (temperature, idle unload, memory left free: `/server`), changed through the server's
+  own interface and used from the next load. DIRECT CHAT, the third page there, talks straight to the local
+  model: no persona, no rules, no tools, no memory; its own sampling values and system text (`/direct`), its
+  own conversation that is kept nowhere. It never loads a model by itself. SETTINGS: voice (how she sounds and
+  listens), behaviour (how she addresses you, rest mode, her corner), privacy (private places, local-only
+  folders, budgets, and what she may do without asking). ACTIVITY: the log of what she did, newest first,
+  with today's spend (read-only), and about: services, keys, where the settings files are, and this guide.
+  A button does exactly what its command does when typed, and a setting that loosens something still shows
+  its card first. Buttons that remove something are pressed twice ("Sure?"). A button that needs a word
+  from you (Move to, Instructions) puts the start of the command in the entry line for you to finish.
+- **Switching sizes:** Ctrl+M, or the small square in the header, goes from one size to the other. Esc closes either;
+  at the small size a second way out is a click on her.
+- **Closing** sends her back to the floor. A question left open when the panel closes counts as "no".
+- `abel panel open` and `abel panel close` do only the one thing, for scripts.
+- On a monitor too small for the full size (under about 1050 by 670) the key opens the small size instead.
+- While the full size is open the core reports its state every two seconds; closed or small, nothing is sent.
+
+## Settings
+
+Three optional files in `~/.config/abel/`. All are read strictly: a mistake stops ABEL at start and
+tells you what is wrong.
+
+**`policy.toml`**: what she may touch.
+
+```toml
+[deny]                                    # nobody reads these
+paths = ["~/Documents/private"]
+names = ["*.secret"]
+
+[local_only]                              # the local model may read these; the cloud never gets them
+paths = ["~/Documents/Notes"]
+
+[assistant]
+notes_file = "~/Documents/Notes/ABEL notes.md"   # where "note that ..." goes
+editable = ["~/Documents/Notes"]                     # where notes may be created and changed
+address = "sir"                                      # how she addresses you (optional; "sir" when left out)
+system_map = "~/Documents/system-map"                # documents about this PC, for "how is my PC set up?"
+```
+
+**`cloud.toml`**: money and the workspace.
+
+```toml
+[cloud]
+currency = "EUR"                # what you see and type
+usd_per_unit = 1.13             # US dollars for one unit of your currency (your own estimate)
+budget_per_request = 0.50       # used when a brain has no budget of its own
+budget_per_day = 2.00
+workspace = "~/AbelWorkspace"
+# allowed_domains = ["pypi.org", "github.com"]   # what workspace-mode commands may reach
+# sandbox_allow_read = ["~/.cargo"]              # extra folders the sandbox may read (toolchains)
+```
+
+**`brains.toml`**: the models. See `/guide brains`.
+
+After changing a file, start ABEL again.
+
+### Doing things without asking
+
+For a few low-risk actions you can switch the card off, in `policy.toml`:
+
+```toml
+[dont_ask]
+add_reminder = true
+open_app = true
+```
+
+Only these can be switched: `open_app`, `open_path`, `add_reminder`, `cancel_reminder`, `add_note`,
+`remember`, `forget`. Opening a link, pushing, committing, editing your vault and anything sent to a cloud brain always ask;
+writing another name in `[dont_ask]` is an error, not a wish she grants. With a switch on, the action's own
+checks still run, it is logged as done without asking, and she tells you what she did.
+
+One exception, on purpose: once she has used any tool in the same request (read a file, searched, looked
+something up), she asks again, switch or no switch. What a file says must never be able to make a change by
+itself. So "remind me in 20 minutes" just happens, and "read my todo and add what it says" shows a card.
+
+One thing is stricter still: a brain that is not on this machine never acts without the card, because there
+a model you trust less chooses the action. And opening a link cannot be switched at all: a link can carry
+data out.
+
+### Changing settings from the avatar
+
+The avatar can list every setting and change one at a time (the control panel will use this). A change that
+widens what she or a brain may do or see shows a card with the value now and after; tightening does not ask.
+The first time she rewrites a file you wrote by hand, your version is kept beside it as `NAME.toml.by-hand`
+(your comments do not survive a rewrite), and the previous version is always kept as `NAME.toml.bak`.
+
+## Problems
+
+What to check when something does not work.
+
+| What you see | What to do |
+|---|---|
+| "Could not reach the local model server" | Start the model server and load a model. Check the brain's `url` with `/brain`. |
+| "Invalid policy file", "Invalid brains file", "Invalid cloud config" | The message names the key or value that is wrong. Fix the file and start again. |
+| "That path is blocked by the privacy rules" | The file is on the denylist. That is on purpose; see `/guide privacy`. |
+| "This conversation has read local-only notes" | Type `/reset` to start a fresh conversation, or send the task yourself with `/cloud`. |
+| "That would go over today's cloud budget" | Wait until tomorrow, lower `--budget`, or raise `budget_per_day` in `cloud.toml`. |
+| "I could not finish that within my step limit" | Ask something more specific, or send it to the cloud with `/cloud`. |
+| A program opens nothing | The confirmation showed which program was used. A terminal program set as the default for a file type shows nothing; set another default application for that type. |
+| She says she did something but no `·` line shows it | She did not do it. Only the `·` lines are what really happened. |

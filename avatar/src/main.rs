@@ -1,12 +1,12 @@
 //! ABEL on the desktop: an orb in a top corner of the screen that is hidden until called.
 //!
-//! She appears for the user's key (`kiri show`), for a notice, and for a spoken exchange; she is put
+//! She appears for the user's key (`abel show`), for a notice, and for a spoken exchange; she is put
 //! away with the key. The rules for that are in overlay.rs. What is on the screen then:
 //!
 //! - **the orb** (orb.rs), coloured by the brain that answers, pulsing with each spoken word;
 //! - **a readout** under it: processor, memory, graphics load and video memory, two short lines;
 //! - **a card** (bubble.rs) for a notice, for what she heard and answered, and for a yes-or-no;
-//! - **the chat box** (chat.rs), only when asked for (`kiri chat`, or the full panel).
+//! - **the chat box** (chat.rs), only when asked for (`abel chat`, or the full panel).
 //!
 //! The overlay never takes the keyboard and never takes a click: its surface has no keyboard
 //! interactivity and an empty input region, so the windows under it behave as if it were not
@@ -40,8 +40,8 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use overlay::{Event, Shown};
 
-const APP_ID: &str = "dev.kiri.avatar";
-const USAGE: &str = "usage: kiri-avatar [--show] [--chat] [--say TEXT] [--type TEXT] [--page NAME]";
+const APP_ID: &str = "dev.abel.avatar";
+const USAGE: &str = "usage: abel-avatar [--show] [--chat] [--say TEXT] [--type TEXT] [--page NAME]";
 /// How long her "trouble" look lasts after something went wrong.
 const TROUBLE_FOR: Duration = Duration::from_secs(6);
 
@@ -366,7 +366,7 @@ fn main() -> ExitCode {
     let options = match arguments(std::env::args().skip(1).collect()) {
         Ok(found) => Rc::new(found),
         Err(message) => {
-            eprintln!("kiri-avatar: {message}");
+            eprintln!("abel-avatar: {message}");
             return ExitCode::from(2);
         }
     };

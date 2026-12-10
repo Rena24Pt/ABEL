@@ -8,12 +8,12 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core import guide
-from kiri_core.__main__ import HELP, main
-from kiri_core.agent import Agent, build_registry
-from kiri_core.audit import AuditLog
-from kiri_core.brains import CLOUD_MODES, TOOL_GROUPS
-from kiri_core.permissions import Policy
+from abel_core import guide
+from abel_core.__main__ import HELP, main
+from abel_core.agent import Agent, build_registry
+from abel_core.audit import AuditLog
+from abel_core.brains import CLOUD_MODES, TOOL_GROUPS
+from abel_core.permissions import Policy
 
 from fakes import FakeLLM
 

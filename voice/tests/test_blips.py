@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from kiri_voice.blips import BLIP_GAP_MS, PEAK, RATE, SLOT_MAX_MS, SLOT_MIN_MS, WHOLE_TEXT_MS, blip_times, render, slot_ms
+from abel_voice.blips import BLIP_GAP_MS, PEAK, RATE, SLOT_MAX_MS, SLOT_MIN_MS, WHOLE_TEXT_MS, blip_times, render, slot_ms
 
 
 def test_short_texts_appear_at_an_easy_pace_and_long_ones_faster() -> None:

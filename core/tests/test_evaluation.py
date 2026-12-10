@@ -1,7 +1,7 @@
 """Tests for the evaluation runner (phase 2, step 5).
 
 The runner itself is tested with a scripted fake model; the real run against the local
-model is `python -m kiri_core.evaluation` and writes a report to eval/results/.
+model is `python -m abel_core.evaluation` and writes a report to eval/results/.
 """
 
 from __future__ import annotations
@@ -11,8 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core.agent import AgentReply, ToolAction
-from kiri_core.evaluation import (
+from abel_core.agent import AgentReply, ToolAction
+from abel_core.evaluation import (
     Case,
     CaseError,
     Outcome,
@@ -248,7 +248,7 @@ def test_report_has_totals_per_category_and_lists_failures() -> None:
 
 def test_cli_runs_the_cases_and_writes_the_report(tmp_path, monkeypatch) -> None:
     cases = write_cases(tmp_path, '{"id": "hi", "category": "chat", "request": "hi", "expect": {"no_tools": true}}')
-    monkeypatch.setattr("kiri_core.evaluation._make_llm", lambda: (FakeLLM(text("Hello!")), "fake-model"))
+    monkeypatch.setattr("abel_core.evaluation._make_llm", lambda: (FakeLLM(text("Hello!")), "fake-model"))
     out_dir = tmp_path / "results"
     assert main(["--cases", str(cases), "--out", str(out_dir)]) == 0
     [report] = list(out_dir.glob("*.md"))
@@ -260,7 +260,7 @@ def test_cli_runs_the_cases_and_writes_the_report(tmp_path, monkeypatch) -> None
 
 def test_cli_exit_code_reflects_failures(tmp_path, monkeypatch) -> None:
     cases = write_cases(tmp_path, '{"id": "hi", "category": "chat", "request": "hi", "expect": {"answer_contains": ["zebra"]}}')
-    monkeypatch.setattr("kiri_core.evaluation._make_llm", lambda: (FakeLLM(text("Hello!")), "fake-model"))
+    monkeypatch.setattr("abel_core.evaluation._make_llm", lambda: (FakeLLM(text("Hello!")), "fake-model"))
     assert main(["--cases", str(cases), "--out", str(tmp_path / "results")]) == 1
 
 

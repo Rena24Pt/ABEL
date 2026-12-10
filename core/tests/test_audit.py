@@ -11,15 +11,15 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core.audit import MAX_FIELD_CHARS, AuditError, AuditLog, default_audit_path, new_request_id
-from kiri_core.permissions import Policy
-from kiri_core.tools import ToolError, ToolRegistry
-from kiri_core.tools.files import ReadFile
+from abel_core.audit import MAX_FIELD_CHARS, AuditError, AuditLog, default_audit_path, new_request_id
+from abel_core.permissions import Policy
+from abel_core.tools import ToolError, ToolRegistry
+from abel_core.tools.files import ReadFile
 
 
 @pytest.fixture
 def log_path(tmp_path: Path) -> Path:
-    return tmp_path / "state/kiri/audit.jsonl"
+    return tmp_path / "state/abel/audit.jsonl"
 
 
 @pytest.fixture
@@ -163,12 +163,12 @@ def test_request_ids_are_unique() -> None:
 
 def test_default_path_follows_xdg_state_home(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
-    assert default_audit_path(home=tmp_path / "home") == tmp_path / "xdg/kiri/audit.jsonl"
+    assert default_audit_path(home=tmp_path / "home") == tmp_path / "xdg/abel/audit.jsonl"
 
 
 def test_default_path_ignores_a_relative_xdg_state_home(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("XDG_STATE_HOME", "relative/dir")
-    assert default_audit_path(home=tmp_path / "home") == tmp_path / "home/.local/state/kiri/audit.jsonl"
+    assert default_audit_path(home=tmp_path / "home") == tmp_path / "home/.local/state/abel/audit.jsonl"
 
 
 def test_default_path_is_out_of_reach_of_the_file_tools(tmp_path: Path, monkeypatch) -> None:

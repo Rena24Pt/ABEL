@@ -12,12 +12,12 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core.agent import Agent, build_registry
-from kiri_core.audit import AuditLog
-from kiri_core.cloud import CloudConfig, CloudResult, CloudService
-from kiri_core.permissions import Policy
-from kiri_core.tools import PermissionLevel, ToolError, ToolRegistry
-from kiri_core.tools.opening import Opener
+from abel_core.agent import Agent, build_registry
+from abel_core.audit import AuditLog
+from abel_core.cloud import CloudConfig, CloudResult, CloudService
+from abel_core.permissions import Policy
+from abel_core.tools import PermissionLevel, ToolError, ToolRegistry
+from abel_core.tools.opening import Opener
 
 from fakes import FakeLLM, calls, text
 
@@ -145,13 +145,13 @@ def test_open_a_file_asks_then_opens_it(registry, home, log) -> None:
 
 
 def app(exec_line: str, terminal: bool = False):
-    from kiri_core.tools.opening import App
+    from abel_core.tools.opening import App
 
     return App("x", "X", exec_line, Path("/usr/share/applications/x.desktop"), terminal)
 
 
 def test_known_editors_are_told_the_line_their_own_way() -> None:
-    from kiri_core.tools.opening import editor_command
+    from abel_core.tools.opening import editor_command
 
     f = "/srv/work/a file.lua"
     # The vi family: the line as a command after the file. A "+42" would be taken by the terminal
@@ -169,7 +169,7 @@ def test_known_editors_are_told_the_line_their_own_way() -> None:
 
 
 def test_anything_else_is_not_given_a_made_up_command() -> None:
-    from kiri_core.tools.opening import editor_command
+    from abel_core.tools.opening import editor_command
 
     f = "/srv/work/a.lua"
     assert editor_command(app("obsidian %U"), f, 5) is None  # not an editor that takes a line
@@ -202,7 +202,7 @@ def line_registry(policy: Policy, tmp_path: Path, log: Path) -> ToolRegistry:
 
 def at_line(line_registry, home, monkeypatch, tmp_path, where):
     """Open a three-line file at line 2, with the editor answering ``where`` when asked where it is."""
-    from kiri_core.tools.opening import OpenPath
+    from abel_core.tools.opening import OpenPath
 
     conf = home / ".config/hypr/binds.lua"
     conf.parent.mkdir(parents=True, exist_ok=True)
@@ -219,7 +219,7 @@ def test_a_file_opens_at_the_line_with_its_editor_and_the_editor_confirms_it(lin
     conf, result, confirmer, asked = at_line(line_registry, home, monkeypatch, tmp_path, (2, 3))
     ran = args_of(log)
     assert ran[:3] == ["-e", "nvim", "--listen"] and ran[4:] == [str(conf.resolve()), "-c", "2"]
-    assert ran[3] == asked[0] and ran[3].startswith(str(tmp_path / "kiri-editor-")) and ran[3].endswith(".sock")
+    assert ran[3] == asked[0] and ran[3].startswith(str(tmp_path / "abel-editor-")) and ran[3].endswith(".sock")
     details = shown(confirmer)
     assert details["Line"] == "2" and details["Command"].endswith(f"-e nvim {conf.resolve()} -c 2")
     assert result.data == {"opened": str(conf.resolve()), "kind": "file", "line": 2, "verified": True, "at_line": 2}
@@ -233,7 +233,7 @@ def test_she_is_told_when_the_line_could_not_be_checked_or_is_another(line_regis
 
 
 def test_a_line_past_the_end_of_the_file_is_its_last_line(line_registry, home, log, monkeypatch, tmp_path) -> None:
-    from kiri_core.tools.opening import OpenPath
+    from abel_core.tools.opening import OpenPath
 
     conf = home / "short.lua"
     conf.write_text("a\nb\nc\n")
@@ -246,7 +246,7 @@ def test_a_line_past_the_end_of_the_file_is_its_last_line(line_registry, home, l
 def test_the_editor_is_asked_with_one_fixed_question() -> None:
     import subprocess
 
-    from kiri_core.tools.opening import landed_on
+    from abel_core.tools.opening import landed_on
 
     ran = []
 
@@ -503,7 +503,7 @@ def test_no_warning_for_an_ordinary_program(registry) -> None:
 
 
 def test_a_game_is_told_apart_from_the_launcher_that_lists_it(tmp_path) -> None:
-    from kiri_core.tools.opening import _read_entry
+    from abel_core.tools.opening import _read_entry
 
     game = _read_entry(desktop(tmp_path, "Dead by Daylight", Name="Dead by Daylight", Exec="steam steam://rungameid/381210", Categories="Game;"))
     steam = _read_entry(desktop(tmp_path, "steam", Name="Steam", Exec="/usr/bin/steam %U", Categories="Network;FileTransfer;Game;"))
@@ -560,7 +560,7 @@ def test_what_is_not_a_readable_note_in_a_vault_is_refused_before_asking(registr
 
 
 def test_a_note_named_like_settings_inside_obsidians_own_folder_is_not_a_note(vault) -> None:
-    from kiri_core.tools.opening import note_address, vault_of
+    from abel_core.tools.opening import note_address, vault_of
 
     (vault / ".obsidian/plugins").mkdir()
     (vault / ".obsidian/plugins/readme.md").write_text("x")

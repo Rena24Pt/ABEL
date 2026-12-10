@@ -143,13 +143,13 @@ pub enum FromCore {
         message: String,
     },
     ResetDone,
-    /// The user asked for the panel (`kiri panel`, bound to a key): "toggle", "open" or "close".
+    /// The user asked for the panel (`abel panel`, bound to a key): "toggle", "open" or "close".
     Panel {
         action: String,
     },
     /// The readouts for the panel's studio, sent while the avatar watches.
     Status(crate::panel::Status),
-    /// `kiri show`, `kiri hide`, `kiri chat`: "toggle", "show", "hide" or "chat".
+    /// `abel show`, `abel hide`, `abel chat`: "toggle", "show", "hide" or "chat".
     Overlay {
         action: String,
     },
@@ -446,7 +446,7 @@ pub fn face_name(name: &str) -> Option<&'static str> {
     FACES.iter().copied().find(|known| *known == name)
 }
 
-/// Is this message a greeting ("hi", "hello there", "good morning Kiri")? She waves back.
+/// Is this message a greeting ("hi", "hello there", "good morning Abel")? She waves back.
 pub fn is_greeting(text: &str) -> bool {
     let lower = text.to_lowercase();
     let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();

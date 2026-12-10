@@ -13,12 +13,12 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core.__main__ import main
-from kiri_core.agent import CLOUD_GUIDANCE, SYSTEM_PROMPT, Agent, build_registry
-from kiri_core.audit import AuditLog
-from kiri_core.cloud import CloudConfig, CloudResult, CloudService
-from kiri_core.permissions import Policy
-from kiri_core.tools import ConfirmRequest, PermissionLevel, ToolError
+from abel_core.__main__ import main
+from abel_core.agent import CLOUD_GUIDANCE, SYSTEM_PROMPT, Agent, build_registry
+from abel_core.audit import AuditLog
+from abel_core.cloud import CloudConfig, CloudResult, CloudService
+from abel_core.permissions import Policy
+from abel_core.tools import ConfirmRequest, PermissionLevel, ToolError
 
 from fakes import FakeLLM, calls, text
 
@@ -381,7 +381,7 @@ def test_cloud_command_asks_then_shows_the_answer_and_its_cost(policy, audit) ->
     assert request.task == "explain --this"  # everything after the options is the task
     assert (request.model, request.budget_usd) == ("sonnet", 0.3)
     assert "Confirm:" in out and "explain --this" in out
-    assert "kiri (cloud)> Cloud says hi." in out
+    assert "abel (cloud)> Cloud says hi." in out
     assert "$0.02" in out
 
 
@@ -469,7 +469,7 @@ def both_modes(*results) -> FakeBackend:
 
 
 def test_prepare_workspace_mode(policy, audit, home) -> None:
-    svc = service(policy, audit, both_modes(), workspace=home / "KiriWorkspace")
+    svc = service(policy, audit, both_modes(), workspace=home / "AbelWorkspace")
     assert svc.prepare("build a script", mode="workspace").mode == "workspace"
     with pytest.raises(ToolError) as info:
         svc.prepare("x", mode="workspace", folders=["~/project"])
@@ -485,18 +485,18 @@ def test_prepare_asks_the_backend_to_check_before_the_user_is_asked(policy, audi
 
 
 def test_describe_workspace_mode_says_where_it_works_and_what_it_can_reach(policy, audit, home) -> None:
-    svc = service(policy, audit, both_modes(), workspace=home / "KiriWorkspace", allowed_domains=("pypi.org",))
+    svc = service(policy, audit, both_modes(), workspace=home / "AbelWorkspace", allowed_domains=("pypi.org",))
     _, pairs = svc.describe(svc.prepare("build a script", mode="workspace"))
     shown = dict(pairs)
     assert "workspace" in shown["Mode"] and "write" in shown["Mode"]
-    assert "~/KiriWorkspace" in shown["Works in"]
+    assert "~/AbelWorkspace" in shown["Works in"]
     assert "pypi.org" in shown["Network"]
     assert "May read" not in shown
 
 
 def test_each_mode_keeps_its_own_cloud_conversation(policy, audit, home) -> None:
     # Claude Code stores sessions per working folder, so a read-only session cannot be resumed in the workspace.
-    svc = service(policy, audit, both_modes(answer(session=S1), answer(session=S2)), workspace=home / "KiriWorkspace")
+    svc = service(policy, audit, both_modes(answer(session=S1), answer(session=S2)), workspace=home / "AbelWorkspace")
     svc.execute(svc.prepare("read something"))
     assert svc.prepare("build", mode="workspace").resume is None
     svc.execute(svc.prepare("build", mode="workspace"))
@@ -508,7 +508,7 @@ def test_each_mode_keeps_its_own_cloud_conversation(policy, audit, home) -> None
 
 def test_cloud_command_mode_flag(policy, audit, home) -> None:
     backend = both_modes()
-    agent = make_agent(FakeLLM(), policy, audit, service(policy, audit, backend, workspace=home / "KiriWorkspace"))
+    agent = make_agent(FakeLLM(), policy, audit, service(policy, audit, backend, workspace=home / "AbelWorkspace"))
     out, _ = run_cli(agent, "/cloud --mode workspace write a script", "y", "/cloud --mode read-only explain", "y")
     assert [r.mode for r in backend.requests] == ["workspace", "read_only"]
     assert "Works in" in out
@@ -525,7 +525,7 @@ def test_cloud_command_rejects_an_unknown_mode(policy, audit) -> None:
 def test_the_local_model_cannot_pick_workspace_mode(policy, audit, home) -> None:
     backend = both_modes()
     llm = FakeLLM(calls(("escalate_to_cloud", {"task": "x", "reason": "y", "mode": "workspace"})), text("ok"))
-    make_agent(llm, policy, audit, service(policy, audit, backend, workspace=home / "KiriWorkspace"),
+    make_agent(llm, policy, audit, service(policy, audit, backend, workspace=home / "AbelWorkspace"),
                Recorder(True)).handle("do it")  # fmt: skip
     assert backend.requests == []  # an extra "mode" argument is invalid for the model's tool
 
@@ -616,7 +616,7 @@ def test_sharing_a_parent_folder_keeps_the_local_only_folder_shielded(vault_poli
 
 
 def test_shielded_folders_become_deny_rules_for_the_cloud_agent(vault_policy, tmp_path, home) -> None:
-    from kiri_core.cloud import ClaudeCodeBackend, CloudRequest
+    from abel_core.cloud import ClaudeCodeBackend, CloudRequest
 
     script = tmp_path / "fake-claude"
     log = tmp_path / "args.txt"
@@ -712,7 +712,7 @@ def test_the_cloud_command_lets_the_user_share_a_local_only_folder(vault_policy,
 
 # --- cloud profiles (phase 2c, step 2): each cloud brain has its own model, modes and budget ----
 
-from kiri_core.brains import Brain, Brains  # noqa: E402
+from abel_core.brains import Brain, Brains  # noqa: E402
 
 
 def cloud_brains(default: str = "claude") -> Brains:
@@ -730,7 +730,7 @@ def cloud_brains(default: str = "claude") -> Brains:
 
 def profiled(policy, audit, backend=None, **config) -> CloudService:
     backend = backend or both_modes()
-    config.setdefault("workspace", policy.home / "KiriWorkspace")
+    config.setdefault("workspace", policy.home / "AbelWorkspace")
     return CloudService(policy, CloudConfig(**config), backend, audit, brains=cloud_brains())
 
 

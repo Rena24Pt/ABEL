@@ -9,12 +9,12 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core import commands
-from kiri_core.agent import Agent, build_registry
-from kiri_core.audit import AuditLog
-from kiri_core.ipc import PROTOCOL, IpcServer
-from kiri_core.models import ModelError, ModelInfo
-from kiri_core.permissions import Policy
+from abel_core import commands
+from abel_core.agent import Agent, build_registry
+from abel_core.audit import AuditLog
+from abel_core.ipc import PROTOCOL, IpcServer
+from abel_core.models import ModelError, ModelInfo
+from abel_core.permissions import Policy
 
 from fakes import FakeLLM, text
 
@@ -86,11 +86,11 @@ def start(tmp_path: Path):
         policy = Policy.default(home=home, etc=tmp_path / "etc")
         models = models or Models()
         agent = Agent(FakeLLM(*script), build_registry(policy), AuditLog(tmp_path / "audit.jsonl"), policy=policy, models=models)
-        server = IpcServer(agent, tmp_path / "kiri.sock")
+        server = IpcServer(agent, tmp_path / "abel.sock")
         server.start()
         threading.Thread(target=server.serve_forever, daemon=True).start()
         running.append(server)
-        return Client(tmp_path / "kiri.sock"), agent, models
+        return Client(tmp_path / "abel.sock"), agent, models
 
     yield _start
     for server in running:
@@ -319,13 +319,13 @@ def models_server(statuses: dict[str, str | None]):
 
 
 def llm_for(server, **kw):
-    from kiri_core.llm import LLMConfig, LocalLLM
+    from abel_core.llm import LLMConfig, LocalLLM
 
     return LocalLLM(LLMConfig(base_url=f"http://127.0.0.1:{server.server_address[1]}/v1", timeout_s=5, **kw))
 
 
 def test_a_question_does_not_load_a_model_that_was_unloaded() -> None:
-    from kiri_core.llm import LLMUnavailableError
+    from abel_core.llm import LLMUnavailableError
 
     server, handler = models_server({"small-q4": "unloaded", "big-q3": "unloaded"})
     try:
@@ -337,7 +337,7 @@ def test_a_question_does_not_load_a_model_that_was_unloaded() -> None:
 
 
 def test_with_no_model_loaded_the_one_used_last_is_brought_back(tmp_path) -> None:
-    from kiri_core.llm import LLMUnavailableError
+    from abel_core.llm import LLMUnavailableError
 
     last = tmp_path / "state" / "last-model"
     server, handler = models_server({"small-q4": "unloaded", "big-q3": "loaded"})
@@ -385,7 +385,7 @@ def test_loading_a_model_by_hand_is_remembered_and_a_folder_that_cannot_be_writt
 
 
 def test_the_loaded_model_answers_and_a_named_one_must_be_the_loaded_one() -> None:
-    from kiri_core.llm import LLMUnavailableError
+    from abel_core.llm import LLMUnavailableError
 
     server, handler = models_server({"small-q4": "unloaded", "big-q3": "loaded"})
     try:
@@ -414,8 +414,8 @@ def test_without_the_rule_an_unloaded_model_is_still_asked() -> None:
 
 
 def test_local_brains_get_the_rule_and_remote_ones_do_not(tmp_path) -> None:
-    from kiri_core.brains import Brains
-    from kiri_core.session import Session
+    from abel_core.brains import Brains
+    from abel_core.session import Session
 
     path = tmp_path / "brains.toml"
     path.write_text('[brains.main]\nkind = "tools"\nurl = "http://127.0.0.1:8080/v1"\n\n'
@@ -437,7 +437,7 @@ def test_local_brains_get_the_rule_and_remote_ones_do_not(tmp_path) -> None:
 def test_load_and_unload_in_the_terminal(tmp_path) -> None:
     import io
 
-    from kiri_core.__main__ import HELP, main
+    from abel_core.__main__ import HELP, main
 
     home = tmp_path / "home"
     home.mkdir()

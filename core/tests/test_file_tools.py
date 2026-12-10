@@ -10,10 +10,10 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core.permissions import Policy
-from kiri_core.tools import PermissionLevel, ToolError, ToolRegistry
-from kiri_core.tools import files
-from kiri_core.tools.files import ListDir, ReadFile
+from abel_core.permissions import Policy
+from abel_core.tools import PermissionLevel, ToolError, ToolRegistry
+from abel_core.tools import files
+from abel_core.tools.files import ListDir, ReadFile
 
 
 @pytest.fixture

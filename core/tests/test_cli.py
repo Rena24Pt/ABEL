@@ -1,4 +1,4 @@
-"""Tests for the dev terminal (phase 1, step 6): `python -m kiri_core`."""
+"""Tests for the dev terminal (phase 1, step 6): `python -m abel_core`."""
 
 from __future__ import annotations
 
@@ -8,11 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core.__main__ import MAX_INPUT_CHARS, main, sanitize
-from kiri_core.agent import Agent, build_registry
-from kiri_core.audit import AuditLog
-from kiri_core.llm import LLMUnavailableError
-from kiri_core.permissions import Policy, PolicyError
+from abel_core.__main__ import MAX_INPUT_CHARS, main, sanitize
+from abel_core.agent import Agent, build_registry
+from abel_core.audit import AuditLog
+from abel_core.llm import LLMUnavailableError
+from abel_core.permissions import Policy, PolicyError
 
 from fakes import FakeLLM, calls, text
 
@@ -90,7 +90,7 @@ def test_real_factory_reports_a_down_server(monkeypatch, capsys, tmp_path) -> No
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    monkeypatch.setenv("KIRI_LLM_BASE_URL", f"http://127.0.0.1:{port}/v1")
+    monkeypatch.setenv("ABEL_LLM_BASE_URL", f"http://127.0.0.1:{port}/v1")
     assert main(["hi"]) == 1
     assert "[error]" in capsys.readouterr().err
 
@@ -101,7 +101,7 @@ def test_real_factory_reports_a_down_server(monkeypatch, capsys, tmp_path) -> No
 def test_repl_answers_and_exits_on_quit(home, tmp_path) -> None:
     code, out, _ = run(make(FakeLLM(text("Hello!")), home, tmp_path), [], "hi", "/quit")
     assert code == 0
-    assert "kiri> Hello!" in out
+    assert "abel> Hello!" in out
 
 
 def test_repl_exits_cleanly_on_ctrl_d(home, tmp_path) -> None:
@@ -119,7 +119,7 @@ def test_ctrl_c_during_a_request_cancels_only_that_request(home, tmp_path) -> No
     code, out, _ = run(make(llm, home, tmp_path), [], "slow question", "next question")
     assert code == 0
     assert "[interrupted]" in out
-    assert "kiri> Still here." in out
+    assert "abel> Still here." in out
 
 
 def test_repl_ignores_empty_lines(home, tmp_path) -> None:
@@ -153,7 +153,7 @@ def test_repl_errors_are_shown_and_the_repl_continues(home, tmp_path) -> None:
     code, out, err = run(make(llm, home, tmp_path), [], "hi", "hi again")
     assert code == 0
     assert "model server is down" in err
-    assert "kiri> Back online." in out
+    assert "abel> Back online." in out
 
 
 def test_too_long_input_is_refused_without_asking_the_model(home, tmp_path) -> None:

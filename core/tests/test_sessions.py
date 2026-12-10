@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import pytest
 
-from kiri_core.sessions import FORGET_AFTER_S, MAX_SESSIONS, WORTH_TELLING_S, Sessions, clean_project
+from abel_core.sessions import FORGET_AFTER_S, MAX_SESSIONS, WORTH_TELLING_S, Sessions, clean_project
 
 
 def test_a_session_at_work_is_shown_and_not_announced() -> None:
     s = Sessions()
-    assert s.update("claude-code", "abc", "working", "Mr. Kiri", 0.0) is None
-    assert s.line(1.0) == "Claude Code is working in Mr. Kiri" and s.counts(1.0) == (1, 0)
+    assert s.update("claude-code", "abc", "working", "ABEL", 0.0) is None
+    assert s.line(1.0) == "Claude Code is working in ABEL" and s.counts(1.0) == (1, 0)
 
 
 def test_waiting_for_the_user_is_always_told_once() -> None:
@@ -50,12 +50,12 @@ def test_an_error_is_told_and_a_session_that_ends_is_forgotten() -> None:
 
 def test_several_sessions_are_told_apart_and_summed_up() -> None:
     s = Sessions()
-    s.update("claude-code", "a", "working", "kiri", 0.0)
+    s.update("claude-code", "a", "working", "abel", 0.0)
     s.update("claude-code", "b", "working", "notes", 0.0)
     s.update("codex", "c", "working", "demo", 0.0)
     s.update("claude-code", "b", "waiting", "notes", 1.0)
     assert s.counts(2.0) == (2, 1)
-    assert s.line(2.0) == "Claude Code in notes needs your OK · Claude Code is working in kiri · Codex is working in demo"
+    assert s.line(2.0) == "Claude Code in notes needs your OK · Claude Code is working in abel · Codex is working in demo"
     for n in range(6):
         s.update("claude-code", f"more{n}", "working", f"p{n}", 3.0)
     assert s.line(4.0).endswith("and 5 more")  # one waiting and three working are named; five more are counted
@@ -80,7 +80,7 @@ def test_reports_that_are_not_reports_change_nothing(source, session_id, state) 
 
 
 def test_a_project_name_is_shown_plainly() -> None:
-    assert clean_project("Mr. Kiri") == "Mr. Kiri"
+    assert clean_project("ABEL") == "ABEL"
     assert clean_project("a/b\\c\n\x1b[31mred") == "abc[31mred"
     assert clean_project("x" * 100) == "x" * 40
     for nothing in ["", "   ", None, 5, "\n\t"]:
@@ -101,11 +101,11 @@ import socket  # noqa: E402
 import threading  # noqa: E402
 from pathlib import Path  # noqa: E402
 
-from kiri_core import cli, ipc, session_hook, sessions  # noqa: E402
-from kiri_core.agent import Agent, build_registry  # noqa: E402
-from kiri_core.audit import AuditLog  # noqa: E402
-from kiri_core.ipc import IpcServer  # noqa: E402
-from kiri_core.permissions import Policy  # noqa: E402
+from abel_core import cli, ipc, session_hook, sessions  # noqa: E402
+from abel_core.agent import Agent, build_registry  # noqa: E402
+from abel_core.audit import AuditLog  # noqa: E402
+from abel_core.ipc import IpcServer  # noqa: E402
+from abel_core.permissions import Policy  # noqa: E402
 
 from fakes import FakeLLM  # noqa: E402
 from test_ipc import Client  # noqa: E402
@@ -119,7 +119,7 @@ def running(tmp_path: Path, monkeypatch):
     policy = Policy.default(home=tmp_path / "home", etc=tmp_path / "etc")
     llm = FakeLLM()
     agent = Agent(llm, build_registry(policy), AuditLog(tmp_path / "audit.jsonl"), policy=policy)
-    server = IpcServer(agent, tmp_path / "kiri.sock", notify_path=tmp_path / "kiri-notify.sock")
+    server = IpcServer(agent, tmp_path / "abel.sock", notify_path=tmp_path / "abel-notify.sock")
     server.start()
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield server, agent, llm
@@ -205,7 +205,7 @@ def test_the_hook_command_never_fails_and_never_speaks(running, capsys, args) ->
     assert capsys.readouterr() == ("", "")
 
 
-def test_the_hook_command_is_quiet_when_mr_kiri_is_not_running(tmp_path: Path, monkeypatch, capsys) -> None:
+def test_the_hook_command_is_quiet_when_mr_abel_is_not_running(tmp_path: Path, monkeypatch, capsys) -> None:
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "nowhere"))
     assert session_hook.session(["working"], stdin=Piped("{}")) == 0
     monkeypatch.delenv("XDG_RUNTIME_DIR")
@@ -219,7 +219,7 @@ def test_the_hook_command_is_light_and_agrees_with_the_core_on_the_socket() -> N
     import sys as _sys
 
     assert session_hook.NOTIFY_SOCKET_NAME == ipc.NOTIFY_SOCKET_NAME
-    code = "import sys; import kiri_core.session_hook; print(sorted(m for m in sys.modules if m.startswith(('pydantic', 'openai', 'kiri_core.'))))"
+    code = "import sys; import abel_core.session_hook; print(sorted(m for m in sys.modules if m.startswith(('pydantic', 'openai', 'abel_core.'))))"
     loaded = subprocess.run([_sys.executable, "-c", code], capture_output=True, text=True, timeout=30).stdout
-    assert loaded.strip() == "['kiri_core.session_hook']"  # nothing heavy comes along
+    assert loaded.strip() == "['abel_core.session_hook']"  # nothing heavy comes along
     assert cli.main(["session", "working"]) == 0

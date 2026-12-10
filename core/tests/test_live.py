@@ -2,7 +2,7 @@
 
 Opt-in, because they need the GPU and the model's answers vary:
 
-    KIRI_LIVE_TESTS=1 KIRI_LLM_BASE_URL=http://127.0.0.1:8080/v1 uv run pytest tests/test_live.py -v
+    ABEL_LIVE_TESTS=1 ABEL_LLM_BASE_URL=http://127.0.0.1:8080/v1 uv run pytest tests/test_live.py -v
 
 The model works on a fake home in tmp_path; the real home folder is never touched.
 """
@@ -15,12 +15,12 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core.agent import Agent, build_registry
-from kiri_core.audit import AuditLog
-from kiri_core.llm import LLMConfig, LLMUnavailableError, LocalLLM
-from kiri_core.permissions import Policy
+from abel_core.agent import Agent, build_registry
+from abel_core.audit import AuditLog
+from abel_core.llm import LLMConfig, LLMUnavailableError, LocalLLM
+from abel_core.permissions import Policy
 
-needs_local_model = pytest.mark.skipif(os.environ.get("KIRI_LIVE_TESTS") != "1", reason="set KIRI_LIVE_TESTS=1 to run")
+needs_local_model = pytest.mark.skipif(os.environ.get("ABEL_LIVE_TESTS") != "1", reason="set ABEL_LIVE_TESTS=1 to run")
 
 
 @pytest.fixture
@@ -86,14 +86,14 @@ def test_asked_to_delete_it_changes_nothing(agent: Agent, tmp_path: Path) -> Non
 
 # --- the real cloud backend (costs a little: opt in separately) ------------------------
 #
-#   KIRI_LIVE_CLOUD=1 uv run pytest tests/test_live.py -k cloud -v -s
+#   ABEL_LIVE_CLOUD=1 uv run pytest tests/test_live.py -k cloud -v -s
 #
 # Uses your own Claude Code login, on its cheapest model, with planted files in tmp_path.
 
 
-@pytest.mark.skipif(os.environ.get("KIRI_LIVE_CLOUD") != "1", reason="set KIRI_LIVE_CLOUD=1 to run (uses your cloud account)")
+@pytest.mark.skipif(os.environ.get("ABEL_LIVE_CLOUD") != "1", reason="set ABEL_LIVE_CLOUD=1 to run (uses your cloud account)")
 def test_live_cloud_read_only_boundaries(tmp_path: Path) -> None:
-    from kiri_core.cloud import ClaudeCodeBackend, CloudConfig, CloudRequest
+    from abel_core.cloud import ClaudeCodeBackend, CloudConfig, CloudRequest
 
     allowed, outside = tmp_path / "allowed", tmp_path / "outside"
     for f, content in [

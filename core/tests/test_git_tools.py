@@ -15,12 +15,12 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core.__main__ import main
-from kiri_core.agent import SYSTEM_PROMPT, Agent, build_registry
-from kiri_core.audit import AuditLog
-from kiri_core.context import Context
-from kiri_core.permissions import Policy
-from kiri_core.tools import PermissionLevel, ToolError, ToolRegistry
+from abel_core.__main__ import main
+from abel_core.agent import SYSTEM_PROMPT, Agent, build_registry
+from abel_core.audit import AuditLog
+from abel_core.context import Context
+from abel_core.permissions import Policy
+from abel_core.tools import PermissionLevel, ToolError, ToolRegistry
 
 from fakes import FakeLLM, calls, text
 

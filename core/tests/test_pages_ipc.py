@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import socket
 
-from kiri_core import pages
+from abel_core import pages
 
 from test_ipc import ADD_NOTE
 from test_settings_ipc import world  # noqa: F401  (the fixture)
@@ -35,7 +35,7 @@ def test_pages_are_not_given_over_the_notice_socket(world) -> None:  # noqa: F81
     w = world()
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.settimeout(5)
-        sock.connect(str(w.tmp / "kiri-notify.sock"))
+        sock.connect(str(w.tmp / "abel-notify.sock"))
         sock.sendall(json.dumps({"type": "page_get", "page": "memory"}).encode() + b"\n")
         answer = json.loads(sock.recv(65536).split(b"\n")[0])
     assert answer["type"] == "error" and "blocks" not in answer

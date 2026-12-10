@@ -12,11 +12,11 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel, ConfigDict
 
-from kiri_core.agent import SYSTEM_PROMPT, UNTRUSTED_NOTE, Agent, ToolAction, build_registry
-from kiri_core.audit import AuditLog
-from kiri_core.llm import LLMError, LLMUnavailableError
-from kiri_core.permissions import Policy
-from kiri_core.tools import PermissionLevel, Tool, ToolResult
+from abel_core.agent import SYSTEM_PROMPT, UNTRUSTED_NOTE, Agent, ToolAction, build_registry
+from abel_core.audit import AuditLog
+from abel_core.llm import LLMError, LLMUnavailableError
+from abel_core.permissions import Policy
+from abel_core.tools import PermissionLevel, Tool, ToolResult
 
 from fakes import FakeLLM, calls, text
 
@@ -107,9 +107,9 @@ def test_build_registry_has_the_four_read_tools(policy: Policy) -> None:
 
 
 def test_plain_answer_without_tools(policy, audit) -> None:
-    llm = FakeLLM(text("Hello! I'm Mr. Kiri."))
+    llm = FakeLLM(text("Hello! I'm ABEL."))
     reply = make_agent(llm, policy, audit).handle("hi")
-    assert reply.text == "Hello! I'm Mr. Kiri."
+    assert reply.text == "Hello! I'm ABEL."
     assert reply.error_code is None
     assert reply.tool_calls == 0
     first = llm.calls[0]["messages"]

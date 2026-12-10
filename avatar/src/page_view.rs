@@ -30,30 +30,30 @@ pub enum Act {
 pub type Tell = Rc<dyn Fn(Act)>;
 
 pub const CSS: &str = "
-.kiri-tabs { padding: 0 0 6px 0; }
-.kiri-tabs button { background: none; border: none; box-shadow: none; border-radius: 8px; color: #8d92a3; font-size: 12px; padding: 3px 11px; min-height: 0; }
-.kiri-tabs button:hover { color: #e8e9ee; }
-.kiri-tabs button.shown { color: #e8e9ee; background-color: #1b1e26; }
-.kiri-page { padding: 6px 4px 10px 2px; animation: kiri-in 160ms ease-out; }
-.kiri-outer label.kiri-page-title { color: @abel_accent; font-size: 10px; font-weight: bold; letter-spacing: 1px; margin-top: 12px; }
-.kiri-outer label.kiri-page-text { color: #b9bcc8; font-size: 12px; }
-.kiri-outer label.kiri-page-text.warn, .kiri-page-row.warn label.kiri-row-text { color: #ffb347; }
-.kiri-outer label.kiri-page-text.dim, .kiri-page-row.dim label.kiri-row-text { color: #8d92a3; }
-.kiri-page-row { padding: 4px 8px; border-bottom: 1px solid #1b1e26; }
-.kiri-outer label.kiri-row-text { color: #e8e9ee; font-size: 12px; }
-.kiri-outer label.kiri-row-note { color: #8d92a3; font-size: 11px; }
-.kiri-page button.act, .kiri-page button.pick { background-color: #15171d; color: #d6d8e0; border: 1px solid #262a35; border-radius: 8px; padding: 2px 10px; min-height: 0; font-size: 11px; box-shadow: none; }
-.kiri-page button.act:hover, .kiri-page button.pick:hover { background-color: #1f222b; }
-.kiri-page button.sure { border-color: #ffb347; color: #ffb347; }
-.kiri-page button.pick.on { border-color: @abel_accent; color: @abel_accent; }
-.kiri-page entry, .kiri-page textview, .kiri-panel entry.kiri-filter { background-color: #15171d; color: #e8e9ee; border: 1px solid #262a35; border-radius: 8px; padding: 2px 8px; min-height: 0; font-size: 12px; }
-.kiri-page textview text { background: none; color: #e8e9ee; }
-.kiri-page entry.bad { border-color: #ffb347; }
-.kiri-page dropdown > button { background-color: #15171d; color: #d6d8e0; border: 1px solid #262a35; border-radius: 8px; padding: 1px 8px; min-height: 0; font-size: 11px; box-shadow: none; }
-.kiri-fold { border-bottom: 1px solid #1b1e26; padding: 5px 2px; }
-.kiri-fold > title { color: #8d92a3; }
-.kiri-outer label.kiri-fold-title { color: @abel_accent; font-size: 11px; font-weight: bold; letter-spacing: 1px; }
-.kiri-outer label.kiri-page-said { color: @abel_accent; font-size: 12px; padding: 3px 8px; }
+.abel-tabs { padding: 0 0 6px 0; }
+.abel-tabs button { background: none; border: none; box-shadow: none; border-radius: 8px; color: #8d92a3; font-size: 12px; padding: 3px 11px; min-height: 0; }
+.abel-tabs button:hover { color: #e8e9ee; }
+.abel-tabs button.shown { color: #e8e9ee; background-color: #1b1e26; }
+.abel-page { padding: 6px 4px 10px 2px; animation: abel-in 160ms ease-out; }
+.abel-outer label.abel-page-title { color: @abel_accent; font-size: 10px; font-weight: bold; letter-spacing: 1px; margin-top: 12px; }
+.abel-outer label.abel-page-text { color: #b9bcc8; font-size: 12px; }
+.abel-outer label.abel-page-text.warn, .abel-page-row.warn label.abel-row-text { color: #ffb347; }
+.abel-outer label.abel-page-text.dim, .abel-page-row.dim label.abel-row-text { color: #8d92a3; }
+.abel-page-row { padding: 4px 8px; border-bottom: 1px solid #1b1e26; }
+.abel-outer label.abel-row-text { color: #e8e9ee; font-size: 12px; }
+.abel-outer label.abel-row-note { color: #8d92a3; font-size: 11px; }
+.abel-page button.act, .abel-page button.pick { background-color: #15171d; color: #d6d8e0; border: 1px solid #262a35; border-radius: 8px; padding: 2px 10px; min-height: 0; font-size: 11px; box-shadow: none; }
+.abel-page button.act:hover, .abel-page button.pick:hover { background-color: #1f222b; }
+.abel-page button.sure { border-color: #ffb347; color: #ffb347; }
+.abel-page button.pick.on { border-color: @abel_accent; color: @abel_accent; }
+.abel-page entry, .abel-page textview, .abel-panel entry.abel-filter { background-color: #15171d; color: #e8e9ee; border: 1px solid #262a35; border-radius: 8px; padding: 2px 8px; min-height: 0; font-size: 12px; }
+.abel-page textview text { background: none; color: #e8e9ee; }
+.abel-page entry.bad { border-color: #ffb347; }
+.abel-page dropdown > button { background-color: #15171d; color: #d6d8e0; border: 1px solid #262a35; border-radius: 8px; padding: 1px 8px; min-height: 0; font-size: 11px; box-shadow: none; }
+.abel-fold { border-bottom: 1px solid #1b1e26; padding: 5px 2px; }
+.abel-fold > title { color: #8d92a3; }
+.abel-outer label.abel-fold-title { color: @abel_accent; font-size: 11px; font-weight: bold; letter-spacing: 1px; }
+.abel-outer label.abel-page-said { color: @abel_accent; font-size: 12px; padding: 3px 8px; }
 ";
 
 fn label(text: &str, class: &str, chars: i32) -> gtk::Label {
@@ -97,15 +97,15 @@ fn button(action: &PageAction, tell: &Tell) -> gtk::Button {
 
 fn row(row: &Row, chars: i32, tell: &Tell) -> gtk::Box {
     let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    line.add_css_class("kiri-page-row");
+    line.add_css_class("abel-page-row");
     if !row.tone.is_empty() {
         line.add_css_class(if row.tone == "warn" { "warn" } else { "dim" });
     }
     let words = gtk::Box::new(gtk::Orientation::Vertical, 0);
     words.set_hexpand(true);
-    words.append(&label(&row.text, "kiri-row-text", chars));
+    words.append(&label(&row.text, "abel-row-text", chars));
     if !row.note.is_empty() {
-        words.append(&label(&row.note, "kiri-row-note", chars));
+        words.append(&label(&row.note, "abel-row-note", chars));
     }
     line.append(&words);
     for action in &row.actions {
@@ -117,17 +117,17 @@ fn row(row: &Row, chars: i32, tell: &Tell) -> gtk::Box {
 /// One setting: its name, what it is now, and the way to change it that fits its kind.
 fn field(field: &Field, chars: i32, tell: &Tell) -> gtk::Box {
     let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    line.add_css_class("kiri-page-row");
+    line.add_css_class("abel-page-row");
     let words = gtk::Box::new(gtk::Orientation::Vertical, 0);
     words.set_hexpand(true);
     words.set_size_request(260, -1); // the name keeps its room whatever stands beside it
-    words.append(&label(&field.label, "kiri-row-text", chars / 2));
+    words.append(&label(&field.label, "abel-row-text", chars / 2));
     let mut help = field.help.clone();
     if !field.asks.is_empty() {
         help = format!("{help}{}Asks first: {}", if help.is_empty() { "" } else { " " }, field.asks);
     }
     if !help.is_empty() {
-        words.append(&label(&help, "kiri-row-note", chars / 2));
+        words.append(&label(&help, "abel-row-note", chars / 2));
     }
     line.append(&words);
     let send = {
@@ -200,7 +200,7 @@ fn field(field: &Field, chars: i32, tell: &Tell) -> gtk::Box {
             line.append(&text);
             line.append(&apply);
         }
-        _ => line.append(&label(&now, "kiri-row-note", 30)), // a key's state, or a kind not known here: shown, not changed
+        _ => line.append(&label(&now, "abel-row-note", 30)), // a key's state, or a kind not known here: shown, not changed
     }
     line
 }
@@ -209,9 +209,9 @@ fn field(field: &Field, chars: i32, tell: &Tell) -> gtk::Box {
 /// that happened on this page (a command's answer).
 pub fn build(blocks: &[Block], own: &[Row], said: &str, chars: i32, open: &dyn Fn(&str) -> bool, tell: &Tell) -> gtk::Box {
     let whole = gtk::Box::new(gtk::Orientation::Vertical, 2);
-    whole.add_css_class("kiri-page");
+    whole.add_css_class("abel-page");
     if !said.is_empty() {
-        whole.append(&label(said, "kiri-page-said", chars));
+        whole.append(&label(said, "abel-page-said", chars));
     }
     for block in blocks {
         // A folded block is one line (its title and a summary) until it is opened; what is in it
@@ -219,17 +219,17 @@ pub fn build(blocks: &[Block], own: &[Row], said: &str, chars: i32, open: &dyn F
         let page = gtk::Box::new(gtk::Orientation::Vertical, 2);
         if block.folded && !block.title.is_empty() {
             let fold = gtk::Expander::new(None);
-            fold.add_css_class("kiri-fold");
+            fold.add_css_class("abel-fold");
             let head = gtk::Box::new(gtk::Orientation::Horizontal, 10);
             // One line each: the title in a column of its own, the summary beside it, cut if long.
             let title = gtk::Label::new(Some(&block.title.to_uppercase()));
-            title.add_css_class("kiri-fold-title");
+            title.add_css_class("abel-fold-title");
             title.set_xalign(0.0);
             title.set_width_chars(40);
             title.set_max_width_chars(40);
             title.set_ellipsize(gtk::pango::EllipsizeMode::End);
             let summary = gtk::Label::new(Some(&block.summary));
-            summary.add_css_class("kiri-row-note");
+            summary.add_css_class("abel-row-note");
             summary.set_xalign(0.0);
             summary.set_hexpand(true);
             summary.set_ellipsize(gtk::pango::EllipsizeMode::End);
@@ -244,12 +244,12 @@ pub fn build(blocks: &[Block], own: &[Row], said: &str, chars: i32, open: &dyn F
             whole.append(&fold);
         } else {
             if !block.title.is_empty() {
-                page.append(&label(&block.title.to_uppercase(), "kiri-page-title", chars));
+                page.append(&label(&block.title.to_uppercase(), "abel-page-title", chars));
             }
             whole.append(&page);
         }
         if !block.text.is_empty() {
-            let text = label(&block.text, "kiri-page-text", chars);
+            let text = label(&block.text, "abel-page-text", chars);
             if !block.tone.is_empty() {
                 text.add_css_class(if block.tone == "warn" { "warn" } else { "dim" });
             }
@@ -263,7 +263,7 @@ pub fn build(blocks: &[Block], own: &[Row], said: &str, chars: i32, open: &dyn F
         }
         if let Some(entry) = block.entry.clone() {
             let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-            line.add_css_class("kiri-page-row");
+            line.add_css_class("abel-page-row");
             let input = gtk::Entry::new();
             input.set_hexpand(true);
             input.set_placeholder_text(Some(&entry.label));
@@ -287,7 +287,7 @@ pub fn build(blocks: &[Block], own: &[Row], said: &str, chars: i32, open: &dyn F
         }
     }
     if !own.is_empty() {
-        whole.append(&label("ON THE DESKTOP", "kiri-page-title", chars));
+        whole.append(&label("ON THE DESKTOP", "abel-page-title", chars));
         for one in own {
             whole.append(&row(one, chars, tell));
         }

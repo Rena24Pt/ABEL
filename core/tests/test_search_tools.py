@@ -15,9 +15,9 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core.permissions import Policy
-from kiri_core.tools import PermissionLevel, ToolError, ToolRegistry
-from kiri_core.tools.search import MAX_LINE_CHARS, FindFiles, SearchText, exclude_globs
+from abel_core.permissions import Policy
+from abel_core.tools import PermissionLevel, ToolError, ToolRegistry
+from abel_core.tools.search import MAX_LINE_CHARS, FindFiles, SearchText, exclude_globs
 
 pytestmark = pytest.mark.skipif(
     shutil.which("fd") is None or shutil.which("rg") is None, reason="fd and rg must be installed"

@@ -13,10 +13,10 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel, ConfigDict, Field
 
-from kiri_core.agent import Agent
-from kiri_core.audit import AuditLog
-from kiri_core.confirm import ConfirmRequest, DenyAll, TerminalConfirmer
-from kiri_core.tools import PermissionLevel, Tool, ToolError, ToolRegistry, ToolResult
+from abel_core.agent import Agent
+from abel_core.audit import AuditLog
+from abel_core.confirm import ConfirmRequest, DenyAll, TerminalConfirmer
+from abel_core.tools import PermissionLevel, Tool, ToolError, ToolRegistry, ToolResult
 
 from fakes import FakeLLM, calls, text
 

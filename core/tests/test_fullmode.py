@@ -12,15 +12,15 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core import approver
-from kiri_core.fullmode import MAX_APPROVALS, Gate, check_workdir, judge
-from kiri_core.permissions import Policy
+from abel_core import approver
+from abel_core.fullmode import MAX_APPROVALS, Gate, check_workdir, judge
+from abel_core.permissions import Policy
 
 
 @pytest.fixture
 def home(tmp_path: Path) -> Path:
     home = tmp_path / "home"
-    for folder in ["project/src", "Vault", "Other", ".ssh", ".config/kiri"]:
+    for folder in ["project/src", "Vault", "Other", ".ssh", ".config/abel"]:
         (home / folder).mkdir(parents=True)
     (home / "project/readme.md").write_text("hello\n")
     (home / "Other/else.txt").write_text("x\n")
@@ -112,7 +112,7 @@ def test_writing_inside_the_folder_is_shown_and_outside_is_refused(work: Path, p
     relative = judge("Write", {"file_path": "src/rel.py", "content": "x"}, work, policy)
     assert dict(relative.details)["File"] == "~/project/src/rel.py"
     for path in [str(home / "Other/else.txt"), "../Other/else.txt", str(work / "../Other/x"), "/etc/passwd", "~/.bashrc",
-                 str(home / ".ssh/authorized_keys"), "~/.config/kiri/policy.toml", str(home / "Vault/note.md")]:  # fmt: skip
+                 str(home / ".ssh/authorized_keys"), "~/.config/abel/policy.toml", str(home / "Vault/note.md")]:  # fmt: skip
         assert judge("Write", {"file_path": path, "content": "x"}, work, policy).refused, path
         assert judge("Edit", {"file_path": path, "old_string": "a", "new_string": "b"}, work, policy).refused, path
 
@@ -235,8 +235,8 @@ def test_the_gate_answers_only_this_runs_helper(work: Path, policy: Policy) -> N
             assert ask_gate(gate, {"token": token, "tool_name": "Bash", "input": {"command": "echo hi"}})["behavior"] == "deny"
         assert len(asker.requests) == 1
         config = json.loads(gate.mcp_config(sys.executable).read_text())
-        server = config["mcpServers"]["kiri"]
-        assert server["env"]["KIRI_APPROVE_TOKEN"] == gate.token and server["args"][0] == "-I"
+        server = config["mcpServers"]["abel"]
+        assert server["env"]["ABEL_APPROVE_TOKEN"] == gate.token and server["args"][0] == "-I"
         assert stat.S_IMODE((gate.path.parent / "mcp.json").stat().st_mode) == 0o600
     finally:
         folder = gate.path.parent
@@ -257,7 +257,7 @@ def test_the_helper_speaks_the_protocol_and_passes_the_question_on(work: Path, p
     asker = Asker(True)
     gate = Gate(work, policy, asker)
     try:
-        env = {"KIRI_APPROVE_SOCKET": str(gate.path), "KIRI_APPROVE_TOKEN": gate.token, "PATH": "/usr/bin:/bin"}
+        env = {"ABEL_APPROVE_SOCKET": str(gate.path), "ABEL_APPROVE_TOKEN": gate.token, "PATH": "/usr/bin:/bin"}
         call = lambda number, command: {"jsonrpc": "2.0", "id": number, "method": "tools/call", "params": {  # noqa: E731
             "name": "approve", "arguments": {"tool_name": "Bash", "input": {"command": command}, "tool_use_id": "toolu_1"}}}
         out = helper([
@@ -280,7 +280,7 @@ def test_the_helper_speaks_the_protocol_and_passes_the_question_on(work: Path, p
 
 def test_the_helper_fails_closed(tmp_path: Path) -> None:
     call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "approve", "arguments": {"tool_name": "Bash", "input": {"command": "echo hi"}}}}
-    for env in [{}, {"KIRI_APPROVE_SOCKET": str(tmp_path / "none.sock"), "KIRI_APPROVE_TOKEN": "t"}, {"KIRI_APPROVE_SOCKET": "", "KIRI_APPROVE_TOKEN": ""}]:
+    for env in [{}, {"ABEL_APPROVE_SOCKET": str(tmp_path / "none.sock"), "ABEL_APPROVE_TOKEN": "t"}, {"ABEL_APPROVE_SOCKET": "", "ABEL_APPROVE_TOKEN": ""}]:
         out = helper([call], {**env, "PATH": "/usr/bin:/bin"})
         assert json.loads(out[0]["result"]["content"][0]["text"])["behavior"] == "deny"
     out = helper([{**call, "params": {"name": "something_else", "arguments": {}}}], {"PATH": "/usr/bin:/bin"})
@@ -313,12 +313,12 @@ def test_a_core_that_answers_nonsense_is_a_no(tmp_path: Path) -> None:
 # --- full mode through the cloud service ---------------------------------------------------------
 
 
-from kiri_core.agent import Agent, build_registry  # noqa: E402
-from kiri_core.audit import AuditLog  # noqa: E402
-from kiri_core.brains import Brains  # noqa: E402
-from kiri_core.cloud import ClaudeCodeBackend, CloudConfig, CloudRequest, CloudService, sandbox_ready  # noqa: E402
-from kiri_core.context import Context  # noqa: E402
-from kiri_core.tools import ToolError  # noqa: E402
+from abel_core.agent import Agent, build_registry  # noqa: E402
+from abel_core.audit import AuditLog  # noqa: E402
+from abel_core.brains import Brains  # noqa: E402
+from abel_core.cloud import ClaudeCodeBackend, CloudConfig, CloudRequest, CloudService, sandbox_ready  # noqa: E402
+from abel_core.context import Context  # noqa: E402
+from abel_core.tools import ToolError  # noqa: E402
 
 from fakes import FakeLLM  # noqa: E402
 
@@ -352,11 +352,11 @@ args = sys.argv[1:]
 open(sys.argv[0] + ".args", "w").write(json.dumps(args))
 task = sys.stdin.read()
 config = json.load(open(args[args.index("--mcp-config") + 1]))
-env = config["mcpServers"]["kiri"]["env"]
+env = config["mcpServers"]["abel"]["env"]
 def ask(tool, tool_input):
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-        s.connect(env["KIRI_APPROVE_SOCKET"])
-        s.sendall(json.dumps({"token": env["KIRI_APPROVE_TOKEN"], "tool_name": tool, "input": tool_input}).encode() + b"\n")
+        s.connect(env["ABEL_APPROVE_SOCKET"])
+        s.sendall(json.dumps({"token": env["ABEL_APPROVE_TOKEN"], "tool_name": tool, "input": tool_input}).encode() + b"\n")
         return json.loads(s.recv(65536).split(b"\n")[0])["behavior"]
 answers = [ask("Bash", {"command": "echo hi > made.txt"}), ask("Bash", {"command": "sudo rm -rf /"}), ask("Write", {"file_path": "../Other/x.txt", "content": "x"})]
 print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "steps: " + ",".join(answers), "session_id": "11111111-2222-3333-4444-555555555555", "total_cost_usd": 0.01, "num_turns": 3, "duration_ms": 10, "permission_denials": []}))
@@ -421,7 +421,7 @@ def test_claude_code_is_called_restricted_with_the_helper_and_a_sandbox(tmp_path
     request = cloud.prepare("fix the tests", mode="full", brain="worker", by_user=True, workdir=work)
     argv = cloud.backend._arguments(request, Path("/run/x/mcp.json"))
     assert "--restricted" in argv and "--safe-mode" not in argv and "--permission-prompts" not in argv
-    assert argv[argv.index("--permission-prompt-tool") + 1] == "mcp__kiri__approve"
+    assert argv[argv.index("--permission-prompt-tool") + 1] == "mcp__abel__approve"
     assert argv[argv.index("--mcp-config") + 1] == "/run/x/mcp.json" and "--strict-mcp-config" in argv
     assert argv[argv.index("--permission-mode") + 1] == "default" and "--allowedTools" not in argv and "--dangerously-skip-permissions" not in argv
     assert argv[argv.index("--tools") + 1] == "Read,Grep,Glob,Write,Edit,Bash"  # no web tools
@@ -485,7 +485,7 @@ def test_without_a_current_folder_full_mode_says_so(tmp_path: Path, policy: Poli
 
 
 def test_the_model_cannot_reach_full_mode(tmp_path: Path, policy: Policy, home: Path, work: Path) -> None:
-    from kiri_core.tools.cloud import EscalateParams
+    from abel_core.tools.cloud import EscalateParams
 
     assert "mode" not in EscalateParams.model_fields and "workdir" not in EscalateParams.model_fields
     agent, _, _ = service(tmp_path, policy, home, work, Confirmer(True))

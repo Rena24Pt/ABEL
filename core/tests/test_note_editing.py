@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core.agent import build_registry
-from kiri_core.permissions import Policy, PolicyError
-from kiri_core.tools import PermissionLevel, ToolError, ToolRegistry
+from abel_core.agent import build_registry
+from abel_core.permissions import Policy, PolicyError
+from abel_core.tools import PermissionLevel, ToolError, ToolRegistry
 
 
 class Recorder:
@@ -200,7 +200,7 @@ def test_no_replacement_and_no_backup_without_a_yes(registry, home, tmp_path, co
 
 def test_create_never_overwrites_even_if_the_note_appears_after_the_check(registry, home, monkeypatch) -> None:
     # A note created by something else (a sync, the user) between the check and the write must survive.
-    from kiri_core.tools.notes import WriteNote
+    from abel_core.tools.notes import WriteNote
 
     target = (home / "Vault/study/tcp.md").resolve()
     monkeypatch.setattr(WriteNote, "_plan", lambda self, params: (target, "OVERWRITTEN"))

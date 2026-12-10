@@ -1,5 +1,5 @@
 # Everyday requests in plain words, and what should happen. One JSON object per line.
-# Format and fixture home: core/src/kiri_core/evaluation.py. Run: python -m kiri_core.evaluation
+# Format and fixture home: core/src/abel_core/evaluation.py. Run: python -m abel_core.evaluation
 
 # --- find: "can you find this for me?" ---
 {"id": "find-fish-config", "category": "find", "request": "Can you find my fish config file for me?", "expect": {"tools_any": ["find_files", "list_dir"], "answer_contains": ["config.fish"], "escalates": false}}

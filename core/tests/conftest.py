@@ -1,4 +1,4 @@
-"""Test-wide safety net: no test may touch the real home folder's Kiri files."""
+"""Test-wide safety net: no test may touch the real home folder's Abel files."""
 
 from __future__ import annotations
 
@@ -17,6 +17,6 @@ def isolated_xdg_dirs(tmp_path_factory, monkeypatch):
 def no_real_sealing(monkeypatch):
     """Tests never seal with the real machine secret (the TPM): unless a test asks for a sealer of
     its own, keys behave as on a machine that cannot seal."""
-    from kiri_core import keys
+    from abel_core import keys
 
     monkeypatch.setattr(keys, "sealer", lambda: None)

@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
-from kiri_core.llm import ChatReply, LLMConfig, LLMError, LLMUnavailableError, LocalLLM, ToolCall
+from abel_core.llm import ChatReply, LLMConfig, LLMError, LLMUnavailableError, LocalLLM, ToolCall
 
 
 def _free_port() -> int:
@@ -21,7 +21,7 @@ def _free_port() -> int:
 
 class _FakeLMStudio(BaseHTTPRequestHandler):
     models: list[str] = ["qwen3.6-35b-a3b"]
-    reply: str | None = "Hi, I'm Mr. Kiri."
+    reply: str | None = "Hi, I'm ABEL."
     tool_calls: list[dict] | None = None
     status: int = 200
     delay_s: float = 0.0
@@ -74,7 +74,7 @@ def _llm(server, **kw) -> LocalLLM:
 
 
 def test_ask_returns_text_and_uses_loaded_model(fake_server):
-    assert _llm(fake_server).ask("hi", system="sys") == "Hi, I'm Mr. Kiri."
+    assert _llm(fake_server).ask("hi", system="sys") == "Hi, I'm ABEL."
     req = fake_server.last_request
     assert req["model"] == "qwen3.6-35b-a3b"
     assert req["messages"][0] == {"role": "system", "content": "sys"}
@@ -130,7 +130,7 @@ def test_chat_sends_tools_with_auto_choice_and_parses_tool_calls(fake_server, mo
 def test_chat_text_reply_with_usage(fake_server):
     reply = _llm(fake_server).chat([{"role": "user", "content": "hi"}])
     assert isinstance(reply, ChatReply)
-    assert reply.content == "Hi, I'm Mr. Kiri."
+    assert reply.content == "Hi, I'm ABEL."
     assert reply.tool_calls == []
     assert reply.model == "qwen3.6-35b-a3b"
     assert (reply.prompt_tokens, reply.completion_tokens) == (12, 3)

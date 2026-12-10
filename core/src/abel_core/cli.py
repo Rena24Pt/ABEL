@@ -1,0 +1,134 @@
+"""The ``abel`` command: small things the user or their scripts do from a shell.
+
+    abel notify "The backup is done."     say something through ABEL (see notify.py)
+
+It talks to the running core; it never starts one, and it is not the chat (that is the avatar's
+chat box, or ``python -m abel_core`` for the dev terminal).
+"""
+
+from __future__ import annotations
+
+import sys
+
+import json
+import socket
+
+USAGE = """\
+usage: abel notify [--title TITLE] [--no-fallback] TEXT...
+       abel listen [start|stop]
+       abel say [--voice NAME] TEXT...
+       abel voices
+       abel hush
+       abel show | hide
+       abel chat
+       abel panel [open|close]
+       abel session working|waiting|done|error|gone [--source claude-code|codex] [--project NAME]
+
+  notify   say something through ABEL: she comes over and shows it. Without her, a desktop
+           notification is sent instead (--no-fallback: do not).
+  listen   she listens to you now (bind it to a key); again, or "stop", ends it early. What you
+           say goes into her chat box as if you had typed it.
+  say      she says this aloud (it is not sent to a model). --voice NAME tries another installed
+           voice for this one sentence.
+  voices   the voices that are installed, and which one is her.
+  hush     she stops talking and listening at once.
+  panel    open her panel, or close it when it is open (bind it to a key); open or close says which.
+  session  for a coding agent's hooks: tells ABEL that a session is working, waits for you, is
+           done, failed or is gone. It reads the hook's own data on its input only for the session's
+           id and folder name, prints nothing, and always succeeds, so it can never disturb the agent."""
+
+
+def panel(action: str) -> int:
+    """Open, close or toggle ABEL's panel (bind it to a key). 0: she showed it; 1: she is not running."""
+    from abel_core.ipc import NOTIFY_SOCKET_NAME, IpcError, default_socket_path
+
+    try:
+        path = default_socket_path().with_name(NOTIFY_SOCKET_NAME)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(3)
+            sock.connect(str(path))
+            sock.sendall(json.dumps({"type": "panel", "action": action}).encode("utf-8") + b"\n")
+            reply = json.loads(sock.recv(4096).split(b"\n", 1)[0].decode("utf-8"))
+    except (OSError, ValueError, IpcError):
+        return 1
+    return 0 if isinstance(reply, dict) and reply.get("shown") is True else 1
+
+
+def overlay(action: str) -> int:
+    """Show or hide ABEL's overlay, or open her chat line (bind these to keys). 0: done; 1: she is not running."""
+    from abel_core.ipc import NOTIFY_SOCKET_NAME, IpcError, default_socket_path
+
+    try:
+        path = default_socket_path().with_name(NOTIFY_SOCKET_NAME)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(3)
+            sock.connect(str(path))
+            sock.sendall(json.dumps({"type": "overlay", "action": action}).encode("utf-8") + b"\n")
+            reply = json.loads(sock.recv(4096).split(b"\n", 1)[0].decode("utf-8"))
+    except (OSError, ValueError, IpcError):
+        return 1
+    return 0 if isinstance(reply, dict) and reply.get("shown") is True else 1
+
+
+def voice(request: dict, show: bool = False) -> int:
+    """Send one request to the voice service. 0: done; 1: not done, or the voice service is not running."""
+    from abel_core.ipc import VOICE_SOCKET_NAME, IpcError, default_socket_path
+
+    try:
+        path = default_socket_path().with_name(VOICE_SOCKET_NAME)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(3)
+            sock.connect(str(path))
+            sock.sendall(json.dumps(request).encode("utf-8") + b"\n")
+            reply = json.loads(sock.recv(4096).split(b"\n", 1)[0].decode("utf-8"))
+    except (OSError, ValueError, IpcError):
+        print("abel: ABEL's voice is not running.", file=sys.stderr)
+        return 1
+    if not isinstance(reply, dict):
+        return 1
+    voices = reply.get("voices")
+    if isinstance(voices, list) and (show or reply.get("ok") is not True):
+        if reply.get("ok") is not True:
+            print("abel: that voice is not installed. Installed:", file=sys.stderr)
+        for name in voices:
+            if isinstance(name, str):
+                print(("* " if name == reply.get("current") else "  ") + name, file=sys.stdout if show else sys.stderr)
+    return 0 if reply.get("ok") is True else 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    if args[:1] == ["session"]:  # first, and without loading anything else: hooks call this all the time
+        from abel_core.session_hook import session
+
+        return session(args[1:])
+    if args[:1] == ["notify"]:
+        from abel_core import notify
+
+        return notify.main(args[1:])
+    if args[:1] == ["listen"] and args[1:] in ([], ["start"], ["stop"], ["toggle"]):
+        return voice({"type": "listen", "action": args[1] if len(args) > 1 else "toggle"})
+    if args[:2] == ["say", "--voice"] and len(args) > 3:
+        return voice({"type": "speak", "text": " ".join(args[3:]), "force": True, "voice": args[2]})
+    if args[:1] == ["say"] and len(args) > 1 and args[1] != "--voice":
+        return voice({"type": "speak", "text": " ".join(args[1:]), "force": True})
+    if args == ["voices"]:
+        return voice({"type": "voices"}, show=True)
+    if args == ["hush"]:
+        return voice({"type": "hush"})
+    if args in (["show"], ["hide"], ["chat"]):
+        # show: she appears in her corner, or goes away again (and a notice with her). chat: the
+        # line to type to her opens, and takes the keyboard until it is sent or closed.
+        return overlay({"show": "toggle", "hide": "hide", "chat": "chat"}[args[0]])
+    if args[:1] == ["panel"]:
+        if len(args) > 2 or args[1:] not in ([], ["open"], ["close"]):
+            print(USAGE, file=sys.stderr)
+            return 2
+        return panel(args[1] if len(args) == 2 else "toggle")
+    asked_for_help = args[:1] in (["-h"], ["--help"], ["help"])
+    print(USAGE, file=sys.stdout if asked_for_help else sys.stderr)
+    return 0 if asked_for_help else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

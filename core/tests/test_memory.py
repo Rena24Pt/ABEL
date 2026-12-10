@@ -1,4 +1,4 @@
-"""Tests for Mr. Kiri's memory of the user (phase 5): the store, the tools, the prompt, /memory."""
+"""Tests for ABEL's memory of the user (phase 5): the store, the tools, the prompt, /memory."""
 
 from __future__ import annotations
 
@@ -9,16 +9,16 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core.agent import Agent, build_registry
-from kiri_core.audit import AuditLog
-from kiri_core.brains import Brains
-from kiri_core.commands import run_text_command
-from kiri_core.agent import CONVERSATION_PAUSE_S, NOTE_INSTRUCTIONS
-from kiri_core.memory import (MAX_CHAT_NOTE_CHARS, MAX_CHAT_NOTES, MAX_FACT_CHARS, MAX_FACTS, PROMPT_BUDGET_CHARS, Memory,
+from abel_core.agent import Agent, build_registry
+from abel_core.audit import AuditLog
+from abel_core.brains import Brains
+from abel_core.commands import run_text_command
+from abel_core.agent import CONVERSATION_PAUSE_S, NOTE_INSTRUCTIONS
+from abel_core.memory import (MAX_CHAT_NOTE_CHARS, MAX_CHAT_NOTES, MAX_FACT_CHARS, MAX_FACTS, PROMPT_BUDGET_CHARS, Memory,
                               MemoryError_, clean_chat_note)  # fmt: skip
-from kiri_core.permissions import Policy
-from kiri_core.session import Session
-from kiri_core.tools import PermissionLevel, ToolError
+from abel_core.permissions import Policy
+from abel_core.session import Session
+from abel_core.tools import PermissionLevel, ToolError
 
 from fakes import FakeLLM, calls, text
 

@@ -8,15 +8,15 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core import toml_out
+from abel_core import toml_out
 
 
 def test_what_is_written_reads_back_the_same() -> None:
-    tables = {"cloud": {"currency": "EUR", "budget_per_day": 2.0, "workspace": "~/Kiri Work", "allowed_domains": ["a.example", "b.example"], "skip": None, "n": 3, "on": True},
+    tables = {"cloud": {"currency": "EUR", "budget_per_day": 2.0, "workspace": "~/Abel Work", "allowed_domains": ["a.example", "b.example"], "skip": None, "n": 3, "on": True},
               "brains.claude": {"kind": "claude-code", "local_only": False}, "empty": {}}  # fmt: skip
     text = toml_out.dumps(tables, "Budgets and the workspace.\nExplained in /guide cloud.")
     assert text.startswith(toml_out.HEADER_MARK + "\n# Budgets and the workspace.\n# Explained in /guide cloud.\n")
-    assert tomllib.loads(text) == {"cloud": {"currency": "EUR", "budget_per_day": 2.0, "workspace": "~/Kiri Work", "allowed_domains": ["a.example", "b.example"], "n": 3, "on": True},
+    assert tomllib.loads(text) == {"cloud": {"currency": "EUR", "budget_per_day": 2.0, "workspace": "~/Abel Work", "allowed_domains": ["a.example", "b.example"], "n": 3, "on": True},
                                    "brains": {"claude": {"kind": "claude-code", "local_only": False}}, "empty": {}}  # fmt: skip
     assert text.index("[cloud]") < text.index("[brains.claude]") and text.index("currency") < text.index("budget_per_day")  # the order given
 

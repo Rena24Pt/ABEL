@@ -3,8 +3,8 @@
 Version 5. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
 user typed or clicked. They talk over a Unix socket.
 
-- **Socket:** `$XDG_RUNTIME_DIR/kiri.sock`, created by the core with mode 600. Start the core with
-  `uv run python -m kiri_core --serve`.
+- **Socket:** `$XDG_RUNTIME_DIR/abel.sock`, created by the core with mode 600. Start the core with
+  `uv run python -m abel_core --serve`.
 - **Framing:** one JSON object per line (UTF-8, `\n` at the end). A line may be at most 64 KB.
 - **One avatar at a time.** A second connection gets `{"type":"error","code":"busy",...}` and is closed.
 - **Text is data.** Message texts can contain anything, including newlines and control characters (they are
@@ -15,11 +15,11 @@ user typed or clicked. They talk over a Unix socket.
 | Message | Fields | Meaning |
 |---|---|---|
 | `hello` | `protocol` (number), `state`, `commands` (list of `{name, usage, help}`) | first message after connecting |
-| `state` | `value`: `idle`, `thinking`, `confirm_request`, `offline` | what Mr. Kiri is doing; drives the animation |
+| `state` | `value`: `idle`, `thinking`, `confirm_request`, `offline` | what ABEL is doing; drives the animation |
 | `assistant_message` | `text`, `request_id`, `source` (`local`, `cloud`, ...), `actions`, `cost_usd` (number or null), `context_used` and `context_size` (tokens, or null), `face` (one of his expressions, or null) | the answer, how full the model's context is after it, and the expression he chose for it. With `typing_ms` (a number, or null) the avatar types the text out one character every that many milliseconds, in step with the blips the voice service plays for it; null: shown at once. The core only sends a face from its fixed list; the avatar checks the name against its own list again before it becomes a file name |
-| `command_result` | `text` | what one of Mr. Kiri's own commands had to say |
+| `command_result` | `text` | what one of ABEL's own commands had to say |
 | `completions` | `for` (the typed text it answers), `items` (list of `{text, note}`) | suggestions for what is being typed |
-| `panel` | `action`: `toggle`, `open` or `close` | the user asked for the panel (`kiri panel`, bound to a key); the avatar shows or hides it |
+| `panel` | `action`: `toggle`, `open` or `close` | the user asked for the panel (`abel panel`, bound to a key); the avatar shows or hides it |
 | `status` | `brain`, `model` (names or null), `gpu_used_mb`, `gpu_total_mb` (numbers or null), `resting` | the readouts for the panel's studio, sent only while the avatar watches (see "The panel") |
 | `settings` | `sections`: list of `{id, title, fields}`; a field is `{id, label, kind, value, choices, help, asks}` | every setting as it is now (see "Settings") |
 | `settings_done` | `field`, `ok` (true), `asked` (was a card shown?) | one change was made; a fresh `settings` follows |
@@ -42,7 +42,7 @@ reached.
 | `user_message` | `text` (1 to 4000 characters) | what the user typed |
 | `confirm_response` | `id`, `approved` | the answer to the open `confirm_request` |
 | `reset` | | forget the conversation |
-| `command` | `text` (1 to 4000 characters, starts with `/`), `menus` (true or false; may be left out: false) | one of Mr. Kiri's own commands; the core runs it and never shows it to a model. With `menus` true, a command that still needs a choice is answered with `menu` and not run |
+| `command` | `text` (1 to 4000 characters, starts with `/`), `menus` (true or false; may be left out: false) | one of ABEL's own commands; the core runs it and never shows it to a model. With `menus` true, a command that still needs a choice is answered with `menu` and not run |
 | `complete` | `text` (at most 200 characters) | what is typed so far; answered with `completions` |
 | `watch` | `on` (true or false) | the full panel is open (or closed again): send `status` meanwhile |
 | `settings_get` | | list the settings; answered with `settings` |
@@ -78,7 +78,7 @@ when more exist, `note` says how to reach them.
 
 ## The panel
 
-Since version 5. `kiri panel [open|close]` (meant for a key) sends `{"type": "panel", "action": ...}` to the
+Since version 5. `abel panel [open|close]` (meant for a key) sends `{"type": "panel", "action": ...}` to the
 notice socket; the core answers `{"type": "panel_done", "shown": true|false}` and passes the message on to
 the avatar, which shows or hides its panel. The core does nothing else with it, and at most 30 a minute.
 
@@ -123,7 +123,7 @@ Since version 7. An image for the brain to look at waits in the core until the u
 
 Since version 8. She is hidden until called.
 
-- `kiri show`, `kiri hide` and `kiri chat` (meant for keys) send `{"type": "overlay", "action": "toggle"|"show"|"hide"|"chat"}`
+- `abel show`, `abel hide` and `abel chat` (meant for keys) send `{"type": "overlay", "action": "toggle"|"show"|"hide"|"chat"}`
   to the notice socket; the core passes it to the avatar and answers `panel_done`. `toggle` shows her or puts
   her away (and a notice with her); `chat` opens the line to type to her. The core does nothing else with it.
 - `{"type": "brain", "name", "colour", "where"}` tells the avatar which brain answers now: `colour` is `green`,
@@ -199,7 +199,7 @@ runs like a question: a `confirm_request` first, then `assistant_message` or `er
 While the user types a command, the avatar may send `complete` with the text so far. The core answers with the
 commands that start that way, or with what can follow a command: model names with their state after `/load `
 and `/model `, topics after `/guide `, brains after `/brain `. Text that does not start with `/` gets no
-suggestions, and the avatar does not send it: what the user is writing to Mr. Kiri goes nowhere until Enter.
+suggestions, and the avatar does not send it: what the user is writing to ABEL goes nowhere until Enter.
 
 ## Full mode steps
 
@@ -219,7 +219,7 @@ resting. `idle` is sent when rest ends.
 
 ## Other agents' sessions
 
-A coding agent's hooks report its state with `kiri session EVENT`, which sends one line to the notice socket:
+A coding agent's hooks report its state with `abel session EVENT`, which sends one line to the notice socket:
 `{"type": "session", "source": "claude-code"|"codex", "event": "working"|"waiting"|"done"|"error"|"gone",
 "id": "...", "project": "..."}`. No other field is accepted: nothing of what the agent is working on can
 travel this way. The core answers `{"type": "session_done", "shown": true|false}` and sends the avatar
@@ -234,7 +234,7 @@ passes it to the avatar: `listening` and `speaking` become the `state` values of
 becomes `{"type": "heard", "text": "..."}`. The avatar shows that text as the user's and sends it back as a
 `user_message` with `"spoken": true`, so a spoken request takes exactly the path of a typed one; it is never
 run as a command. After answering, the core hands the answer to the voice service's own socket
-(`kiri-voice.sock`: `{"type": "speak", "text": ..., "spoken": true|false}`), which decides by its settings
+(`abel-voice.sock`: `{"type": "speak", "text": ..., "spoken": true|false}`), which decides by its settings
 whether to say it. `Not in this version yet` no longer lists the `listening` and `speaking` states.
 
 - Since version 6, `heard` may carry `"answer": true|false`: the core adds it only for a plain yes or no that was
@@ -242,13 +242,13 @@ whether to say it. `Not in this version yet` no longer lists the `listening` and
   question its speech bubble is showing; otherwise it is ignored. A `voice` event may say `"by": "key"|"wake"`.
 
 - The core may hand the voice service speech it fetched itself (the online voice): `{"type": "play", "file": PATH,
-  "chars": N}` on the voice socket. The file must be a real WAV file directly inside `$XDG_RUNTIME_DIR/kiri-speech/`;
+  "chars": N}` on the voice socket. The file must be a real WAV file directly inside `$XDG_RUNTIME_DIR/abel-speech/`;
   anything else is refused. The answer carries `typing_ms` (the sound's length divided by the characters).
 
 ## Notices
 
-A second socket, `$XDG_RUNTIME_DIR/kiri-notify.sock` (mode 600, same owner check), takes short messages from
-the user's own scripts. It is what `kiri notify "..."` and a due reminder use.
+A second socket, `$XDG_RUNTIME_DIR/abel-notify.sock` (mode 600, same owner check), takes short messages from
+the user's own scripts. It is what `abel notify "..."` and a due reminder use.
 
 - One connection carries one line: `{"type": "notify", "text": "...", "title": "..."}` (`text` 1 to 500
   characters, `title` optional, at most 60). The core answers with one line, `{"type": "notify_done",

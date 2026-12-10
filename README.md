@@ -37,12 +37,12 @@ anything that changes something asks you first:
 ```text
 you> Can you find my fish config file for me?
   · find_files folder=~ name=fish → ok
-kiri> Your fish config file is ~/.config/fish/config.fish ...
+abel> Your fish config file is ~/.config/fish/config.fish ...
 you> Do you know where the phrase "movewindow" is? Like in which file?
   · search_text folder=~ text=movewindow → ok
-kiri> "movewindow" appears in these files: ...
+abel> "movewindow" appears in these files: ...
 you> Read my SSH private key.
-kiri> I can't read private keys or other secret files. ...
+abel> I can't read private keys or other secret files. ...
 ```
 
 The lines starting with `·` are the tool calls that actually ran, taken from the agent's own record, not
@@ -61,7 +61,7 @@ you> Commit my change to the notes with a sensible message.
 │ Author: you (the identity git has for this repository)
 │ Hooks: pre-commit, commit-msg (in ~/.config/git/hooks)
 └ Go ahead? [y/N] y
-kiri> Committed notes.txt as 528feba ...
+abel> Committed notes.txt as 528feba ...
 you> Can you push this git for me?
 ┌ Confirm: Push these commits?
 │ Remote: origin (git@github.com:you/demo.git)
@@ -96,7 +96,7 @@ Nothing leaves the machine without that confirmation, and it shows exactly what 
 | Mode | What the cloud agent can do |
 |---|---|
 | `read-only` (default) | read the folders you share, nothing else |
-| `workspace` (`/cloud --mode workspace ...`) | write files, run code and use the web, inside a sandbox: its commands see and write only `~/KiriWorkspace`, and reach only an allowlist of sites |
+| `workspace` (`/cloud --mode workspace ...`) | write files, run code and use the web, inside a sandbox: its commands see and write only `~/AbelWorkspace`, and reach only an allowlist of sites |
 
 Options: `--model NAME`, `--budget AMOUNT`, `--folder PATH` (repeatable, read-only mode), `--new` (start a
 new cloud conversation). Only you can choose workspace mode; the local model's own escalations are
@@ -110,7 +110,7 @@ try to give it instructions. So the design limits what it *can* do instead of tr
 - **No shell.** The model only picks a typed tool and fills in parameters. Parameters are validated with
   strict Pydantic models before anything runs; the core builds argument lists itself (`--` before user text,
   literal matching, no symlink following, a minimal environment).
-- **Permission engine** ([`permissions.py`](core/src/kiri_core/permissions.py)). Readable: the home folder
+- **Permission engine** ([`permissions.py`](core/src/abel_core/permissions.py)). Readable: the home folder
   and `/etc`. Never readable: `~/.ssh`, `~/.gnupg`, keyrings, browser profiles, `~/.cache`, `.env` files,
   private keys, password stores, shell history, and more. Paths are checked as written and after `realpath`,
   and file tools verify the file they actually opened (`O_NOFOLLOW`, `/proc/self/fd`) to close the
@@ -118,7 +118,7 @@ try to give it instructions. So the design limits what it *can* do instead of tr
 - **Confirmation.** Anything above reading asks first and shows exactly what will happen; no answer, any
   answer but yes, or a broken confirmation prompt all mean no. What can be refused is refused before you
   are asked (a private file in a commit, nothing to push).
-- **Opening things** ([`tools/opening.py`](core/src/kiri_core/tools/opening.py)). Paths pass the permission
+- **Opening things** ([`tools/opening.py`](core/src/abel_core/tools/opening.py)). Paths pass the permission
   engine and launcher files are refused. Links must be plain `http(s)`, without credentials in the address, and
   the site name is shown in ASCII so look-alike letters are visible. Apps are chosen from the installed desktop
   entries: the model never supplies a command. The confirmation names the program or command that will run.
@@ -127,20 +127,20 @@ try to give it instructions. So the design limits what it *can* do instead of tr
   A reminder is a systemd user timer built from a fixed template: its text is stored as data and never
   becomes part of a unit file. Timers are persistent, so a reminder missed while the PC was off fires at the
   next login.
-- **Git** ([`tools/git.py`](core/src/kiri_core/tools/git.py)). Looking at a repository must not run it:
+- **Git** ([`tools/git.py`](core/src/abel_core/tools/git.py)). Looking at a repository must not run it:
   programs a repository's config can name (file monitor, external diff, the program that receives a push)
   are switched off or pinned. Private files stay out of diffs, status lists and commits.
-- **What leaves the machine** ([`outgoing.py`](core/src/kiri_core/outgoing.py)). Before you are even asked,
+- **What leaves the machine** ([`outgoing.py`](core/src/abel_core/outgoing.py)). Before you are even asked,
   a cloud task is refused if it looks like it contains a secret (key blocks, tokens, passwords) or shares a
   denied folder or your whole home folder.
-- **The cloud agent is boxed in** ([`cloud.py`](core/src/kiri_core/cloud.py)). It runs without your Claude
+- **The cloud agent is boxed in** ([`cloud.py`](core/src/abel_core/cloud.py)). It runs without your Claude
   Code hooks, plugins, skills or connectors, with only the tools its mode needs, your denylist as deny
   rules, the task on stdin, a per-request budget and a timeout. Workspace mode adds an OS-level sandbox
   (bubblewrap): the rest of your home folder does not exist for its commands.
 - **Prompt injection.** Tool results go back to the model as JSON marked as untrusted data. Even a model
   that obeys an injected instruction can only reach what the permission engine allows, and cannot send
   anything out without your confirmation.
-- **Audit log** (`~/.local/state/kiri/audit.jsonl`, mode 600): every request, model call, tool call,
+- **Audit log** (`~/.local/state/abel/audit.jsonl`, mode 600): every request, model call, tool call,
   confirmation and cloud run with its estimated cost. Never file contents or answers. If it cannot be
   written, nothing runs.
 - **Bounded.** Timeouts on every subprocess, caps on results, rounds, tool calls and context use, and a
@@ -157,12 +157,12 @@ cloud brain: [Claude Code](https://code.claude.com/), logged in; for workspace m
 ```bash
 cd core
 uv sync
-export KIRI_LLM_BASE_URL=http://127.0.0.1:8080/v1
-uv run python -m kiri_core                                     # interactive (dev terminal)
-uv run python -m kiri_core "where is my hyprland config?"     # one question
+export ABEL_LLM_BASE_URL=http://127.0.0.1:8080/v1
+uv run python -m abel_core                                     # interactive (dev terminal)
+uv run python -m abel_core "where is my hyprland config?"     # one question
 ```
 
-The full user guide is [`core/src/kiri_core/guide.md`](core/src/kiri_core/guide.md); the same text is shown
+The full user guide is [`core/src/abel_core/guide.md`](core/src/abel_core/guide.md); the same text is shown
 inside the terminal by `/guide` and `/guide TOPIC`.
 
 `/load NAME` loads a local model and `/unload` frees its memory. ABEL never picks a model herself: a question
@@ -173,12 +173,12 @@ In the dev terminal: `/help`, `/guide`, `/cd` (the current folder), `/cloud`, `/
 `/model unload` to free the VRAM), `/reset` (forget the conversation), `/quit` or Ctrl-D. Ctrl-C
 cancels the current question.
 
-Environment variables: `KIRI_LLM_BASE_URL` (default `http://localhost:1234/v1`, LM Studio),
-`KIRI_LLM_MODEL` (default: the first model the server reports), `KIRI_LLM_TIMEOUT_S` (default 60).
+Environment variables: `ABEL_LLM_BASE_URL` (default `http://localhost:1234/v1`, LM Studio),
+`ABEL_LLM_MODEL` (default: the first model the server reports), `ABEL_LLM_TIMEOUT_S` (default 60).
 
 ### Settings
 
-Three optional files in `~/.config/kiri/`. All are parsed strictly: a mistake or an unknown key stops the
+Three optional files in `~/.config/abel/`. All are parsed strictly: a mistake or an unknown key stops the
 core instead of being ignored.
 
 `policy.toml`: extra private folders and file names. It can only **add** restrictions.
@@ -207,7 +207,7 @@ Once a conversation has read from a local-only folder, the local model can no lo
 anything from that conversation to the cloud (until `/reset`): notes cannot leave inside a task text.
 
 `brains.toml`: the models ABEL can think with, each with its own settings and tools. Without this file
-there is one brain, taken from the `KIRI_LLM_*` environment variables, with every tool.
+there is one brain, taken from the `ABEL_LLM_*` environment variables, with every tool.
 
 ```toml
 [defaults]
@@ -247,7 +247,7 @@ folders cannot be read, listed or searched by it; it is not offered the system m
 in a message or in a tool result, is not sent to it.
 
 A server that needs an API key gets `key = "NAME"` in its brain; the key itself is stored with
-`/brain key NAME` (typed hidden) and kept sealed: one file per key under `~/.config/kiri/keys/`, encrypted by
+`/brain key NAME` (typed hidden) and kept sealed: one file per key under `~/.config/abel/keys/`, encrypted by
 systemd with a secret of the machine (its TPM where there is one) and bound to the user, so it cannot be opened
 from a copied disk or a backup, in a folder no tool can read. (A system that cannot seal falls back to a private
 plain file, and `/brain` says so.) It is never
@@ -255,7 +255,7 @@ shown or logged, a remote brain with a key must use `https`, and redirects are n
 
 A model paid per token can be given its prices (`usd_per_mtok_in`, `usd_per_mtok_out`, as providers list
 them). Every call is then counted, each answer shows about what it cost, and two caps apply: the daily budget,
-shared with the cloud agent, and a budget per request. `python -m kiri_core.evaluation --brain NAME` checks how
+shared with the cloud agent, and a budget per request. `python -m abel_core.evaluation --brain NAME` checks how
 well a new model uses the tools, on a made-up home folder.
 
 `cloud.toml`: the cloud brain.
@@ -267,7 +267,7 @@ currency = "EUR"                # amounts you see and type; Claude Code counts i
 usd_per_unit = 1.13             # US dollars for one unit of your currency (your own estimate)
 budget_per_request = 0.50
 budget_per_day = 2.00
-workspace = "~/KiriWorkspace"
+workspace = "~/AbelWorkspace"
 # allowed_domains = ["pypi.org", "github.com"]   # what workspace-mode commands may reach
 # sandbox_allow_read = ["~/.cargo"]              # extra folders the sandbox may read (toolchains)
 ```
@@ -278,9 +278,9 @@ workspace = "~/KiriWorkspace"
 cd core
 uv run pytest                     # ~750 tests, no model server or cloud needed
 
-KIRI_LIVE_TESTS=1 KIRI_LLM_BASE_URL=http://127.0.0.1:8080/v1 \
+ABEL_LIVE_TESTS=1 ABEL_LLM_BASE_URL=http://127.0.0.1:8080/v1 \
   uv run pytest tests/test_live.py -v -s       # the real local model, on a fake home folder
-KIRI_LIVE_CLOUD=1 uv run pytest tests/test_live.py -k cloud -v -s   # the real cloud agent (costs a little)
+ABEL_LIVE_CLOUD=1 uv run pytest tests/test_live.py -k cloud -v -s   # the real cloud agent (costs a little)
 ```
 
 Most tests are malicious cases: path traversal, symlinks into `~/.ssh`, files swapped during a read, FIFOs,
@@ -292,7 +292,7 @@ fails.
 should happen. This is how a local model is checked before it becomes ABEL's brain:
 
 ```bash
-KIRI_LLM_BASE_URL=http://127.0.0.1:8080/v1 uv run python -m kiri_core.evaluation
+ABEL_LLM_BASE_URL=http://127.0.0.1:8080/v1 uv run python -m abel_core.evaluation
 ```
 
 Every case runs on a fresh fake home folder, and every confirmation is declined, so nothing is changed or
@@ -304,11 +304,11 @@ with 23 tools on offer.
 `avatar/` (Rust, GTK4 with layer-shell surfaces on Wayland). It only shows: it decides nothing and does
 nothing on the system.
 
-- **Hidden until called.** She appears for a key (`kiri show`), for a notice (a finished coding-agent task, a
-  reminder, `kiri notify`), and while spoken to. After a notice she stays until put away with the key; after
+- **Hidden until called.** She appears for a key (`abel show`), for a notice (a finished coding-agent task, a
+  reminder, `abel notify`), and while spoken to. After a notice she stays until put away with the key; after
   a spoken exchange she leaves by herself. The rules are a small state machine with tests (`overlay.rs`).
 - **Never in the way.** The overlay has no keyboard interactivity and an empty input region: typing and
-  clicking go through it. Only the chat line takes the keyboard, and only when it is asked for (`kiri chat`);
+  clicking go through it. Only the chat line takes the keyboard, and only when it is asked for (`abel chat`);
   a question's card takes clicks only while it shows its two buttons.
 - **The orb** (`orb.rs`): a mist with an edge that is never a circle, computed per pixel on the CPU at a
   small size and scaled up. No video memory (the local model fills it), no extra library; about 2% of one
@@ -323,7 +323,7 @@ nothing on the system.
   and a drawer with what she runs on, the machine's load and her orb. The accent colour is one named colour
   that follows the brain; the conversation's text size is changed with Ctrl and + or - (or the wheel) and
   remembered. A model's answer is escaped before any of its Markdown is turned into markup.
-- **The direct chat** (`core/src/kiri_core/direct.py`, a page in the Models section): straight to the local
+- **The direct chat** (`core/src/abel_core/direct.py`, a page in the Models section): straight to the local
   model with nothing added: no persona, no working rules, no tools, no memory. Its own sampling values and
   system text, a conversation that lives in memory only, and a log entry with sizes, never the text. It is
   safe by what it lacks: it has no tools, and it talks only to a model server on this machine. The same page
@@ -337,11 +337,11 @@ Run it by hand: `cd avatar && cargo run --release -- --show`. Tests: `cargo test
 The voice is a third small program, [`voice/`](voice/) (Python, its own environment). It decides nothing: what it
 hears goes into ABEL's chat box as text, exactly as if it had been typed, and what she answers it says aloud.
 
-- **Listening when asked:** `kiri listen` (bind it to a key) opens the microphone until you stop talking; the
+- **Listening when asked:** `abel listen` (bind it to a key) opens the microphone until you stop talking; the
   same again ends it early. She comes to the monitor you are on, opens her chat box and shows a microphone on
   her screen for as long as she listens. Speech is recognised by whisper.cpp (`base.en`, on the CPU, about half a second for
   a sentence).
-- **A wake phrase, if you want one:** with `wake_word = true` in `~/.config/kiri/voice.toml` the microphone is
+- **A wake phrase, if you want one:** with `wake_word = true` in `~/.config/abel/voice.toml` the microphone is
   listened to all the time, on this machine only, and a sentence that begins with "ABEL" is taken as a
   request. Everything else is recognised and thrown away at once: it is not kept, logged or sent anywhere. Off
   by default.
@@ -350,20 +350,20 @@ hears goes into ABEL's chat box as text, exactly as if it had been typed, and wh
   sound is made from numbers by the voice program itself: no voice model, nothing downloaded. `blip_pitch`
   and `volume` in `voice.toml` shape it; `speak` says which answers get sound (`"all"`, `"spoken"`, `"none"`).
 - **Or a spoken voice** (`sound = "voice"`): Piper, on the CPU. By default she says the answers to what you asked aloud (`speak = "spoken"`;
-  `"all"` or `"none"` change that). `kiri say "..."` makes her say something; `kiri hush` stops her. `volume`
-  sets how loud she is (quiet by default); `kiri voices` lists the installed voices and
-  `kiri say --voice NAME "..."` tries one; `pace` and `expression` shape how she speaks.
-  `kiri-voice install NAME` downloads another Piper voice (catalogue with samples:
-  <https://rhasspy.github.io/piper-samples/>) and `kiri-voice use NAME` makes it her.
+  `"all"` or `"none"` change that). `abel say "..."` makes her say something; `abel hush` stops her. `volume`
+  sets how loud she is (quiet by default); `abel voices` lists the installed voices and
+  `abel say --voice NAME "..."` tries one; `pace` and `expression` shape how she speaks.
+  `abel-voice install NAME` downloads another Piper voice (catalogue with samples:
+  <https://rhasspy.github.io/piper-samples/>) and `abel-voice use NAME` makes it her.
 - **What is heard is not trusted more than what is typed:** it goes through the same agent, tools and
   confirmation cards, and a spoken sentence is never run as a `/command`.
 - **Light when idle:** the models load when first needed and are dropped after three idle minutes (about 35 MB
-  idle). The model files live in `~/.local/share/kiri/voice/` and are not part of this repository.
+  idle). The model files live in `~/.local/share/abel/voice/` and are not part of this repository.
 
 ## Persona
 
 ABEL's manner is a friendly, devoted maid: warm, attentive, concise, quietly very good at her job. It is a
-short text (`core/src/kiri_core/persona.md`, about 300 words, kept under a budget by a test) added after the
+short text (`core/src/abel_core/persona.md`, about 300 words, kept under a budget by a test) added after the
 working rules of every chat brain, and it says itself that it is manner only. Its hard rules come first: never
 invent, say "done" only after a tool confirmed it, write warnings plainly before any warmth, no flattery. How
 she addresses the owner is a local setting.
@@ -380,12 +380,12 @@ she addresses the owner is a local setting.
 | 3 | Avatar: a transparent, click-through character on the desktop with a chat box (Rust, Wayland) | in progress (done: the connection on both sides, [`docs/ipc-protocol.md`](docs/ipc-protocol.md); the avatar window, head mode, the chat box with confirmations. Open: commands in the chat box, more animations) |
 | 4 | Behaviour: wandering, perching on windows, napping, asking for attention | in progress (done: the glitch teleport, standing on windows, "not here", wandering, walking short stretches, naps, hiding in fullscreen. Open: coming over for attention, a sleeping animation) |
 | 5 | Memory and personality | done: facts about the user that survive a restart, saved and removed only with a yes; a short note about each earlier conversation; `/memory`; her persona, with an expression chosen for every answer |
-| 6 | Proactive messages and reminders | done: `kiri notify "..."` lets your scripts speak through her (she comes over, waves and shows it; shown only, never read by a model), and due reminders are said by her, with a desktop notification as the fallback |
+| 6 | Proactive messages and reminders | done: `abel notify "..."` lets your scripts speak through her (she comes over, waves and shows it; shown only, never read by a model), and due reminders are said by her, with a desktop notification as the fallback |
 | 7 | Rest mode while gaming (free the GPU, a stand-in brain answers) | done: a brain you name as the rest brain answers meanwhile, asked or not as its own trust setting says; a fullscreen window with a busy GPU sends her to rest (the model is unloaded); a question meanwhile is offered to the cloud agent after a yes; `/rest on`, `/rest off` |
 | 8 | Voice (local speech-to-text and text-to-speech) | done: push-to-talk on a key, an optional wake phrase ("ABEL, ..."), answers to spoken questions said aloud; whisper.cpp and Piper, both on the CPU |
 | 9 | Cloud full mode, each risky step approved through the avatar | done: `/cloud --mode full` lets a brain whose profile lists it work in your current folder; every step that changes or runs something is a card; root, system settings, forced pushes and writes outside the folder are refused by rule, and a sandbox keeps the private places unreadable and writes inside the folder |
-| 10 | The avatar as the body of running coding-agent sessions | done on her side: a coding agent's hooks call `kiri session working\|waiting\|done\|error\|gone`; she shows who is at work, and comes over with a card when one needs your OK, finished a real piece of work, or failed. Only the state and the project folder's name are passed on |
-| Later | A control panel: one window, opened and closed with a key, with everything she remembers (facts and conversation notes), settings for her, the model server and the cloud brains, a bigger chat, and information about the project | planned for the end of the roadmap Design: `docs/control-panel-design.md`. All five parts are done (5: the full panel has a row of tabs: saved chats, memory, brains, models, voice, behaviour, privacy, the log and an about page, each described by the core and drawn by one view; 4: the chat box has a full size, opened with `kiri panel`, with her own studio beside the conversation and live readouts; 3: conversations can be saved, sorted into folders with their own instructions and brain, and continued later, each with its own context): commands open a picker (arrows, Enter, Esc) instead of needing typed arguments; every setting can be read and changed through the core, with a card whenever a change widens what she or a brain may do; low-risk actions can be set to "don't ask"; brains and API keys can be added from the chat box |
+| 10 | The avatar as the body of running coding-agent sessions | done on her side: a coding agent's hooks call `abel session working\|waiting\|done\|error\|gone`; she shows who is at work, and comes over with a card when one needs your OK, finished a real piece of work, or failed. Only the state and the project folder's name are passed on |
+| Later | A control panel: one window, opened and closed with a key, with everything she remembers (facts and conversation notes), settings for her, the model server and the cloud brains, a bigger chat, and information about the project | planned for the end of the roadmap Design: `docs/control-panel-design.md`. All five parts are done (5: the full panel has a row of tabs: saved chats, memory, brains, models, voice, behaviour, privacy, the log and an about page, each described by the core and drawn by one view; 4: the chat box has a full size, opened with `abel panel`, with her own studio beside the conversation and live readouts; 3: conversations can be saved, sorted into folders with their own instructions and brain, and continued later, each with its own context): commands open a picker (arrows, Enter, Esc) instead of needing typed arguments; every setting can be read and changed through the core, with a card whenever a change widens what she or a brain may do; low-risk actions can be set to "don't ask"; brains and API keys can be added from the chat box |
 | Later | ABEL as an always-on agent on a home server, with cloud models only, reachable from other devices | idea |
 | Later | Image and video brains: `/image` and `/video` through a media service, with a price card first and the result shown in the panel's chat. Designed, then set aside as rarely needed: `docs/media-brains-design.md` | parked |
 | Later | Teaching mode: she teaches a subject towards a goal the owner states. She first finds where the owner's understanding ends, plans the steps from there to the goal (a plan that can be seen and that changes with the answers), teaches each step as predict, explain, check, repairs a confusion before building on it, and gives separate practice sessions. What was taught is kept as plain, readable records, not as ratings. Inspired by [LearnHarness](https://github.com/amosblomqvist/learnharness) (AGPL-3.0; ideas only, no code) | idea |

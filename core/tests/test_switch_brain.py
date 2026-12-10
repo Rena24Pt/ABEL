@@ -5,8 +5,8 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from kiri_core.tools.base import PermissionLevel, ToolError
-from kiri_core.tools.brain import SwitchBrain, SwitchBrainParams, _host
+from abel_core.tools.base import PermissionLevel, ToolError
+from abel_core.tools.brain import SwitchBrain, SwitchBrainParams, _host
 
 from fakes import calls, text
 from test_remote_brains import home, make, policy  # noqa: F401  (fixtures and the three-brain setup)

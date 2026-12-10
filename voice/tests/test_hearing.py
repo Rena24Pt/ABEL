@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from kiri_voice.hearing import FRAME, MAX_SPOKEN_CHARS, RATE, Listener, after_wake, level, speakable
+from abel_voice.hearing import FRAME, MAX_SPOKEN_CHARS, RATE, Listener, after_wake, level, speakable
 
 
 def frames(seconds: float, loud: float, seed: int = 0) -> list[np.ndarray]:
@@ -85,12 +85,12 @@ def test_reset_starts_over() -> None:
 
 
 @pytest.mark.parametrize(("heard", "rest"), [
-    ("Mr. Kiri, how much disk space is free?", "how much disk space is free?"),
-    ("Mister Kiri what time is it", "what time is it"),
-    ("Hey, Mr Kiri! Open my notes.", "Open my notes."),
+    ("Mr. Abel, how much disk space is free?", "how much disk space is free?"),
+    ("Mister Abel what time is it", "what time is it"),
+    ("Hey, Mr Abel! Open my notes.", "Open my notes."),
     ("mr. kitty, are you there", "are you there"),          # how the recogniser may spell the name
     (" Mister Curie: remind me at six", "remind me at six"),
-    ("Mr. Kiri.", ""),                                      # only the name: she listens for what comes next
+    ("Mr. Abel.", ""),                                  # only the name: she listens for what comes next
     ("OK Mister Kerry", ""),
 ])  # fmt: skip
 def test_the_wake_phrase_is_found_at_the_start(heard: str, rest: str) -> None:
@@ -98,8 +98,8 @@ def test_the_wake_phrase_is_found_at_the_start(heard: str, rest: str) -> None:
 
 
 @pytest.mark.parametrize("heard", [
-    "", "how much disk space is free?", "Kiri, what time is it",   # the bare name is not enough
-    "I told mister Kiri yesterday", "Mr. Smith, hello", "mysterious kitty", "Mister", "Mr.Kirill is here",
+    "", "how much disk space is free?", "Abel, what time is it",   # the bare name is not enough
+    "I told mister Abel yesterday", "Mr. Smith, hello", "mysterious kitty", "Mister", "Mr.Abelll is here",
     "the kitty is on the mister",
 ])  # fmt: skip
 def test_other_talk_does_not_wake_him(heard: str) -> None:

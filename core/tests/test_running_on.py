@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core.ipc import IpcServer
-from kiri_core.models import ModelInfo
+from abel_core.ipc import IpcServer
+from abel_core.models import ModelInfo
 
 from fakes import FakeLLM, text
 from test_remote_brains import home, make, policy  # noqa: F401
@@ -27,7 +27,7 @@ class Models:
 @pytest.fixture
 def server(tmp_path: Path, policy):  # noqa: F811
     s, agent, made, recorder = make(tmp_path, policy)
-    return IpcServer(agent, tmp_path / "kiri.sock"), s, agent
+    return IpcServer(agent, tmp_path / "abel.sock"), s, agent
 
 
 def test_the_local_model_is_the_one_the_server_has_in_memory(server) -> None:

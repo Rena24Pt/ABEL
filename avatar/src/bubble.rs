@@ -116,23 +116,23 @@ pub struct Bubble {
 }
 
 pub const CSS: &str = "
-window.kiri-bubble { background: none; }
-.kiri-bubble-box { background-color: #111114; border: 1px solid #3a3a42; border-left: 2px solid @abel_accent; border-radius: 6px; padding: 8px 12px 9px 12px; }
-.kiri-bubble-you { color: #8f8f98; font-family: monospace; font-size: 11px; }
-.kiri-bubble-heading { color: @abel_accent; font-family: monospace; font-size: 10px; letter-spacing: 1px; }
-.kiri-bubble-text { color: #ececec; font-size: 13px; }
-.kiri-bubble-details { color: #b9b9c2; font-family: monospace; font-size: 10px; }
-.kiri-bubble-buttons button { background: #1b1b21; color: #ececec; border: 1px solid #3a3a42; border-radius: 4px; padding: 1px 14px; min-height: 0; font-size: 12px; box-shadow: none; }
-.kiri-bubble-buttons button.yes { border-color: @abel_accent; color: @abel_accent; }
-.kiri-bubble-buttons button:hover { background: #26262e; }
+window.abel-bubble { background: none; }
+.abel-bubble-box { background-color: #111114; border: 1px solid #3a3a42; border-left: 2px solid @abel_accent; border-radius: 6px; padding: 8px 12px 9px 12px; }
+.abel-bubble-you { color: #8f8f98; font-family: monospace; font-size: 11px; }
+.abel-bubble-heading { color: @abel_accent; font-family: monospace; font-size: 10px; letter-spacing: 1px; }
+.abel-bubble-text { color: #ececec; font-size: 13px; }
+.abel-bubble-details { color: #b9b9c2; font-family: monospace; font-size: 10px; }
+.abel-bubble-buttons button { background: #1b1b21; color: #ececec; border: 1px solid #3a3a42; border-radius: 4px; padding: 1px 14px; min-height: 0; font-size: 12px; box-shadow: none; }
+.abel-bubble-buttons button.yes { border-color: @abel_accent; color: @abel_accent; }
+.abel-bubble-buttons button:hover { background: #26262e; }
 ";
 
 impl Bubble {
     pub fn new(app: &gtk::Application) -> Rc<Bubble> {
         let window = gtk::Window::builder().application(app).decorated(false).resizable(false).build();
-        window.add_css_class("kiri-bubble");
+        window.add_css_class("abel-bubble");
         window.init_layer_shell();
-        window.set_namespace(Some("kiri-bubble"));
+        window.set_namespace(Some("abel-bubble"));
         window.set_layer(Layer::Overlay);
         window.set_keyboard_mode(KeyboardMode::None); // it never takes the keyboard
         window.set_exclusive_zone(-1);
@@ -147,18 +147,18 @@ impl Bubble {
             label.set_visible(false);
             label
         };
-        let (you, heading, text) = (label("kiri-bubble-you"), label("kiri-bubble-heading"), label("kiri-bubble-text"));
+        let (you, heading, text) = (label("abel-bubble-you"), label("abel-bubble-heading"), label("abel-bubble-text"));
         let inside = gtk::Box::new(gtk::Orientation::Vertical, 3);
-        inside.add_css_class("kiri-bubble-box");
+        inside.add_css_class("abel-bubble-box");
         inside.set_size_request(WIDTH, -1);
         inside.append(&you);
         inside.append(&heading);
         inside.append(&text);
-        let details = label("kiri-bubble-details");
+        let details = label("abel-bubble-details");
         details.set_max_width_chars(48);
         inside.append(&details);
         let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        buttons.add_css_class("kiri-bubble-buttons");
+        buttons.add_css_class("abel-bubble-buttons");
         buttons.set_halign(gtk::Align::End);
         buttons.set_margin_top(3);
         buttons.set_visible(false);

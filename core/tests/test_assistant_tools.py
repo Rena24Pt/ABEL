@@ -9,11 +9,11 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core.agent import Agent, build_registry
-from kiri_core.audit import AuditLog
-from kiri_core.cloud import CloudConfig, CloudResult, CloudService
-from kiri_core.permissions import Policy, PolicyError
-from kiri_core.tools import PermissionLevel, ToolError, ToolRegistry
+from abel_core.agent import Agent, build_registry
+from abel_core.audit import AuditLog
+from abel_core.cloud import CloudConfig, CloudResult, CloudService
+from abel_core.permissions import Policy, PolicyError
+from abel_core.tools import PermissionLevel, ToolError, ToolRegistry
 
 from fakes import FakeLLM, calls, text
 
@@ -61,7 +61,7 @@ def load(home: Path, tmp_path: Path, body: str) -> Policy:
 @pytest.fixture
 def policy(home: Path, tmp_path: Path) -> Policy:
     return load(home, tmp_path, '[local_only]\npaths = ["~/Vault"]\n\n[assistant]\n'
-                                'system_map = "~/.claude/skills/system-map"\nnotes_file = "~/Vault/Kiri notes.md"\n')  # fmt: skip
+                                'system_map = "~/.claude/skills/system-map"\nnotes_file = "~/Vault/Abel notes.md"\n')  # fmt: skip
 
 
 @pytest.fixture
@@ -84,7 +84,7 @@ def error(registry: ToolRegistry, tool: str, confirmer=None, /, **args) -> ToolE
 
 def test_assistant_section_is_parsed(policy: Policy, home: Path) -> None:
     assert policy.system_map == home / ".claude/skills/system-map"
-    assert policy.notes_file == home / "Vault/Kiri notes.md"
+    assert policy.notes_file == home / "Vault/Abel notes.md"
 
 
 def test_nothing_is_configured_by_default(home, tmp_path) -> None:
@@ -208,7 +208,7 @@ def test_system_status_reports_live_facts(registry) -> None:
 
 
 def notes(home: Path) -> Path:
-    return home / "Vault/Kiri notes.md"
+    return home / "Vault/Abel notes.md"
 
 
 def test_add_note_asks_then_appends_a_dated_line(registry, home) -> None:
@@ -218,7 +218,7 @@ def test_add_note_asks_then_appends_a_dated_line(registry, home) -> None:
     assert content.endswith("- 2026-11-28 14:05: The router admin page is at the usual address.\n")
     details = dict(confirmer.asked[0].details)
     assert details["Note"] == "The router admin page is at the usual address."
-    assert details["File"] == "~/Vault/Kiri notes.md"
+    assert details["File"] == "~/Vault/Abel notes.md"
 
 
 def test_notes_are_appended_and_existing_text_is_kept(registry, home) -> None:
@@ -257,7 +257,7 @@ def test_note_text_is_validated(registry, bad: str) -> None:
 
 
 def test_the_notes_file_cannot_be_a_symlink_or_a_denied_place(home, tmp_path) -> None:
-    link_policy = load(home, tmp_path, '[assistant]\nnotes_file = "~/Vault/Kiri notes.md"\n')
+    link_policy = load(home, tmp_path, '[assistant]\nnotes_file = "~/Vault/Abel notes.md"\n')
     notes(home).symlink_to(home / ".ssh/authorized_keys")
     confirmer = Recorder()
     assert error(build_registry(link_policy, assistant=True), "add_note", confirmer, text="x").code == "denied_path"

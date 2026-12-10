@@ -9,13 +9,13 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core import codex
-from kiri_core.audit import AuditLog
-from kiri_core.brains import BrainError, Brains
-from kiri_core.cloud import CloudConfig, CloudRequest, CloudService
-from kiri_core.codex import CodexBackend, parse_events
-from kiri_core.permissions import Policy
-from kiri_core.tools import ToolError
+from abel_core import codex
+from abel_core.audit import AuditLog
+from abel_core.brains import BrainError, Brains
+from abel_core.cloud import CloudConfig, CloudRequest, CloudService
+from abel_core.codex import CodexBackend, parse_events
+from abel_core.permissions import Policy
+from abel_core.tools import ToolError
 
 from test_cloud import Fake, fails_after  # the fake command-line program and its recorder
 
@@ -55,7 +55,7 @@ def backend(policy: Policy, tmp_path: Path, fake: Fake, **config) -> CodexBacken
 
 def rules(args: list[str]) -> dict:
     """The file rules a run was given, parsed the way Codex would: as TOML."""
-    value = next(a for a in args if a.startswith("permissions.kiri.filesystem="))
+    value = next(a for a in args if a.startswith("permissions.abel.filesystem="))
     return tomllib.loads("t = " + value.split("=", 1)[1])["t"]
 
 
@@ -78,7 +78,7 @@ def test_a_run_is_unattended_isolated_and_gets_the_task_on_stdin(policy, tmp_pat
     settings = [args[i + 1] for i, a in enumerate(args) if a == "-c"]
     assert "project_doc_max_bytes=0" in settings  # no AGENTS.md is picked up
     assert 'web_search="disabled"' in settings and "skills.bundled.enabled=false" in settings
-    assert 'default_permissions="kiri"' in settings and "permissions.kiri.network.enabled=false" in settings
+    assert 'default_permissions="abel"' in settings and "permissions.abel.network.enabled=false" in settings
     off = [args[i + 1] for i, a in enumerate(args) if a == "--disable"]
     assert set(off) == set(codex.SWITCHED_OFF) and {"hooks", "apps", "plugins", "memories"} <= set(off)
     assert result.ok and result.text == "The answer is 42." and result.session_id == THREAD
@@ -229,7 +229,7 @@ def test_too_much_to_check_is_refused_not_skipped(policy, tmp_path, home, monkey
 
 
 def test_the_rules_survive_awkward_but_legal_names(policy, tmp_path, home) -> None:
-    odd = home / 'Mr. Kiri "quoted" \\ back é ünï = , #'
+    odd = home / 'My Odd "quoted" \\ back é ünï = , #'
     odd.mkdir()
     (odd / ".env").write_text("private\n")
     fake, _ = run(policy, tmp_path, CloudRequest(task="t", folders=(odd,)))
@@ -244,7 +244,7 @@ def test_workspace_mode_opens_only_the_workspace_for_writing(policy, tmp_path, h
     assert fake.cwd == home / "ws" and table[str(home / "ws")] == "write" and table[":root"] == "deny"
     assert [k for k, v in table.items() if v == "write"] == [str(home / "ws")]
     assert table[str(home / "ws/.env")] == "deny"
-    assert "permissions.kiri.network.enabled=false" in fake.args  # no network in workspace mode either
+    assert "permissions.abel.network.enabled=false" in fake.args  # no network in workspace mode either
     with pytest.raises(ToolError):
         backend(policy, tmp_path, fake, workspace=home / "ws").run(CloudRequest(task="t", mode="workspace", folders=(home / "project",)))
     for bad in [None, home, home / ".ssh", tmp_path / "elsewhere"]:
@@ -360,7 +360,7 @@ class Recorder:
         self.name, self.modes, self.priced, self.requests = name, modes, priced, []
 
     def run(self, request: CloudRequest):
-        from kiri_core.cloud import CloudResult
+        from abel_core.cloud import CloudResult
 
         self.requests.append(request)
         return CloudResult("done", True, session_id=THREAD, tokens_in=10, tokens_out=2)

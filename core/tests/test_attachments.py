@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core import attachments
-from kiri_core.attachments import AttachError, Pending
-from kiri_core.permissions import Policy
+from abel_core import attachments
+from abel_core.attachments import AttachError, Pending
+from abel_core.permissions import Policy
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 64
@@ -138,10 +138,10 @@ location = "remote"
 
 def agent_on(tmp_path: Path, policy: Policy, brain: str, *, answer=True, ask: str | None = None):
     from fakes import FakeLLM, text
-    from kiri_core.audit import AuditLog
-    from kiri_core.brains import Brains
-    from kiri_core.context import Context
-    from kiri_core.session import Session
+    from abel_core.audit import AuditLog
+    from abel_core.brains import Brains
+    from abel_core.context import Context
+    from abel_core.session import Session
     from test_remote_brains import Recorder
 
     made = {}
@@ -284,7 +284,7 @@ def test_images_cannot_be_put_in_over_the_notice_socket(world) -> None:  # noqa:
     w = world()
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.settimeout(5)
-        sock.connect(str(w.tmp / "kiri-notify.sock"))
+        sock.connect(str(w.tmp / "abel-notify.sock"))
         sock.sendall(json.dumps({"type": "attach_part", "id": "p", "index": 0, "last": True, "data": base64.b64encode(PNG).decode()}).encode() + b"\n")
         assert json.loads(sock.recv(65536).split(b"\n")[0])["type"] == "error"
     assert w.server._attached == []

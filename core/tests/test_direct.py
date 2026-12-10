@@ -10,12 +10,12 @@ from typing import Any
 
 import pytest
 
-from kiri_core import direct, ipc, pages
-from kiri_core.agent import Agent, build_registry
-from kiri_core.audit import AuditLog
-from kiri_core.commands import run_text_command
-from kiri_core.ipc import IpcServer
-from kiri_core.permissions import Policy
+from abel_core import direct, ipc, pages
+from abel_core.agent import Agent, build_registry
+from abel_core.audit import AuditLog
+from abel_core.commands import run_text_command
+from abel_core.ipc import IpcServer
+from abel_core.permissions import Policy
 
 from fakes import FakeLLM
 from test_chat_commands import Client
@@ -248,7 +248,7 @@ def running(server: _Server, tmp_path: Path, monkeypatch):
     llm = FakeLLM()
     llm.config = type("Config", (), {"base_url": server.url})()  # where this agent's local model server is
     agent = Agent(llm, build_registry(policy), AuditLog(tmp_path / "audit.jsonl"), policy=policy)
-    made = IpcServer(agent, tmp_path / "kiri.sock", notify_path=tmp_path / "kiri-notify.sock")
+    made = IpcServer(agent, tmp_path / "abel.sock", notify_path=tmp_path / "abel-notify.sock")
     made.start()
     threading.Thread(target=made.serve_forever, daemon=True).start()
     yield agent, tmp_path
@@ -257,7 +257,7 @@ def running(server: _Server, tmp_path: Path, monkeypatch):
 
 def test_a_direct_line_over_the_socket_reaches_the_model_and_the_log_gets_sizes_only(running, server: _Server) -> None:
     agent, tmp_path = running
-    her = Client(tmp_path / "kiri.sock")
+    her = Client(tmp_path / "abel.sock")
     her.send({"type": "direct_message", "text": "Tell me a secret thing."})
     reply = her.until("direct_reply")
     assert (reply["text"], reply["ok"], reply["model"]) == ("Hello there.", True, "inkling-2-mini")
@@ -281,7 +281,7 @@ def test_a_direct_line_is_not_taken_over_the_notice_socket(running, server: _Ser
     _, tmp_path = running
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.settimeout(5)
-        sock.connect(str(tmp_path / "kiri-notify.sock"))
+        sock.connect(str(tmp_path / "abel-notify.sock"))
         sock.sendall(json.dumps({"type": "direct_message", "text": "hi"}).encode() + b"\n")
         assert json.loads(sock.recv(65536).split(b"\n")[0]).get("ok") is not True
     assert server.posts("/v1/chat/completions") == []

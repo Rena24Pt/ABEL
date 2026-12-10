@@ -9,9 +9,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from kiri_voice.engines import Config, ConfigError, clean_heard
-from kiri_voice.hearing import FRAME
-from kiri_voice.service import IDLE_UNLOAD_S, Voice
+from abel_voice.engines import Config, ConfigError, clean_heard
+from abel_voice.hearing import FRAME
+from abel_voice.service import IDLE_UNLOAD_S, Voice
 
 
 def frames(seconds: float, loud: float) -> list[np.ndarray]:
@@ -245,13 +245,13 @@ def run_wake(tmp_path: Path, heard: list[str], utterances: int):
 
 
 def test_only_talk_that_starts_with_his_name_reaches_the_core(tmp_path: Path) -> None:
-    voice, events, ears = run_wake(tmp_path, ["I think we should order pizza tonight", "Mr. Kiri, what time is it?", "pass the salt"], 3)
+    voice, events, ears = run_wake(tmp_path, ["I think we should order pizza tonight", "Mister Abel, what time is it?", "pass the salt"], 3)
     assert events == [("heard", "what time is it?")]  # the other two sentences went nowhere
     assert len(ears.heard) == 3
 
 
 def test_his_name_alone_makes_him_listen_for_the_request(tmp_path: Path) -> None:
-    voice, events, ears = run_wake(tmp_path, ["Mister Kiri.", "open my downloads folder"], 1)
+    voice, events, ears = run_wake(tmp_path, ["Mister Abel.", "open my downloads folder"], 1)
     time.sleep(0.2)
     assert ("listening", None) in events and events[-1] == ("heard", "open my downloads folder")
 
@@ -298,7 +298,7 @@ def test_settings_have_safe_defaults_and_are_checked(tmp_path: Path) -> None:
 
 
 def test_requests_are_a_fixed_small_set(tmp_path: Path) -> None:
-    from kiri_voice.__main__ import answer
+    from abel_voice.__main__ import answer
 
     mouth = Mouth()
     voice, events = make(tmp_path, mouth=mouth, mics=[Mic(SPEECH)], ears=Ears("hello there"))
@@ -317,7 +317,7 @@ def test_requests_are_a_fixed_small_set(tmp_path: Path) -> None:
 
 
 def test_speaking_a_typed_answer_follows_the_setting(tmp_path: Path) -> None:
-    from kiri_voice.__main__ import answer
+    from abel_voice.__main__ import answer
 
     mouth = Mouth()
     voice, _ = make(tmp_path, mouth=mouth)
@@ -330,7 +330,7 @@ def test_speaking_a_typed_answer_follows_the_setting(tmp_path: Path) -> None:
 
 
 def test_another_installed_voice_can_be_tried_once_and_nothing_else_becomes_a_file_name(tmp_path: Path) -> None:
-    from kiri_voice.__main__ import answer
+    from abel_voice.__main__ import answer
 
     mouth = Mouth()
     voice, _ = make(tmp_path, mouth=mouth)
@@ -347,7 +347,7 @@ def test_another_installed_voice_can_be_tried_once_and_nothing_else_becomes_a_fi
 
 
 def test_the_volume_is_a_setting_and_quiet_by_default(tmp_path: Path) -> None:
-    from kiri_voice.engines import Speaker as RealSpeaker
+    from abel_voice.engines import Speaker as RealSpeaker
 
     assert Config().volume == 0.4 and RealSpeaker().volume == 0.4
     assert RealSpeaker(5).volume == 1.0 and RealSpeaker(0).volume == 0.05
@@ -372,14 +372,14 @@ def test_pace_and_expression_are_settings_within_limits(tmp_path: Path) -> None:
 
 
 def test_choosing_a_voice_keeps_the_other_settings(tmp_path: Path, monkeypatch, capsys) -> None:
-    from kiri_voice import __main__ as entry
+    from abel_voice import __main__ as entry
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
-    voices = tmp_path / "data/kiri/voice/piper"
+    voices = tmp_path / "data/abel/voice/piper"
     voices.mkdir(parents=True)
     (voices / "en_GB-northern_english_male-medium.onnx").write_bytes(b"x")
-    path = tmp_path / "config/kiri/voice.toml"
+    path = tmp_path / "config/abel/voice.toml"
     path.parent.mkdir(parents=True)
     path.write_text('# my settings\nvoice = "en_GB-alan-medium"   # the old one\nvolume = 0.3\n')
     assert entry.use("en_GB-northern_english_male-medium") == 0
@@ -405,7 +405,7 @@ class Blips:
 
 
 def test_with_blips_he_makes_sounds_for_the_text_as_written_and_says_how_fast_to_type_it(tmp_path: Path) -> None:
-    from kiri_voice.__main__ import answer
+    from abel_voice.__main__ import answer
 
     mouth, blips = Mouth(), Blips()
     voice, events = make(tmp_path, mouth=mouth, blipper=blips, speak="all")
@@ -420,7 +420,7 @@ def test_with_blips_he_makes_sounds_for_the_text_as_written_and_says_how_fast_to
 
 
 def test_blips_follow_the_same_setting_about_which_answers_are_voiced(tmp_path: Path) -> None:
-    from kiri_voice.__main__ import answer
+    from abel_voice.__main__ import answer
 
     blips = Blips()
     voice, _ = make(tmp_path, blipper=blips, speak="spoken")
@@ -434,7 +434,7 @@ def test_blips_follow_the_same_setting_about_which_answers_are_voiced(tmp_path: 
 
 
 def test_trying_another_voice_uses_the_voice_even_when_he_blips(tmp_path: Path) -> None:
-    from kiri_voice.__main__ import answer
+    from abel_voice.__main__ import answer
 
     mouth, blips = Mouth(), Blips()
     voice, _ = make(tmp_path, mouth=mouth, blipper=blips)
@@ -458,7 +458,7 @@ def test_sound_and_pitch_are_settings(tmp_path: Path) -> None:
 def test_the_blipper_writes_a_real_quiet_sound_file(tmp_path: Path) -> None:
     import wave
 
-    from kiri_voice.engines import Blipper
+    from abel_voice.engines import Blipper
 
     path = tmp_path / "b.wav"
     Blipper(300.0).say_to_file("Good evening, sir.", path)
@@ -511,7 +511,7 @@ def test_settings_that_cannot_be_read_change_nothing(tmp_path: Path) -> None:
 
 
 def test_the_reload_request_over_the_socket_protocol(tmp_path: Path) -> None:
-    from kiri_voice.__main__ import answer as handle
+    from abel_voice.__main__ import answer as handle
 
     voice, _ = make(tmp_path, reload=lambda: {"mouth": Mouth(), "speaker": Speaker(), "blipper": None, "speak": "all", "microphone": lambda: None, "restart": True})
     assert handle(voice, b'{"type": "reload"}') == {"ok": True, "state": voice.status(), "restart_needed": True}
@@ -555,12 +555,12 @@ def speech(folder: Path, name: str = "a.wav", seconds: float = 2.0) -> Path:
 def test_a_speech_file_from_the_core_is_played_removed_and_paced(tmp_path: Path, monkeypatch) -> None:
     import json
 
-    from kiri_voice.__main__ import answer
+    from abel_voice.__main__ import answer
 
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
     speaker = Speaker()
     voice, events = make(tmp_path, speaker=speaker)
-    path = speech(tmp_path / "kiri-speech")
+    path = speech(tmp_path / "abel-speech")
     reply = answer(voice, json.dumps({"type": "play", "file": str(path), "chars": 40}).encode())
     assert reply["ok"] is True and reply["typing_ms"] == 50.0  # two seconds for forty characters
     wait_for(lambda: speaker.played == [True] and not path.exists())  # it was there when played, and is gone after
@@ -570,12 +570,12 @@ def test_a_speech_file_from_the_core_is_played_removed_and_paced(tmp_path: Path,
 def test_only_a_real_speech_file_in_the_private_folder_is_played(tmp_path: Path, monkeypatch) -> None:
     import json
 
-    from kiri_voice.__main__ import answer
+    from abel_voice.__main__ import answer
 
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
     speaker = Speaker()
     voice, _ = make(tmp_path, speaker=speaker)
-    folder = tmp_path / "kiri-speech"
+    folder = tmp_path / "abel-speech"
     good = speech(folder)
     outside = speech(tmp_path / "elsewhere")
     (folder / "notes.txt").write_text("not a sound")
@@ -583,7 +583,7 @@ def test_only_a_real_speech_file_in_the_private_folder_is_played(tmp_path: Path,
     (folder / "link.wav").symlink_to(outside)
     (folder / "deep").mkdir()
     nested = speech(folder / "deep")
-    for file in [str(outside), str(folder / "notes.txt"), str(folder / "fake.wav"), str(folder / "link.wav"), str(nested), str(folder / "../kiri-speech/../elsewhere/a.wav"),
+    for file in [str(outside), str(folder / "notes.txt"), str(folder / "fake.wav"), str(folder / "link.wav"), str(nested), str(folder / "../abel-speech/../elsewhere/a.wav"),
                  "/etc/passwd", "", 5, None, str(folder / "missing.wav")]:  # fmt: skip
         assert answer(voice, json.dumps({"type": "play", "file": file, "chars": 10}).encode()) == {"ok": False, "error": "not a speech file"}, file
     for chars in [0, -1, 10**9, "10", True, None]:

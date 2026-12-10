@@ -15,9 +15,9 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core.cloud import ClaudeCodeBackend, CloudConfig, CloudConfigError, CloudRequest, deny_rules
-from kiri_core.permissions import Policy
-from kiri_core.tools import ToolError
+from abel_core.cloud import ClaudeCodeBackend, CloudConfig, CloudConfigError, CloudRequest, deny_rules
+from abel_core.permissions import Policy
+from abel_core.tools import ToolError
 
 SESSION = "395b6d61-31f5-4b65-9eb7-ce0b5eeb9939"
 OK_JSON = {
@@ -237,7 +237,7 @@ def test_unknown_modes_are_refused(policy, tmp_path) -> None:
 
 
 def workspace_backend(policy, tmp_path, fake, home, **config) -> ClaudeCodeBackend:
-    config.setdefault("workspace", home / "KiriWorkspace")
+    config.setdefault("workspace", home / "AbelWorkspace")
     return backend(policy, tmp_path, fake, **config)
 
 
@@ -270,7 +270,7 @@ def test_workspace_run_tells_the_agent_about_the_sandbox(policy, tmp_path, home)
 def test_workspace_run_happens_in_the_workspace_folder(policy, tmp_path, home) -> None:
     fake = Fake(tmp_path)
     workspace_backend(policy, tmp_path, fake, home).run(CloudRequest(task="x", mode="workspace"))
-    workspace = (home / "KiriWorkspace").resolve()
+    workspace = (home / "AbelWorkspace").resolve()
     assert fake.cwd == workspace
     assert stat.S_IMODE(workspace.stat().st_mode) == 0o700  # created on first use, private
 
@@ -285,7 +285,7 @@ def test_workspace_sandbox_hides_home_and_limits_the_network(policy, tmp_path, h
     assert sandbox["failIfUnavailable"] is True  # never run unsandboxed by accident
     assert sandbox["allowUnsandboxedCommands"] is False
     assert str(home.resolve()) in sandbox["filesystem"]["denyRead"]
-    assert sandbox["filesystem"]["allowRead"] == [str((home / "KiriWorkspace").resolve())]
+    assert sandbox["filesystem"]["allowRead"] == [str((home / "AbelWorkspace").resolve())]
     assert sandbox["network"]["allowedDomains"] == ["pypi.org", "crates.io"]
     assert "Read(**/.env)" in settings["permissions"]["deny"]  # the denylist still applies to its Read tool
 
@@ -327,7 +327,7 @@ def test_workspace_mode_needs_a_configured_workspace(policy, tmp_path) -> None:
 
 
 def test_workspace_mode_needs_the_sandbox_programs(policy, tmp_path, home, monkeypatch) -> None:
-    monkeypatch.setattr("kiri_core.cloud.sandbox_ready", lambda: False)
+    monkeypatch.setattr("abel_core.cloud.sandbox_ready", lambda: False)
     fake = Fake(tmp_path)
     with pytest.raises(ToolError) as info:
         workspace_backend(policy, tmp_path, fake, home).run(CloudRequest(task="x", mode="workspace"))
@@ -342,7 +342,7 @@ def test_extra_readable_folders_for_toolchains(policy, tmp_path, home) -> None:
         CloudRequest(task="x", mode="workspace")
     )
     allow = json.loads(fake.value_after("--settings"))["sandbox"]["filesystem"]["allowRead"]
-    assert allow == [str((home / "KiriWorkspace").resolve()), str((home / ".cargo").resolve())]
+    assert allow == [str((home / "AbelWorkspace").resolve()), str((home / ".cargo").resolve())]
 
 
 def test_a_denied_folder_cannot_be_made_readable_for_the_sandbox(policy, tmp_path, home) -> None:
@@ -362,7 +362,7 @@ def test_check_runs_the_same_validation_without_starting_anything(policy, tmp_pa
     with pytest.raises(ToolError):
         b.check(CloudRequest(task="x", mode="workspace", folders=((home / "project").resolve(),)))
     assert not fake.log.exists()
-    assert not (home / "KiriWorkspace").exists()  # checking creates nothing
+    assert not (home / "AbelWorkspace").exists()  # checking creates nothing
 
 
 # --- reading the result ---------------------------------------------------------------
@@ -426,19 +426,19 @@ def test_config_defaults(home) -> None:
     assert cfg.budget_per_request_usd == 0.50
     assert cfg.budget_per_day_usd == 2.00
     assert cfg.timeout_s == 300
-    assert cfg.workspace == home / "KiriWorkspace"
+    assert cfg.workspace == home / "AbelWorkspace"
 
 
 def test_config_from_toml(home, tmp_path) -> None:
     path = tmp_path / "cloud.toml"
     path.write_text(
         '[cloud]\ndefault_model = "sonnet"\nbudget_per_request = 1.5\nbudget_per_day = 10\n'
-        'timeout_s = 120\nworkspace = "~/Work/kiri"\n'
+        'timeout_s = 120\nworkspace = "~/Work/abel"\n'
     )
     cfg = CloudConfig.load(home=home, config_path=path)
     assert cfg.default_model == "sonnet"
     assert (cfg.budget_per_request_usd, cfg.budget_per_day_usd, cfg.timeout_s) == (1.5, 10.0, 120.0)
-    assert cfg.workspace == home / "Work/kiri"
+    assert cfg.workspace == home / "Work/abel"
 
 
 @pytest.mark.parametrize(
@@ -469,8 +469,8 @@ def test_bad_config_fails_closed(home, tmp_path, text: str) -> None:
 
 def test_default_config_path_follows_xdg(home, tmp_path, monkeypatch) -> None:
     xdg = tmp_path / "xdgc"
-    (xdg / "kiri").mkdir(parents=True)
-    (xdg / "kiri/cloud.toml").write_text('[cloud]\ndefault_model = "opus"\n')
+    (xdg / "abel").mkdir(parents=True)
+    (xdg / "abel/cloud.toml").write_text('[cloud]\ndefault_model = "opus"\n')
     monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
     assert CloudConfig.load(home=home).default_model == "opus"
 

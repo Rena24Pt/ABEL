@@ -8,9 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core import chats as chats_module
-from kiri_core import outgoing
-from kiri_core.chats import MAX_ANSWER, MAX_INSTRUCTIONS, MAX_QUESTION, MAX_SUMMARY, MAX_TITLE, Chats, ChatsError
+from abel_core import chats as chats_module
+from abel_core import outgoing
+from abel_core.chats import MAX_ANSWER, MAX_INSTRUCTIONS, MAX_QUESTION, MAX_SUMMARY, MAX_TITLE, Chats, ChatsError
 
 FAKE = "sk-ant-" + "a" * 40  # shaped like a key, and not one
 TURNS = [("what is a subnet?", "A range of addresses, sir."), ("and a mask?", "It marks the range.")]

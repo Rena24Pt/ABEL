@@ -13,13 +13,13 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core.__main__ import main
-from kiri_core.audit import AuditLog
-from kiri_core.brains import BrainError, Brains
-from kiri_core.context import Context
-from kiri_core.permissions import Policy
-from kiri_core.session import Session
-from kiri_core.tools.base import ConfirmRequest, PermissionLevel
+from abel_core.__main__ import main
+from abel_core.audit import AuditLog
+from abel_core.brains import BrainError, Brains
+from abel_core.context import Context
+from abel_core.permissions import Policy
+from abel_core.session import Session
+from abel_core.tools.base import ConfirmRequest, PermissionLevel
 
 from fakes import FakeLLM, calls, text
 
@@ -170,7 +170,7 @@ def test_a_local_brain_needs_no_confirmation(tmp_path, policy) -> None:
     assert len(recorder.requests) == 1 and agent.off_machine is False
 
 
-def test_mr_kiri_does_not_start_on_a_remote_brain(tmp_path, policy) -> None:
+def test_mr_abel_does_not_start_on_a_remote_brain(tmp_path, policy) -> None:
     path = tmp_path / "brains.toml"
     path.write_text(BRAINS.replace('chat = "main"', 'chat = "homelab"'))
     s = Session(policy=policy, audit=AuditLog(tmp_path / "audit.jsonl"), brains=Brains.load(config_path=path, env={}),
@@ -275,7 +275,7 @@ def test_brain_command_asks_before_a_remote_brain_and_logs_it(tmp_path, policy) 
     out = io.StringIO()
     main([], agent_factory=s.agent, input_fn=fake_input, stdout=out, stderr=out)
     shown = out.getvalue()
-    assert "192.0.2.5" in shown and "kiri> hello from homelab" in shown
+    assert "192.0.2.5" in shown and "abel> hello from homelab" in shown
     assert "Now talking to tunnel" not in shown
     events = [json.loads(line) for line in (tmp_path / "audit.jsonl").read_text().splitlines()]
     switches = [(e["brain"], e["ok"], e.get("location"), e.get("error")) for e in events if e["event"] == "brain_switch"]
@@ -283,7 +283,7 @@ def test_brain_command_asks_before_a_remote_brain_and_logs_it(tmp_path, policy) 
 
 
 def test_the_guide_explains_remote_brains() -> None:
-    from kiri_core import guide
+    from abel_core import guide
 
     brains = guide.topics()["brains"]
     assert "cannot be used yet" not in brains

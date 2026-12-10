@@ -14,12 +14,12 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core.__main__ import main
-from kiri_core.agent import Agent, build_registry
-from kiri_core.audit import AuditLog
-from kiri_core.llm import LLMConfig, LocalLLM
-from kiri_core.models import ModelError, ModelManager
-from kiri_core.permissions import Policy
+from abel_core.__main__ import main
+from abel_core.agent import Agent, build_registry
+from abel_core.audit import AuditLog
+from abel_core.llm import LLMConfig, LocalLLM
+from abel_core.models import ModelError, ModelManager
+from abel_core.permissions import Policy
 
 from fakes import FakeLLM, text
 
@@ -251,7 +251,7 @@ def test_model_command_switches_and_the_next_question_uses_it(server, tmp_path) 
     out, _, agent = run_cli(tmp_path, manager(server), llm, "/model qwen-35b", "hi")
     assert server.current == "qwen-35b"
     assert llm.used == ["qwen-35b"]
-    assert "qwen-35b" in out and "kiri> Hello from the other model." in out
+    assert "qwen-35b" in out and "abel> Hello from the other model." in out
     events = [json.loads(line) for line in agent.audit.path.read_text().splitlines()]
     switch = next(e for e in events if e["event"] == "model_switch")
     assert (switch["model"], switch["ok"]) == ("qwen-35b", True)

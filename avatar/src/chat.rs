@@ -41,71 +41,71 @@ const MAX_REMEMBERED_INPUTS: usize = 30;
 const RETRY_SECONDS: u32 = 3;
 
 const CSS: &str = "
-@keyframes kiri-in { from { opacity: 0; } to { opacity: 1; } }
-window.kiri-chat { background: none; }
-.kiri-outer { background-color: #0e0f13; border: 1px solid #262a35; border-radius: 14px; }
-.kiri-outer button { transition: background-color 140ms, color 140ms, border-color 140ms; }
-.kiri-outer label { color: #e8e9ee; }
-.kiri-top { padding: 7px 10px; background-color: #15171d; border-bottom: 1px solid #262a35; }
-.kiri-top label.kiri-name { font-weight: bold; font-size: 14px; padding: 0 4px; }
-.kiri-sections button { background: none; border: none; box-shadow: none; border-radius: 999px; color: #8d92a3; padding: 3px 13px; min-height: 0; font-size: 13px; }
-.kiri-sections button:hover { color: #e8e9ee; }
-.kiri-sections button.shown { background-color: alpha(@abel_accent, 0.15); color: @abel_accent; }
-.kiri-top label.kiri-chip { border: 1px solid #262a35; border-radius: 999px; padding: 2px 10px; color: #8d92a3; font-size: 11px; }
-.kiri-top label.kiri-tag { font-size: 10px; letter-spacing: 1px; padding: 2px 9px; border-radius: 999px; background-color: #1b1e26; color: #8d92a3; }
-.kiri-top label.kiri-tag.on-air { background-color: alpha(@abel_accent, 0.15); color: @abel_accent; }
-.kiri-top label.kiri-tag.no-signal { color: #ffb347; }
-.kiri-top label.kiri-meter { color: #8d92a3; font-size: 11px; }
-.kiri-sizer { background: none; border: none; box-shadow: none; color: #8d92a3; padding: 0 4px; min-height: 0; min-width: 0; font-size: 12px; }
-.kiri-sizer:hover { color: #e8e9ee; }
-.kiri-outer label.kiri-grip { color: #5d6170; font-size: 12px; padding: 0 3px; }
-.kiri-outer label.kiri-grip:hover { color: @abel_accent; }
-.kiri-panel { padding: 10px 12px 12px 12px; }
-.kiri-full .kiri-panel { padding: 14px 44px 16px 44px; }
-.kiri-studio { background-color: #15171d; border-left: 1px solid #262a35; padding: 12px 14px 14px 14px; }
-.kiri-outer label.kiri-group { color: #8d92a3; font-size: 10px; font-weight: bold; letter-spacing: 1px; margin-top: 12px; margin-bottom: 3px; }
-.kiri-outer label.kiri-readout { color: #8d92a3; font-size: 12px; }
-.kiri-outer label.kiri-readout.value { color: #e8e9ee; }
-.kiri-outer label.kiri-readout.warn { color: #ffb347; }
-.kiri-bar { background-color: #262a35; border-radius: 2px; margin-bottom: 6px; }
-.kiri-bar-fill { background-color: @abel_accent; border-radius: 2px; }
-.kiri-bar-warn { background-color: #ffb347; border-radius: 2px; }
-.kiri-log > * { animation: kiri-in 180ms ease-out; }
-.kiri-user { background-color: alpha(@abel_accent, 0.14); border: 1px solid alpha(@abel_accent, 0.35); border-radius: 14px 14px 4px 14px; padding: 7px 12px; }
-.kiri-answer { background-color: #15171d; border: 1px solid #262a35; border-radius: 12px; padding: 9px 13px; }
-.kiri-outer label.kiri-detail, .kiri-outer label.kiri-note, .kiri-outer label.kiri-tools { color: #8d92a3; font-size: 0.85em; }
-.kiri-outer label.kiri-tools { font-family: monospace; font-size: 0.8em; }
-.kiri-outer label.kiri-elsewhere { color: @abel_accent; font-size: 11px; }
-.kiri-outer label.kiri-error { color: #ff8a80; }
-.kiri-outer label.kiri-command { font-family: monospace; font-size: 0.85em; color: #cfd1da; }
-.kiri-code { background-color: #0a0b0e; border: 1px solid #262a35; border-left: 2px solid @abel_accent; border-radius: 8px; margin: 2px 0; }
-.kiri-outer label.kiri-code-name { color: #8d92a3; font-family: monospace; font-size: 0.75em; padding: 3px 10px; }
-.kiri-code-copy { background: none; border: none; box-shadow: none; color: @abel_accent; font-size: 0.8em; padding: 1px 10px; min-height: 0; }
-.kiri-code-copy:hover { color: #e8e9ee; }
-.kiri-outer label.kiri-code-text { color: #e6e7ec; font-family: monospace; font-size: 0.92em; padding: 4px 10px 8px 10px; }
-.kiri-notice { background-color: #15171d; border: 1px solid #262a35; border-left: 2px solid @abel_accent; border-radius: 10px; padding: 7px 11px; }
-.kiri-notice .key { color: @abel_accent; font-size: 10px; letter-spacing: 1px; }
-.kiri-confirm { background-color: #15171d; border: 1px solid alpha(@abel_accent, 0.55); border-radius: 12px; padding: 10px 13px; }
-.kiri-confirm.cloud { border-color: #ffb347; }
-.kiri-confirm .title { font-weight: bold; }
-.kiri-confirm .key { color: #8d92a3; font-size: 10px; letter-spacing: 1px; }
-.kiri-confirm button { background: none; color: #e8e9ee; border: 1px solid #262a35; border-radius: 8px; box-shadow: none; padding: 3px 14px; min-height: 0; }
-.kiri-confirm button.yes { border-color: @abel_accent; color: @abel_accent; }
-.kiri-confirm button:hover { background-color: #1f222b; }
-.kiri-waiting { padding: 3px 8px; border-left: 2px solid @abel_accent; margin: 2px 0; }
-.kiri-suggest button { background: none; border: none; box-shadow: none; padding: 3px 8px; border-radius: 8px; min-height: 0; }
-.kiri-suggest button.chosen, .kiri-suggest button:hover { background-color: alpha(@abel_accent, 0.15); }
-.kiri-suggest .what { color: #8d92a3; font-size: 11px; }
-.kiri-picker { border: 1px solid #262a35; border-radius: 10px; padding: 4px; background-color: #15171d; }
-.kiri-panel .kiri-picker label.kiri-picker-head { color: @abel_accent; font-size: 10px; letter-spacing: 1px; padding: 2px 8px; }
-.kiri-picker .note { color: #8d92a3; font-size: 11px; padding: 0 8px 2px 8px; }
-.kiri-picker button { border-radius: 8px; }
-.kiri-picker button.chosen, .kiri-picker button.chosen:hover { background-color: alpha(@abel_accent, 0.15); box-shadow: inset 2px 0 0 @abel_accent; }
-.kiri-picker button:hover { background-color: rgba(255,255,255,0.05); }
-.kiri-plus { background-color: #15171d; color: @abel_accent; border: 1px solid #262a35; border-radius: 12px; padding: 0 11px; min-height: 0; font-size: 16px; box-shadow: none; }
-.kiri-plus:hover { background-color: #1f222b; }
-.kiri-panel entry { background-color: #15171d; color: #e8e9ee; border: 1px solid #262a35; border-radius: 12px; box-shadow: none; min-height: 34px; padding: 0 10px; outline: none; }
-.kiri-panel entry:focus-within { border-color: @abel_accent; }
+@keyframes abel-in { from { opacity: 0; } to { opacity: 1; } }
+window.abel-chat { background: none; }
+.abel-outer { background-color: #0e0f13; border: 1px solid #262a35; border-radius: 14px; }
+.abel-outer button { transition: background-color 140ms, color 140ms, border-color 140ms; }
+.abel-outer label { color: #e8e9ee; }
+.abel-top { padding: 7px 10px; background-color: #15171d; border-bottom: 1px solid #262a35; }
+.abel-top label.abel-name { font-weight: bold; font-size: 14px; padding: 0 4px; }
+.abel-sections button { background: none; border: none; box-shadow: none; border-radius: 999px; color: #8d92a3; padding: 3px 13px; min-height: 0; font-size: 13px; }
+.abel-sections button:hover { color: #e8e9ee; }
+.abel-sections button.shown { background-color: alpha(@abel_accent, 0.15); color: @abel_accent; }
+.abel-top label.abel-chip { border: 1px solid #262a35; border-radius: 999px; padding: 2px 10px; color: #8d92a3; font-size: 11px; }
+.abel-top label.abel-tag { font-size: 10px; letter-spacing: 1px; padding: 2px 9px; border-radius: 999px; background-color: #1b1e26; color: #8d92a3; }
+.abel-top label.abel-tag.on-air { background-color: alpha(@abel_accent, 0.15); color: @abel_accent; }
+.abel-top label.abel-tag.no-signal { color: #ffb347; }
+.abel-top label.abel-meter { color: #8d92a3; font-size: 11px; }
+.abel-sizer { background: none; border: none; box-shadow: none; color: #8d92a3; padding: 0 4px; min-height: 0; min-width: 0; font-size: 12px; }
+.abel-sizer:hover { color: #e8e9ee; }
+.abel-outer label.abel-grip { color: #5d6170; font-size: 12px; padding: 0 3px; }
+.abel-outer label.abel-grip:hover { color: @abel_accent; }
+.abel-panel { padding: 10px 12px 12px 12px; }
+.abel-full .abel-panel { padding: 14px 44px 16px 44px; }
+.abel-studio { background-color: #15171d; border-left: 1px solid #262a35; padding: 12px 14px 14px 14px; }
+.abel-outer label.abel-group { color: #8d92a3; font-size: 10px; font-weight: bold; letter-spacing: 1px; margin-top: 12px; margin-bottom: 3px; }
+.abel-outer label.abel-readout { color: #8d92a3; font-size: 12px; }
+.abel-outer label.abel-readout.value { color: #e8e9ee; }
+.abel-outer label.abel-readout.warn { color: #ffb347; }
+.abel-bar { background-color: #262a35; border-radius: 2px; margin-bottom: 6px; }
+.abel-bar-fill { background-color: @abel_accent; border-radius: 2px; }
+.abel-bar-warn { background-color: #ffb347; border-radius: 2px; }
+.abel-log > * { animation: abel-in 180ms ease-out; }
+.abel-user { background-color: alpha(@abel_accent, 0.14); border: 1px solid alpha(@abel_accent, 0.35); border-radius: 14px 14px 4px 14px; padding: 7px 12px; }
+.abel-answer { background-color: #15171d; border: 1px solid #262a35; border-radius: 12px; padding: 9px 13px; }
+.abel-outer label.abel-detail, .abel-outer label.abel-note, .abel-outer label.abel-tools { color: #8d92a3; font-size: 0.85em; }
+.abel-outer label.abel-tools { font-family: monospace; font-size: 0.8em; }
+.abel-outer label.abel-elsewhere { color: @abel_accent; font-size: 11px; }
+.abel-outer label.abel-error { color: #ff8a80; }
+.abel-outer label.abel-command { font-family: monospace; font-size: 0.85em; color: #cfd1da; }
+.abel-code { background-color: #0a0b0e; border: 1px solid #262a35; border-left: 2px solid @abel_accent; border-radius: 8px; margin: 2px 0; }
+.abel-outer label.abel-code-name { color: #8d92a3; font-family: monospace; font-size: 0.75em; padding: 3px 10px; }
+.abel-code-copy { background: none; border: none; box-shadow: none; color: @abel_accent; font-size: 0.8em; padding: 1px 10px; min-height: 0; }
+.abel-code-copy:hover { color: #e8e9ee; }
+.abel-outer label.abel-code-text { color: #e6e7ec; font-family: monospace; font-size: 0.92em; padding: 4px 10px 8px 10px; }
+.abel-notice { background-color: #15171d; border: 1px solid #262a35; border-left: 2px solid @abel_accent; border-radius: 10px; padding: 7px 11px; }
+.abel-notice .key { color: @abel_accent; font-size: 10px; letter-spacing: 1px; }
+.abel-confirm { background-color: #15171d; border: 1px solid alpha(@abel_accent, 0.55); border-radius: 12px; padding: 10px 13px; }
+.abel-confirm.cloud { border-color: #ffb347; }
+.abel-confirm .title { font-weight: bold; }
+.abel-confirm .key { color: #8d92a3; font-size: 10px; letter-spacing: 1px; }
+.abel-confirm button { background: none; color: #e8e9ee; border: 1px solid #262a35; border-radius: 8px; box-shadow: none; padding: 3px 14px; min-height: 0; }
+.abel-confirm button.yes { border-color: @abel_accent; color: @abel_accent; }
+.abel-confirm button:hover { background-color: #1f222b; }
+.abel-waiting { padding: 3px 8px; border-left: 2px solid @abel_accent; margin: 2px 0; }
+.abel-suggest button { background: none; border: none; box-shadow: none; padding: 3px 8px; border-radius: 8px; min-height: 0; }
+.abel-suggest button.chosen, .abel-suggest button:hover { background-color: alpha(@abel_accent, 0.15); }
+.abel-suggest .what { color: #8d92a3; font-size: 11px; }
+.abel-picker { border: 1px solid #262a35; border-radius: 10px; padding: 4px; background-color: #15171d; }
+.abel-panel .abel-picker label.abel-picker-head { color: @abel_accent; font-size: 10px; letter-spacing: 1px; padding: 2px 8px; }
+.abel-picker .note { color: #8d92a3; font-size: 11px; padding: 0 8px 2px 8px; }
+.abel-picker button { border-radius: 8px; }
+.abel-picker button.chosen, .abel-picker button.chosen:hover { background-color: alpha(@abel_accent, 0.15); box-shadow: inset 2px 0 0 @abel_accent; }
+.abel-picker button:hover { background-color: rgba(255,255,255,0.05); }
+.abel-plus { background-color: #15171d; color: @abel_accent; border: 1px solid #262a35; border-radius: 12px; padding: 0 11px; min-height: 0; font-size: 16px; box-shadow: none; }
+.abel-plus:hover { background-color: #1f222b; }
+.abel-panel entry { background-color: #15171d; color: #e8e9ee; border: 1px solid #262a35; border-radius: 12px; box-shadow: none; min-height: 34px; padding: 0 10px; outline: none; }
+.abel-panel entry:focus-within { border-color: @abel_accent; }
 ";
 
 /// Where the chat box goes on the monitor.
@@ -298,7 +298,7 @@ pub struct Chat {
 
 fn socket_path() -> Option<PathBuf> {
     let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|p| p.is_absolute())?;
-    Some(runtime.join("kiri.sock"))
+    Some(runtime.join("abel.sock"))
 }
 
 /// About how many characters fit on a line of a box this wide.
@@ -349,9 +349,9 @@ impl Chat {
         }
 
         let window = gtk::Window::builder().application(app).decorated(false).resizable(false).build();
-        window.add_css_class("kiri-chat");
+        window.add_css_class("abel-chat");
         window.init_layer_shell();
-        window.set_namespace(Some("kiri-chat"));
+        window.set_namespace(Some("abel-chat"));
         window.set_layer(Layer::Overlay);
         // On demand: the box gets the keyboard when it is clicked or opened, and gives it back when
         // another window is clicked. It never grabs the keyboard for itself.
@@ -360,7 +360,7 @@ impl Chat {
 
         let grip = |tip: &str| {
             let grip = gtk::Label::new(Some("◢"));
-            grip.add_css_class("kiri-grip");
+            grip.add_css_class("abel-grip");
             grip.set_tooltip_text(Some(tip));
             grip.set_cursor_from_name(Some("nwse-resize"));
             grip.set_visible(false);
@@ -372,11 +372,11 @@ impl Chat {
         grips[1].set_cursor_from_name(Some("nesw-resize"));
 
         let tag = gtk::Label::new(Some("READY"));
-        tag.add_css_class("kiri-tag");
+        tag.add_css_class("abel-tag");
         let name = gtk::Label::new(Some("ABEL"));
-        name.add_css_class("kiri-name");
+        name.add_css_class("abel-name");
         let sections = gtk::Box::new(gtk::Orientation::Horizontal, 2);
-        sections.add_css_class("kiri-sections");
+        sections.add_css_class("abel-sections");
         sections.set_visible(false);
         for section in pages::Section::ALL {
             let button = gtk::Button::with_label(section.label());
@@ -384,14 +384,14 @@ impl Chat {
             sections.append(&button);
         }
         let chip = gtk::Label::new(None);
-        chip.add_css_class("kiri-chip");
+        chip.add_css_class("abel-chip");
         chip.set_visible(false);
         let meter = gtk::Label::new(None);
-        meter.add_css_class("kiri-meter");
+        meter.add_css_class("abel-meter");
         meter.set_hexpand(true);
         meter.set_xalign(1.0);
         let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        header.add_css_class("kiri-top");
+        header.add_css_class("abel-top");
         header.append(&grips[0]);
         header.append(&name);
         header.append(&sections);
@@ -399,7 +399,7 @@ impl Chat {
         header.append(&meter);
         header.append(&chip);
         let sizer = gtk::Button::with_label("▢");
-        sizer.add_css_class("kiri-sizer");
+        sizer.add_css_class("abel-sizer");
         sizer.set_focus_on_click(false);
         sizer.set_tooltip_text(Some("Full size · Ctrl+M"));
         header.append(&sizer);
@@ -407,16 +407,16 @@ impl Chat {
         let detail = gtk::Label::new(None);
         detail.set_xalign(0.0);
         detail.set_wrap(true);
-        detail.add_css_class("kiri-detail");
+        detail.add_css_class("abel-detail");
         detail.set_visible(false);
         let code = gtk::Label::new(None);
         code.set_xalign(0.0);
         code.set_wrap(true);
-        code.add_css_class("kiri-elsewhere");
+        code.add_css_class("abel-elsewhere");
         code.set_visible(false);
 
         let log = gtk::Box::new(gtk::Orientation::Vertical, 10);
-        log.add_css_class("kiri-log");
+        log.add_css_class("abel-log");
         let scroller = gtk::ScrolledWindow::new();
         scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
         scroller.set_propagate_natural_height(true);
@@ -424,7 +424,7 @@ impl Chat {
         scroller.set_visible(false); // an empty list would still take room: it appears with the first entry
         let question = gtk::Box::new(gtk::Orientation::Vertical, 6);
         let suggest = gtk::Box::new(gtk::Orientation::Vertical, 1);
-        suggest.add_css_class("kiri-suggest");
+        suggest.add_css_class("abel-suggest");
         suggest.set_visible(false);
 
         // Keep the newest entry in view. The list's length changes a moment after an entry is added
@@ -463,7 +463,7 @@ impl Chat {
         entry.set_hexpand(true);
         let footer = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         let plus = gtk::Button::with_label("+");
-        plus.add_css_class("kiri-plus");
+        plus.add_css_class("abel-plus");
         plus.set_focus_on_click(false);
         plus.set_tooltip_text(Some("Show her an image (or paste one with Ctrl+V)"));
         footer.append(&plus);
@@ -471,9 +471,9 @@ impl Chat {
         footer.append(&grips[2]);
 
         let panel = gtk::Box::new(gtk::Orientation::Vertical, 7);
-        panel.add_css_class("kiri-panel");
+        panel.add_css_class("abel-panel");
         let tabs = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        tabs.add_css_class("kiri-tabs");
+        tabs.add_css_class("abel-tabs");
         tabs.set_visible(false);
         for tab in Tab::ALL {
             let button = gtk::Button::with_label(tab.title());
@@ -482,7 +482,7 @@ impl Chat {
         }
         panel.append(&tabs);
         let filter = gtk::Entry::new();
-        filter.add_css_class("kiri-filter");
+        filter.add_css_class("abel-filter");
         filter.set_visible(false);
         let page = gtk::ScrolledWindow::new();
         page.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
@@ -491,7 +491,7 @@ impl Chat {
         panel.append(&detail);
         panel.append(&code);
         let earlier = gtk::Label::new(Some("▴ earlier messages are in the full panel · Ctrl+M"));
-        earlier.add_css_class("kiri-readout");
+        earlier.add_css_class("abel-readout");
         earlier.set_xalign(0.0);
         earlier.set_visible(false);
         panel.append(&earlier);
@@ -499,7 +499,7 @@ impl Chat {
         panel.append(&filter);
         panel.append(&page);
         let direct_log = gtk::Box::new(gtk::Orientation::Vertical, 10);
-        direct_log.add_css_class("kiri-log");
+        direct_log.add_css_class("abel-log");
         let direct_scroller = gtk::ScrolledWindow::new();
         direct_scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
         direct_scroller.set_vexpand(true);
@@ -509,7 +509,7 @@ impl Chat {
         panel.append(&question);
         // The images that wait to go with the next message: a line of names, and a way to drop them.
         let waiting = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        waiting.add_css_class("kiri-waiting");
+        waiting.add_css_class("abel-waiting");
         waiting.set_visible(false);
         panel.append(&waiting);
         panel.append(&suggest);
@@ -522,7 +522,7 @@ impl Chat {
         stage.set_halign(gtk::Align::Center);
         let readouts = gtk::Box::new(gtk::Orientation::Vertical, 2);
         let studio = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        studio.add_css_class("kiri-studio");
+        studio.add_css_class("abel-studio");
         studio.set_size_request(panel::STUDIO_WIDTH, -1);
         studio.append(&readouts);
         studio.append(&stage);
@@ -532,7 +532,7 @@ impl Chat {
         beside.append(&panel);
         beside.append(&studio);
         let outer = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        outer.add_css_class("kiri-outer");
+        outer.add_css_class("abel-outer");
         outer.set_overflow(gtk::Overflow::Hidden); // the round corners cut what is inside
         outer.append(&header);
         outer.append(&beside);
@@ -867,7 +867,7 @@ impl Chat {
         self.sections.set_visible(true);
         self.stay(); // the full size never puts itself away: this stops the timer
         self.show_entries();
-        self.outer.add_css_class("kiri-full");
+        self.outer.add_css_class("abel-full");
         self.studio.set_visible(true);
         self.sizer.set_label("▫");
         self.sizer.set_tooltip_text(Some("Small size · Ctrl+M"));
@@ -1048,7 +1048,7 @@ impl Chat {
     fn leave_full(&self) {
         self.show_tab(Tab::Chat);
         self.sections.set_visible(false);
-        self.outer.remove_css_class("kiri-full");
+        self.outer.remove_css_class("abel-full");
         self.outer.set_size_request(-1, -1);
         self.studio.set_visible(false);
         self.sizer.set_label("▢");
@@ -1084,14 +1084,14 @@ impl Chat {
                 group = panel::group(line.label);
                 let heading = gtk::Label::new(Some(group));
                 heading.set_xalign(0.0);
-                heading.add_css_class("kiri-group");
+                heading.add_css_class("abel-group");
                 self.readouts.append(&heading);
             }
             let value = gtk::Label::new(Some(&line.value)); // plain text: nothing in it is interpreted
             value.set_wrap(true);
             value.set_wrap_mode(gtk::pango::WrapMode::WordChar);
             value.set_max_width_chars(24);
-            value.add_css_class("kiri-readout");
+            value.add_css_class("abel-readout");
             value.add_css_class(if line.warn { "warn" } else { "value" });
             if panel::group(line.label).eq_ignore_ascii_case(line.label) {
                 value.set_xalign(0.0); // a group of one line: the heading is its name
@@ -1101,7 +1101,7 @@ impl Chat {
                 label.set_xalign(0.0);
                 label.set_valign(gtk::Align::Start);
                 label.set_hexpand(true);
-                label.add_css_class("kiri-readout");
+                label.add_css_class("abel-readout");
                 value.set_xalign(1.0);
                 let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
                 row.append(&label);
@@ -1111,11 +1111,11 @@ impl Chat {
             if let Some(full) = line.bar {
                 // A plain bar: a dark track with a coloured piece as long as the share says.
                 let filled = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-                filled.add_css_class(if line.warn { "kiri-bar-warn" } else { "kiri-bar-fill" });
+                filled.add_css_class(if line.warn { "abel-bar-warn" } else { "abel-bar-fill" });
                 filled.set_size_request((f64::from(READOUT_BAR) * full).round() as i32, 3);
                 filled.set_halign(gtk::Align::Start);
                 let bar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-                bar.add_css_class("kiri-bar");
+                bar.add_css_class("abel-bar");
                 bar.set_size_request(READOUT_BAR, 3);
                 bar.set_halign(gtk::Align::Start);
                 bar.append(&filled);
@@ -1135,7 +1135,7 @@ impl Chat {
     pub fn set_zoom(&self, percent: i32) {
         let zoom = state::zoomed(percent, 0);
         self.zoom.set(zoom);
-        self.zoom_css.load_from_string(&format!(".kiri-log {{ font-size: {zoom}%; }}"));
+        self.zoom_css.load_from_string(&format!(".abel-log {{ font-size: {zoom}%; }}"));
     }
 
     fn zoom_to(&self, percent: i32) {
@@ -1359,7 +1359,7 @@ impl Chat {
         label.set_selectable(true);
         label.set_max_width_chars(chars_for(self.text_width()));
         label.add_css_class(class);
-        if class == "kiri-user" {
+        if class == "abel-user" {
             label.set_halign(gtk::Align::End); // what you said is on the right, what she says fills the width
         }
         label
@@ -1376,12 +1376,12 @@ impl Chat {
         }
         let names: Vec<String> = images.iter().map(|image| format!("{} ({} KB)", image.name, image.kb)).collect();
         let label = gtk::Label::new(Some(&format!("With your next message: {}", names.join(", ")))); // plain text
-        label.add_css_class("kiri-readout");
+        label.add_css_class("abel-readout");
         label.set_xalign(0.0);
         label.set_hexpand(true);
         label.set_ellipsize(gtk::pango::EllipsizeMode::End);
         let drop = gtk::Button::with_label("drop");
-        drop.add_css_class("kiri-code-copy");
+        drop.add_css_class("abel-code-copy");
         drop.set_focus_on_click(false);
         let weak = self.me.borrow().clone();
         drop.connect_clicked(move |_| {
@@ -1426,7 +1426,7 @@ impl Chat {
                 Err(why) => {
                     if !why.matches(gtk::DialogError::Dismissed) && !why.matches(gtk::DialogError::Cancelled) {
                         chat.note("The file window could not be opened. /attach PATH still works.");
-                        eprintln!("kiri-avatar: file dialog: {why}");
+                        eprintln!("abel-avatar: file dialog: {why}");
                     }
                     return; // closed without choosing
                 }
@@ -1480,14 +1480,14 @@ impl Chat {
     /// A block of code from an answer: shown as it is, with a button that puts it on the clipboard.
     fn code_block(&self, language: &str, body: &str) -> gtk::Box {
         let block = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        block.add_css_class("kiri-code");
+        block.add_css_class("abel-code");
         let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         let name = gtk::Label::new(Some(if language.is_empty() { "code" } else { language }));
-        name.add_css_class("kiri-code-name");
+        name.add_css_class("abel-code-name");
         name.set_xalign(0.0);
         name.set_hexpand(true);
         let copy = gtk::Button::with_label("copy");
-        copy.add_css_class("kiri-code-copy");
+        copy.add_css_class("abel-code-copy");
         copy.set_focus_on_click(false);
         let text = body.to_string();
         copy.connect_clicked(move |button| {
@@ -1505,7 +1505,7 @@ impl Chat {
         top.append(&name);
         top.append(&copy);
         let code = gtk::Label::new(Some(body)); // plain: nothing in it is interpreted
-        code.add_css_class("kiri-code-text");
+        code.add_css_class("abel-code-text");
         code.set_xalign(0.0);
         code.set_selectable(true);
         code.set_wrap(true);
@@ -1602,7 +1602,7 @@ impl Chat {
     }
 
     fn note(&self, text: &str) {
-        self.add(&self.text_label(text, "kiri-note"));
+        self.add(&self.text_label(text, "abel-note"));
     }
 
     /// The up and down arrows walk through what was typed before.
@@ -1658,11 +1658,11 @@ impl Chat {
     /// (Escaped first, as every answer; if Pango still refuses the markup, plain text is shown.)
     fn answer_card(&self, text: &str) -> gtk::Box {
         let card = gtk::Box::new(gtk::Orientation::Vertical, 6);
-        card.add_css_class("kiri-answer");
+        card.add_css_class("abel-answer");
         for piece in crate::text::parts(text) {
             match piece {
                 crate::text::Part::Text(words) => {
-                    let label = self.text_label(&words, "kiri-answer-text");
+                    let label = self.text_label(&words, "abel-answer-text");
                     let marked = crate::text::markup(&words);
                     if gtk::pango::parse_markup(&marked, '\0').is_ok() {
                         label.set_markup(&marked);
@@ -1718,10 +1718,10 @@ impl Chat {
                 return;
             }
             if self.connection.borrow().is_none() {
-                return self.add_direct(&self.text_label("ABEL's core is not running, so the model cannot be reached.", "kiri-note"));
+                return self.add_direct(&self.text_label("ABEL's core is not running, so the model cannot be reached.", "abel-note"));
             }
             let text: String = text.chars().take(protocol::MAX_TEXT_CHARS.min(8000)).collect();
-            self.add_direct(&self.text_label(&text, "kiri-user"));
+            self.add_direct(&self.text_label(&text, "abel-user"));
             return self.send(&ToCore::DirectMessage { text });
         }
         if text == "/attach" {
@@ -1754,7 +1754,7 @@ impl Chat {
                 }
                 self.asked_bubble.replace(None);
                 if let ToCore::UserMessage { text, .. } | ToCore::Command { text, .. } = &message {
-                    let bubble = self.text_label(text, "kiri-user");
+                    let bubble = self.text_label(text, "abel-user");
                     bubble.set_halign(gtk::Align::End);
                     self.add(&bubble);
                     if let ToCore::Command { text, menus: true } = &message {
@@ -1819,10 +1819,10 @@ impl Chat {
         if !picker.is_open() {
             return;
         }
-        self.suggest.add_css_class("kiri-picker");
+        self.suggest.add_css_class("abel-picker");
         let head = gtk::Label::new(Some(&format!("{} · ↑↓ ENTER · ESC", picker.title())));
         head.set_xalign(0.0);
-        head.add_css_class("kiri-picker-head");
+        head.add_css_class("abel-picker-head");
         self.suggest.append(&head);
         if !picker.note().is_empty() {
             let note = gtk::Label::new(Some(picker.note()));
@@ -1877,7 +1877,7 @@ impl Chat {
                     return;
                 }
                 // What was picked is a command line like a typed one: it is shown and sent as one.
-                let bubble = self.text_label(&text, "kiri-user");
+                let bubble = self.text_label(&text, "abel-user");
                 bubble.set_halign(gtk::Align::End);
                 self.add(&bubble);
                 self.send(&ToCore::Command { text, menus: false });
@@ -1906,7 +1906,7 @@ impl Chat {
         while let Some(child) = self.suggest.first_child() {
             self.suggest.remove(&child);
         }
-        self.suggest.remove_css_class("kiri-picker");
+        self.suggest.remove_css_class("abel-picker");
         self.suggest.set_visible(false);
         self.suggestions.replace(Vec::new());
     }
@@ -1920,7 +1920,7 @@ impl Chat {
         for (index, item) in items.iter().enumerate() {
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
             let text = gtk::Label::new(Some(&item.text));
-            text.add_css_class("kiri-command");
+            text.add_css_class("abel-command");
             let what = gtk::Label::new(Some(&item.note));
             what.add_css_class("what");
             what.set_ellipsize(gtk::pango::EllipsizeMode::End);
@@ -1991,7 +1991,7 @@ impl Chat {
     fn ask(self: &Rc<Self>, id: String, level: &str, summary: &str, details: &[(String, String)]) {
         self.clear_question();
         let card = gtk::Box::new(gtk::Orientation::Vertical, 5);
-        card.add_css_class("kiri-confirm");
+        card.add_css_class("abel-confirm");
         if level == "cloud" {
             card.add_css_class("cloud"); // this one sends something off the machine
         }
@@ -2122,7 +2122,7 @@ impl Chat {
                 // a step that is over.
                 self.drop_picker();
                 self.page_said.replace(text.lines().next().unwrap_or("").chars().take(200).collect());
-                self.add(&self.text_label(&text, "kiri-command"));
+                self.add(&self.text_label(&text, "abel-command"));
                 self.refresh_page();
             }
             FromCore::Menu(menu) => self.take_menu(menu),
@@ -2150,7 +2150,7 @@ impl Chat {
                 }
                 if !actions.is_empty() {
                     let ran: Vec<String> = actions.iter().map(|a| format!("· {} → {}", a.tool, a.error_code.as_deref().unwrap_or(&a.outcome))).collect();
-                    self.add(&self.text_label(&ran.join("\n"), "kiri-tools"));
+                    self.add(&self.text_label(&ran.join("\n"), "abel-tools"));
                 }
                 // The answer is escaped first; the only markup in it is the bold and monospace
                 // that `text::markup` adds itself. If Pango still refuses it, plain text is shown.
@@ -2159,11 +2159,11 @@ impl Chat {
                     // An answer with code: the text as usual, each block in a box of its own with
                     // a button that copies exactly that block. Shown whole (not typed out).
                     let whole = gtk::Box::new(gtk::Orientation::Vertical, 6);
-                    whole.add_css_class("kiri-answer"); // one card: the words and the code inside it
+                    whole.add_css_class("abel-answer"); // one card: the words and the code inside it
                     for piece in pieces {
                         match piece {
                             crate::text::Part::Text(words) => {
-                                let label = self.text_label(&words, "kiri-answer-text");
+                                let label = self.text_label(&words, "abel-answer-text");
                                 let marked = crate::text::markup(&words);
                                 if gtk::pango::parse_markup(&marked, '\0').is_ok() {
                                     label.set_markup(&marked);
@@ -2176,7 +2176,7 @@ impl Chat {
                     self.add(&whole);
                     return self.cost_note(&source, cost_usd);
                 }
-                let answer = self.text_label(&text, "kiri-answer");
+                let answer = self.text_label(&text, "abel-answer");
                 let marked = crate::text::markup(&text);
                 let marked = gtk::pango::parse_markup(&marked, '\0').is_ok().then_some(marked);
                 match protocol::typing_pace(typing_ms) {
@@ -2197,7 +2197,7 @@ impl Chat {
             }
             FromCore::Error { message, code } => {
                 self.drop_picker();
-                self.add(&self.text_label(&message, "kiri-error"));
+                self.add(&self.text_label(&message, "abel-error"));
                 self.page_said.replace(message.chars().take(200).collect());
                 // The page shows what is really so, and why nothing changed. Not when asking for the
                 // page is what failed: asking again would go round for ever.
@@ -2249,7 +2249,7 @@ impl Chat {
                 if protocol::is_greeting(text) {
                     self.tell_body(Body::Greeting);
                 }
-                let bubble = self.text_label(&format!("\u{1F399} {text}"), "kiri-user");
+                let bubble = self.text_label(&format!("\u{1F399} {text}"), "abel-user");
                 bubble.set_halign(gtk::Align::End);
                 self.add(&bubble);
                 self.send(&ToCore::UserMessage { text: text.to_string(), spoken: true });
@@ -2265,9 +2265,9 @@ impl Chat {
                 heading.set_xalign(0.0);
                 heading.add_css_class("key");
                 let card = gtk::Box::new(gtk::Orientation::Vertical, 2);
-                card.add_css_class("kiri-notice");
+                card.add_css_class("abel-notice");
                 card.append(&heading);
-                card.append(&self.text_label(&text, "kiri-notice-text"));
+                card.append(&self.text_label(&text, "abel-notice-text"));
                 self.add(&card);
                 if !self.is_open() && self.pending.borrow().is_some() {
                     self.show_without_focus(); // a question waits on her card: it must not be covered, so the box takes both (and no keyboard)
@@ -2285,12 +2285,12 @@ impl Chat {
                     // What the model thought first: small and dim, cut short, plain text.
                     let shown: String = thinking.trim().chars().take(DIRECT_THINKING_SHOWN).collect();
                     let more = if thinking.trim().chars().count() > DIRECT_THINKING_SHOWN { " …" } else { "" };
-                    self.add_direct(&self.text_label(&format!("thought: {shown}{more}"), "kiri-note"));
+                    self.add_direct(&self.text_label(&format!("thought: {shown}{more}"), "abel-note"));
                 }
                 if ok {
                     self.add_direct(&self.answer_card(&text));
                 } else {
-                    self.add_direct(&self.text_label(&text, "kiri-error")); // plain text, as sent
+                    self.add_direct(&self.text_label(&text, "abel-error")); // plain text, as sent
                 }
                 if self.tab.get() == Tab::Direct {
                     self.refresh_page(); // the page counts the turns

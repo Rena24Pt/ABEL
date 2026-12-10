@@ -9,13 +9,13 @@ from pathlib import Path
 import pytest
 from fakes import FakeLLM
 
-from kiri_core import commands, pages, settings
-from kiri_core.agent import Agent, build_registry
-from kiri_core.audit import AuditLog
-from kiri_core.chats import Chats
-from kiri_core.memory import Memory
-from kiri_core.models import ModelInfo
-from kiri_core.permissions import Policy
+from abel_core import commands, pages, settings
+from abel_core.agent import Agent, build_registry
+from abel_core.audit import AuditLog
+from abel_core.chats import Chats
+from abel_core.memory import Memory
+from abel_core.models import ModelInfo
+from abel_core.permissions import Policy
 
 
 class Models:
@@ -190,7 +190,7 @@ def test_the_log_page_survives_a_missing_and_a_huge_log(world) -> None:
 def test_about_lists_the_guide_and_starts_no_program(world, monkeypatch) -> None:
     import subprocess
 
-    from kiri_core import guide
+    from abel_core import guide
 
     agent, files, home, _ = world
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("a page must not start a program"))
@@ -257,7 +257,7 @@ def test_the_busy_pages_come_folded_with_a_summary_line(world) -> None:
 
 
 def test_the_voice_page_shows_the_online_voices_state_and_never_its_key(world) -> None:
-    from kiri_core import keys, speech
+    from abel_core import keys, speech
 
     agent, files, home, tmp = world
     made_up = "made" + "-up-" + "value"  # assembled: a stand-in for an API key, not one

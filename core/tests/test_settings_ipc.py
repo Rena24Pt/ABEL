@@ -9,14 +9,14 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core import keys, settings
-from kiri_core.agent import Agent, build_registry
-from kiri_core.audit import AuditLog
-from kiri_core.chats import Chats
-from kiri_core.context import Context
-from kiri_core.ipc import PROTOCOL, IpcServer
-from kiri_core.permissions import Policy
-from kiri_core.settings import Files
+from abel_core import keys, settings
+from abel_core.agent import Agent, build_registry
+from abel_core.audit import AuditLog
+from abel_core.chats import Chats
+from abel_core.context import Context
+from abel_core.ipc import PROTOCOL, IpcServer
+from abel_core.permissions import Policy
+from abel_core.settings import Files
 
 from fakes import FakeLLM, calls, text
 from test_chat_commands import Client
@@ -35,11 +35,11 @@ class World:
         self.files.policy.write_text('# by hand\n[assistant]\nnotes_file = "~/notes.md"\naddress = "sir"\n\n[dont_ask]\nopen_app = true\n')
         self.llm, self.audit_path, self.context, self.builds, self.fail_rebuild = FakeLLM(*script), tmp_path / "audit.jsonl", Context(), 0, False
         self.store = Chats(tmp_path / "state" / "chats.db")
-        self.server = IpcServer(self.build(), tmp_path / "kiri.sock", confirm_timeout_s=timeout, notify_path=tmp_path / "kiri-notify.sock",
+        self.server = IpcServer(self.build(), tmp_path / "abel.sock", confirm_timeout_s=timeout, notify_path=tmp_path / "abel-notify.sock",
                                 files=self.files, rebuild=self.build)  # fmt: skip
         self.server.start()
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
-        self.her = Client(tmp_path / "kiri.sock")
+        self.her = Client(tmp_path / "abel.sock")
 
     def build(self) -> Agent:
         self.builds += 1
@@ -143,7 +143,7 @@ def test_a_lost_connection_while_the_card_is_open_makes_nothing_happen(world) ->
     again = None
     for _ in range(50):  # the server lets go of the old connection, then takes a new one
         try:
-            again = Client(w.tmp / "kiri.sock")
+            again = Client(w.tmp / "abel.sock")
             if again.hello.get("type") == "hello":
                 break
         except OSError:
@@ -235,7 +235,7 @@ def test_settings_messages_are_refused_on_the_notice_socket(world) -> None:
     for message in [{"type": "settings_set", "field": "dont_ask.open_app", "value": False}, {"type": "key_set", "name": "venice", "value": FAKE_KEY}, {"type": "settings_get"}]:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
             sock.settimeout(5)
-            sock.connect(str(w.tmp / "kiri-notify.sock"))
+            sock.connect(str(w.tmp / "abel-notify.sock"))
             sock.sendall(json.dumps(message).encode() + b"\n")
             assert json.loads(sock.recv(65536).split(b"\n")[0])["type"] == "error"
     assert w.files.policy.read_bytes() == before and not keys.has_key("venice", w.files.keys)
@@ -250,11 +250,11 @@ def test_no_tool_can_change_a_setting(tmp_path) -> None:
 def test_without_settings_files_the_messages_say_so(tmp_path) -> None:
     (tmp_path / "home").mkdir()
     policy = Policy.default(home=tmp_path / "home", etc=tmp_path / "etc")
-    server = IpcServer(Agent(FakeLLM(), build_registry(policy), AuditLog(tmp_path / "audit.jsonl"), policy=policy), tmp_path / "kiri.sock")
+    server = IpcServer(Agent(FakeLLM(), build_registry(policy), AuditLog(tmp_path / "audit.jsonl"), policy=policy), tmp_path / "abel.sock")
     server.start()
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        her = Client(tmp_path / "kiri.sock")
+        her = Client(tmp_path / "abel.sock")
         for message in [{"type": "settings_get"}, {"type": "settings_set", "field": "assistant.address", "value": "x"}, {"type": "key_set", "name": "venice", "value": FAKE_KEY}]:
             her.send(message)
             assert her.until("error")["code"] == "not_available"
@@ -265,7 +265,7 @@ def test_without_settings_files_the_messages_say_so(tmp_path) -> None:
 def test_a_voice_change_asks_the_voice_service_to_read_its_file_again(world) -> None:
     w = world()
     heard, listener = [], socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    listener.bind(str(w.tmp / "kiri-voice.sock"))
+    listener.bind(str(w.tmp / "abel-voice.sock"))
     listener.listen(1)
 
     def voice() -> None:
@@ -275,7 +275,7 @@ def test_a_voice_change_asks_the_voice_service_to_read_its_file_again(world) -> 
         conn.close()
 
     threading.Thread(target=voice, daemon=True).start()
-    w.server.voice_path = w.tmp / "kiri-voice.sock"
+    w.server.voice_path = w.tmp / "abel-voice.sock"
     assert w.set("voice.volume", 0.7)[-1]["ok"] is True
     assert heard == [{"type": "reload"}] and w.builds == 1 and "volume = 0.7" in w.files.voice.read_text()  # no rebuild for the voice
     w.server.voice_path = w.tmp / "nobody-there.sock"
@@ -313,7 +313,7 @@ def command(w: World, line: str, answer: bool | None = None) -> list[dict]:
 
 
 def test_a_brain_is_added_from_the_chat_box_after_a_yes(world) -> None:
-    from kiri_core.brains import Brains
+    from abel_core.brains import Brains
 
     w = world()
     w.files.brains.write_text(BRAINS_FILE)
@@ -335,7 +335,7 @@ def test_a_no_adds_nothing_and_even_a_local_brain_asks(world) -> None:
 
 
 def test_a_brain_is_removed_after_a_yes_and_the_ones_he_needs_cannot_be(world) -> None:
-    from kiri_core.brains import Brains
+    from abel_core.brains import Brains
 
     w = world()
     w.files.brains.write_text(BRAINS_FILE)

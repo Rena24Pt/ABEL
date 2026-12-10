@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core import settings, toml_out
-from kiri_core.permissions import DONT_ASK_TOOLS, Policy
-from kiri_core.settings import Files, SettingsError
+from abel_core import settings, toml_out
+from abel_core.permissions import DONT_ASK_TOOLS, Policy
+from abel_core.settings import Files, SettingsError
 
 KINDS = {"switch", "choice", "number", "text", "list", "folders", "secret"}
 
@@ -166,9 +166,9 @@ def test_a_cleared_value_leaves_no_key_behind(files, home) -> None:
 
 # --- cloud and brain settings; adding and removing a brain ---------------------------------------------
 
-from kiri_core import keys  # noqa: E402
-from kiri_core.brains import Brains  # noqa: E402
-from kiri_core.cloud import CloudConfig  # noqa: E402
+from abel_core import keys  # noqa: E402
+from abel_core.brains import Brains  # noqa: E402
+from abel_core.cloud import CloudConfig  # noqa: E402
 
 BRAINS = {
     "defaults": {"chat": "local", "cloud": "claude"},
@@ -404,7 +404,7 @@ def test_voice_values_out_of_range_are_refused(files, home, field, bad) -> None:
 def test_the_core_and_the_voice_service_agree_on_the_keys() -> None:
     import re
 
-    source = (Path(__file__).parents[2] / "voice/src/kiri_voice/engines.py").read_text()
+    source = (Path(__file__).parents[2] / "voice/src/abel_voice/engines.py").read_text()
     known = set(re.findall(r'"([a-z_]+)"', re.search(r"unknown = set\(data\) - \{([^}]*)\}", source).group(1)))
     assert known == {spec.key for spec in settings._VOICE_SPECS} and len(known) == 13
     for name, pattern in [("_VOICE_RE", settings._VOICE_NAME), ("_SOURCE_RE", settings._SOURCE_NAME)]:
@@ -446,7 +446,7 @@ def test_undoing_a_change_that_created_the_file_removes_it_and_never_brings_back
 
 
 def test_the_default_files_follow_the_same_folder_rule_as_the_loaders(tmp_path, monkeypatch) -> None:
-    from kiri_core import brains, cloud, permissions
+    from abel_core import brains, cloud, permissions
 
     for xdg in ("", str(tmp_path / "xdg"), "relative/ignored"):
         monkeypatch.setenv("XDG_CONFIG_HOME", xdg)

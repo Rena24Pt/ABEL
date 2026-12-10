@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core.permissions import PathDenied, Policy, PolicyError
+from abel_core.permissions import PathDenied, Policy, PolicyError
 
 
 @pytest.fixture
@@ -35,7 +35,7 @@ def fs(tmp_path: Path) -> dict[str, Path]:
         home / "project/src/main.py",
         home / ".local/share/fish/fish_history",
         home / ".bash_history",
-        home / ".config/kiri/policy.toml",
+        home / ".config/abel/policy.toml",
         etc / "fstab",
         etc / "shadow",
         etc / "NetworkManager/system-connections/home.nmconnection",
@@ -141,7 +141,7 @@ def test_denies_system_paths(policy: Policy) -> None:
         "~/.local/share/fish/fish_history",
         "~/.bash_history",
         "~/Notes Vault/.obsidian/plugins/obsidian-livesync/data.json",
-        "~/.config/kiri/policy.toml",
+        "~/.config/abel/policy.toml",
         "~/.cache",
         "~/.cache/librewolf/cache2/entries/ABC123",
     ],
@@ -160,9 +160,9 @@ def test_denies_traversal_through_a_denied_folder(policy: Policy) -> None:
     assert denied(policy, "~/.ssh/../Documents/notes.md").code == "denied_path"
 
 
-def test_denies_the_kiri_state_folder(policy: Policy, fs) -> None:
+def test_denies_the_abel_state_folder(policy: Policy, fs) -> None:
     # The audit log lives there: requests and paths the user asked about.
-    assert denied(policy, "~/.local/state/kiri/audit.jsonl").code == "denied_path"
+    assert denied(policy, "~/.local/state/abel/audit.jsonl").code == "denied_path"
 
 
 def test_denial_message_does_not_reveal_the_rules(policy: Policy) -> None:
@@ -276,8 +276,8 @@ def test_bad_config_fails_closed(fs, text: str) -> None:
 
 def test_default_config_path_follows_xdg_config_home(fs, monkeypatch) -> None:
     xdg = fs["tmp"] / "xdg"
-    (xdg / "kiri").mkdir(parents=True)
-    (xdg / "kiri/policy.toml").write_text('[deny]\npaths = ["~/Documents"]\n')
+    (xdg / "abel").mkdir(parents=True)
+    (xdg / "abel/policy.toml").write_text('[deny]\npaths = ["~/Documents"]\n')
     monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
     policy = Policy.load(home=fs["home"], etc=fs["etc"])
     assert not policy.is_readable("~/Documents/notes.md")

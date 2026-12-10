@@ -8,11 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core.agent import Agent, build_registry
-from kiri_core.audit import AuditLog
-from kiri_core.permissions import Policy
-from kiri_core.tools import ToolError
-from kiri_core.tools.system import DiskUsage
+from abel_core.agent import Agent, build_registry
+from abel_core.audit import AuditLog
+from abel_core.permissions import Policy
+from abel_core.tools import ToolError
+from abel_core.tools.system import DiskUsage
 
 from fakes import FakeLLM, calls, text
 
@@ -201,7 +201,7 @@ def test_a_remote_brain_does_not_measure_local_only_folders(home, tmp_path) -> N
 def test_every_folder_is_entered_without_following_a_link(policy, monkeypatch) -> None:
     # Between looking at an entry and opening it, a folder could be swapped for a link. The open
     # itself must refuse links, whatever was seen a moment before.
-    import kiri_core.tools.system as system
+    import abel_core.tools.system as system
 
     real_open, flags_seen = os.open, []
 
@@ -216,7 +216,7 @@ def test_every_folder_is_entered_without_following_a_link(policy, monkeypatch) -
 
 
 def test_another_file_system_mounted_inside_is_not_measured(policy, monkeypatch) -> None:
-    import kiri_core.tools.system as system
+    import abel_core.tools.system as system
 
     real_fstat = os.fstat
 
@@ -230,7 +230,7 @@ def test_another_file_system_mounted_inside_is_not_measured(policy, monkeypatch)
 
     tool = DiskUsage(policy)
     fd_checked = []
-    real_open_checked = __import__("kiri_core.tools.files", fromlist=["_open_checked"])._open_checked
+    real_open_checked = __import__("abel_core.tools.files", fromlist=["_open_checked"])._open_checked
 
     def open_then_patch(*args, **kwargs):  # only the tool's own look at the device is changed
         result = real_open_checked(*args, **kwargs)
@@ -238,7 +238,7 @@ def test_another_file_system_mounted_inside_is_not_measured(policy, monkeypatch)
         fd_checked.append(result[0])
         return result
 
-    monkeypatch.setattr("kiri_core.tools.files._open_checked", open_then_patch)
+    monkeypatch.setattr("abel_core.tools.files._open_checked", open_then_patch)
     data = tool.run(tool.Params.model_validate({"folder": "~"})).data
     monkeypatch.setattr(system.os, "fstat", real_fstat)
     assert data["other_filesystems_skipped"] >= 4
@@ -247,7 +247,7 @@ def test_another_file_system_mounted_inside_is_not_measured(policy, monkeypatch)
 
 def test_the_fast_privacy_check_agrees_with_the_thorough_one(policy, home) -> None:
     matcher = policy.private_matcher()
-    names = [".ssh", ".gnupg", "id_ed25519", "secrets.pem", ".env", ".ENV", "notes.txt", "Videos", ".config", "kiri",
+    names = [".ssh", ".gnupg", "id_ed25519", "secrets.pem", ".env", ".ENV", "notes.txt", "Videos", ".config", "abel",
              ".bash_history", "key.PEM", ".cache", "report.pdf", ".obsidian", "plain"]
     folders = [home, home / "Documents", home / ".config", home / ".local/state", home / "Projects/demo"]
     checked = 0
@@ -256,4 +256,4 @@ def test_the_fast_privacy_check_agrees_with_the_thorough_one(policy, home) -> No
             assert matcher(str(folder), name) == policy.is_private(folder / name), f"{folder}/{name}"
             checked += 1
     assert checked == len(folders) * len(names)
-    assert matcher(str(home), ".ssh") and matcher(str(home / ".config"), "kiri") and not matcher(str(home), "Videos")
+    assert matcher(str(home), ".ssh") and matcher(str(home / ".config"), "abel") and not matcher(str(home), "Videos")

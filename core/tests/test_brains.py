@@ -8,13 +8,13 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core.__main__ import main
-from kiri_core.agent import build_registry
-from kiri_core.audit import AuditLog
-from kiri_core.brains import TOOL_GROUPS, BrainError, Brains
-from kiri_core.context import Context
-from kiri_core.permissions import Policy
-from kiri_core.session import Session
+from abel_core.__main__ import main
+from abel_core.agent import build_registry
+from abel_core.audit import AuditLog
+from abel_core.brains import TOOL_GROUPS, BrainError, Brains
+from abel_core.context import Context
+from abel_core.permissions import Policy
+from abel_core.session import Session
 
 from fakes import FakeLLM, text
 
@@ -47,7 +47,7 @@ tools = ["files", "system"]
 
 
 def test_without_a_file_there_is_one_local_brain_from_the_environment(tmp_path) -> None:
-    brains = load(tmp_path, None, {"KIRI_LLM_BASE_URL": "http://127.0.0.1:8080/v1", "KIRI_LLM_MODEL": "m1"})
+    brains = load(tmp_path, None, {"ABEL_LLM_BASE_URL": "http://127.0.0.1:8080/v1", "ABEL_LLM_MODEL": "m1"})
     assert list(brains.all) == ["local"]
     brain = brains.all["local"]
     assert (brain.kind, brain.location, brain.url, brain.model) == ("tools", "local", "http://127.0.0.1:8080/v1", "m1")
@@ -103,8 +103,8 @@ def test_bad_files_fail_closed(tmp_path, body: str) -> None:
 
 
 def test_default_path_follows_xdg(tmp_path, monkeypatch) -> None:
-    (tmp_path / "kiri").mkdir()
-    (tmp_path / "kiri/brains.toml").write_text(TWO_LOCAL)
+    (tmp_path / "abel").mkdir()
+    (tmp_path / "abel/brains.toml").write_text(TWO_LOCAL)
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     assert list(Brains.load(env={}).all) == ["main", "reader"]
 
@@ -217,7 +217,7 @@ def test_brain_command_lists_the_brains(tmp_path, policy) -> None:
 def test_brain_command_switches_and_logs_it(tmp_path, policy) -> None:
     s, _ = session(tmp_path, policy)
     out = run_cli(s, "/brain reader", "hi")
-    assert "kiri> hello from reader" in out
+    assert "abel> hello from reader" in out
     events = [json.loads(line) for line in (tmp_path / "audit.jsonl").read_text().splitlines()]
     switch = next(e for e in events if e["event"] == "brain_switch")
     assert (switch["brain"], switch["ok"]) == ("reader", True)
@@ -227,7 +227,7 @@ def test_brain_command_with_an_unknown_name(tmp_path, policy) -> None:
     s, _ = session(tmp_path, policy)
     out = run_cli(s, "/brain ghost", "hi")
     assert "main" in out and "reader" in out  # it says which brains exist
-    assert "kiri> hello from main" in out
+    assert "abel> hello from main" in out
 
 
 def test_help_lists_the_brain_command(tmp_path, policy) -> None:
@@ -237,7 +237,7 @@ def test_help_lists_the_brain_command(tmp_path, policy) -> None:
 
 # --- adding a brain (phase 2c, step 3) -------------------------------------------------
 
-from kiri_core.brains import prepare_brain, write_brains  # noqa: E402
+from abel_core.brains import prepare_brain, write_brains  # noqa: E402
 
 WITH_COMMENT = "# my own comment\n" + TWO_LOCAL
 
@@ -255,7 +255,7 @@ def test_a_new_brain_is_appended_and_the_rest_of_the_file_is_kept(tmp_path) -> N
 
 
 def test_without_a_file_the_current_brain_is_written_too(tmp_path) -> None:
-    brains = load(tmp_path, None, {"KIRI_LLM_BASE_URL": "http://127.0.0.1:8080/v1", "KIRI_LLM_MODEL": "m1"})
+    brains = load(tmp_path, None, {"ABEL_LLM_BASE_URL": "http://127.0.0.1:8080/v1", "ABEL_LLM_MODEL": "m1"})
     text, _, new = prepare_brain(brains, "claude", {"kind": "claude-code", "model": "sonnet", "budget_per_request": 0.5})
     assert not (tmp_path / "brains.toml").exists()  # preparing writes nothing
     write_brains(brains.path, text)
@@ -300,7 +300,7 @@ def test_brain_add_asks_the_questions_and_writes_after_a_yes(tmp_path, policy) -
     out = run_cli(s, "/brain add", "qwen", "1", "http://localhost:1234/v1", "small", "", "files, system", "25", "y",
                   "/brain", "/brain qwen", "hi")  # fmt: skip
     assert "[brains.qwen]" in out  # shown before asking
-    assert "kiri> hello from qwen" in out
+    assert "abel> hello from qwen" in out
     qwen = load(tmp_path, None).all["qwen"]
     assert (qwen.url, qwen.model, qwen.tools, qwen.timeout_s) == ("http://localhost:1234/v1", "small", ("files", "system"), 25.0)
     events = [json.loads(line) for line in (tmp_path / "audit.jsonl").read_text().splitlines()]
@@ -355,8 +355,8 @@ def test_brain_add_writes_nothing_unless_everything_is_right_and_confirmed(tmp_p
 
 
 def test_help_and_guide_explain_brain_add() -> None:
-    from kiri_core import guide
-    from kiri_core.__main__ import HELP
+    from abel_core import guide
+    from abel_core.__main__ import HELP
 
     assert "/brain add" in HELP and "/brain add" in guide.topics()["brains"]
 
@@ -365,7 +365,7 @@ def test_help_and_guide_explain_brain_add() -> None:
 def test_text_is_written_so_that_it_reads_back_as_the_same_text(value: str) -> None:
     import tomllib
 
-    from kiri_core.brains import _block
+    from abel_core.brains import _block
 
     assert tomllib.loads(_block("x", {"kind": value}))["brains"]["x"] == {"kind": value}
 
@@ -389,6 +389,6 @@ def test_text_is_written_so_that_it_reads_back_as_the_same_text(value: str) -> N
     ],
 )
 def test_what_counts_as_this_machine(url: str, local: bool) -> None:
-    from kiri_core.brains import is_this_machine
+    from abel_core.brains import is_this_machine
 
     assert is_this_machine(url) is local

@@ -8,10 +8,10 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core.agent import Agent, build_registry
-from kiri_core.audit import AuditLog
-from kiri_core.permissions import Policy
-from kiri_core.tools.system import TopApps
+from abel_core.agent import Agent, build_registry
+from abel_core.audit import AuditLog
+from abel_core.permissions import Policy
+from abel_core.tools.system import TopApps
 
 from fakes import FakeLLM, calls, text
 
@@ -43,7 +43,7 @@ def proc(tmp_path: Path) -> Path:
     process(proc, 102, "WebExtensions", "/usr/lib/librewolf/librewolf", rss_mb=400, pss_mb=100)
     process(proc, 200, "strata-poly", "/opt/polystrata/strata-poly", rss_mb=2000, pss_mb=1900)
     process(proc, 300, "python", "/usr/bin/python3.14", rss_mb=50, pss_mb=48,
-            cmdline=["/srv/work/app/.venv/bin/python", "-m", "kiri_core", "--serve"])
+            cmdline=["/srv/work/app/.venv/bin/python", "-m", "abel_core", "--serve"])
     process(proc, 301, "python3", "/usr/bin/python3.14", rss_mb=30, pss_mb=30,
             cmdline=["python3", "/srv/work/scripts/backup job.py", "--token", "s3cr3t-value"])
     process(proc, 400, "systemd", None, rss_mb=12)  # another user's process: no exe, no PSS
@@ -90,7 +90,7 @@ def test_processes_of_one_program_are_one_app_and_memory_is_not_counted_twice(pr
 def test_scripts_are_named_by_what_they_run_without_their_arguments(proc, tmp_path) -> None:
     data = run(tool(proc, tmp_path))
     names = set(by_name(data))
-    assert "python (kiri_core)" in names and "python (backup job.py)" in names
+    assert "python (abel_core)" in names and "python (backup job.py)" in names
     dumped = json.dumps(data)
     assert "s3cr3t" not in dumped and "--token" not in dumped and "/srv/work" not in dumped
 

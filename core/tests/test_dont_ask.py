@@ -8,10 +8,10 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core.agent import Agent, build_registry
-from kiri_core.audit import AuditLog
-from kiri_core.permissions import DONT_ASK_TOOLS, Policy, PolicyError
-from kiri_core.tools import ToolError
+from abel_core.agent import Agent, build_registry
+from abel_core.audit import AuditLog
+from abel_core.permissions import DONT_ASK_TOOLS, Policy, PolicyError
+from abel_core.tools import ToolError
 
 from fakes import FakeLLM, calls, text
 
@@ -172,7 +172,7 @@ def test_a_brain_on_another_machine_never_acts_unasked(home, tmp_path) -> None:
 
 def test_nothing_that_sends_out_can_be_switched(home, tmp_path) -> None:
     # Opening a link was on the list at first; the owner took it off: a link can carry data out.
-    from kiri_core.tools.opening import Opener
+    from abel_core.tools.opening import Opener
 
     policy = load(home, tmp_path, "")
     registry = build_registry(policy, assistant=True, desktop=Opener(policy))
@@ -189,14 +189,14 @@ def test_a_tool_that_sends_out_would_be_held_to_the_whole_conversation(home, tmp
     read = calls(("read_file", {"path": str(home / "docs/todo.txt")}))
     opened: list[list[str]] = []
     body = "[dont_ask]\nopen_url = true\nadd_note = true\n"
-    from kiri_core import permissions
-    from kiri_core.tools import base
+    from abel_core import permissions
+    from abel_core.tools import base
 
     monkeypatch.setattr(permissions, "DONT_ASK_TOOLS", (*DONT_ASK_TOOLS, "open_url"))
     monkeypatch.setattr(base, "DONT_ASK_TOOLS", (*DONT_ASK_TOOLS, "open_url"))
 
     def make(*script):
-        from kiri_core.tools.opening import Opener
+        from abel_core.tools.opening import Opener
 
         class Quiet(Opener):
             def start(self, argv: list[str]) -> None:
@@ -248,10 +248,10 @@ def test_with_no_settings_file_opening_things_is_dont_ask(home, tmp_path) -> Non
 
 
 def test_a_tool_that_only_gives_names_does_not_bring_the_question_back() -> None:
-    from kiri_core.tools.files import ListDir, ReadFile
-    from kiri_core.tools.opening import ListApps
-    from kiri_core.tools.search import FindFiles, SearchText
-    from kiri_core.tools.system import SystemMap
+    from abel_core.tools.files import ListDir, ReadFile
+    from abel_core.tools.opening import ListApps
+    from abel_core.tools.search import FindFiles, SearchText
+    from abel_core.tools.system import SystemMap
 
     assert not any(tool.gives_content for tool in (ListApps, FindFiles, ListDir))
     assert all(tool.gives_content for tool in (ReadFile, SearchText, SystemMap))  # what these return was written by someone

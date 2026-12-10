@@ -10,9 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core.outgoing import MAX_FOLDERS, MAX_TASK_CHARS, check_folders, check_task, find_secrets
-from kiri_core.permissions import Policy
-from kiri_core.tools import ToolError
+from abel_core.outgoing import MAX_FOLDERS, MAX_TASK_CHARS, check_folders, check_task, find_secrets
+from abel_core.permissions import Policy
+from abel_core.tools import ToolError
 
 LETTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 B64 = (LETTERS + "0123456789") * 2

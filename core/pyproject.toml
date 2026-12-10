@@ -1,7 +1,7 @@
 [project]
-name = "kiri-core"
+name = "abel-core"
 version = "0.0.1"
-description = "Core of the Mr. Kiri local desktop assistant"
+description = "Core of the ABEL local desktop assistant"
 requires-python = ">=3.12"
 dependencies = [
     "openai>=1.40",
@@ -9,7 +9,7 @@ dependencies = [
 ]
 
 [project.scripts]
-kiri = "kiri_core.cli:main"
+abel = "abel_core.cli:main"
 
 [dependency-groups]
 dev = ["pytest>=8"]
@@ -19,7 +19,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/kiri_core"]
+packages = ["src/abel_core"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

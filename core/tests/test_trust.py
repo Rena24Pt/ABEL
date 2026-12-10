@@ -8,16 +8,16 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core.audit import AuditLog
-from kiri_core.brains import BrainError, Brains, _settings_of, prepare_brain
-from kiri_core.cloud import CloudConfig, CloudResult, CloudService
-from kiri_core.context import Context
-from kiri_core.ipc import IpcServer
-from kiri_core.permissions import Policy
-from kiri_core.rest import LOOKS_TO_WAKE
-from kiri_core.session import Session
-from kiri_core.tools import ToolError
-from kiri_core.tools.base import ConfirmRequest
+from abel_core.audit import AuditLog
+from abel_core.brains import BrainError, Brains, _settings_of, prepare_brain
+from abel_core.cloud import CloudConfig, CloudResult, CloudService
+from abel_core.context import Context
+from abel_core.ipc import IpcServer
+from abel_core.permissions import Policy
+from abel_core.rest import LOOKS_TO_WAKE
+from abel_core.session import Session
+from abel_core.tools import ToolError
+from abel_core.tools.base import ConfirmRequest
 
 from fakes import FakeLLM, calls, text
 from test_ipc import Client
@@ -300,7 +300,7 @@ def test_the_answer_note_is_passed_to_the_agent_and_is_not_the_task(tmp_path: Pa
 
 
 def test_the_real_backend_adds_the_note_to_the_instructions_only_in_read_only_mode(tmp_path: Path, policy: Policy) -> None:
-    from kiri_core.cloud import ClaudeCodeBackend, CloudRequest
+    from abel_core.cloud import ClaudeCodeBackend, CloudRequest
 
     backend = ClaudeCodeBackend(policy, CloudConfig())
     argv = backend._arguments(CloudRequest(task="x", note="Answer as a gentleman."))
@@ -319,8 +319,8 @@ def serving(tmp_path: Path, policy: Policy):
     def start(rest: str, *script):
         body = BRAINS.replace('cloud = "claude"', f'cloud = "claude"\nrest = "{rest}"')
         session, agent, backend, made = make(tmp_path, policy, body, *script)
-        agent.persona = "Speak as Mr. Kiri."
-        server = IpcServer(agent, tmp_path / f"kiri-{len(servers)}.sock")
+        agent.persona = "Speak as ABEL."
+        server = IpcServer(agent, tmp_path / f"abel-{len(servers)}.sock")
         server.start()
         threading.Thread(target=server.serve_forever, daemon=True).start()
         servers.append(server)
@@ -344,7 +344,7 @@ def test_resting_a_trusted_cloud_agent_answers_in_his_manner_without_a_card(serv
     assert her.until("state")["value"] == "resting"
     request = backend.requests[0]
     assert request.brain == "trusted" and request.mode == "read_only" and request.preapproved
-    assert request.note.startswith("Speak as Mr. Kiri.") and "resting" in request.note
+    assert request.note.startswith("Speak as ABEL.") and "resting" in request.note
     assert made["main"].calls == []  # the local model was never asked: it stays unloaded
     her.close()
 

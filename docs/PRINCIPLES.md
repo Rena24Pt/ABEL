@@ -1,8 +1,8 @@
 # Security principles
 
-The rules every part of Mr. Kiri is built to. Code and tests refer to them by number.
+The rules every part of ABEL is built to. Code and tests refer to them by number.
 
-Mr. Kiri has to be a **good, reliable personal assistant and safe at the same time**. These principles shape *how* he acts (typed, confirmed, logged), not *whether* he can help: when a principle gets in the way of an everyday task, the answer is a safe way to do the task, not a refusal. Any change that weakens one must still be explicitly approved by the owner.
+ABEL has to be a **good, reliable personal assistant and safe at the same time**. These principles shape *how* he acts (typed, confirmed, logged), not *whether* he can help: when a principle gets in the way of an everyday task, the answer is a safe way to do the task, not a refusal. Any change that weakens one must still be explicitly approved by the owner.
 
 1. **No free shell for the local model.** It never writes commands. It only picks **typed tools** and fills validated parameters. The core builds commands (argument lists, never `shell=True`). The cloud agent may run commands only inside its sandbox (workspace mode) or, later, with step-by-step approval (full mode).
 2. **Structured output.** Tool calls are constrained by JSON schema (generated from Pydantic models). Invalid parameters → safe error, never partial execution.
@@ -25,4 +25,4 @@ Mr. Kiri has to be a **good, reliable personal assistant and safe at the same ti
 7. **Sending things to the cloud is governed per brain.** Data leaves the machine and it costs money, so by default every cloud request asks and shows what will be sent. the owner may mark a brain as trusted in its profile (`ask = "session"` or `"never"`): then their *own* requests to it go without the question. Whatever the trust: the denylist holds, local-only folders stay out unless that profile opens them, budgets apply, every request is logged with whether it was asked, and a request the *local model* proposes (`escalate_to_cloud`) always asks, because it may have been prompted by something it read (principle 6).
 8. **Audit log** (JSON Lines): every request, tool call, parameters, result, confirmations, escalations and cost. Never log the contents of sensitive files.
 9. **Unprivileged user.** The core never runs as root.
-10. **Every brain has its own profile.** The local model, each cloud model (subscription or API) and any self-hosted remote model get their own settings and permissions: what they may read, which modes and tools they have, their budget. A model the owner hosts on another machine works like the local one (Kiri's typed tools) but counts as off-machine for data: what it is sent follows the cloud rules.
+10. **Every brain has its own profile.** The local model, each cloud model (subscription or API) and any self-hosted remote model get their own settings and permissions: what they may read, which modes and tools they have, their budget. A model the owner hosts on another machine works like the local one (Abel's typed tools) but counts as off-machine for data: what it is sent follows the cloud rules.

@@ -11,19 +11,19 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core.__main__ import main
-from kiri_core.audit import AuditLog
-from kiri_core.brains import BrainError, Brains
-from kiri_core.context import Context
-from kiri_core.keys import has_key, read_key, save_key
-from kiri_core.llm import LLMConfig, LLMError, LocalLLM
-from kiri_core.permissions import Policy
-from kiri_core.session import Session
+from abel_core.__main__ import main
+from abel_core.audit import AuditLog
+from abel_core.brains import BrainError, Brains
+from abel_core.context import Context
+from abel_core.keys import has_key, read_key, save_key
+from abel_core.llm import LLMConfig, LLMError, LocalLLM
+from abel_core.permissions import Policy
+from abel_core.session import Session
 
 from fakes import FakeLLM, text
 
-KEY = "kiri-test-" + "0123456789" + "abcdef"  # assembled: a fake
-OTHER = "kiri-other-" + "9876543210" + "fedcba"
+KEY = "abel-test-" + "0123456789" + "abcdef"  # assembled: a fake
+OTHER = "abel-other-" + "9876543210" + "fedcba"
 
 BRAINS = """
 [brains.main]
@@ -49,7 +49,7 @@ def brains(tmp_path: Path, body: str = BRAINS) -> Brains:
 
 
 def test_a_saved_key_reads_back_and_the_file_is_private(tmp_path) -> None:
-    path = tmp_path / "kiri/keys.toml"
+    path = tmp_path / "abel/keys.toml"
     save_key("provider", KEY, path)
     assert read_key("provider", path) == KEY and has_key("provider", path)
     assert path.stat().st_mode & 0o777 == 0o600
@@ -120,13 +120,13 @@ def test_a_bad_name_or_key_is_not_saved(tmp_path, name: str, value: str) -> None
     assert not path.exists()
 
 
-def test_the_default_keys_file_is_in_the_kiri_config_folder(tmp_path, monkeypatch) -> None:
+def test_the_default_keys_file_is_in_the_abel_config_folder(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     save_key("provider", KEY)
-    assert (tmp_path / "kiri/keys.toml").exists()
+    assert (tmp_path / "abel/keys.toml").exists()
     home = tmp_path / "home"
     home.mkdir()
-    assert not Policy.default(home=home).is_readable(home / ".config/kiri/keys.toml")  # no tool can read it
+    assert not Policy.default(home=home).is_readable(home / ".config/abel/keys.toml")  # no tool can read it
 
 
 # --- brains that use a key -----------------------------------------------------------------
@@ -296,7 +296,7 @@ def test_brain_key_stores_the_key_without_showing_or_logging_it(tmp_path) -> Non
     assert read_key("provider", tmp_path / "keys.toml") == KEY
     assert KEY not in out and KEY not in (tmp_path / "audit.jsonl").read_text()
     assert "key: provider (missing" in out and "key: provider (stored, NOT sealed: in a plain file)" in out  # no sealing in tests
-    assert "kiri> hello from venice" in out
+    assert "abel> hello from venice" in out
     events = [json.loads(line) for line in (tmp_path / "audit.jsonl").read_text().splitlines()]
     assert [(e["key"], e["ok"]) for e in events if e["event"] == "brain_key"] == [("provider", True)]
 
@@ -323,8 +323,8 @@ def test_a_brain_cannot_be_called_key(tmp_path) -> None:
 
 
 def test_help_and_guide_explain_keys() -> None:
-    from kiri_core import guide
-    from kiri_core.__main__ import HELP
+    from abel_core import guide
+    from abel_core.__main__ import HELP
 
     assert "/brain key" in HELP
     section = guide.topics()["brains"]
@@ -341,11 +341,11 @@ def test_the_keys_file_is_owned_by_the_user(tmp_path) -> None:
 
 
 def test_the_evaluation_can_use_a_named_brain_with_its_key(tmp_path, monkeypatch) -> None:
-    from kiri_core import evaluation
+    from abel_core import evaluation
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    (tmp_path / "kiri").mkdir()
-    (tmp_path / "kiri/brains.toml").write_text(BRAINS)
+    (tmp_path / "abel").mkdir()
+    (tmp_path / "abel/brains.toml").write_text(BRAINS)
     save_key("provider", KEY)
     llm, model = evaluation._make_llm("venice")
     assert (llm.config.base_url, llm.config.api_key, model) == ("https://api.example.org/v1", KEY, "big-model")
@@ -353,10 +353,10 @@ def test_the_evaluation_can_use_a_named_brain_with_its_key(tmp_path, monkeypatch
 
 @pytest.mark.parametrize("name", ["ghost", "venice"])  # unknown; known but its key is not stored
 def test_the_evaluation_stops_cleanly_on_a_brain_it_cannot_use(tmp_path, monkeypatch, capsys, name: str) -> None:
-    from kiri_core import evaluation
+    from abel_core import evaluation
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    (tmp_path / "kiri").mkdir()
-    (tmp_path / "kiri/brains.toml").write_text(BRAINS)
+    (tmp_path / "abel").mkdir()
+    (tmp_path / "abel/brains.toml").write_text(BRAINS)
     assert evaluation.main(["--brain", name]) == 2
     assert "[error]" in capsys.readouterr().err

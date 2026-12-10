@@ -8,7 +8,7 @@ import json
 import pytest
 from pydantic import BaseModel, ConfigDict, Field
 
-from kiri_core.tools import PermissionLevel, Tool, ToolError, ToolRegistry, ToolResult
+from abel_core.tools import PermissionLevel, Tool, ToolError, ToolRegistry, ToolResult
 
 
 class EchoParams(BaseModel):

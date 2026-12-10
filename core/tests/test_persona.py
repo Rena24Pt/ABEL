@@ -1,4 +1,4 @@
-"""Tests for Mr. Kiri's persona (phase 5): the text, the form of address, and the face tag."""
+"""Tests for ABEL's persona (phase 5): the text, the form of address, and the face tag."""
 
 from __future__ import annotations
 
@@ -7,13 +7,13 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core import persona
-from kiri_core.agent import READ_ONLY_RULE, Agent, build_registry
-from kiri_core.audit import AuditLog
-from kiri_core.brains import Brains
-from kiri_core.permissions import Policy, PolicyError
-from kiri_core.persona import FACES, split_face
-from kiri_core.session import Session
+from abel_core import persona
+from abel_core.agent import READ_ONLY_RULE, Agent, build_registry
+from abel_core.audit import AuditLog
+from abel_core.brains import Brains
+from abel_core.permissions import Policy, PolicyError
+from abel_core.persona import FACES, split_face
+from abel_core.session import Session
 
 from fakes import FakeLLM, text
 
@@ -49,7 +49,7 @@ def test_the_persona_says_who_she_is_and_keeps_the_hard_rules() -> None:
                  'Say "done" only after a tool\'s result says so', "plain first; warmth after", "No flattery", "never flirtatious",
                  "at most one exclamation mark", "English only", "never do more than was asked without a yes"]:  # fmt: skip
         assert must in text_, must
-    assert "Kiri" not in text_ and "[face" not in text_  # the old character and her drawn faces are gone
+    assert "Abel" not in text_ and "[face" not in text_  # the old character and her drawn faces are gone
     assert "{" not in text_ and "}" not in text_  # every placeholder was filled
 
 
@@ -166,4 +166,4 @@ def test_a_session_gives_every_agent_the_persona_with_the_users_address(tmp_path
     s = Session(policy=dataclasses.replace(policy, address="captain"), audit=AuditLog(tmp_path / "audit.jsonl"),
                 brains=Brains.load(config_path=path, env={}), llm_factory=lambda brain: FakeLLM())  # fmt: skip
     prompt = s.agent().system_prompt
-    assert 'You call the user "captain"' in prompt and "You are ABEL" in prompt and "Kiri" not in prompt
+    assert 'You call the user "captain"' in prompt and "You are ABEL" in prompt and "Abel" not in prompt

@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 import json
 
-from kiri_core.llm import ChatReply, ToolCall
+from abel_core.llm import ChatReply, ToolCall
 
 
 class FakeLLM:

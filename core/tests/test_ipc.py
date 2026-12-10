@@ -16,11 +16,11 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core.agent import Agent, build_registry
-from kiri_core.audit import AuditLog
-from kiri_core.ipc import MAX_LINE_BYTES, PROTOCOL, IpcError, IpcServer, default_socket_path
-from kiri_core.llm import LLMUnavailableError
-from kiri_core.permissions import Policy
+from abel_core.agent import Agent, build_registry
+from abel_core.audit import AuditLog
+from abel_core.ipc import MAX_LINE_BYTES, PROTOCOL, IpcError, IpcServer, default_socket_path
+from abel_core.llm import LLMUnavailableError
+from abel_core.permissions import Policy
 
 from fakes import FakeLLM, calls, text
 
@@ -75,7 +75,7 @@ def start(tmp_path: Path, policy: Policy):
     running: list[IpcServer] = []
 
     def _start(*script, **kw) -> tuple[IpcServer, Agent, Path]:
-        path = tmp_path / f"kiri-{len(running)}.sock"
+        path = tmp_path / f"abel-{len(running)}.sock"
         agent = Agent(FakeLLM(*script), build_registry(policy, assistant=True), AuditLog(tmp_path / "audit.jsonl"),
                       policy=policy)  # fmt: skip
         server = IpcServer(agent, path, **kw)
@@ -114,7 +114,7 @@ def test_the_socket_is_private(start) -> None:
 
 def test_the_default_socket_is_in_the_runtime_folder(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
-    assert default_socket_path() == tmp_path / "kiri.sock"
+    assert default_socket_path() == tmp_path / "abel.sock"
     monkeypatch.delenv("XDG_RUNTIME_DIR")
     with pytest.raises(IpcError):
         default_socket_path()  # no world-writable fallback such as /tmp
@@ -182,7 +182,7 @@ def test_reset_forgets_the_conversation(start) -> None:
 
 
 def test_the_panel_can_start_and_stop_watching_while_a_card_is_open(start, home, monkeypatch) -> None:
-    from kiri_core import ipc
+    from abel_core import ipc
 
     monkeypatch.setattr(ipc, "STATUS_EVERY_S", 0.05)
     looked = []
@@ -378,7 +378,7 @@ def test_a_second_core_does_not_take_over_a_live_socket(start, tmp_path, policy)
 
 
 def test_a_file_that_is_not_a_socket_is_never_removed(tmp_path, policy) -> None:
-    path = tmp_path / "kiri.sock"
+    path = tmp_path / "abel.sock"
     path.write_text("important\n")
     agent = Agent(FakeLLM(), build_registry(policy), AuditLog(tmp_path / "audit.jsonl"))
     with pytest.raises(IpcError):
@@ -400,7 +400,7 @@ def test_connections_are_in_the_audit_log(start, tmp_path) -> None:
 
 
 def test_serve_flag_starts_the_server_instead_of_the_terminal(tmp_path, policy, monkeypatch) -> None:
-    from kiri_core import __main__ as cli
+    from abel_core import __main__ as cli
 
     agent = Agent(FakeLLM(), build_registry(policy), AuditLog(tmp_path / "audit.jsonl"))
     started = []
@@ -410,7 +410,7 @@ def test_serve_flag_starts_the_server_instead_of_the_terminal(tmp_path, policy, 
 
 
 def test_after_the_avatar_leaves_nobody_can_be_asked(start) -> None:
-    from kiri_core.confirm import DenyAll
+    from abel_core.confirm import DenyAll
 
     _, agent, path = start()
     assert isinstance(agent.confirmer, DenyAll)  # before anyone connected

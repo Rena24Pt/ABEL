@@ -6,11 +6,11 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core import commands, menus
-from kiri_core.agent import Agent, build_registry
-from kiri_core.audit import AuditLog
-from kiri_core.models import ModelError, ModelInfo
-from kiri_core.permissions import Policy
+from abel_core import commands, menus
+from abel_core.agent import Agent, build_registry
+from abel_core.audit import AuditLog
+from abel_core.models import ModelError, ModelInfo
+from abel_core.permissions import Policy
 
 from fakes import FakeLLM
 from test_trust import make  # a session with several brains
@@ -180,8 +180,8 @@ def test_a_menu_as_a_message(agent) -> None:
 
 import shlex  # noqa: E402
 
-from kiri_core.context import MAX_RECENT_FOLDERS, Context  # noqa: E402
-from kiri_core.memory import Memory  # noqa: E402
+from abel_core.context import MAX_RECENT_FOLDERS, Context  # noqa: E402
+from abel_core.memory import Memory  # noqa: E402
 
 
 class Program:
@@ -194,7 +194,7 @@ def cloudy(with_brains, tmp_path: Path) -> Agent:
     """Brains: claude (read_only, workspace, full) and codex (read_only, workspace); a current folder with a space."""
     with_brains.cloud.backend.modes = ("read_only", "workspace", "full")
     with_brains.cloud.backends["codex"] = Program("codex", ("read_only", "workspace"))
-    here = tmp_path / "home" / "Mr. Kiri"
+    here = tmp_path / "home" / "My Project"
     here.mkdir()
     with_brains.context.change(with_brains.policy, str(here))
     return with_brains
@@ -211,8 +211,8 @@ def test_cloud_asks_for_the_brain_then_the_mode_then_the_folder(cloudy, tmp_path
     folders = menus.menu(cloudy, "/cloud --brain codex --mode read_only")
     assert folders.title == "CLOUD · MAY READ"
     assert folders.items[0] == menus.Item("no folder", "only the task text is sent", fill="/cloud --brain codex --mode read_only ")
-    here = tmp_path / "home" / "Mr. Kiri"
-    assert folders.items[1].label == "this folder" and "Mr. Kiri" in folders.items[1].detail
+    here = tmp_path / "home" / "My Project"
+    assert folders.items[1].label == "this folder" and "My Project" in folders.items[1].detail
     assert folders.items[1].fill == f"/cloud --brain codex --mode read_only --folder {shlex.quote(str(here))} " and "'" in folders.items[1].fill
     assert len(folders.items) == 2
 
@@ -220,16 +220,16 @@ def test_cloud_asks_for_the_brain_then_the_mode_then_the_folder(cloudy, tmp_path
 def test_the_filled_cloud_line_parses_back_to_the_same_choices(cloudy, tmp_path) -> None:
     fill = menus.menu(cloudy, "/cloud --brain codex --mode read_only").items[1].fill
     assert commands.parse_cloud_command(fill + "what is in here?") == {
-        "folders": [str(tmp_path / "home" / "Mr. Kiri")], "brain": "codex", "mode": "read_only", "task": "what is in here?"}  # fmt: skip
+        "folders": [str(tmp_path / "home" / "My Project")], "brain": "codex", "mode": "read_only", "task": "what is in here?"}  # fmt: skip
     assert commands.parse_cloud_command("/cloud --mode read-only --new look at this") == {"folders": [], "mode": "read_only", "new_session": True, "task": "look at this"}
 
 
 def test_a_task_with_an_apostrophe_after_a_quoted_folder_keeps_both_whole(cloudy, tmp_path) -> None:
     # Found in review: the picker fills in a quoted folder, and "what's" then unbalanced the quotes.
-    here = str(tmp_path / "home" / "Mr. Kiri")
+    here = str(tmp_path / "home" / "My Project")
     fill = menus.menu(cloudy, "/cloud --brain codex --mode read_only").items[1].fill
     assert commands.parse_cloud_command(fill + "what's in here?") == {"folders": [here], "brain": "codex", "mode": "read_only", "task": "what's in here?"}
-    assert commands.parse_cloud_command(fill + "it's Kiri's   folder, isn't it") == {"folders": [here], "brain": "codex", "mode": "read_only", "task": "it's Kiri's   folder, isn't it"}
+    assert commands.parse_cloud_command(fill + "it's Abel's   folder, isn't it") == {"folders": [here], "brain": "codex", "mode": "read_only", "task": "it's Abel's   folder, isn't it"}
     assert commands.parse_cloud_command("/cloud --new what's this") == {"folders": [], "new_session": True, "task": "what's this"}
     assert commands.parse_cloud_command("/cloud don't panic") == {"folders": [], "task": "don't panic"}
     assert commands.parse_cloud_command("/cloud --folder 'unclosed path and a task") is None  # the option itself is broken
@@ -357,17 +357,17 @@ def test_recent_folders_are_kept_newest_first_without_repeats_and_survive_a_rest
 
 import threading  # noqa: E402
 
-from kiri_core.ipc import PROTOCOL, IpcServer  # noqa: E402
+from abel_core.ipc import PROTOCOL, IpcServer  # noqa: E402
 
 from test_chat_commands import Client  # noqa: E402
 
 
 @pytest.fixture
 def served(agent, tmp_path):
-    server = IpcServer(agent, tmp_path / "kiri.sock")
+    server = IpcServer(agent, tmp_path / "abel.sock")
     server.start()
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    yield Client(tmp_path / "kiri.sock"), agent
+    yield Client(tmp_path / "abel.sock"), agent
     server.close()
 
 
@@ -422,7 +422,7 @@ def test_reset_and_cloud_lines_still_take_their_own_paths_with_the_flag(served) 
 
 
 def test_every_guide_topic_fits_in_its_menu(agent) -> None:
-    from kiri_core import guide
+    from abel_core import guide
 
     g = menus.menu(agent, "/guide")
     assert g.note == "" and len(g.items) == len(guide.topics()) + 1  # found live: two topics were cut off at 12 rows
@@ -458,7 +458,7 @@ def test_brain_menu_ends_with_add_and_remove(with_brains) -> None:
 
 # --- saved chats and folders ----------------------------------------------------------------------------
 
-from kiri_core.chats import Chats  # noqa: E402
+from abel_core.chats import Chats  # noqa: E402
 
 
 @pytest.fixture

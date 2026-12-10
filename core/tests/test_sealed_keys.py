@@ -9,9 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core import keys
-from kiri_core.brains import BrainError
-from kiri_core.keys import has_key, is_sealed, migrate, read_key, save_key
+from abel_core import keys
+from abel_core.brains import BrainError
+from abel_core.keys import has_key, is_sealed, migrate, read_key, save_key
 
 KEY = "sk-" + "test" * 6 + "-0123456789"  # assembled: a fake, shaped like a key
 OTHER = "sk-" + "another" * 4 + "-98765"
@@ -46,8 +46,8 @@ def sealing(monkeypatch) -> FakeSealer:
 
 @pytest.fixture
 def path(tmp_path: Path) -> Path:
-    (tmp_path / "kiri").mkdir()
-    return tmp_path / "kiri" / "keys.toml"
+    (tmp_path / "abel").mkdir()
+    return tmp_path / "abel" / "keys.toml"
 
 
 def on_disk(path: Path) -> bytes:
@@ -129,7 +129,7 @@ def test_a_key_name_cannot_point_anywhere_else(sealing, path: Path, name: str) -
 
 
 def test_keys_in_the_plain_file_are_moved_into_sealed_storage(path: Path, monkeypatch) -> None:
-    save_key("venice", KEY, path)  # a machine that could not seal (or an older Mr. Kiri): plain file
+    save_key("venice", KEY, path)  # a machine that could not seal (or an older ABEL): plain file
     save_key("claude", OTHER, path)
     assert KEY.encode() in on_disk(path) and not is_sealed("venice", path)
     fake = FakeSealer()

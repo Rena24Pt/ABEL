@@ -8,10 +8,10 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from kiri_core.agent import build_registry
-from kiri_core.permissions import Policy, PolicyError
-from kiri_core.tools.base import ToolError
-from kiri_core.tools.tunnel import Tunnel, TunnelStatus, TunnelSwitch, TunnelSwitchParams, check_name
+from abel_core.agent import build_registry
+from abel_core.permissions import Policy, PolicyError
+from abel_core.tools.base import ToolError
+from abel_core.tools.tunnel import Tunnel, TunnelStatus, TunnelSwitch, TunnelSwitchParams, check_name
 
 
 class Network:
@@ -47,7 +47,7 @@ def tools(network: Network, name: str = "Home VPN"):
 
 
 def call(tool, arguments: dict, confirm=None):
-    from kiri_core.tools.base import ToolRegistry
+    from abel_core.tools.base import ToolRegistry
 
     registry = ToolRegistry()
     registry.register(tool)

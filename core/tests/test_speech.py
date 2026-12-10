@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from kiri_core import speech
+from abel_core import speech
 
 
 SECRET = "pass" + "word = " + "hunter2correct"  # assembled: a fake, shaped like a secret
@@ -83,12 +83,12 @@ def test_a_network_error_is_a_failure_not_a_crash() -> None:
 
 
 def test_the_sound_is_saved_as_a_private_wav_file(tmp_path: Path) -> None:
-    path = speech.save(b"\x00\x01" * 24000, tmp_path / "kiri-speech")
-    assert path.parent == tmp_path / "kiri-speech" and path.suffix == ".wav" and (path.stat().st_mode & 0o777) == 0o600
+    path = speech.save(b"\x00\x01" * 24000, tmp_path / "abel-speech")
+    assert path.parent == tmp_path / "abel-speech" and path.suffix == ".wav" and (path.stat().st_mode & 0o777) == 0o600
     assert (path.parent.stat().st_mode & 0o777) == 0o700
     with wave.open(str(path)) as sound:
         assert (sound.getframerate(), sound.getnchannels(), sound.getsampwidth(), sound.getnframes()) == (24000, 1, 2, 24000)
-    assert speech.save(b"\x00\x01" * 10, tmp_path / "kiri-speech") != path  # never the same file twice
+    assert speech.save(b"\x00\x01" * 10, tmp_path / "abel-speech") != path  # never the same file twice
 
 
 def test_the_months_characters_are_counted_and_start_again_next_month(tmp_path: Path) -> None:
@@ -116,10 +116,10 @@ def served(tmp_path: Path, monkeypatch, voice_toml: str, *, key: bool = True, fe
 
     from fakes import FakeLLM
     from fakes import text as says
-    from kiri_core import ipc, keys, settings
-    from kiri_core.agent import Agent, build_registry
-    from kiri_core.audit import AuditLog
-    from kiri_core.permissions import Policy
+    from abel_core import ipc, keys, settings
+    from abel_core.agent import Agent, build_registry
+    from abel_core.audit import AuditLog
+    from abel_core.permissions import Policy
     from test_chat_commands import Client
 
     (tmp_path / "home").mkdir()
@@ -138,7 +138,7 @@ def served(tmp_path: Path, monkeypatch, voice_toml: str, *, key: bool = True, fe
         return b"\x00\x01" * 12000
 
     monkeypatch.setattr(speech, "fetch", fake_fetch)
-    voice_sock = tmp_path / "kiri-voice.sock"
+    voice_sock = tmp_path / "abel-voice.sock"
     listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     listener.bind(str(voice_sock))
     listener.listen(4)
@@ -154,10 +154,10 @@ def served(tmp_path: Path, monkeypatch, voice_toml: str, *, key: bool = True, fe
     threading.Thread(target=voice_service, daemon=True).start()
     policy = Policy.default(home=tmp_path / "home", etc=tmp_path / "etc")
     agent = Agent(FakeLLM(*(says("The capital is Lisbon, sir.") for _ in range(4))), build_registry(policy), AuditLog(tmp_path / "audit.jsonl"), policy=policy)
-    server = ipc.IpcServer(agent, tmp_path / "kiri.sock", notify_path=tmp_path / "kiri-notify.sock", voice_path=voice_sock, files=files)
+    server = ipc.IpcServer(agent, tmp_path / "abel.sock", notify_path=tmp_path / "abel-notify.sock", voice_path=voice_sock, files=files)
     server.start()
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    return server, agent, Client(tmp_path / "kiri.sock"), sent, asked
+    return server, agent, Client(tmp_path / "abel.sock"), sent, asked
 
 
 ONLINE = 'sound = "elevenlabs"\neleven_voice = "Abc123Def456Ghi789Jk"\neleven_monthly_chars = 1000\n'
@@ -170,7 +170,7 @@ def test_a_spoken_answer_is_fetched_played_and_counted(tmp_path, monkeypatch) ->
         assert her.until("assistant_message")["typing_ms"] == 55.0
         assert sent == [{"key": FAKE_KEY + "-2", "voice": "Abc123Def456Ghi789Jk", "model": "eleven_flash_v2_5", "text": "The capital is Lisbon, sir."}]
         (play,) = asked
-        assert play["type"] == "play" and play["chars"] == 27 and Path(play["file"]).parent == tmp_path / "kiri-speech"
+        assert play["type"] == "play" and play["chars"] == 27 and Path(play["file"]).parent == tmp_path / "abel-speech"
         assert speech.Usage(tmp_path / "speech-usage.json").used() == 27
         log = (tmp_path / "audit.jsonl").read_text()
         assert '"voice_run"' in log and FAKE_KEY + "-2" not in log and "Lisbon" not in log.split('"voice_run"')[1].split("\n")[0]
