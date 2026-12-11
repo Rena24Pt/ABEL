@@ -95,3 +95,33 @@ def test_an_answer_that_had_to_load_the_model_shows_no_time_or_speed(server) -> 
     ipc._send_reply(link, reply)
     second = next(m for m in sent if m["type"] == "assistant_message")
     assert (second["seconds"], second["tokens_out"]) == (14.0, 300)
+
+
+def test_steps_go_to_the_window_while_she_works_unless_switched_off(server) -> None:
+    import dataclasses
+
+    ipc, s, agent = server
+    sent: list[dict] = []
+    link = type("Link", (), {"send": lambda self, message: sent.append(message)})()
+
+    class Thinking(FakeLLM):
+        streams = True
+
+        def chat(self, messages, tools=None, on_thought=None):
+            if on_thought is not None:
+                on_thought("Just a greeting.")
+            return super().chat(messages, tools)
+
+    agent.llm = Thinking(text("Hello."), text("Hello again."))
+    ipc._answer(link, "hi")
+    kinds = [m["type"] for m in sent]
+    assert "step" in kinds and kinds.index("step") < kinds.index("assistant_message")
+    step = next(m for m in sent if m["type"] == "step")
+    answer = next(m for m in sent if m["type"] == "assistant_message")
+    assert (step["kind"], step["text"], step["request_id"]) == ("thought", "Just a greeting.", answer["request_id"])
+    assert agent.on_step is None  # for that request only
+
+    sent.clear()
+    agent.policy = dataclasses.replace(agent.policy, show_steps=False)
+    ipc._answer(link, "hi")
+    assert [m["type"] for m in sent if m["type"] in ("step", "assistant_message")] == ["assistant_message"]

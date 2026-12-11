@@ -604,6 +604,11 @@ overlay ever takes the keyboard or a click: you type and click through it as if 
   any window does and gives it up when you click another window; Esc closes it.
 - **Text size:** Ctrl and + or - (or Ctrl and the mouse wheel over the conversation) makes the
   conversation's text larger or smaller; Ctrl+0 puts it back. It is remembered.
+- **How she got there:** while she works, a card shows her thinking as it is written and each tool as it
+  runs. When the answer is there it folds away above it ("How she got there · 4 s · 3 steps"); click it to
+  read the steps. A tool step shows places (a folder, a file), never text such as a note or a message. The
+  steps stay in the window for the newest 20 answers and are kept nowhere else. Switch it off on the
+  Behaviour page ("Show how she got there").
 - **Under an answer:** a small line with the model that wrote it, how long it took and how fast it wrote;
   with the pointer on the answer, a Copy button for the answer's text.
 - **Quick actions:** the small buttons above the entry line are commands worth one click right now (load

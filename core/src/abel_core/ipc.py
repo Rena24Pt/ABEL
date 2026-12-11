@@ -46,7 +46,7 @@ from abel_core.tools.base import ConfirmRequest, PermissionLevel
 from abel_core.text import sanitize
 from abel_core.tools import system as system_tools
 
-PROTOCOL = 11
+PROTOCOL = 12
 MAX_TYPED_CHARS = 200  # how much typed text a suggestion request may carry
 CONTEXT_SIZE_TTL_S = 30.0
 MAX_LINE_BYTES = 64 * 1024
@@ -1452,10 +1452,15 @@ class IpcServer:
             link.send(self._attached_message())
         try:
             self._spoken_now = spoken  # for this request only: the model is told that the words were heard, not typed
+            # How she gets there is told as it happens, unless the owner switched that off: a piece of
+            # thinking, a tool that ran (see steps.py). Nothing of it is kept on this side.
+            if getattr(self.agent.policy, "show_steps", True):
+                self.agent.on_step = lambda step: link.send({"type": "step", **step})
             try:
                 reply = self.agent.handle(text)
             finally:
                 self._spoken_now = False
+                self.agent.on_step = None
             if taken and reply.error_code == "no_images":
                 # This brain cannot see them: they wait on, so that after changing brain the same
                 # message can simply be sent again.

@@ -12,6 +12,7 @@ carry a message that is safe to show the user.
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Callable
 import json
 import math
 import os
@@ -118,12 +119,21 @@ class ChatReply:
     model: str = ""
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
+    reasoning: str | None = None  # the model's thinking, when its server sends it: shown, never sent back
+
+
+# A server that answers a streamed request with one of these does not stream: asked the plain way from then on.
+_NO_STREAM_STATUSES = {400, 404, 405, 415, 422, 501}
+MAX_REASONING_CHARS = 64_000  # kept of one reply's thinking
 
 
 class LocalLLM:
+    streams = True  # ``chat`` takes ``on_thought`` and tells it the thinking as it is written
+
     def __init__(self, config: LLMConfig | None = None) -> None:
         self.config = config or LLMConfig.from_env()
         self._remembered: str | None = None
+        self._no_stream = False
         # Local servers ignore the API key, but the client requires a value.
         # Redirects are not followed: the conversation (and the key) go to the configured address only.
         self._client = OpenAI(
@@ -235,7 +245,10 @@ class LocalLLM:
             raise LLMUnavailableError("The model returned an empty reply.")
         return reply.content.strip()
 
-    def chat(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None) -> ChatReply:
+    def chat(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None,
+             on_thought: Callable[[str], None] | None = None) -> ChatReply:  # fmt: skip
+        """One turn. With ``on_thought`` the reply is streamed and each piece of the model's thinking
+        is handed to it as it arrives; the reply returned is the same either way."""
         model = self._model()
         extra: dict[str, Any] = {}
         if tools:
@@ -245,6 +258,13 @@ class LocalLLM:
         if fields:
             extra["extra_body"] = fields
         try:
+            if on_thought is not None and not self._no_stream:
+                try:
+                    return self._streamed(model, messages, extra, on_thought)
+                except openai.APIStatusError as exc:
+                    if exc.status_code not in _NO_STREAM_STATUSES:
+                        raise
+                    self._no_stream = True  # asked again below, the plain way
             resp = self._client.chat.completions.create(model=model, messages=messages, **extra)
         except openai.APITimeoutError as exc:  # subclass of APIConnectionError: check it first
             raise LLMUnavailableError(f"The model did not answer within {self.config.timeout_s:.0f} s.") from exc
@@ -268,11 +288,59 @@ class LocalLLM:
             if getattr(tc, "function", None) is not None
         ]
         usage = resp.usage
+        thinking = getattr(choice.message, "reasoning_content", None)
         return ChatReply(
+            reasoning=thinking[:MAX_REASONING_CHARS] if isinstance(thinking, str) and thinking else None,
             content=choice.message.content,
             tool_calls=calls,
             finish_reason=choice.finish_reason,
             model=resp.model or model,
             prompt_tokens=usage.prompt_tokens if usage else None,
             completion_tokens=usage.completion_tokens if usage else None,
+        )
+
+    def _streamed(self, model: str, messages: list[dict[str, Any]], extra: dict[str, Any], on_thought: Callable[[str], None]) -> ChatReply:
+        """The same request as a stream: pieces are put together again, and the thinking is told as it comes."""
+        stream = self._client.chat.completions.create(model=model, messages=messages, stream=True,
+                                                      stream_options={"include_usage": True}, **extra)  # fmt: skip
+        content: list[str] = []
+        thinking: list[str] = []
+        kept = 0
+        calls: dict[int, dict[str, str]] = {}
+        finish, said_model, usage, any_choice = None, "", None, False
+        for chunk in stream:
+            usage = getattr(chunk, "usage", None) or usage
+            said_model = getattr(chunk, "model", None) or said_model
+            for choice in getattr(chunk, "choices", None) or []:
+                any_choice = True
+                finish = choice.finish_reason or finish
+                delta = choice.delta
+                if delta is None:
+                    continue
+                piece = getattr(delta, "reasoning_content", None)
+                if isinstance(piece, str) and piece:
+                    if kept < MAX_REASONING_CHARS:
+                        thinking.append(piece)
+                        kept += len(piece)
+                    on_thought(piece)
+                if isinstance(delta.content, str) and delta.content:
+                    content.append(delta.content)
+                for part in delta.tool_calls or []:
+                    call = calls.setdefault(part.index if isinstance(part.index, int) else len(calls), {"id": "", "name": "", "arguments": ""})
+                    call["id"] = part.id or call["id"]
+                    function = getattr(part, "function", None)
+                    if function is not None:
+                        call["name"] += function.name or ""
+                        call["arguments"] += function.arguments or ""
+        if not any_choice:
+            raise LLMUnavailableError("The model returned an empty reply.")
+        return ChatReply(
+            content="".join(content) or None,
+            tool_calls=[ToolCall(id=c["id"] or f"call_{uuid.uuid4().hex[:12]}", name=c["name"], arguments=c["arguments"] or "{}")
+                        for _, c in sorted(calls.items()) if c["name"]],  # fmt: skip
+            finish_reason=finish,
+            model=said_model or model,
+            prompt_tokens=usage.prompt_tokens if usage else None,
+            completion_tokens=usage.completion_tokens if usage else None,
+            reasoning="".join(thinking)[:MAX_REASONING_CHARS] or None,
         )

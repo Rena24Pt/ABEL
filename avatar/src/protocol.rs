@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The protocol version this avatar speaks.
-pub const VERSION: u32 = 11;
+pub const VERSION: u32 = 12;
 /// The longest API key the core accepts.
 pub const MAX_KEY_CHARS: usize = 512;
 /// The longest typed text a request for suggestions may carry.
@@ -130,6 +130,26 @@ pub enum FromCore {
         tokens_out: Option<u32>,
         #[serde(default)]
         model: Option<String>,
+    },
+    /// One step of the request she is working on: a piece of her thinking (`kind` "thought", `text`
+    /// to append) or a tool that just ran (`kind` "tool": its name, whether it worked, how long it
+    /// took and what may be shown of its arguments). `cut`: no more thinking follows, it was too long.
+    Step {
+        #[serde(default)]
+        request_id: String,
+        kind: String,
+        #[serde(default)]
+        text: String,
+        #[serde(default)]
+        tool: String,
+        #[serde(default)]
+        ok: bool,
+        #[serde(default)]
+        ms: u64,
+        #[serde(default)]
+        about: String,
+        #[serde(default)]
+        cut: bool,
     },
     /// The few commands worth one click right now, for the row above the entry line.
     Quick {
@@ -714,7 +734,11 @@ mod tests {
         );
         assert_eq!(parse(r#"{"type":"settings_done","field":"x"}"#), Some(FromCore::SettingsDone { field: "x".into(), ok: false }));
         assert_eq!(parse(r#"{"type":"settings","sections":[]}"#), None); // the list of settings is for the panel, which does not exist yet
-        assert_eq!(VERSION, 11);
+        assert_eq!(VERSION, 12);
+        let thought = parse(r#"{"type":"step","request_id":"r1","kind":"thought","text":"Let me look.","cut":true}"#);
+        assert!(matches!(thought, Some(FromCore::Step { ref kind, ref text, cut: true, .. }) if kind == "thought" && text == "Let me look."));
+        let tool = parse(r#"{"type":"step","request_id":"r1","kind":"tool","tool":"read_file","ok":true,"ms":250,"about":"path: ~/a"}"#);
+        assert!(matches!(tool, Some(FromCore::Step { ref tool, ok: true, ms: 250, ref about, cut: false, .. }) if tool == "read_file" && about == "path: ~/a"));
     }
 
     #[test]

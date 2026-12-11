@@ -26,6 +26,7 @@ mod panel;
 mod picker;
 mod protocol;
 mod state;
+mod steps;
 mod text;
 
 use std::cell::{Cell, RefCell};

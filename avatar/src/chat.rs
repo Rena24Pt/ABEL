@@ -82,6 +82,13 @@ window.abel-chat { background: none; }
 .abel-outer label.abel-code-name { color: #8d92a3; font-family: monospace; font-size: 0.75em; padding: 3px 10px; }
 .abel-code-copy { background: none; border: none; box-shadow: none; color: @abel_accent; font-size: 0.8em; padding: 1px 10px; min-height: 0; }
 .abel-code-copy:hover { color: #e8e9ee; }
+.abel-outer box.abel-live { background-color: alpha(@abel_accent, 0.07); border: 1px solid alpha(@abel_accent, 0.35); border-radius: 12px; padding: 8px 12px; }
+.abel-outer label.abel-live-head { color: @abel_accent; font-size: 0.82em; font-weight: 600; }
+.abel-outer label.abel-live-text, .abel-outer label.abel-step-text { color: #8d92a3; font-size: 0.85em; font-style: italic; }
+.abel-outer .abel-fold title label, .abel-outer .abel-fold title expander { color: #8d92a3; font-size: 0.8em; }
+.abel-outer .abel-fold .abel-steps { border-left: 2px solid alpha(@abel_accent, 0.4); margin: 4px 0 4px 6px; padding-left: 10px; }
+.abel-outer label.abel-step-head { color: #a9aebd; font-family: monospace; font-size: 0.78em; }
+.abel-outer label.abel-step-head.bad { color: #e0af68; }
 .abel-outer label.abel-facts { color: #6c7182; font-family: monospace; font-size: 0.78em; padding-left: 4px; }
 .abel-copy { background: none; border: none; box-shadow: none; color: #8d92a3; font-size: 0.78em; padding: 0 8px; min-height: 0; opacity: 0; transition: opacity 150ms; }
 .abel-turn:hover .abel-copy { opacity: 1; }
@@ -256,6 +263,14 @@ pub struct Chat {
     direct_scroller: gtk::ScrolledWindow,
     filter: gtk::Entry,
     page_said: RefCell<String>,
+    /// How she is getting to the answer she works on: the request it belongs to, its steps, and the
+    /// live card that shows them (see steps.rs). Gone when the answer is there or she stops.
+    trail: RefCell<Option<(String, crate::steps::Trail)>>,
+    /// The fold made from a finished trail, waiting for its answer card.
+    fold: RefCell<Option<gtk::Expander>>,
+    live: RefCell<Option<(gtk::Box, gtk::Label, gtk::Label)>>,
+    /// The folds under the newest answers; an older answer loses its own.
+    folds: RefCell<std::collections::VecDeque<glib::WeakRef<gtk::Expander>>>,
     /// The page that is drawn and what its fields showed when it was: to keep what is half typed.
     page_drawn: RefCell<(String, std::collections::HashMap<String, String>)>,
     /// The folded blocks the user opened (page/title), so that a redraw leaves them open.
@@ -619,6 +634,10 @@ impl Chat {
             page,
             filter,
             page_said: RefCell::new(String::new()),
+            trail: RefCell::new(None),
+            fold: RefCell::new(None),
+            live: RefCell::new(None),
+            folds: RefCell::new(std::collections::VecDeque::new()),
             page_drawn: RefCell::new((String::new(), std::collections::HashMap::new())),
             opened: RefCell::new(std::collections::HashSet::new()),
             card_chosen: RefCell::new(std::collections::HashMap::new()),
@@ -1564,6 +1583,9 @@ impl Chat {
     fn with_foot(&self, answer: &impl IsA<gtk::Widget>, text: &str, facts: &str) -> gtk::Box {
         let turn = gtk::Box::new(gtk::Orientation::Vertical, 2);
         turn.add_css_class("abel-turn");
+        if let Some(fold) = self.fold.take() {
+            turn.append(&fold); // how she got there, folded, above what she said
+        }
         turn.append(answer);
         let foot = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         let line = gtk::Label::new(Some(facts)); // plain text
@@ -1591,6 +1613,96 @@ impl Chat {
         foot.append(&copy);
         turn.append(&foot);
         turn
+    }
+
+    /// A step of the request she works on: kept in its trail and shown on the live card.
+    fn step(&self, request: &str, kind: &str, text: &str, tool: &str, ok: bool, ms: u64, about: &str, cut: bool) {
+        let now = glib::monotonic_time() as f64 / 1_000_000.0;
+        {
+            let mut trail = self.trail.borrow_mut();
+            if trail.as_ref().is_none_or(|(of, _)| of != request) {
+                *trail = Some((request.to_string(), crate::steps::Trail::default())); // another request: a new trail
+            }
+            let Some((_, steps)) = trail.as_mut() else { return };
+            match kind {
+                "thought" => steps.thought(text, cut, now),
+                "tool" => steps.tool(tool, about, ok, ms, now),
+                _ => return, // a kind this build does not know
+            }
+        }
+        let trail = self.trail.borrow();
+        let Some((_, steps)) = trail.as_ref() else { return };
+        if steps.is_empty() {
+            return;
+        }
+        let (heading, newest) = steps.live(now);
+        if self.live.borrow().is_none() {
+            let card = gtk::Box::new(gtk::Orientation::Vertical, 4);
+            card.add_css_class("abel-live");
+            let head = gtk::Label::new(None);
+            head.add_css_class("abel-live-head");
+            head.set_xalign(0.0);
+            let body = self.text_label("", "abel-live-text");
+            body.set_selectable(false);
+            card.append(&head);
+            card.append(&body);
+            self.add(&card);
+            self.live.replace(Some((card, head, body)));
+        }
+        if let Some((_, head, body)) = self.live.borrow().as_ref() {
+            head.set_text(&heading);
+            body.set_text(&newest); // plain text: nothing in her thinking is read as markup
+            body.set_visible(!newest.is_empty());
+        }
+        if self.follow.get() {
+            self.scroll_down();
+        }
+    }
+
+    /// The live card goes: the answer is there, or she stopped. With `keep` the steps become the
+    /// fold that the next answer card takes (`with_foot`).
+    fn end_steps(&self, keep: bool) {
+        if let Some((card, _, _)) = self.live.take() {
+            self.log.remove(&card);
+        }
+        let Some((_, steps)) = self.trail.take() else { return };
+        if !keep || steps.is_empty() {
+            return;
+        }
+        let fold = gtk::Expander::new(Some(&steps.summary()));
+        fold.add_css_class("abel-fold");
+        let lines = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        lines.add_css_class("abel-steps");
+        for step in steps.steps() {
+            let (heading, text, ok) = crate::steps::worded(step);
+            let head = gtk::Label::new(Some(&heading));
+            head.add_css_class("abel-step-head");
+            if !ok {
+                head.add_css_class("bad");
+            }
+            head.set_xalign(0.0);
+            head.set_wrap(true);
+            head.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+            lines.append(&head);
+            if !text.is_empty() {
+                lines.append(&self.text_label(&text, "abel-step-text"));
+            }
+        }
+        if steps.was_cut() {
+            lines.append(&self.text_label("(the rest of her thinking was too long to keep)", "abel-step-head"));
+        }
+        fold.set_child(Some(&lines));
+        let mut folds = self.folds.borrow_mut();
+        folds.push_back(fold.downgrade());
+        while folds.len() > crate::steps::KEPT {
+            // An older answer keeps its words and loses its steps: they are not kept for ever.
+            if let Some(old) = folds.pop_front().and_then(|weak| weak.upgrade()) {
+                if let Some(parent) = old.parent().and_downcast::<gtk::Box>() {
+                    parent.remove(&old);
+                }
+            }
+        }
+        self.fold.replace(Some(fold));
     }
 
     /// The line of images that wait to go with the next message.
@@ -2316,7 +2428,13 @@ impl Chat {
                     self.entry.set_position(-1);
                 }
             }
+            FromCore::Step { request_id, kind, text, tool, ok, ms, about, cut } => self.step(&request_id, &kind, &text, &tool, ok, ms, &about, cut),
             FromCore::State { value } => {
+                if !matches!(value.as_str(), "thinking" | "confirm_request" | "speaking" | "listening") {
+                    // She stopped without an answer (an error, a reset): the live card goes with nothing kept.
+                    self.end_steps(false);
+                    self.fold.take();
+                }
                 // While she works the small panel does not put itself away; the wait starts when she is done.
                 self.busy.set(matches!(value.as_str(), "thinking" | "confirm_request" | "listening" | "speaking"));
                 if self.quick_ok.get() && matches!(value.as_str(), "idle" | "resting" | "offline") {
@@ -2368,6 +2486,8 @@ impl Chat {
             }
             FromCore::AssistantMessage { text, source, actions, cost_usd, context_used, context_size, face, typing_ms, seconds, tokens_out, model } => {
                 let facts = panel::facts_line(model.as_deref(), seconds, tokens_out, &source);
+                let stepped = self.trail.borrow().as_ref().is_some_and(|(_, steps)| steps.has_tools());
+                self.end_steps(true);
                 if let Some(face) = face.as_deref().and_then(protocol::face_name) {
                     self.tell_body(Body::Face(face));
                 }
@@ -2383,7 +2503,8 @@ impl Chat {
                     // The answer to something said aloud, the box closed: typed out in her bubble.
                     self.bubble(crate::bubble::Say { you: Some(you), heading: None, text: Some(text.clone()), pace: protocol::typing_pace(typing_ms), ask: None, ask_id: None, stay: false });
                 }
-                if !actions.is_empty() {
+                if !actions.is_empty() && !stepped {
+                    // (With her steps shown, the tools are in the fold and this line would say them twice.)
                     let ran: Vec<String> = actions.iter().map(|a| format!("· {} → {}", a.tool, a.error_code.as_deref().unwrap_or(&a.outcome))).collect();
                     self.add(&self.text_label(&ran.join("\n"), "abel-tools"));
                 }

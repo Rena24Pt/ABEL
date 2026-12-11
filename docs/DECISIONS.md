@@ -685,3 +685,24 @@ is only the local brain's address.
   The direct chat keeps its own values, as before.
 - **Not offered for Basalt:** memory left free, idle unload and the two context switches. Changing them means
   editing the server's file and restarting it, which is the owner's to do, not a page's.
+
+## 2026-12-11: How she got there (part 2 of the interface redesign)
+
+The owner wanted to see what the model thought. Protocol 12.
+
+- **Streaming only when someone watches.** The model client asks for a stream when it is given a listener for
+  the thinking; every other caller (the eval, notes about a conversation, summaries) gets the plain request
+  as before. A server that refuses a streamed request is asked the plain way from then on, and thinking it
+  returns with the answer is still shown.
+- **The answer itself is not streamed to the window.** Only thinking and tool steps are live; the answer
+  arrives whole, so a tool call is never shown half-written and nothing changes for typing in step with blips.
+- **Thinking is shown, never kept or reused.** It goes to the chat window, which holds it for the newest 20
+  answers. The audit log records its length. It is not in saved chats or conversation notes and is not put
+  back into the conversation the model sees.
+- **A tool step shows places, not text.** One table (`steps.SHOWN`) names, per tool, the arguments a step may
+  show. A test fails when a tool is offered to the model without an entry, and when an entry names a
+  free-text argument.
+- **A switch, on by default** (`[assistant] show_steps`): off, nothing is sent and no stream is asked for.
+  Changing it asks nothing: it only concerns what the owner sees on their own screen.
+- **Not built:** steps for cloud agents (their run stays one step), and a clock that keeps counting on the
+  live card between steps (its time moves when a step arrives).

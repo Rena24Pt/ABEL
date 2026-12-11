@@ -421,7 +421,7 @@ def _privacy(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     sections = _sections(files, home)
     if sections is None:
         return [_text(_NO_SETTINGS, "warn")]
-    places = settings.Section("assistant", sections["assistant"].title, tuple(f for f in sections["assistant"].fields if f.id != "assistant.address"))
+    places = settings.Section("assistant", sections["assistant"].title, tuple(f for f in sections["assistant"].fields if f.id not in _WITH_YOU))
     tiles = (("deny", "major", "What nobody reads: not her, not any brain."), ("local_only", "minor", "What never leaves this machine."),
              ("assistant", "major", "Her own places."), ("dont_ask", "minor", "What she may do without asking first."),
              ("cloud", "wide", "What cloud tasks may cost and reach."))  # fmt: skip
@@ -433,11 +433,14 @@ def _privacy(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     return blocks
 
 
+_WITH_YOU = ("assistant.address", "assistant.show_steps")  # on the Behaviour page, not with her places
+
+
 def _behaviour(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     blocks: list[Block] = []
     sections = _sections(files, home)
     if sections is not None and "assistant" in sections:
-        blocks.append(Block("fields", "With you", fields=tuple(f for f in sections["assistant"].fields if f.id == "assistant.address"), layout="major"))
+        blocks.append(Block("fields", "With you", fields=tuple(f for f in sections["assistant"].fields if f.id in _WITH_YOU), layout="major"))
     rest = getattr(agent, "rest", None)
     if rest is not None:
         blocks.append(Block("rows", "Rest mode", clean(rest.describe()), (Row("Rest now, or wake", "", (Action("Rest", "/rest on"), Action("Wake", "/rest off"))),),

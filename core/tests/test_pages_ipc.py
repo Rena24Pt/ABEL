@@ -64,7 +64,7 @@ def test_a_hostile_chat_title_arrives_plain_and_cut(world) -> None:  # noqa: F81
 def test_hello_says_protocol_11(world) -> None:  # noqa: F811
     from abel_core.ipc import PROTOCOL
 
-    assert PROTOCOL == 11
+    assert PROTOCOL == 12
 
 
 def test_a_refused_change_says_which_setting_it_was(world) -> None:  # noqa: F811

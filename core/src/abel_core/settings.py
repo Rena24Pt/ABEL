@@ -169,6 +169,7 @@ _ASKS = {ONLINE_VOICE: "asks when you choose the online voice", NEVER: "", BOTH:
 # found here is BOTH: a setting nobody thought about asks whichever way it changes.
 WIDENS: dict[str, Rule] = {
     "assistant.address": NEVER,
+    "assistant.show_steps": NEVER,  # what the owner sees on their own screen: nothing is loosened
     "assistant.editable": ADDED,
     "assistant.notes_file": SET,
     "assistant.tunnel": SET,
@@ -279,6 +280,8 @@ _DONT_ASK_LABELS = {"open_app": "Opening an app", "open_path": "Opening a file o
 
 _POLICY_SPECS: tuple[_Spec, ...] = (
     _Spec("assistant.address", "assistant", "How she addresses you", "text", "policy", "assistant", "address", 'A word such as "sir" or your name. Not set: "sir".'),
+    _Spec("assistant.show_steps", "assistant", "Show how she got there", "switch", "policy", "assistant", "show_steps",
+          "Her thinking and each tool step, live while she works and folded under the answer. Kept only in the chat window.", default=True),
     _Spec("assistant.notes_file", "assistant", "Notes file", "text", "policy", "assistant", "notes_file", "The one file quick notes are added to."),
     _Spec("assistant.editable", "assistant", "Folders she may write notes in", "folders", "policy", "assistant", "editable", "Only .md and .txt files, and only after a yes."),
     _Spec("assistant.system_map", "assistant", "Documents about this machine", "text", "policy", "assistant", "system_map", "A folder of notes about this PC that she may consult."),

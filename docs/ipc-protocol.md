@@ -1,6 +1,6 @@
 # IPC protocol: avatar ↔ core
 
-Version 11. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
+Version 12. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
 user typed or clicked. They talk over a Unix socket.
 
 - **Socket:** `$XDG_RUNTIME_DIR/abel.sock`, created by the core with mode 600. Start the core with
@@ -227,6 +227,29 @@ can be confirmed.
    "actions": [{"tool": "system_status", "outcome": "ok", "error_code": null}], "cost_usd": null}
 ← {"type": "state", "value": "idle"}
 ```
+
+## How she got there (protocol 12)
+
+While a request runs, the core tells its steps as they happen. Each is one message, with the request's id
+(the one the `assistant_message` will carry):
+
+```json
+← {"type": "step", "request_id": "61ff…", "kind": "thought", "text": "The user wants their notes folder. "}
+← {"type": "step", "request_id": "61ff…", "kind": "tool", "tool": "list_dir", "ok": true, "ms": 12, "about": "folder: ~/notes"}
+```
+
+- `thought`: a piece of the model's thinking, to append to the pieces before it. The core gathers pieces for
+  about a tenth of a second and stops after 8,000 characters per request; the last piece then has
+  `"cut": true`.
+- `tool`: a tool call that just ran, whether it worked and how long it took. `about` holds only the arguments
+  a table in the core allows for that tool (`steps.SHOWN`): places and switches, never free text (a note's
+  text, a commit message, a search text, a link, a cloud task).
+- The avatar shows them on a live card and, when the answer arrives, folds them under it. It keeps them in
+  memory only, for the newest 20 answers. The core keeps nothing: the audit log gets the length of the
+  thinking, never the text, and thinking is never sent back to a model.
+- Sent only for a request typed or spoken to the main conversation, and only while `[assistant] show_steps`
+  is on (the default; a switch on the Behaviour page). A brain whose server sends no thinking shows its tool
+  steps only.
 
 ## Commands and suggestions
 

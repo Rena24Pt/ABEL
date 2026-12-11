@@ -160,6 +160,7 @@ class Policy:
     editable_paths: tuple[Path, ...] = ()  # folders where the note-editing tools may write (after asking)
     address: str | None = None  # how ABEL addresses the user ("Creator" when not set)
     tunnel: str | None = None  # the name of the one VPN connection she may switch (see tools/tunnel.py)
+    show_steps: bool = True  # does the chat window show how she got to an answer (thinking, tool steps)?
     dont_ask: frozenset[str] = frozenset()  # tools that may run without the question (see DONT_ASK_TOOLS)
     max_results: int = DEFAULT_MAX_RESULTS
     max_read_bytes: int = DEFAULT_MAX_READ_BYTES
@@ -357,9 +358,11 @@ def _parse_config(
     assistant = data.get("assistant", {})
     if not all(isinstance(section, dict) for section in (deny, local_only, assistant)):
         raise fail("[deny], [local_only] and [assistant] must be tables")
-    unknown = set(assistant) - {"system_map", "notes_file", "editable", "address", "tunnel"}
+    unknown = set(assistant) - {"system_map", "notes_file", "editable", "address", "tunnel", "show_steps"}
     if unknown:
-        raise fail(f"unknown key(s) {sorted(unknown)} in [assistant]; use 'system_map', 'notes_file', 'editable', 'address' and 'tunnel'")
+        raise fail(f"unknown key(s) {sorted(unknown)} in [assistant]; use 'system_map', 'notes_file', 'editable', 'address', 'tunnel' and 'show_steps'")
+    if "show_steps" in assistant and not isinstance(assistant["show_steps"], bool):
+        raise fail("assistant.show_steps must be true or false")
 
     def place(key: str, value: object) -> Path:
         if not isinstance(value, str) or not (value.startswith("~/") or os.path.isabs(value)):
@@ -381,6 +384,8 @@ def _parse_config(
             places["tunnel"] = check_name(assistant["tunnel"])
         except ValueError as exc:
             raise fail(f"assistant.tunnel {exc}") from None
+    if "show_steps" in assistant:
+        places["show_steps"] = assistant["show_steps"]
     if "editable" in assistant:
         if not isinstance(assistant["editable"], list):
             raise fail("assistant.editable must be a list of folders")

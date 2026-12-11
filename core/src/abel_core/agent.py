@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from abel_core import attachments
+from abel_core.steps import Thoughts
 from abel_core.brains import Brain
 from abel_core.chats import Chat, Chats, ChatsError, Folder
 from abel_core.audit import AuditError, AuditLog, new_request_id
@@ -348,11 +349,16 @@ class Agent:
         self._context_tokens: int | None = None  # how full the model's context was at the last call
         self._model_seconds = 0.0  # this request: time spent in model calls, and tokens written
         self._tokens_out: int | None = None
+        # Told each step of a request as it happens (a piece of thinking, a tool that ran), when
+        # someone is watching: set by the interface for one request, see steps.py. None: nothing is told.
+        self.on_step: Callable[[dict[str, Any]], None] | None = None
+        self._thoughts: Thoughts | None = None
         self.history: list[tuple[str, str]] = []  # (question, answer) of successful requests
 
     def handle(self, user_text: str) -> AgentReply:
         request_id = new_request_id()
         self._model_seconds, self._tokens_out = 0.0, None
+        self._thoughts = Thoughts(request_id, self.on_step) if self.on_step is not None else None
         try:
             reply = self._handle(request_id, user_text)
             return replace(reply, seconds=round(self._model_seconds, 2), tokens_out=self._tokens_out)
@@ -790,7 +796,15 @@ class Agent:
     def _ask_model(self, request_id: str, messages: list[dict[str, Any]], tools: list[dict] | None) -> ChatReply:
         self._check_budget()
         start = time.monotonic()
-        reply = self.llm.chat(messages, tools=tools)
+        watching = self._thoughts
+        if watching is not None and getattr(self.llm, "streams", False):
+            before = watching.chars
+            reply = self.llm.chat(messages, tools=tools, on_thought=watching.add)
+            if watching.chars == before and reply.reasoning:
+                watching.add(reply.reasoning)  # a server that did not stream: its thinking came with the answer
+            watching.flush()
+        else:
+            reply = self.llm.chat(messages, tools=tools)
         self._model_seconds += time.monotonic() - start
         if reply.completion_tokens is not None:
             self._tokens_out = (self._tokens_out or 0) + reply.completion_tokens
@@ -818,6 +832,7 @@ class Agent:
             tools_offered=bool(tools),
             prompt_tokens=reply.prompt_tokens,
             completion_tokens=reply.completion_tokens,
+            reasoning_chars=len(reply.reasoning or ""),  # how much it thought, never what
         )
         return reply
 
@@ -876,6 +891,13 @@ class Agent:
         )  # fmt: skip
 
     def _run_tool(self, request_id: str, call: ToolCall) -> tuple[dict[str, Any], ToolResult | None]:
+        start = time.monotonic()
+        body, result = self._run_tool_now(request_id, call)
+        if self._thoughts is not None:
+            self._thoughts.tool(call.name, call.arguments, body.get("ok") is True, time.monotonic() - start)
+        return body, result
+
+    def _run_tool_now(self, request_id: str, call: ToolCall) -> tuple[dict[str, Any], ToolResult | None]:
         if self._local_only_seen and self.registry.sends_out(call.name):
             return self._skip(
                 request_id, call, "local_only",
