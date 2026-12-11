@@ -338,7 +338,8 @@ def _server_command(agent: Agent, line: str, out: TextIO) -> None:
         key, _, value = more.strip().partition(" ")
         problem = server.set(key, value)
         agent.audit.log("server_setting", key=sanitize(key)[:40], value=sanitize(value)[:40], ok=problem is None)
-        print(sanitize(problem) if problem else f"Model server: {key} set to {sanitize(value) or 'default'}. It is used from the next load of the model.", file=out)
+        when = "It is sent with each request from now on." if server.kept else "It is used from the next load of the model."
+        print(sanitize(problem) if problem else f"Model server: {key} set to {sanitize(value) or 'default'}. {when}", file=out)
     elif not rest.strip():
         listed = server.listed()
         if not listed:
@@ -346,7 +347,8 @@ def _server_command(agent: Agent, line: str, out: TextIO) -> None:
             return
         for setting in listed:
             print(f"  {setting.key}: {sanitize(setting.value)}  ({sanitize(setting.help)})", file=out)
-        print("Change one with /server set KEY VALUE ('default' unsets it). It is used from the next load of the model.", file=out)
+        when = "It is sent with each request from now on." if server.kept else "It is used from the next load of the model."
+        print(f"Change one with /server set KEY VALUE ('default' unsets it). {when}", file=out)
     else:
         print("Usage: /server [set KEY VALUE]", file=out)
 

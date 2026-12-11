@@ -476,7 +476,9 @@ def _models(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     server = direct.server_for(agent)
     listed = server.listed() if server is not None else []
     if listed:
-        blocks.append(_text("Model server defaults: for every request that sets nothing itself. Used from the next load of the model.", title=""))
+        how = ("Sampling for her own requests: kept by ABEL and sent with each one, from the next question on. The direct chat has its own."
+               if server.kept else "Model server defaults: for every request that sets nothing itself. Used from the next load of the model.")
+        blocks.append(_text(how, title=""))
         blocks.extend(_server_tiles(listed))
         context = next((f"{m.context} tokens" for m in found if m.status == "loaded" and m.context), None)
         if context:

@@ -15,6 +15,7 @@ from abel_core.agent import Agent, build_registry
 from abel_core.audit import AuditLog
 from abel_core.commands import run_text_command
 from abel_core.ipc import IpcServer
+from abel_core.llm import SAMPLING, LLMConfig, LocalLLM, sampling
 from abel_core.permissions import Policy
 
 from fakes import FakeLLM
@@ -29,6 +30,7 @@ class _Server:
         self.models: Any = {"data": [{"id": "inkling-2-mini", "status": {"value": "loaded"}}]}
         self.answer: Any = {"choices": [{"message": {"content": "Hello there."}}], "usage": {"prompt_tokens": 9, "completion_tokens": 3}}
         self.status = 200
+        self.basalt = False  # no /config; a /props that names the engine
         self.config: Any = {"file": "strata-x.json", "keys": [
             {"key": "sampling.temperature", "value": 0.7, "help": "Default temperature", "kind": "number"},
             {"key": "idle_unload_s", "value": None, "help": "Unload after", "kind": "number"},
@@ -52,14 +54,18 @@ class _Server:
                 outer.seen.append(("GET", self.path, {}, dict(self.headers)))
                 if self.path == "/v1/models":
                     self._send(200, outer.models)
-                elif self.path == "/config":
+                elif self.path == "/config" and not outer.basalt:
                     self._send(outer.status, outer.config)
+                elif self.path == "/props" and outer.basalt:
+                    self._send(200, {"basalt": {}, "default_generation_settings": {"params": {"temperature": 1.0, "top_p": 0.95, "top_k": 20}}})
                 else:
                     self._send(404, {})
 
             def do_POST(self) -> None:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
                 outer.seen.append(("POST", self.path, body, dict(self.headers)))
+                if self.path == "/config" and outer.basalt:
+                    return self._send(404, {})
                 if self.path == "/config" and outer.status == 200:
                     key, value = next(iter(body["set"].items()))
                     if value == "bad":
@@ -215,6 +221,39 @@ def test_the_servers_settings_are_listed_but_only_the_ones_on_our_list(server: _
     assert all(s.help for s in listed)
 
 
+def test_a_server_that_keeps_no_defaults_has_its_sampling_kept_here(server: _Server, tmp_path: Path) -> None:
+    server.basalt = True
+    kept = tmp_path / "state" / "server.json"
+    settings = direct.ServerSettings(server.url, kept, timeout_s=5)
+    listed = settings.listed()
+    assert settings.kept is True
+    assert [(s.key, s.value, s.raw) for s in listed][:2] == [("sampling.temperature", "not set", None), ("sampling.top_p", "not set", None)]
+    assert {s.key for s in listed} == set(SAMPLING)  # sampling only: its memory and context settings live in its own file
+    assert "The server's own: 0.95." in listed[1].help
+
+    assert settings.set("sampling.temperature", "0.4") is None and settings.set("sampling.top_k", "40") is None
+    assert json.loads(kept.read_text()) == {"sampling.temperature": 0.4, "sampling.top_k": 40}
+    assert kept.stat().st_mode & 0o777 == 0o600
+    assert sampling(kept) == {"temperature": 0.4, "top_k": 40}  # what her next request carries
+    assert [s.value for s in settings.listed()][:1] == ["0.4"]
+    assert settings.set("sampling.temperature", "default") is None and sampling(kept) == {"top_k": 40}
+
+    assert "between 0 and 2" in settings.set("sampling.temperature", "9")
+    assert "its own configuration file" in settings.set("vram_reserve_mib", "2048")
+    assert sampling(kept) == {"top_k": 40}
+    assert direct.ServerSettings(server.url, timeout_s=5).listed() == []  # nowhere to keep them: nothing offered
+
+
+def test_kept_sampling_that_is_not_sound_is_never_sent(tmp_path: Path) -> None:
+    kept = tmp_path / "server.json"
+    assert sampling(kept) == {} and sampling(None) == {}
+    for text in ("not json", "[1]", '{"sampling.temperature": "hot", "sampling.top_p": 7, "sampling.top_k": 2.5, "model": "x", "sampling.min_p": true}'):
+        kept.write_text(text)
+        assert sampling(kept) == {}
+    kept.write_text('{"sampling.temperature": 0.7, "reasoning_budget_tokens": 512, "stop": ["x"]}')
+    assert sampling(kept) == {"temperature": 0.7, "reasoning_budget_tokens": 512}
+
+
 def test_a_setting_is_changed_through_the_servers_own_interface(server: _Server, tmp_path: Path) -> None:
     settings = direct.ServerSettings(server.url, timeout_s=5)
     assert settings.set("sampling.temperature", "0.4") is None
@@ -361,3 +400,15 @@ def test_the_server_defaults_are_tiles_of_controls(server: _Server) -> None:
     assert (shown["server.drop_oldest"]["control"], shown["server.drop_oldest"]["value"], shown["server.drop_oldest"]["unset"]) == ("switch", False, True)
     assert (shown["server.vram_reserve_mib"]["unit"], shown["server.vram_reserve_mib"]["step"]) == ("MiB", 64)
     assert shown["server.idle_unload_s"]["control"] == "number"  # a value past the slider's end is typed, not dragged
+
+
+def test_her_own_requests_carry_the_kept_sampling(server: _Server, tmp_path: Path) -> None:
+    server.basalt = True
+    kept = tmp_path / "server.json"
+    llm = LocalLLM(LLMConfig(base_url=server.url, timeout_s=5, sampling_file=kept))
+    llm.chat([{"role": "user", "content": "hi"}])
+    assert set(server.posts("/v1/chat/completions")[-1]) == {"model", "messages"}  # nothing kept: nothing added
+    assert direct.ServerSettings(server.url, kept, timeout_s=5).set("sampling.temperature", "0.4") is None
+    llm.chat([{"role": "user", "content": "hi"}])
+    sent = server.posts("/v1/chat/completions")[-1]
+    assert sent["temperature"] == 0.4 and "top_p" not in sent

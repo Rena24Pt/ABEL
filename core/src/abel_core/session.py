@@ -122,8 +122,9 @@ class Session:
         # server manages its own models.
         local = brain.location == "local"
         last = self.audit.path.parent / "last-model" if local else None
+        kept = self.audit.path.parent / "server.json" if local else None
         return LocalLLM(LLMConfig(base_url=brain.url or "", model=brain.model, timeout_s=brain.timeout_s or DEFAULT_TIMEOUT_S,
-                                  api_key=api_key, require_loaded=local, last_model_file=last))  # fmt: skip
+                                  api_key=api_key, require_loaded=local, last_model_file=last, sampling_file=kept))  # fmt: skip
 
     def use(self, brains: Brains) -> None:
         """Take a changed set of brains (after one was added) into use everywhere."""

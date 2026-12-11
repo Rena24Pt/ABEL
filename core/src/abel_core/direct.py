@@ -13,6 +13,11 @@ only (not in saved chats, notes or memory), and the audit log gets sizes, never 
 ``/config``: sampling, idle unload, memory left free), read and changed through the server's own
 interface, which checks every value itself and keeps a backup of its file. Only keys on our short
 list are offered: never its network, key or program-running settings.
+
+Basalt has no such interface: its defaults are keys of its configuration file. For it the sampling
+values are kept by the core instead (``server.json`` beside the audit log) and sent with each of
+her requests (``llm.sampling``); the memory and context settings are not offered, because nothing
+short of editing the server's file and restarting it changes them.
 """
 
 from __future__ import annotations
@@ -27,6 +32,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
+
+from abel_core.llm import SAMPLING, kept_sampling
 
 MAX_QUESTION_CHARS = 8000
 MAX_ANSWER_CHARS = 16000
@@ -271,16 +278,40 @@ class ServerSetting:
 
 
 class ServerSettings:
-    def __init__(self, base_url: str, *, timeout_s: float = 10.0) -> None:
+    def __init__(self, base_url: str, kept: Path | None = None, *, timeout_s: float = 10.0) -> None:
         root = _local_root(base_url)
         self._root = root[: -len("/v1")] if root.endswith("/v1") else root
         self._timeout = timeout_s
+        self._kept = kept  # where the sampling values live for a server that keeps none itself
+        self.kept = False  # are the listed settings kept here and sent with each request? Known after listed()
+
+    def _own(self) -> dict[str, Any] | None:
+        """Basalt's own defaults (``/props``), or None when this is not such a server."""
+        if self._kept is None:
+            return None
+        status, data = _fetch(self._root + "/props", None, self._timeout)
+        if status != 200 or not isinstance(data, dict) or "basalt" not in data:
+            return None
+        settings = data.get("default_generation_settings")
+        params = settings.get("params") if isinstance(settings, dict) else None
+        return params if isinstance(params, dict) else {}
 
     def listed(self) -> list[ServerSetting]:
         """The settings the server offers that are on our list (empty: it has no such interface)."""
         status, data = _fetch(self._root + "/config", None, self._timeout)
         if status != 200 or not isinstance(data, dict) or not isinstance(data.get("keys"), list):
-            return []
+            own = self._own()
+            self.kept = own is not None
+            if own is None:
+                return []
+            kept, found = kept_sampling(self._kept), []
+            for key, (field, _, _, _) in SAMPLING.items():
+                value, its = kept.get(key), own.get(field)
+                theirs = f" The server's own: {its:g}." if isinstance(its, (int, float)) and not isinstance(its, bool) else ""
+                found.append(ServerSetting(key, "not set" if value is None else f"{value:g}",
+                                           "Kept by ABEL and sent with each of her requests." + theirs, value))  # fmt: skip
+            return found
+        self.kept = False
         found = []
         for entry in data["keys"]:
             if not isinstance(entry, dict) or entry.get("key") not in SERVER_KEYS:
@@ -316,10 +347,36 @@ class ServerSettings:
             return None
         if status == 0:
             return "The model server is not answering."
+        if status == 404 and self._own() is not None:
+            return self._keep(key, value)
         if status == 404:
             return "This model server has no settings that can be changed from here."
         message = data.get("error", {}).get("message") if isinstance(data, dict) and isinstance(data.get("error"), dict) else None
         return f"The model server refused: {str(message)[:200]}" if message else "The model server refused that value."
+
+
+    def _keep(self, key: str, value: Any) -> str | None:
+        """Keep one sampling value here (None: forget it), for a server that keeps none itself."""
+        if key not in SAMPLING or self._kept is None:
+            return "This model server keeps that setting in its own configuration file; it cannot be changed from here."
+        _, _, low, high = SAMPLING[key]
+        if value is not None and not low <= value <= high:
+            return f"{key} must be between {low:g} and {high:g} (or 'default')."
+        changed: dict[str, Any] = dict(kept_sampling(self._kept))
+        changed.pop(key, None)
+        if value is not None:
+            changed[key] = value
+        try:
+            self._kept.parent.mkdir(parents=True, exist_ok=True)
+            temporary = self._kept.with_suffix(".tmp")
+            with os.fdopen(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as out:
+                json.dump(changed, out)
+            os.chmod(temporary, 0o600)
+            os.replace(temporary, self._kept)
+        except OSError:
+            return "The setting could not be saved."
+        self.kept = True
+        return None
 
 
 # --- for the commands, the pages and the socket -------------------------------------------------------
@@ -385,4 +442,4 @@ def for_agent(agent: Any) -> Direct | None:
 
 
 def server_for(agent: Any) -> ServerSettings | None:
-    return _kept(agent, "_server_settings", ServerSettings)
+    return _kept(agent, "_server_settings", lambda url: ServerSettings(url, agent.audit.path.parent / "server.json"))

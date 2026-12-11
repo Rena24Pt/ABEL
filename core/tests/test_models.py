@@ -46,8 +46,9 @@ class _Server(BaseHTTPRequestHandler):
                  "context": 32768, "ram_gb": 17.6, "vram_gb": {"least": 2.8, "all": 18.6}, "problem": s.problems.get(mid)}
                 for mid in s.models]})  # fmt: skip
         elif self.path == "/v1/models":
+            more = {"owned_by": "basalt", "context_length": 32768} if s.basalt else {}
             self._send({"object": "list", "data": [
-                {"id": mid, "object": "model", "status": {"value": self._status(mid)}} for mid in s.models]})  # fmt: skip
+                {"id": mid, "object": "model", "status": {"value": self._status(mid)}, **more} for mid in s.models]})  # fmt: skip
         else:
             self._send({"error": {"message": "not found"}}, 404)
 
@@ -62,11 +63,12 @@ class _Server(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
         s.posts.append({"path": self.path, "body": body, "content_type": self.headers.get("Content-Type"),
                         "origin": self.headers.get("Origin")})  # fmt: skip
-        if s.plain or not self.path.startswith("/api/models/"):
+        ours = self.path.startswith("/v1/") if s.basalt else self.path.startswith("/api/models/")
+        if (s.plain and not s.basalt) or not ours:
             self._send({"error": {"message": "not found"}}, 404)
         elif s.busy:
             self._send({"error": {"message": "a request is running or queued"}}, 409)
-        elif self.path == "/api/models/unload":
+        elif self.path in ("/api/models/unload", "/v1/unload"):
             s.loaded = False
             self._send({"status": "unloaded"})
         elif body.get("model") not in s.models:
@@ -81,7 +83,7 @@ def server():
     srv = HTTPServer(("127.0.0.1", 0), _Server)
     srv.models = ["inkling-2-mini", "qwen-35b"]
     srv.current, srv.loaded, srv.plain, srv.busy = "inkling-2-mini", True, False, False
-    srv.problems, srv.posts = {}, []
+    srv.problems, srv.posts, srv.basalt = {}, [], False
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     yield srv
     srv.shutdown()
@@ -191,6 +193,20 @@ def test_unload_is_not_available_on_a_plain_server(server) -> None:
 
 
 # --- the LLM client picks the right model ---------------------------------------------
+
+
+def test_basalt_lists_loads_and_unloads_through_its_own_routes(server) -> None:
+    server.plain = server.basalt = True  # no /api/models: its /v1/models rows say whose they are
+    server.loaded = False
+    models = manager(server)
+    found = models.list()
+    assert [(m.id, m.status, m.context) for m in found] == [("inkling-2-mini", "unloaded", 32768), ("qwen-35b", "unloaded", 32768)]
+    assert models.can_load is True
+    assert models.switch("qwen-35b").status == "loaded"
+    assert server.posts[-1]["path"] == "/v1/load" and server.posts[-1]["body"] == {"model": "qwen-35b"}
+    assert server.posts[-1]["content_type"] == "application/json" and server.posts[-1]["origin"] is None
+    models.unload()
+    assert server.posts[-1]["path"] == "/v1/unload" and server.loaded is False
 
 
 def llm_for(server, **kw) -> LocalLLM:

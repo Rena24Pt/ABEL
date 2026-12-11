@@ -7,7 +7,7 @@ How to use ABEL and how to set her up. Inside the dev terminal, `/guide` lists t
 
 What you need running, and how to start a conversation.
 
-1. Start your local model server (for example PolyStrata) with a model loaded.
+1. Start your local model server (for example Basalt or PolyStrata) with a model loaded.
 2. Start ABEL:
 
    ```bash
@@ -93,7 +93,7 @@ starts a fresh conversation. Asked which brain or model she is, she says the one
 
 There are two kinds:
 
-- `kind = "tools"`: any server that speaks the OpenAI chat API (PolyStrata, LM Studio, llama.cpp, Ollama).
+- `kind = "tools"`: any server that speaks the OpenAI chat API (Basalt, PolyStrata, LM Studio, llama.cpp, Ollama).
   You talk to it directly, and it works through ABEL's typed tools.
 - `kind = "claude-code"`: a cloud agent (Claude Code). You do not chat with it; you send it a task with
   `/cloud`, or the local model proposes one. See `/guide cloud`.

@@ -1,12 +1,15 @@
 """Choosing the local model: list what the model server has, switch, unload.
 
-Works with PolyStrata's own API when it is there, and with any plain OpenAI-compatible
-server otherwise:
+Works with PolyStrata's or Basalt's own API when it is there, and with any plain
+OpenAI-compatible server otherwise:
 
 - ``GET /api/models`` (PolyStrata): every installed model with its status, context size and
   memory needs; ``POST /api/models/load {"model": id}`` switches; ``POST /api/models/unload``
   frees the memory until the next request. Checked against the real server on 2026-11-28:
   the POSTs must be JSON and must not carry a foreign ``Origin`` header.
+- Basalt (a ``GET /v1/models`` whose rows are ``owned_by`` "basalt"): the same list with each
+  model's state and context size; ``POST /v1/load {"model": id}`` loads, ``POST /v1/unload``
+  frees the memory. Checked against Basalt 0.7.3 on 2026-12-11.
 - ``GET /v1/models`` (everything else, e.g. LM Studio): the list only. "Switching" then just
   means naming that model in the next request; the server loads it on demand.
 
@@ -27,6 +30,8 @@ from urllib.parse import urlsplit
 DEFAULT_TIMEOUT_S = 10.0
 DEFAULT_LOAD_TIMEOUT_S = 300.0  # loading a large model can take a while
 _BUSY_STATUSES = {409, 423, 429, 503}
+_POLYSTRATA = ("/api/models/load", "/api/models/unload")
+_BASALT = ("/v1/load", "/v1/unload")
 
 
 class ModelError(Exception):
@@ -61,16 +66,19 @@ class ModelManager:
         self._timeout = timeout_s
         self._load_timeout = load_timeout_s
         self.can_load: bool | None = None  # does the server have load/unload routes? Known after list()
+        self._routes = _POLYSTRATA  # where a load and an unload go; known after list()
 
     def list(self) -> list[ModelInfo]:
         status, data = self._request("GET", "/api/models")
         if status == 200 and isinstance(data.get("models"), list):
-            self.can_load = True
+            self.can_load, self._routes = True, _POLYSTRATA
             return [_from_polystrata(m) for m in data["models"] if isinstance(m, dict) and m.get("id")]
         self.can_load = False
         status, data = self._request("GET", "/v1/models")
         if status != 200 or not isinstance(data.get("data"), list):
             raise ModelError("server_error", "The model server did not return a list of models.")
+        if any(isinstance(m, dict) and m.get("owned_by") == "basalt" for m in data["data"]):
+            self.can_load, self._routes = True, _BASALT
         return [_from_openai(m) for m in data["data"] if isinstance(m, dict) and m.get("id")]
 
     def switch(self, name: str) -> ModelInfo:
@@ -87,7 +95,7 @@ class ModelManager:
             raise ModelError("unavailable", f"{target.id} cannot be loaded: {target.problem or 'no reason given'}.")
         if not self.can_load:  # a plain server: the next request simply names this model
             return dataclasses.replace(target, current=True)
-        status, data = self._request("POST", "/api/models/load", {"model": target.id}, timeout=self._load_timeout)
+        status, data = self._request("POST", self._routes[0], {"model": target.id}, timeout=self._load_timeout)
         if status != 200:
             raise _error(status, data)
         return dataclasses.replace(target, status="loaded", current=True)
@@ -98,7 +106,7 @@ class ModelManager:
             self.list()
         if not self.can_load:
             raise ModelError("unsupported", "This model server cannot unload a model on request.")
-        status, data = self._request("POST", "/api/models/unload", {})
+        status, data = self._request("POST", self._routes[1], {})
         if status != 200:
             raise _error(status, data)
 
@@ -159,4 +167,6 @@ def _from_openai(m: dict) -> ModelInfo:
     status = m.get("status")
     value = status.get("value") if isinstance(status, dict) else status
     value = str(value) if value else "unknown"
-    return ModelInfo(id=str(m["id"]), name=str(m["id"]), status=value, current=value == "loaded")
+    context = m.get("context_length")
+    context = context if isinstance(context, int) and not isinstance(context, bool) and context > 0 else None
+    return ModelInfo(id=str(m["id"]), name=str(m["id"]), status=value, current=value == "loaded", context=context)

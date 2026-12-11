@@ -666,3 +666,22 @@ The owner tried the tiles and asked for four changes, chosen from a second mocku
 - **The log is read, not searched.** Today's figures (counted from the newest 2000 events), filter chips in
   place of the typed filter, and one plain line per event grouped by day, in this machine's time. Only the
   fields on the allowlist are shown, as before; a click shows them by name.
+
+## 2026-12-11: Basalt as a second local model server
+
+The owner wants to move from PolyStrata to Basalt for a newer model. Both are supported; which one is used
+is only the local brain's address.
+
+- **Probed before changing anything** (Basalt 0.7.3, on the owner's card): the chat API is the same; thinking
+  is streamed as `reasoning_content`, then the answer, then the tool calls; one turn may carry several tool
+  calls (the agent loop already runs them one after another, each through the permission engine).
+- **Load and unload.** Basalt has no `/api/models`. The model manager recognises it by its `/v1/models` rows
+  (`owned_by` "basalt") and then uses `POST /v1/load` and `POST /v1/unload`. A name is still only sent if the
+  server listed it first.
+- **Sampling defaults are kept by the core for Basalt.** It has no interface to change its defaults while it
+  runs (they are keys of its configuration file). The values the owner sets on the Models page are kept in
+  `server.json` beside the audit log (mode 600) and sent with each of her own requests. Only five known
+  names, each a number in a fixed range, are ever read from that file: a broken or edited file sends nothing.
+  The direct chat keeps its own values, as before.
+- **Not offered for Basalt:** memory left free, idle unload and the two context switches. Changing them means
+  editing the server's file and restarting it, which is the owner's to do, not a page's.

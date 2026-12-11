@@ -211,7 +211,7 @@ try to give it instructions. So the design limits what it *can* do instead of tr
 ## Run it
 
 Requirements: [uv](https://docs.astral.sh/uv/), `fd` and `ripgrep`, and a local OpenAI-compatible server
-with a model that supports tool calling (PolyStrata at `http://127.0.0.1:8080/v1`, or LM Studio). For the
+with a model that supports tool calling (Basalt or PolyStrata at `http://127.0.0.1:8080/v1`, or LM Studio). For the
 cloud brain: [Claude Code](https://code.claude.com/), logged in; for workspace mode also `bubblewrap` and
 `socat`. Optionally a second cloud agent, the Codex CLI (logged in; it needs `bubblewrap`): a brain of
 `kind = "codex"`, shut into a permission profile that opens only the folders you share. For the avatar: a Rust

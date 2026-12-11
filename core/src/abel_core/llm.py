@@ -12,6 +12,8 @@ carry a message that is safe to show the user.
 from __future__ import annotations
 
 import dataclasses
+import json
+import math
 import os
 import uuid
 from dataclasses import dataclass, field
@@ -24,6 +26,46 @@ from openai import OpenAI
 DEFAULT_BASE_URL = "http://localhost:1234/v1"
 DEFAULT_TIMEOUT_S = 60.0
 MAX_MODEL_NAME_CHARS = 200
+
+
+# Sampling defaults kept by the core: the name of each setting, the field of a request it becomes,
+# whether it is a whole number, and the range a kept value must be in (a value outside it is not sent:
+# a server that refused it would refuse every request).
+SAMPLING: dict[str, tuple[str, bool, float, float]] = {
+    "sampling.temperature": ("temperature", False, 0.0, 2.0),
+    "sampling.top_p": ("top_p", False, 0.0, 1.0),
+    "sampling.top_k": ("top_k", True, 0, 1000),
+    "sampling.min_p": ("min_p", False, 0.0, 1.0),
+    "reasoning_budget_tokens": ("reasoning_budget_tokens", True, 0, 100_000),
+}
+MAX_SAMPLING_BYTES = 4096
+
+
+def kept_sampling(path: Path | None) -> dict[str, float | int]:
+    """The kept defaults by setting name: only known names with a number in range. A missing,
+    unreadable or malformed file is no defaults at all."""
+    if path is None:
+        return {}
+    try:
+        with open(path, "rb") as f:
+            data = json.loads(f.read(MAX_SAMPLING_BYTES + 1)[:MAX_SAMPLING_BYTES].decode("utf-8"))
+    except (OSError, ValueError):
+        return {}
+    kept: dict[str, float | int] = {}
+    for name, (_, whole, low, high) in SAMPLING.items():
+        value = data.get(name) if isinstance(data, dict) else None
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            continue
+        if whole and int(value) != value:
+            continue
+        if low <= value <= high:
+            kept[name] = int(value) if whole else float(value)
+    return kept
+
+
+def sampling(path: Path | None) -> dict[str, float | int]:
+    """The kept defaults as fields of a request."""
+    return {SAMPLING[name][0]: value for name, value in kept_sampling(path).items()}
 
 
 class LLMError(RuntimeError):
@@ -48,6 +90,9 @@ class LLMConfig:
     # model is loaded names that model again, and the server loads it: the user's own last choice,
     # never a model picked by the core. Without it, "no model loaded" stays an error.
     last_model_file: Path | None = None
+    # Sampling defaults the owner set for a server that has no way to keep them itself (see
+    # ``direct.ServerSettings``): read for every request and sent with it. None: nothing is sent.
+    sampling_file: Path | None = None
 
     @classmethod
     def from_env(cls) -> "LLMConfig":
@@ -196,6 +241,9 @@ class LocalLLM:
         if tools:
             # "auto", never "required": when forced, the model invents arguments (step 0 probe).
             extra = {"tools": tools, "tool_choice": "auto"}
+        fields = sampling(self.config.sampling_file)
+        if fields:
+            extra["extra_body"] = fields
         try:
             resp = self._client.chat.completions.create(model=model, messages=messages, **extra)
         except openai.APITimeoutError as exc:  # subclass of APIConnectionError: check it first
