@@ -312,7 +312,7 @@ a meter from 0 to 1 (a logarithmic scale: a quiet room sits near 0, speech in th
   core ends the line at the first thing that is not a number from 0 to 1, after 2 s of silence, after 45 s
   (`talk`) or 330 s (`meter`), when no avatar is connected, and for `meter` when no avatar asked for it. It
   listens to one line of each kind at a time and answers nothing.
-- **To the avatar.** `{"type": "level", "source": "talk"|"meter", "value": 0.412}`, at most about twenty a
+- **To the avatar.** `{"type": "level", "source": "talk"|"meter", "value": 0.412}`, at most about thirty a
   second. When a `talk` line ends the avatar gets `{"type": "level", "source": "talk", "value": 0, "over": true}`:
   the microphone has closed.
 - **The meter is asked for.** `{"type": "meter", "on": true|false}` (the avatar's own connection only) while

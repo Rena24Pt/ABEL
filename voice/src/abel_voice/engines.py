@@ -214,6 +214,12 @@ class Microphone:
         if not binary:
             raise FileNotFoundError("pw-record (PipeWire) is not installed.")
         argv = [binary, "--raw", "--rate", str(RATE), "--channels", "1", "--format", "s16", "--media-role", "Communication"]
+        # The recorder hands its sound over in blocks of an eighth of a second unless told not to hold
+        # it back (measured: 128 ms blocks, the first after 150 ms; unbuffered: 21 ms, the first after
+        # 20 ms). Held back, the level bars lag the voice and the end of a sentence is noticed later.
+        unbuffered = shutil.which("stdbuf", path=SAFE_PATH)
+        if unbuffered:
+            argv = [unbuffered, "-o0", *argv]
         if source:
             argv += ["--target", source]
         env = {"PATH": SAFE_PATH, **{k: os.environ[k] for k in ("XDG_RUNTIME_DIR", "PIPEWIRE_REMOTE") if k in os.environ}}

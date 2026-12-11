@@ -69,7 +69,7 @@ STATUS_EVERY_S = 2.0  # how often a watching panel is told the brain, the model 
 STATUS_MODEL_TTL_S = 10.0  # the model server is asked which model is loaded at most this often
 LEVELS_AT_MOST_S = {"talk": 45.0, "meter": 330.0}  # a line of levels is dropped after this long, whoever sends it
 LEVEL_WAIT_S = 2.0  # a line that sends nothing for this long is dropped
-LEVEL_GAP_S = 0.045  # at most about twenty levels a second reach the avatar
+LEVEL_GAP_S = 0.03  # at most about thirty levels a second reach the avatar
 VOICE_ANSWER_TIMEOUT_S = 0.5  # the voice only has to say what it will do; an answer never waits longer for it
 VOICE_TROUBLE_AFTER_S = 16.0  # after the answer's speech bubble has gone
 

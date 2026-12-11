@@ -71,8 +71,8 @@ pub fn lift(level: f32) -> f32 {
     ((level - FROM) / SPAN).clamp(0.12, 1.0)
 }
 
-/// The bars: the newest level stands in the middle and moves outwards, one bar per level, so a
-/// word runs through the pill like a ripple.
+/// The bars: the newest level stands in the middle and moves outwards, two bars per level, so a
+/// word runs through the pill like a ripple and still reaches its ends within a tenth of a second.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Bars {
     newest: VecDeque<f32>,
@@ -95,7 +95,7 @@ impl Bars {
         let mut bars = [0.0; BARS];
         for (place, bar) in bars.iter_mut().enumerate() {
             let away = place.abs_diff(BARS / 2);
-            *bar = self.newest.get(away).copied().unwrap_or(0.0) * SHARE[away];
+            *bar = self.newest.get(away / 2).copied().unwrap_or(0.0) * SHARE[away];
         }
         bars
     }
@@ -308,11 +308,12 @@ mod tests {
         bars.push(0.9);
         let first = bars.wanted();
         assert_eq!(first[5], 1.0);
-        assert!(first.iter().enumerate().all(|(place, bar)| place == 5 || *bar == 0.0));
+        assert!(first[4] > 0.8 && first[4] == first[6]); // the bars beside the middle rise with it
+        assert!(first.iter().enumerate().all(|(place, bar)| (4..=6).contains(&place) || *bar == 0.0));
         bars.push(0.0);
         let second = bars.wanted();
-        assert_eq!(second[5], 0.0);
-        assert!(second[4] > 0.8 && second[4] == second[6]); // one step out, on both sides
+        assert_eq!((second[5], second[4]), (0.0, 0.0));
+        assert!(second[3] > 0.7 && second[3] == second[7] && second[2] > 0.5); // further out, on both sides
         for _ in 0..10 {
             bars.push(0.0);
         }

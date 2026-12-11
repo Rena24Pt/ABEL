@@ -8,13 +8,14 @@ at a time: while she speaks the microphone is not listened to, so she never hear
 (with the text), ``speaking``, ``spoken``.
 
 ``levels(source)`` opens a line to the core for how loud the microphone is, as a place on a meter
-(0 to 1), about 16 times a second: while a request is being listened to (``talk``: what is below
+(0 to 1), 25 times a second: while a request is being listened to (``talk``: what is below
 the sensitivity mark is sent as 0, so the bars only move for speech), and while the settings
 page shows its meter (``meter``: as it is). A level is a number; no sound leaves this program.
 """
 
 from __future__ import annotations
 
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -24,7 +25,7 @@ from abel_voice.keywords import Pause
 
 IDLE_UNLOAD_S = 180.0  # models are dropped after this long without use
 MAX_HEARD_CHARS = 1000
-LEVEL_EVERY = 3  # frames per level sent: one every 60 ms
+LEVEL_EVERY = 2  # frames per level sent: one every 40 ms
 METER_AT_MOST_S = 300.0  # the settings page's meter closes the microphone by itself after this long
 
 
@@ -210,6 +211,9 @@ class Voice:
                     if word is None or not pause.may(self.clock()):
                         continue
                     self._last_use = self.clock()
+                    # Which command was heard goes to the service's log (the word, never the sound):
+                    # when one "did not work", this says whether it was heard at all.
+                    print(f"abel-voice: heard the command \"{word}\"", file=sys.stderr, flush=True)
                     if word == "listen":
                         self.listen("start", by="wake")
                     else:
