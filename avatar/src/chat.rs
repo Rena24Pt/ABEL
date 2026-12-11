@@ -40,6 +40,8 @@ const TYPING_LEAD_MS: u64 = 90;
 const MAX_REMEMBERED_INPUTS: usize = 30;
 const RETRY_SECONDS: u32 = 3;
 /// How often the core is asked again for the microphone's levels while the meter stays on screen.
+/// How often the server page is asked for again while it is on screen.
+const SERVER_AGAIN: std::time::Duration = std::time::Duration::from_secs(3);
 const METER_AGAIN: std::time::Duration = std::time::Duration::from_secs(240);
 
 const CSS: &str = "
@@ -296,6 +298,8 @@ pub struct Chat {
     overlay_watches: Cell<bool>,
     /// The core was asked for the microphone's levels (the Voice page's meter is on screen).
     metering: Cell<bool>,
+    /// The server page is being looked at again every few seconds.
+    watching_server: Cell<bool>,
     /// The user's words for the listening pill.
     words: RefCell<String>,
     meter_turn: Cell<u32>,
@@ -659,6 +663,7 @@ impl Chat {
             corner_left: Cell::new(false),
             overlay_watches: Cell::new(false),
             metering: Cell::new(false),
+            watching_server: Cell::new(false),
             words: RefCell::new(String::new()),
             meter_turn: Cell::new(0),
             watching: Cell::new(false),
@@ -1115,6 +1120,26 @@ impl Chat {
     }
 
     /// Ask for the shown page again (after something on it was done, or its filter changed).
+    /// The server page shows figures that move: while it is the page on screen it is asked for again
+    /// every few seconds. The timer ends itself when another page is shown or the window is closed.
+    fn watch_server(&self) {
+        if self.tab.get() != Tab::Server || self.watching_server.replace(true) {
+            return;
+        }
+        let weak = self.me.borrow().clone();
+        glib::timeout_add_local(SERVER_AGAIN, move || match weak.upgrade() {
+            Some(chat) if chat.tab.get() == Tab::Server && chat.is_open() && chat.panel_size.get() == panel::Size::Full => {
+                chat.refresh_page();
+                glib::ControlFlow::Continue
+            }
+            Some(chat) => {
+                chat.watching_server.set(false);
+                glib::ControlFlow::Break
+            }
+            None => glib::ControlFlow::Break,
+        });
+    }
+
     fn refresh_page(&self) {
         let tab = self.tab.get();
         if tab != Tab::Chat && self.panel_size.get() == panel::Size::Full {
@@ -1134,6 +1159,7 @@ impl Chat {
                 chat.act(act);
             }
         });
+        self.watch_server();
         let at = self.page.vadjustment().value(); // the place the user had scrolled to is kept
         let chars = chars_for(self.text_width()) - 8;
         let (tab, opened) = (self.tab.get().name(), self.opened.borrow());

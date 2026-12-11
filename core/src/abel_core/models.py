@@ -110,6 +110,12 @@ class ModelManager:
         if status != 200:
             raise _error(status, data)
 
+    def figures(self) -> dict | None:
+        """The server's own figures about itself (Basalt's ``GET /metrics``: state, requests, speeds,
+        hardware), or None for a server that has none. Numbers and names only: no request's text."""
+        status, data = self._request("GET", "/metrics")
+        return data if status == 200 and isinstance(data.get("totals"), dict) else None
+
     def _request(self, method: str, path: str, body: dict | None = None, timeout: float | None = None) -> tuple[int, dict]:
         request = urllib.request.Request(self._root + path, method=method)
         payload = None

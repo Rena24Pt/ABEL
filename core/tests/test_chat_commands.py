@@ -370,6 +370,18 @@ def test_with_no_model_loaded_the_one_used_last_is_brought_back(tmp_path) -> Non
         server.shutdown()
 
 
+def test_a_brain_that_names_its_model_gets_it_while_another_is_loaded() -> None:
+    from abel_core.llm import LLMUnavailableError
+
+    server, _ = models_server({"small-q4": "unloaded", "big-q3": "loaded"})
+    try:
+        assert llm_for(server, require_loaded=True, model="small-q4").chat([{"role": "user", "content": "hi"}]).content == "from small-q4"
+        with pytest.raises(LLMUnavailableError, match="not installed"):
+            llm_for(server, require_loaded=True, model="gone").chat([{"role": "user", "content": "hi"}])
+    finally:
+        server.shutdown()
+
+
 def test_loading_a_model_by_hand_is_remembered_and_a_folder_that_cannot_be_written_is_no_error(tmp_path) -> None:
     server, _ = models_server({"small-q4": "loaded"})
     try:
@@ -384,14 +396,10 @@ def test_loading_a_model_by_hand_is_remembered_and_a_folder_that_cannot_be_writt
         server.shutdown()
 
 
-def test_the_loaded_model_answers_and_a_named_one_must_be_the_loaded_one() -> None:
-    from abel_core.llm import LLMUnavailableError
-
+def test_the_loaded_model_answers_when_no_model_is_named() -> None:
     server, handler = models_server({"small-q4": "unloaded", "big-q3": "loaded"})
     try:
         assert llm_for(server, require_loaded=True).chat([{"role": "user", "content": "hi"}]).content == "from big-q3"
-        with pytest.raises(LLMUnavailableError, match="small-q4"):
-            llm_for(server, require_loaded=True, model="small-q4").chat([{"role": "user", "content": "hi"}])
         assert llm_for(server, require_loaded=True, model="big-q3").chat([{"role": "user", "content": "hi"}]).content == "from big-q3"
     finally:
         server.shutdown()

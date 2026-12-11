@@ -201,7 +201,12 @@ class LocalLLM:
                     raise LLMUnavailableError("No model is loaded. Load one with /load NAME (/load lists them).")
                 return last  # naming it makes the server load it: the model the user had last
             if self.config.model and self.config.model not in loaded:
-                raise LLMUnavailableError(f"The model {self.config.model} is not loaded. Load it with /load {self.config.model}.")
+                # Another model is in memory and this brain names its own: naming it makes the server
+                # change over (one model is loaded at a time), which is what choosing this brain asked for.
+                if self.config.model not in states:
+                    raise LLMUnavailableError(f"The model {self.config.model} is not installed on the model server (/load lists what is).")
+                self._remember(self.config.model)
+                return self.config.model
         name = self.config.model or (loaded[0] if loaded else models[0].id)
         self._remember(name)
         return name

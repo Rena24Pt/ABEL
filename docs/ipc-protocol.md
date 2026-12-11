@@ -103,7 +103,7 @@ is open) carries `field`, the setting it was about; no other error does.
 Since version 6. The full panel's pages are described by the core and drawn by the avatar.
 
 - `{"type": "page_get", "page": NAME, "filter": TEXT}` (the filter is optional, at most 100 characters) is
-  answered with `{"type": "page", "page": NAME, "blocks": [...]}`. The pages are `chats`, `memory`, `brains`,
+  answered with `{"type": "page", "page": NAME, "blocks": [...]}`. The pages are `chats`, `memory`, `brains`, `server` (the model server's own figures; the avatar asks for it again every three seconds while it is shown),
   `models`, `voice`, `behaviour`, `privacy`, `log` and `about`; any other name answers `error` with code
   `unknown_page`. It is accepted on this socket only, and also while a confirmation is open.
 - **Asking for a page changes nothing.** A block is `text`, `rows` or `fields`, with a `title`, a `text`, a

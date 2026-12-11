@@ -16,6 +16,7 @@ from __future__ import annotations
 import math
 import os
 import stat
+import time
 from dataclasses import asdict, dataclass, field as _extra_field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -23,7 +24,7 @@ from typing import Any
 
 from abel_core import guide, settings
 
-PAGES: tuple[str, ...] = ("chats", "memory", "brains", "models", "direct", "voice", "behaviour", "privacy", "log", "about")
+PAGES: tuple[str, ...] = ("chats", "memory", "brains", "models", "server", "direct", "voice", "behaviour", "privacy", "log", "about")
 MAX_ROWS = 200
 MAX_TEXT = 300
 LOG_ROWS = 150
@@ -637,6 +638,117 @@ def _day(at: datetime | None, today: datetime) -> str:
 LOG_COUNTED = 2000  # how many of the newest events today's figures are counted from
 
 
+# --- the model server's own figures ------------------------------------------------------------------
+
+SERVER_REQUESTS = 12
+_STATES = {"idle": "Ready", "unloaded": "Unloaded", "loading": "Loading", "busy": "Working", "generating": "Working", "prefill": "Reading"}
+
+
+def _num(value: Any) -> float | None:
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) else None
+
+
+def _count(value: Any) -> str:
+    number = _num(value)
+    return "–" if number is None else f"{int(number):,}"
+
+
+def _gib(value: Any) -> str:
+    number = _num(value)
+    return "–" if number is None else f"{number / 2**30:.1f} GB"
+
+
+def _span(seconds: float) -> str:
+    if seconds < 90:
+        return f"{seconds:.0f} s"
+    return f"{seconds / 60:.0f} min" if seconds < 5400 else f"{seconds / 3600:.1f} h"
+
+
+def _rate(value: Any) -> str:
+    number = _num(value)
+    return "–" if number is None or number <= 0 else f"{number:,.1f} tok/s"
+
+
+def _per_second(tokens: Any, ms: Any) -> float | None:
+    tokens, ms = _num(tokens), _num(ms)
+    return tokens * 1000 / ms if tokens and ms else None
+
+
+def _share(part: Any, whole: Any) -> int:
+    part, whole = _num(part), _num(whole)
+    return max(0, min(100, round(100 * part / whole))) if part is not None and whole else 0
+
+
+def _server_request(entry: dict) -> Row:
+    at, took = _num(entry.get("time")), _num(entry.get("duration_s"))
+    when = datetime.fromtimestamp(at).astimezone().strftime("%H:%M") if at else ""
+    ended = clean(str(entry.get("finish") or ""), 20)
+    first = _num(entry.get("ttft_s"))
+    more = [f"{_count(entry.get('prompt_tokens'))} tokens read, {_count(entry.get('reused'))} of them from the cache"]
+    if first is not None:
+        more.append(f"first word after {first:.2f} s")
+    if ended:
+        more.append(f"ended: {ended}")
+    return Row(f"{_count(entry.get('output_tokens'))} tokens written at {_rate(entry.get('decode_tok_s'))}", when=when,
+               mark="green" if ended in ("stop", "tool_calls", "") else "amber", result="" if took is None else f"{took:.1f} s", more=", ".join(more))  # fmt: skip
+
+
+def _server(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
+    """What the model server says about itself: state, speed, its newest requests and the hardware.
+    Figures only: the server reports sizes and times of requests, never their text."""
+    manager = getattr(agent, "models", None)
+    if manager is None:
+        return [_text("No model server is set up for this brain.", "warn")]
+    try:
+        figures = manager.figures()
+    except Exception:
+        return [_text("The model server is not answering. Is it running?", "warn")]
+    if figures is None:
+        return [_text("This model server reports no figures about itself.", "dim")]
+    part = lambda name: figures.get(name) if isinstance(figures.get(name), dict) else {}  # noqa: E731
+    live, totals, engine, hardware = part("live"), part("totals"), part("engine"), part("hardware")
+    requests = [r for r in figures.get("requests") or [] if isinstance(r, dict)]
+    requests.sort(key=lambda r: _num(r.get("time")) or 0.0, reverse=True)
+    state = str(live.get("state") or "")
+    slots = live.get("slots") if isinstance(live.get("slots"), dict) else {}
+    since = _num(totals.get("since"))
+    newest = requests[0] if requests else {}
+    reused = _share(totals.get("reused"), totals.get("prompt"))
+    now = _num(live.get("tok_s"))
+    cards = (
+        Card("", "State", _STATES.get(state, clean(state, 20).capitalize() or "–"), badges=(clean(str(engine.get("model") or "no model"), 24),
+             f"{_count(slots.get('active'))} working, {_count(live.get('queued'))} waiting")),
+        Card("", "Speed", _rate(now if now else newest.get("decode_tok_s")), badges=(("now" if now else "last") + f", average {_rate(_per_second(totals.get('written'), totals.get('decode_ms')))}",)),
+        Card("", "Requests", _count(totals.get("requests")), badges=("since it started " + (_span(max(0.0, time.time() - since)) + " ago" if since else ""),)),
+        Card("", "Tokens", _count(totals.get("written")), badges=(f"written; {_count(totals.get('prompt'))} read", f"{reused}% from the cache"), stat=("", reused)),
+    )  # fmt: skip
+    blocks = [Block("cards", cards=cards, look="stats")]
+    rows = tuple(_server_request(entry) for entry in requests[:SERVER_REQUESTS])
+    blocks.append(Block("rows", "Recent requests", rows=rows, look="timeline") if rows else _text("No request since the server started.", "dim", "Recent requests"))
+    gpus = [g for g in hardware.get("gpus") or [] if isinstance(g, dict)]
+    names = [g for g in part("hardware_static").get("gpus") or [] if isinstance(g, dict)]
+    for place, gpu in enumerate(gpus[:2]):
+        parts = gpu.get("vram_parts") if isinstance(gpu.get("vram_parts"), dict) else {}
+        card = [Row("Load", result=f"{_count(gpu.get('util'))}%"), Row("Temperature", result=f"{_count(gpu.get('temp'))} °C"),
+                Row("Power", result=f"{_count(gpu.get('power'))} of {_count(gpu.get('power_limit'))} W"),
+                Row("Video memory", result=f"{_gib(gpu.get('mem_used'))} of {_gib(gpu.get('mem_total'))}")]  # fmt: skip
+        if parts:
+            card.append(Row("of it the model", result=f"{_gib((_num(parts.get('experts')) or 0) + (_num(parts.get('kv')) or 0))}", tone="dim"))
+        name = clean(str(names[place].get("name") or ""), 40) if place < len(names) else ""
+        blocks.append(Block("rows", "Graphics card", rows=tuple(card), layout="minor", help=name))
+    ram = hardware.get("ram_parts") if isinstance(hardware.get("ram_parts"), dict) else {}
+    machine = [Row("Processor", result=f"{_count(hardware.get('cpu'))}%"), Row("Memory", result=f"{_gib(hardware.get('ram_used'))} of {_gib(hardware.get('ram_total'))}")]
+    if _num(ram.get("experts")):
+        machine.append(Row("of it the model", result=_gib(ram.get("experts")), tone="dim"))
+    blocks.append(Block("rows", "This PC", rows=tuple(machine), layout="minor"))
+    if engine.get("version"):
+        about = [Row("Basalt", result=clean(str(engine.get("version")), 20)), Row("Precision", result=clean(str(engine.get("quant") or "–"), 20)),
+                 Row("Context", result=f"{_count(engine.get('context'))} tokens"),
+                 Row("Experts on the card", result=f"{_count(engine.get('expert_slots'))} of {_count(engine.get('expert_total'))}")]  # fmt: skip
+        blocks.append(Block("rows", "Engine", rows=tuple(about), layout="minor", help="Of the loaded model."))
+    return blocks
+
+
 def _log_stats(agent: Any, today: datetime) -> Block:
     """Today in four figures, counted from the newest events of the log."""
     events = [e for e in agent.audit.newest(LOG_COUNTED, frozenset({"tool_call", "confirm_response", "cloud_run"}))
@@ -728,5 +840,5 @@ def _about(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     return blocks
 
 
-_BUILDERS = {"chats": _chats, "memory": _memory, "brains": _brains, "models": _models, "direct": _direct, "voice": _voice, "behaviour": _behaviour,
+_BUILDERS = {"chats": _chats, "memory": _memory, "brains": _brains, "models": _models, "server": _server, "direct": _direct, "voice": _voice, "behaviour": _behaviour,
              "privacy": _privacy, "log": _log, "about": _about}  # fmt: skip

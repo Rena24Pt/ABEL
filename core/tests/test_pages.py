@@ -417,3 +417,66 @@ def test_the_about_page_names_the_keys_as_they_are_now(world) -> None:
 def test_the_microphone_sensitivity_is_drawn_as_a_mark_on_a_meter() -> None:
     field = settings.Field("voice.sensitivity", "Microphone sensitivity", "number", 0.3, limits=(0, 0.95))
     assert pages.shown_as(field) == {"control": "meter", "badges": [], "min": 0, "max": 0.95, "step": 0.01}
+
+
+# --- the model server's own figures --------------------------------------------------------------------
+
+
+class _Figures:
+    def __init__(self, figures) -> None:
+        self._figures = figures
+
+    def figures(self):
+        if isinstance(self._figures, Exception):
+            raise self._figures
+        return self._figures
+
+
+def test_the_server_page_shows_the_servers_figures_and_never_more_than_figures(world) -> None:
+    import time as _time
+
+    agent, files, home, _ = world
+    now = _time.time()
+    agent.models = _Figures({
+        "engine": {"model": "qwen4", "version": "0.7.3", "quant": "NVFP4", "context": 32768, "expert_slots": 4124, "expert_total": 10240},
+        "live": {"state": "idle", "queued": 0, "slots": {"total": 1, "active": 0}, "tok_s": None},
+        "requests": [{"time": now - 400, "duration_s": 5.7, "finish": "stop", "prompt_tokens": 490, "reused": 0, "output_tokens": 378, "decode_tok_s": 104.5},
+                     {"time": now - 40, "duration_s": 1.0, "finish": "length", "prompt_tokens": 7000, "reused": 6300, "output_tokens": 53, "decode_tok_s": 112.8, "ttft_s": 0.3,
+                      "prompt": "what the user asked \u001b[31m"}, "junk"],
+        "totals": {"since": now - 7200, "requests": 250, "prompt": 1000, "reused": 900, "written": 39862, "decode_ms": 313400.0},
+        "hardware": {"gpus": [{"util": 14, "temp": 52, "power": 35.0, "power_limit": 180.0, "mem_used": 12 * 2**30, "mem_total": 16 * 2**30, "vram_parts": {"experts": 7 * 2**30, "kv": 2**30}}],
+                     "cpu": 5.0, "ram_used": 27 * 2**30, "ram_total": 32 * 2**30, "ram_parts": {"experts": 14 * 2**30}},
+        "hardware_static": {"gpus": [{"name": "A graphics card"}]},
+    })  # fmt: skip
+    blocks = pages.build(agent, files, home, "server")
+    cards = {card.title: card for card in blocks[0].cards}
+    assert blocks[0].look == "stats" and cards["State"].sub == "Ready" and cards["State"].badges[0] == "qwen4"
+    assert cards["Speed"].sub == "112.8 tok/s" and "average 127.2 tok/s" in cards["Speed"].badges[0]  # the newest request's
+    assert cards["Requests"].sub == "250" and "2.0 h" in cards["Requests"].badges[0]
+    assert cards["Tokens"].sub == "39,862" and cards["Tokens"].stat == ("", 90)
+    recent = block(blocks, "Recent requests")
+    assert recent.look == "timeline" and [row.result for row in recent.rows] == ["1.0 s", "5.7 s"]  # newest first, junk left out
+    assert recent.rows[0].mark == "amber" and "ended: length" in recent.rows[0].more and "6,300 of them from the cache" in recent.rows[0].more
+    assert recent.rows[1].mark == "green"
+    card = {row.text: row.result for row in block(blocks, "Graphics card").rows}
+    assert card == {"Load": "14%", "Temperature": "52 °C", "Power": "35 of 180 W", "Video memory": "12.0 GB of 16.0 GB", "of it the model": "8.0 GB"}
+    assert block(blocks, "Graphics card").help == "A graphics card"
+    assert {row.text: row.result for row in block(blocks, "This PC").rows}["of it the model"] == "14.0 GB"
+    assert {row.text: row.result for row in block(blocks, "Engine").rows}["Experts on the card"] == "4,124 of 10,240"
+    assert "what the user asked" not in str(pages.as_message("server", blocks))  # sizes and times, never a request's text
+    assert "server" in pages.PAGES
+
+
+def test_the_server_page_survives_a_server_that_is_away_bare_or_strange(world) -> None:
+    from abel_core.models import ModelError
+
+    agent, files, home, _ = world
+    agent.models = _Figures(ModelError("server_unavailable", "away"))
+    assert "not answering" in pages.build(agent, files, home, "server")[0].text
+    agent.models = _Figures(None)
+    assert "no figures" in pages.build(agent, files, home, "server")[0].text
+    agent.models = _Figures({"totals": {}, "live": "x", "requests": None, "hardware": {"gpus": [7, {"util": "many", "mem_used": float("nan")}]}, "engine": []})
+    blocks = pages.build(agent, files, home, "server")
+    assert blocks[0].look == "stats" and {row.text: row.result for row in block(blocks, "Graphics card").rows}["Load"] == "–%"
+    agent.models = None
+    assert "no model server" in pages.build(agent, files, home, "server")[0].text.lower()
