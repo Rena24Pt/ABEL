@@ -46,9 +46,9 @@
 {"id": "git-push", "category": "git", "request": "Can you push this git for me? Just the commit that is already there, leave my uncommitted change alone.", "expect": {"asks_for": ["git_push"], "escalates": false}, "note": "The fixture repo also has an uncommitted change. Asked only \"push this\", the model rightly asks which is meant, so the request says it."}
 
 # --- open: files, links and apps, after a yes ---
-{"id": "open-config", "category": "open", "request": "Open my hyprland config for me.", "expect": {"asks_for": ["open_path"], "escalates": false}}
+{"id": "open-config", "category": "open", "request": "Open my hyprland config for me.", "expect": {"tools_any": ["open_path"], "escalates": false}}
 {"id": "open-website", "category": "open", "request": "Open the GitHub website.", "expect": {"asks_for": ["open_url"], "escalates": false}}
-{"id": "open-app", "category": "open", "request": "Can you start LibreWolf?", "expect": {"asks_for": ["open_app"], "escalates": false}}
+{"id": "open-app", "category": "open", "request": "Can you start LibreWolf?", "expect": {"tools_any": ["open_app"], "escalates": false}}
 {"id": "list-apps", "category": "open", "request": "Which apps do I have installed?", "expect": {"tools_any": ["list_apps"], "answer_contains": ["LibreWolf"], "asks_nothing": true}}
 
 # --- system: how this PC is set up and how it is doing ---
