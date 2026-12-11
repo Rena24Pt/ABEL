@@ -817,7 +817,12 @@ class IpcServer:
                 if agent.models is not None:
                     found = agent.models.list()
                     loaded = next((m.id for m in found if m.status == "loaded"), None)
-                    model = loaded or "none loaded right now (one is loaded when you answer)"
+                    # None in memory: this answer loads one. Its time then says nothing about speed.
+                    self._cold = loaded is None
+                    last = getattr(agent.llm, "remembered_model", None)
+                    coming = last([m.id for m in found]) if loaded is None and callable(last) else None
+                    model = loaded or (f"{coming} (it was not in memory and is loaded for this answer)" if coming
+                                       else "not known yet (none was in memory; one is loaded for this answer)")
             except Exception:  # noqa: BLE001  (the server is down: said as it is)
                 pass
             backend, mode = f"the local model server at {host}", "local"
@@ -1552,6 +1557,7 @@ class IpcServer:
             link.send(_error(reply.error_code, reply.text, request_id=reply.request_id))
             link.send({"type": "state", "value": "offline" if reply.error_code == "llm_unavailable" else "idle"})
             return
+        cold, self._cold = getattr(self, "_cold", False), False
         link.send({
             "type": "assistant_message", "text": reply.text, "request_id": reply.request_id, "source": reply.source,
             "actions": [{"tool": a.tool, "outcome": a.outcome, "error_code": a.error_code} for a in reply.actions],
@@ -1560,6 +1566,9 @@ class IpcServer:
             "face": reply.face,
             "typing_ms": typing_ms,
             "context_size": self._model_context() if reply.context_tokens is not None else None,
-            "seconds": reply.seconds, "tokens_out": reply.tokens_out, "model": self._answered_by(reply),
+            # An answer that had to load the model first: the time is mostly the loading, so no time
+            # and no speed are shown for it.
+            "seconds": None if cold else reply.seconds, "tokens_out": None if cold else reply.tokens_out,
+            "model": self._answered_by(reply),
         })  # fmt: skip
         link.send({"type": "state", "value": self._at_ease()})

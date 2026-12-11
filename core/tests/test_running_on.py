@@ -46,7 +46,12 @@ def test_a_model_that_is_not_known_is_said_to_be_unknown_not_invented(server) ->
     agent.models = Models(fail=True)
     assert ipc.running_on()["model"].startswith("unknown")
     agent.models = Models([ModelInfo("big-model-q4", "Big", "unloaded")])
-    assert ipc.running_on()["model"].startswith("none loaded")
+    assert ipc.running_on()["model"].startswith("not known yet") and ipc._cold is True
+    # The model a question brings back is named, with the plain fact that it is only now being loaded.
+    agent.llm.remembered_model = lambda installed: "big-model-q4" if "big-model-q4" in installed else None
+    assert ipc.running_on()["model"] == "big-model-q4 (it was not in memory and is loaded for this answer)"
+    agent.models = Models([ModelInfo("big-model-q4", "Big", "loaded")])
+    assert ipc.running_on()["model"] == "big-model-q4" and ipc._cold is False
     agent.models = None
     assert ipc.running_on()["model"].startswith("unknown")
 
@@ -70,3 +75,23 @@ def test_resting_is_part_of_the_mode(server) -> None:
     agent.models = Models([ModelInfo("m", "M", "loaded")])
     agent.rest.active = True
     assert ipc.running_on()["mode"] == "local, resting for a game"
+
+
+def test_an_answer_that_had_to_load_the_model_shows_no_time_or_speed(server) -> None:
+    from abel_core.agent import AgentReply
+
+    ipc, s, agent = server
+    sent: list[dict] = []
+    link = type("Link", (), {"send": lambda self, message: sent.append(message)})()
+    reply = AgentReply("hello", "r1", None, 0, 1, (), seconds=14.0, tokens_out=300)
+    agent.models = Models([ModelInfo("big-model-q4", "Big", "unloaded")])
+    ipc.running_on()  # asked before the answer: nothing was in memory
+    agent.models = Models([ModelInfo("big-model-q4", "Big", "loaded")])
+    ipc._send_reply(link, reply)
+    first = next(m for m in sent if m["type"] == "assistant_message")
+    assert (first["seconds"], first["tokens_out"], first["model"]) == (None, None, "big-model-q4")
+    sent.clear()
+    ipc.running_on()
+    ipc._send_reply(link, reply)
+    second = next(m for m in sent if m["type"] == "assistant_message")
+    assert (second["seconds"], second["tokens_out"]) == (14.0, 300)
