@@ -613,6 +613,16 @@ def _direct(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
         explain = _DIRECT_EXPLAINED.get(key) or _EXPLAINED.get(f"sampling.{key}") or _EXPLAINED.get(key)
         extras[field.id] = {"unset": unset, "resets": True, "step": step, "unit": "", "explain": explain}
     turns = f"{chat.turns} turn" + ("" if chat.turns == 1 else "s")
+    # How full the model's context is: what the conversation took at its newest answer, of the size the server gives.
+    used, size = chat.context
+    if used is not None and size:
+        turns += f" · context {used:,} of {size:,} tokens ({max(1, round(used * 100 / size))}%)"
+    elif used is not None:
+        turns += f" · context {used:,} tokens"
+    elif size:
+        turns += f" · context {size:,} tokens" + (", empty" if not chat.turns else "")
+    if chat.left_out:
+        turns += f" · {chat.left_out} older turn{'' if chat.left_out == 1 else 's'} no longer sent"
     # Loading and unloading from here, by a button: a model each that is installed and not in memory.
     switches: list[Action] = []
     manager = getattr(agent, "models", None)

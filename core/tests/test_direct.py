@@ -562,3 +562,41 @@ def test_the_pieces_reach_the_avatar_before_the_reply_and_stay_out_of_the_log(ru
     assert (reply["text"], reply["thinking"], reply["ok"]) == ("The answer.", "A private thought.", True)
     log = (tmp_path / "audit.jsonl").read_text()
     assert "private thought" not in log and "The answer" not in log
+
+
+# --- how full the context is -----------------------------------------------------------------------------
+
+
+def test_the_page_says_how_full_the_models_context_is(running, server: _Server) -> None:
+    agent, tmp_path = running
+    server.models = {"data": [{"id": "big", "status": {"value": "loaded"}, "context_length": 262144}]}
+    bar = lambda: pages.build(agent, None, tmp_path, "direct")[0].text  # noqa: E731
+    assert bar().startswith("0 turns · context 262,144 tokens, empty · ")
+    talk = direct.for_agent(agent)
+    server.answer = {"choices": [{"message": {"content": "Hello."}}], "usage": {"prompt_tokens": 5200, "completion_tokens": 44}}
+    talk.ask("hi")
+    assert talk.context == (5244, 262144) and bar().startswith("1 turn · context 5,244 of 262,144 tokens (2%) · ")
+    server.answer = {"choices": [{"message": {"content": "Hello."}}]}  # a server that reports no usage: nothing is made up
+    talk.ask("hi")
+    assert talk.context == (None, 262144) and "of 262,144" not in bar()
+    talk.clear()
+    assert talk.context == (None, 262144) and bar().startswith("0 turns · context 262,144 tokens, empty")
+
+
+def test_a_big_context_keeps_a_long_conversation_and_a_full_one_says_what_left(server: _Server, tmp_path: Path) -> None:
+    server.models = {"data": [{"id": "big", "status": {"value": "loaded"}, "context_length": 262144}]}
+    talk = chat(server, tmp_path)
+    for n in range(8):
+        talk.ask(f"{n} " + "x" * 7000)  # far past what an unknown context would keep
+    sent = server.posts("/v1/chat/completions")[-1]["messages"]
+    assert len(sent) == 15 and talk.left_out == 0 and talk.turns == 8
+    server.models = {"data": [{"id": "small", "status": {"value": "loaded"}, "context_length": 4096}]}
+    talk.ask("and now?")
+    assert talk.left_out > 0 and talk.turns < 9  # a small model was loaded instead: the oldest turns leave, and it is said
+    talk.clear()
+    assert talk.left_out == 0
+
+
+def test_the_thinking_effort_is_kept_between_starts(server: _Server, tmp_path: Path) -> None:
+    assert chat(server, tmp_path).set("reasoning_effort", "low") is None
+    assert chat(server, tmp_path).value("reasoning_effort") == "low"

@@ -39,7 +39,8 @@ from abel_core.llm import SAMPLING, kept_sampling
 
 MAX_QUESTION_CHARS = 8000
 MAX_ANSWER_CHARS = 16000
-MAX_HISTORY_CHARS = 24000
+MAX_HISTORY_CHARS = 24000  # of earlier turns sent along, when the model's context size is not known
+HISTORY_SHARE, CHARS_A_TOKEN = 0.7, 3  # with a known context: earlier turns may fill this share of it (a token is at least about three characters)
 MAX_SYSTEM_CHARS = 2000
 MAX_THINKING_CHARS = 4000
 MAX_STREAM_BYTES = 4_000_000  # of one streamed answer, as sent
@@ -225,6 +226,9 @@ class Direct:
         self._timeout = timeout_s
         self._history: list[tuple[str, str]] = []
         self._settings = self._load()
+        self._used: int | None = None  # tokens the conversation took at its newest answer
+        self._size: int | None = None  # the model's context, as the server said it then
+        self.left_out = 0  # earlier turns no longer sent, since the conversation began
 
     @property
     def turns(self) -> int:
@@ -232,6 +236,12 @@ class Direct:
 
     def clear(self) -> None:
         self._history = []
+        self._used, self.left_out = None, 0
+
+    @property
+    def context(self) -> tuple[int | None, int | None]:
+        """How full the model's context was at the newest answer: tokens used, and its size (None: not known)."""
+        return (self._used if self._history else None), self._size
 
     def _load(self) -> dict[str, Any]:
         try:
@@ -241,7 +251,7 @@ class Direct:
         kept: dict[str, Any] = {}
         for key in SETTINGS:  # only our keys, each checked again: the file is not trusted
             raw = found.get(key) if isinstance(found, dict) else None
-            if isinstance(raw, bool) or not isinstance(raw, str if SETTINGS[key][0] == "text" else (int, float)):
+            if isinstance(raw, bool) or not isinstance(raw, str if SETTINGS[key][0] in ("text", "choice") else (int, float)):
                 continue  # not the kind of value this setting has
             value, problem = _value(key, str(raw))
             if problem is None and value is not None:
@@ -283,14 +293,24 @@ class Direct:
 
     def model(self) -> str | None:
         """The model that is in memory right now (this page never loads one by itself)."""
+        return self._loaded()[0]
+
+    def _loaded(self) -> tuple[str | None, int | None]:
+        """The model in memory and its context size in tokens, as far as the server says."""
         status, data = _fetch(self._root + "/models", None, min(self._timeout, 10.0))
         models = [m for m in data.get("data", []) if isinstance(m, dict) and isinstance(m.get("id"), str)] if isinstance(data, dict) and status == 200 else None
         if models is None:
             raise ConnectionError
         states = [(m["status"].get("value") if isinstance(m.get("status"), dict) else m.get("status")) for m in models]
         if any(state is not None for state in states):
-            return next((m["id"] for m, state in zip(models, states, strict=True) if state == "loaded"), None)
-        return models[0]["id"] if models else None
+            found = next((m for m, state in zip(models, states, strict=True) if state == "loaded"), None)
+        else:
+            found = models[0] if models else None
+        if found is None:
+            return None, None
+        size = found.get("context_length")
+        self._size = size if isinstance(size, int) and not isinstance(size, bool) and size > 0 else None
+        return found["id"], self._size
 
     def ask(self, question: str, on_piece: Callable[[str, str], None] | None = None) -> Reply:
         """Ask the model. With ``on_piece`` the answer is streamed: it gets ("thought" or "answer",
@@ -301,14 +321,16 @@ class Direct:
         if len(question) > MAX_QUESTION_CHARS:
             return Reply(error="too_long")
         try:
-            model = self.model()
+            model, size = self._loaded()
         except ConnectionError:
             return Reply(error="unreachable")
         if model is None:
             return Reply(error="no_model")
-        # The oldest turns leave, whole, when the conversation is longer than what is worth sending.
+        # The oldest turns leave, whole, when the conversation is longer than the model's context
+        # has room for (or, with a context of unknown size, than what is worth sending).
+        room = max(MAX_HISTORY_CHARS, int(size * HISTORY_SHARE * CHARS_A_TOKEN)) if size else MAX_HISTORY_CHARS
         kept = list(self._history)
-        while kept and sum(len(q) + len(a) for q, a in kept) > MAX_HISTORY_CHARS:
+        while kept and sum(len(q) + len(a) for q, a in kept) > room:
             kept.pop(0)
         messages: list[dict[str, str]] = []
         if self._settings.get("system"):
@@ -343,7 +365,10 @@ class Direct:
             text = text[:MAX_ANSWER_CHARS] + "\n\n(the answer was cut here)"
         usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
         count = lambda name: usage.get(name) if isinstance(usage.get(name), int) and not isinstance(usage.get(name), bool) else None  # noqa: E731
+        self.left_out += len(self._history) - len(kept)
         self._history = [*kept, (question, text)]
+        self._size = size
+        self._used = (count("prompt_tokens") or 0) + (count("completion_tokens") or 0) or None
         return Reply(text=text, model=model, tokens_in=count("prompt_tokens"), tokens_out=count("completion_tokens"), thinking=thinking)
 
 
