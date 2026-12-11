@@ -240,6 +240,11 @@ class Spotter:
             self.reset()
         return word
 
+    def hears_from(self, loud: float | None) -> None:
+        """Sound quieter than this is not listened to at all (None: the usual level). This is the
+        microphone sensitivity setting: headphones leaking into the microphone stay below it."""
+        self._settled.loud = LOUD if loud is None else float(loud)
+
     def reset(self) -> None:
         """Forget the sound so far (she spoke herself, or a command was just taken)."""
         self._before.clear()

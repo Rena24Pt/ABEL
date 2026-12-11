@@ -151,6 +151,9 @@ def _step(low: float, high: float) -> float:
     return round(nearest * power, 10)
 
 
+METER = "voice.sensitivity"
+
+
 def shown_as(field: settings.Field) -> dict[str, Any]:
     """How the avatar should draw one setting: the control, with what that control needs.
     Presentation only: what a change may do is decided when it is sent (settings.plan)."""
@@ -167,6 +170,9 @@ def shown_as(field: settings.Field) -> dict[str, Any]:
             shown["control"] = "segment"
         else:
             shown["control"] = "list"
+    elif field.id == METER:
+        # The mark on a live level meter (the avatar asks for the levels while it shows this).
+        shown.update(control="meter", min=field.limits[0], max=field.limits[1], step=0.01)
     elif field.kind == "number":
         shown["control"] = "number"
         value, limits = field.value, field.limits
@@ -383,7 +389,8 @@ _PHRASES = ('"Abel, appear"', '"Abel, disappear"', '"Abel, listen"')
 _VOICE_TILES = (
     ("How she talks", "major", "Blips are made on this machine. The online voice sends the answer's text out.",
      ("sound", "volume", "blip_pitch", "speak", "pace", "expression", "voice")),
-    ("Listening", "minor", "The talk key always works. Her spoken commands keep the microphone open.", ("wake_word", "microphone")),
+    ("Listening", "minor", "The talk key always works. Her spoken commands keep the microphone open. While this page is open the microphone "
+     "is read for the meter: only how loud it is, nothing is recognised or kept.", ("wake_word", "sensitivity", "microphone")),
     ("Words she should know", "major", "Names and terms the recogniser gets wrong.", ("words",)),
     ("Hearing model", "minor", "Bigger hears better and answers later.", ("model",)),
     ("Online voice", "wide", "", ("eleven_voice", "eleven_model", "eleven_monthly_chars")),

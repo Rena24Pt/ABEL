@@ -706,3 +706,30 @@ The owner wanted to see what the model thought. Protocol 12.
   Changing it asks nothing: it only concerns what the owner sees on their own screen.
 - **Not built:** steps for cloud agents (their run stays one step), and a clock that keeps counting on the
   live card between steps (its time moves when a step arrives).
+
+## 2026-12-11: The listening pill and microphone sensitivity (part 3 of the interface redesign)
+
+The owner wanted to see that she hears them when they talk to her, and their microphone picks up their
+headphones. Built as designed in `docs/interface-redesign-design.md`, with these choices:
+
+- **A level is a place on a meter, 0 to 1,** on a logarithmic scale (-50 dB to 0 dB): a quiet room sits near
+  the left, speech in the middle. The sensitivity setting is a place on the same meter, so the mark the owner
+  drags is the number that is stored (`sensitivity` in `voice.toml`; 0 means she learns the room, as before).
+- **One gate, three users.** Sound under the mark is not speech for a request (`hearing.Listener.floor`), is
+  never given to the keyword model (`keywords.Spotter.hears_from`), and is sent as 0 for the pill, so its
+  bars move for the owner's voice only. It is a loudness gate, not echo cancellation: headphones louder at
+  the microphone than a quiet voice cannot be told apart from it.
+- **Levels travel on a line of their own.** One connection per stretch of listening, one number per line,
+  thinned by the core to about twenty a second. They are not voice events (those are rate-limited per
+  minute) and are never logged.
+- **The pill is its own layer surface** (`abel-listen`): no keyboard, no clicks, built when the microphone
+  opens and destroyed when it goes. It replaces the LISTENING card under the orb. It says THINKING from the
+  moment the microphone closes, because recognising and answering are one wait for the user.
+- **The Voice page's meter opens the microphone only while it is on screen.** The avatar asks, the voice
+  service stops by itself after five minutes if nobody tells it, and the core stops it when the avatar goes.
+  Only loudness is worked out.
+- **"Set it for me" lives in the avatar.** It measures four seconds of the room and five of a sentence from
+  the levels the meter already gets, and proposes a mark two fifths of the way from the room's loud moments
+  to the voice's ordinary loudness. The owner takes it or not; taking it is an ordinary change of the
+  setting. Changing the setting asks nothing: it changes what counts as speech, not what she may do.
+- **Not built:** a Test button for her voice on the Voice page, and the words inside the pill (part 4).

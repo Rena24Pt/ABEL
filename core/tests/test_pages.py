@@ -412,3 +412,8 @@ def test_the_about_page_names_the_keys_as_they_are_now(world) -> None:
     assert keys["Show or hide her"] == ("abel show",) and keys["Open the chat"] == ("abel chat",) and keys["Talk to her"] == ("abel listen",)
     assert keys["Sections"] == ("Ctrl", "1 … 5") and keys["Text size"] == ("Ctrl", "+", "-", "0") and keys["Close"] == ("Esc",)
     assert "abel panel" not in json.dumps(pages.as_message("about", pages.build(agent, files, home, "about")))
+
+
+def test_the_microphone_sensitivity_is_drawn_as_a_mark_on_a_meter() -> None:
+    field = settings.Field("voice.sensitivity", "Microphone sensitivity", "number", 0.3, limits=(0, 0.95))
+    assert pages.shown_as(field) == {"control": "meter", "badges": [], "min": 0, "max": 0.95, "step": 0.01}

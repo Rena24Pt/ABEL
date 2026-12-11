@@ -88,6 +88,10 @@ pub const CSS: &str = "
 .abel-page scale highlight, .abel-side scale highlight { background-color: @abel_accent; border: none; border-radius: 2px; min-width: 4px; min-height: 4px; }
 .abel-page scale slider, .abel-side scale slider { background-color: #e8e9ee; border: 2px solid @abel_accent; box-shadow: none; border-radius: 999px; min-width: 10px; min-height: 10px; margin: -5px; }
 .abel-outer label.abel-slider-value { color: #e8e9ee; font-family: monospace; font-size: 12px; }
+.abel-page scale.abel-meter-mark { padding: 11px 0; }
+.abel-page scale.abel-meter-mark trough, .abel-page scale.abel-meter-mark highlight { background: none; }
+.abel-page scale.abel-meter-mark slider { background-color: #e8e9ee; border: 1px solid #0f1117; border-radius: 3px; min-width: 4px; min-height: 20px; margin: -9px -3px; }
+.abel-meter-level { color: @abel_accent; }
 .abel-saved { background-color: alpha(@abel_accent, 0.08); border: 1px solid alpha(@abel_accent, 0.3); border-radius: 10px; padding: 4px 10px; }
 .abel-brow { background-color: #15171d; border: 1px solid #262a35; border-radius: 10px; padding: 7px 14px; transition: border-color 150ms, background-color 150ms; }
 .abel-brow:hover { background-color: #181b22; }
@@ -518,6 +522,10 @@ fn field(field: &Field, chars: i32, narrow: bool, tell: &Tell) -> gtk::Box {
                 }
             });
             place.append(&list);
+        }
+        Control::Meter { highest } => {
+            // Under the words, across the tile: a meter wants width.
+            whole.append(&crate::meter::build(field, highest, set.clone()));
         }
         Control::Text | Control::Number => {
             let entry = gtk::Entry::new();

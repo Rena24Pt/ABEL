@@ -23,7 +23,8 @@ from pathlib import Path
 
 import numpy as np
 
-from abel_voice.hearing import FRAME, RATE
+from abel_voice.hearing import FRAME, RATE, SENSITIVITY_HIGH
+from abel_voice.hearing import sensitivity as hearing_sensitivity
 
 SAFE_PATH = "/usr/bin:/bin"
 _VOICE_RE = re.compile(r"^[A-Za-z]{2}_[A-Za-z]{2}-[A-Za-z0-9_]+-(x_low|low|medium|high)$")
@@ -50,6 +51,7 @@ class Config:
     microphone: str = ""  # a PipeWire source name; empty: the default microphone
     model: str = "base.en"
     words: tuple[str, ...] = ()  # names and terms the user says often: told to the recogniser beforehand
+    sensitivity: float = 0.0  # 0: she learns how loud the room is; else a mark on the meter (up to 0.95) below which sound is ignored
     volume: float = 0.4  # how loud she speaks, 0.05 to 1.0 (1.0 is as loud as the system volume allows)
     sound: str = "blips"  # how she "talks": blips in step with the text, or a spoken voice
     blip_pitch: float = 300.0  # how high the blips are, in Hz: 150 (low) to 800 (high)
@@ -72,7 +74,7 @@ class Config:
             data = tomllib.loads(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
             raise ConfigError(f"Cannot read {path}: {exc}") from exc
-        unknown = set(data) - {"voice", "wake_word", "speak", "microphone", "model", "words", "volume", "pace", "expression", "sound", "blip_pitch",
+        unknown = set(data) - {"voice", "wake_word", "speak", "microphone", "model", "words", "volume", "pace", "expression", "sound", "blip_pitch", "sensitivity",
                                "eleven_voice", "eleven_model", "eleven_monthly_chars"}
         if unknown:
             raise ConfigError(f"{path}: unknown key(s) {sorted(unknown)}")
@@ -94,12 +96,16 @@ class Config:
             value = getattr(config, key)
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high:
                 raise ConfigError(f"{path}: {key} must be a number from {low} to {high}")
+        try:
+            hearing_sensitivity(config.sensitivity)
+        except ValueError:
+            raise ConfigError(f"{path}: sensitivity must be a number from 0 (automatic) to {SENSITIVITY_HIGH}") from None
         if config.model not in _WHISPER_MODELS:
             raise ConfigError(f"{path}: model must be one of {', '.join(_WHISPER_MODELS)}")
         words = config.words
         if not isinstance(words, (list, tuple)) or len(words) > MAX_WORDS or not all(isinstance(w, str) and _WORD_RE.fullmatch(w) for w in words):
             raise ConfigError(f"{path}: words must be a list of at most {MAX_WORDS} short names or terms (letters, digits, spaces, . ' + -)")
-        return replace(config, words=tuple(words))
+        return replace(config, words=tuple(words), sensitivity=float(config.sensitivity))
 
 
 _NOT_WORDS_RE = re.compile(r"[\[(][^\])]*[\])]")  # "[BLANK_AUDIO]", "(wind blowing)": the recogniser's own remarks

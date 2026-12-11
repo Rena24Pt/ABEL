@@ -427,8 +427,8 @@ The voice is a third small program, [`voice/`](voice/) (Python, its own environm
 hears goes to the core as text, exactly as if it had been typed, and what she answers it says aloud.
 
 - **Listening when asked:** `abel listen` (bind it to a key) opens the microphone until you stop talking; the
-  same again ends it early. She appears on the monitor you are on with a card that says she is listening, and
-  the answer is typed out on that card. Speech is recognised by whisper.cpp (`base.en`, on the CPU, about half a second for
+  same again ends it early. A small pill at the bottom of the monitor you are on says LISTENING, and its
+  bars follow your voice, so you can see that she hears you; her answer is typed out on her card. Speech is recognised by whisper.cpp (`base.en`, on the CPU, about half a second for
   a sentence).
 - **Spoken commands, if you want them:** with `wake_word = true` in `~/.config/abel/voice.toml` the microphone
   is listened to all the time for three phrases, "Abel, appear", "Abel, disappear" and "Abel, listen", found

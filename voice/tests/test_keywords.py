@@ -231,3 +231,18 @@ def test_trying_it_out_says_for_each_stretch_of_talk_what_was_found() -> None:
     counts = keywords.try_out(stretch * 3 + [QUIET] * 100, Finds({10: "listen"}), Finds({10: "listen", 90: "appear"}), said.append)
     assert counts == {"found": 1, "loose": 1, "nothing": 1}  # the quiet at the end is no stretch
     assert said == ['  heard: "Abel, listen"', '  not heard ("Abel, appear" only with a much more sensitive setting)', "  talk, but none of her phrases"]
+
+
+def test_sound_under_the_sensitivity_level_never_reaches_the_model(tmp_path) -> None:
+    from abel_voice.keywords import KeywordsError, Spotter
+
+    spotter = Spotter(tmp_path)  # no model here: running it would fail
+    leak = [0.02] * 320
+    with pytest.raises(KeywordsError):
+        spotter.feed(leak)  # at the usual level this is loud enough to wake the model
+    spotter = Spotter(tmp_path)
+    spotter.hears_from(0.05)
+    assert all(spotter.feed(leak) is None for _ in range(100))
+    spotter.hears_from(None)
+    with pytest.raises(KeywordsError):
+        spotter.feed(leak)

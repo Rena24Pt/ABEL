@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The protocol version this avatar speaks.
-pub const VERSION: u32 = 12;
+pub const VERSION: u32 = 13;
 /// The longest API key the core accepts.
 pub const MAX_KEY_CHARS: usize = 512;
 /// The longest typed text a request for suggestions may carry.
@@ -150,6 +150,15 @@ pub enum FromCore {
         about: String,
         #[serde(default)]
         cut: bool,
+    },
+    /// How loud the microphone is (0 to 1 along a meter): while a request is listened to (`source`
+    /// "talk": what is not speech comes as 0; `over` when the microphone has closed), and while the
+    /// Voice page shows its meter ("meter": as it is).
+    Level {
+        source: String,
+        value: f32,
+        #[serde(default)]
+        over: bool,
     },
     /// The few commands worth one click right now, for the row above the entry line.
     Quick {
@@ -478,6 +487,8 @@ pub enum ToCore {
     },
     /// The full panel is open (or closed again): send the readouts meanwhile.
     Watch { on: bool },
+    /// The Voice page shows the microphone's meter (or stopped): send the levels meanwhile.
+    Meter { on: bool },
     /// An API key typed into the masked field. The core seals it; it is never shown or sent back.
     KeySet { name: String, value: String },
     /// "This is what is typed so far: what could it become?"
@@ -734,7 +745,7 @@ mod tests {
         );
         assert_eq!(parse(r#"{"type":"settings_done","field":"x"}"#), Some(FromCore::SettingsDone { field: "x".into(), ok: false }));
         assert_eq!(parse(r#"{"type":"settings","sections":[]}"#), None); // the list of settings is for the panel, which does not exist yet
-        assert_eq!(VERSION, 12);
+        assert_eq!(VERSION, 13);
         let thought = parse(r#"{"type":"step","request_id":"r1","kind":"thought","text":"Let me look.","cut":true}"#);
         assert!(matches!(thought, Some(FromCore::Step { ref kind, ref text, cut: true, .. }) if kind == "thought" && text == "Let me look."));
         let tool = parse(r#"{"type":"step","request_id":"r1","kind":"tool","tool":"read_file","ok":true,"ms":250,"about":"path: ~/a"}"#);
@@ -767,6 +778,10 @@ mod tests {
         assert_eq!(parse(r#"{"type":"status","gpu_used_mb":-5}"#), None); // not a number of megabytes: the whole line is skipped
         assert_eq!(ToCore::Watch { on: true }.line(), "{\"type\":\"watch\",\"on\":true}\n");
         assert_eq!(ToCore::Watch { on: false }.line(), "{\"type\":\"watch\",\"on\":false}\n");
+        assert_eq!(ToCore::Meter { on: true }.line(), "{\"type\":\"meter\",\"on\":true}\n");
+        assert_eq!(parse(r#"{"type":"level","source":"talk","value":0.412}"#), Some(FromCore::Level { source: "talk".into(), value: 0.412, over: false }));
+        assert_eq!(parse(r#"{"type":"level","source":"talk","value":0.0,"over":true}"#), Some(FromCore::Level { source: "talk".into(), value: 0.0, over: true }));
+        assert_eq!(parse(r#"{"type":"level","source":"meter","value":"loud"}"#), None);
     }
 
     #[test]

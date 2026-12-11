@@ -224,6 +224,10 @@ class Spotter:
 
     def __init__(self, found: dict[int, str], fails: bool = False) -> None:
         self.found, self.fails, self.fed, self.resets, self.tried, self.on_feed = found, fails, 0, 0, 0, None
+        self.floor = "unset"
+
+    def hears_from(self, loud) -> None:
+        self.floor = loud
 
     def feed(self, frame):
         self.tried += 1
@@ -700,3 +704,119 @@ def test_reading_the_settings_again_changes_the_words_she_knows(tmp_path: Path) 
     voice._reload = lambda: {"mouth": voice.mouth, "speaker": voice.speaker, "blipper": None, "speak": "spoken",
                              "microphone": voice._microphone, "words": ("Hyprland",)}  # fmt: skip
     assert voice.reload() is False and ears.words == ("Hyprland",)
+
+
+# --- levels for the listening pill and the settings page ---------------------------------------------
+
+
+class Levels:
+    """Stands in for the line to the core."""
+
+    def __init__(self, fails_after: int | None = None) -> None:
+        self.sent: list[float] = []
+        self.sources: list[str] = []
+        self.closed, self.fails_after = 0, fails_after
+
+    def __call__(self, source: str):
+        self.sources.append(source)
+        return self
+
+    def send(self, value: float) -> None:
+        if self.fails_after is not None and len(self.sent) >= self.fails_after:
+            raise OSError("the core went away")
+        self.sent.append(value)
+
+    def close(self) -> None:
+        self.closed += 1
+
+
+def test_while_a_request_is_heard_its_loudness_is_sent_and_only_speech_moves_it(tmp_path: Path) -> None:
+    levels = Levels()
+    mic = Mic(frames(0.6, 0.001) + frames(1.0, 0.2) + frames(1.5, 0.001))
+    voice, events = make(tmp_path, mics=[mic], ears=Ears("hello there"), levels=levels)
+    voice.listen("start")
+    wait_for(lambda: ("heard", "hello there") in events)
+    assert levels.sources == ["talk"] and levels.closed == 1
+    assert levels.sent[:5] == [0.0] * 5  # the room before the first word: flat
+    assert max(levels.sent) > 0.6 and all(0.0 <= value <= 1.0 for value in levels.sent)
+    assert levels.sent[-5:] == [0.0] * 5
+
+
+def test_sound_under_the_sensitivity_mark_moves_nothing_and_is_not_a_request(tmp_path: Path) -> None:
+    levels = Levels()
+    voice, events = make(tmp_path, mics=[Mic(frames(8.0, 0.02))], ears=Ears("music"), levels=levels, sensitivity=0.6)
+    voice.listen("start")
+    wait_for(lambda: ("quiet", None) in events)
+    assert set(levels.sent) == {0.0} and ("heard", "music") not in events
+
+
+def test_a_line_that_breaks_does_not_break_the_listening(tmp_path: Path) -> None:
+    for levels in (Levels(fails_after=2), None):
+        mic = Mic(frames(0.3, 0.001) + frames(1.0, 0.2) + frames(1.5, 0.001))
+        voice, events = make(tmp_path, mics=[mic], ears=Ears("still heard"), levels=levels)
+        voice.listen("start")
+        wait_for(lambda: ("heard", "still heard") in events)
+
+    def nobody(source: str):
+        raise OSError("no core")
+
+    voice, events = make(tmp_path, mics=[Mic(frames(0.3, 0.001) + frames(1.0, 0.2) + frames(1.5, 0.001))], ears=Ears("heard anyway"), levels=nobody)
+    voice.listen("start")
+    wait_for(lambda: ("heard", "heard anyway") in events)
+
+
+def test_the_meter_sends_the_level_as_it_is_and_closes_the_microphone_when_stopped(tmp_path: Path) -> None:
+    levels, gate = Levels(), threading.Event()
+    gate.set()
+    mic = Mic(frames(600.0, 0.02), gate)
+    ears = Ears()
+    voice, events = make(tmp_path, mics=[mic], ears=ears, levels=levels, sensitivity=0.6)
+    assert voice.meter("start") == "metering" and voice.meter("start") == "metering"  # one meter, not two
+    wait_for(lambda: len(levels.sent) > 20)
+    assert levels.sources == ["meter"] and min(levels.sent) > 0.2  # under the mark, and shown all the same
+    assert voice.meter("stop") == "stopped"
+    wait_for(lambda: mic.closed and levels.closed == 1)
+    assert events == [] and ears.heard == []  # nothing was reported and nothing was recognised
+    assert voice.meter("stop") == "stopped"
+
+
+def test_the_meter_ends_by_itself(tmp_path: Path) -> None:
+    levels = Levels(fails_after=3)  # the core stops taking levels
+    mic = Mic(frames(600.0, 0.02))
+    voice, _ = make(tmp_path, mics=[mic], levels=levels)
+    voice.meter("start")
+    wait_for(lambda: mic.closed)
+    now = [0.0]
+    mic = Mic(frames(600.0, 0.02))
+    voice, _ = make(tmp_path, mics=[mic], levels=Levels(), clock=lambda: now[0])
+    voice.meter("start")
+    now[0] = 1000.0  # long after the page was opened
+    wait_for(lambda: mic.closed)
+    mic = Mic(frames(600.0, 0.02))
+    voice, _ = make(tmp_path, mics=[mic], levels=Levels())
+    voice.meter("start")
+    voice.hush()
+    wait_for(lambda: mic.closed)
+
+
+def test_a_changed_sensitivity_is_used_for_requests_and_for_her_spoken_commands(tmp_path: Path) -> None:
+    from abel_voice.hearing import loudness_of
+
+    spotter = Spotter({})
+    voice, _ = make(tmp_path, spotter=spotter, reload=lambda: {"mouth": Mouth(), "speaker": Speaker(), "blipper": None, "speak": "spoken",
+                                                                 "microphone": lambda: Mic([]), "sensitivity": 0.5})  # fmt: skip
+    assert spotter.floor is None and voice.sensitivity == 0.0  # the usual level
+    voice.reload()
+    assert voice.sensitivity == 0.5 and spotter.floor == pytest.approx(loudness_of(0.5))
+
+
+def test_the_settings_file_takes_a_sensitivity(tmp_path: Path) -> None:
+    path = tmp_path / "voice.toml"
+    path.write_text("sensitivity = 0.45\n")
+    assert Config.load(path).sensitivity == 0.45
+    path.write_text("sensitivity = 0\n")
+    assert Config.load(path).sensitivity == 0.0
+    for bad in ("0.99", "true", '"high"', "-1"):
+        path.write_text(f"sensitivity = {bad}\n")
+        with pytest.raises(ConfigError):
+            Config.load(path)

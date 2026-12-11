@@ -6,6 +6,11 @@ at a time: while she speaks the microphone is not listened to, so she never hear
 
 ``report(event, text)`` tells the core what is going on: ``listening``, ``quiet``, ``heard``
 (with the text), ``speaking``, ``spoken``.
+
+``levels(source)`` opens a line to the core for how loud the microphone is, as a place on a meter
+(0 to 1), about 16 times a second: while a request is being listened to (``talk``: what is below
+the sensitivity mark is sent as 0, so the bars only move for speech), and while the settings
+page shows its meter (``meter``: as it is). A level is a number; no sound leaves this program.
 """
 
 from __future__ import annotations
@@ -14,18 +19,24 @@ import threading
 import time
 from collections.abc import Callable
 
-from abel_voice.hearing import Listener, speakable
+from abel_voice.hearing import Listener, level, loudness_of, shown, speakable
 from abel_voice.keywords import Pause
 
 IDLE_UNLOAD_S = 180.0  # models are dropped after this long without use
 MAX_HEARD_CHARS = 1000
+LEVEL_EVERY = 3  # frames per level sent: one every 60 ms
+METER_AT_MOST_S = 300.0  # the settings page's meter closes the microphone by itself after this long
 
 
 class Voice:
     def __init__(self, *, ears, mouth, microphone: Callable[[], object], speaker, report: Callable[[str, str | None], None],
                  sound_file: Callable[[], object], speak: str = "spoken", wake_word: bool = False,
                  clock: Callable[[], float] = time.monotonic, blipper=None, reload: Callable[[], dict] | None = None,
-                 spotter=None, overlay: Callable[[str], None] | None = None) -> None:  # fmt: skip
+                 spotter=None, overlay: Callable[[str], None] | None = None,
+                 levels: Callable[[str], object] | None = None, sensitivity: float = 0.0) -> None:  # fmt: skip
+        self._levels = levels  # opens a line for loudness levels (see above); None: none are sent
+        self._meter: threading.Event | None = None  # set to stop the meter that is running
+        self.sensitivity = 0.0
         self.spotter = spotter  # finds her spoken commands in the sound; None: she has none
         self._overlay = overlay or (lambda action: None)  # asks the core to show or hide her
         self._reload = reload  # reads the settings file again and builds the parts that depend on it
@@ -38,6 +49,13 @@ class Voice:
         self._speaking = False
         self._closed = False
         self._last_use = clock()
+        self.hear_from(sensitivity)
+
+    def hear_from(self, sensitivity: float) -> None:
+        """Use this microphone sensitivity from now on: for requests and for her spoken commands."""
+        self.sensitivity = float(sensitivity)
+        if self.spotter is not None:
+            self.spotter.hears_from(loudness_of(self.sensitivity) if self.sensitivity > 0 else None)
 
     # --- the settings changed ------------------------------------------------------------------
 
@@ -53,6 +71,8 @@ class Voice:
             self.mouth, self.speaker, self.blipper, self.speak_policy, self._microphone = parts
             if "words" in new:
                 self.ears.words = tuple(new["words"])  # from the next thing she hears
+        if "sensitivity" in new:
+            self.hear_from(new["sensitivity"])
         return new.get("restart") is True
 
     # --- listening on request ------------------------------------------------------------------
@@ -77,17 +97,24 @@ class Voice:
         text = ""
         try:
             self._tell("listening")
-            listener = Listener(give_up_s=give_up_s)
+            listener = Listener(give_up_s=give_up_s, sensitivity=self.sensitivity)
             microphone = self._microphone()
-            result = None
+            line = self._line("talk")
+            result, peak, count = None, 0.0, 0
             try:
                 while not stop.is_set():
                     frame = microphone.read()
                     result = listener.feed(frame) if frame is not None else "nothing"
                     if result is not None:
                         break
+                    peak, count = max(peak, listener.last), count + 1
+                    if count >= LEVEL_EVERY:
+                        # What is not speech is sent as nothing: the bars move for the user's voice only.
+                        line.send(shown(peak) if peak > listener.floor() else 0.0)
+                        peak, count = 0.0, 0
             finally:
                 microphone.close()
+                line.close()
             # Nothing was said: the recogniser is not even loaded for it.
             text = self.ears.hear(listener.audio())[:MAX_HEARD_CHARS] if result != "nothing" else ""
         except Exception:  # noqa: BLE001  (no microphone, no model: nothing was heard)
@@ -97,6 +124,57 @@ class Voice:
                 self._listening = None
             self._last_use = self.clock()
         self._tell("heard", text, by) if text else self._tell("quiet")
+
+    # --- the meter on the settings page ----------------------------------------------------------
+
+    def meter(self, action: str) -> str:
+        """Start or stop sending the microphone's level for the settings page. Only loudness is
+        worked out: nothing is recognised and nothing is kept. It ends by itself after a while, and
+        when the core stops taking the levels."""
+        with self._lock:
+            running = self._meter
+            if action == "stop":
+                if running is not None:
+                    running.set()
+                self._meter = None
+                return "stopped"
+            if running is not None:
+                return "metering"
+            stop = threading.Event()
+            self._meter = stop
+        threading.Thread(target=self._meter_once, args=(stop,), daemon=True).start()
+        return "metering"
+
+    def _meter_once(self, stop: threading.Event) -> None:
+        line = self._line("meter")
+        try:
+            microphone = self._microphone()
+            try:
+                started, peak, count = self.clock(), 0.0, 0
+                while not stop.is_set() and line.open and self.clock() - started < METER_AT_MOST_S:
+                    frame = microphone.read()
+                    if frame is None:
+                        break
+                    peak, count = max(peak, level(frame)), count + 1
+                    if count >= LEVEL_EVERY:
+                        line.send(shown(peak))
+                        peak, count = 0.0, 0
+            finally:
+                microphone.close()
+        except Exception:  # noqa: BLE001  (no microphone: the meter stays flat)
+            pass
+        finally:
+            line.close()
+            with self._lock:
+                if self._meter is stop:
+                    self._meter = None
+
+    def _line(self, source: str):
+        try:
+            line = self._levels(source) if self._levels is not None else None
+        except Exception:  # noqa: BLE001  (the core is not there: nobody to show a level to)
+            line = None
+        return _Line(line)
 
     # --- her spoken commands ---------------------------------------------------------------------
 
@@ -223,9 +301,11 @@ class Voice:
         """Stop talking and stop listening, now."""
         self.speaker.stop()
         with self._lock:
-            running = self._listening
+            running, meter = self._listening, self._meter
         if running is not None:
             running.set()
+        if meter is not None:
+            meter.set()
 
     # --- housekeeping ------------------------------------------------------------------------------
 
@@ -251,4 +331,27 @@ class Voice:
             else:
                 self._report(event, text)
         except Exception:  # noqa: BLE001  (the core is not there: the voice works on, unheard)
+            pass
+
+
+class _Line:
+    """A line for levels that never fails the listening: once it cannot send, it is closed for good."""
+
+    def __init__(self, line) -> None:
+        self._line, self.open = line, line is not None
+
+    def send(self, value: float) -> None:
+        if not self.open:
+            return
+        try:
+            self._line.send(round(min(1.0, max(0.0, float(value))), 3))
+        except Exception:  # noqa: BLE001
+            self.close()
+
+    def close(self) -> None:
+        line, self._line, self.open = self._line, None, False
+        try:
+            if line is not None:
+                line.close()
+        except Exception:  # noqa: BLE001
             pass

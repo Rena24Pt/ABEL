@@ -100,3 +100,36 @@ def test_a_long_answer_is_cut_at_a_sentence() -> None:
 
 def test_her_name_is_said_as_a_word_not_spelled_out() -> None:
     assert speakable("ABEL is here.") == "Abel is here."
+
+
+# --- the meter and the sensitivity mark -----------------------------------------------------------
+
+
+def test_the_meter_runs_from_silence_to_loud_and_back_again() -> None:
+    from abel_voice.hearing import loudness_of, shown
+
+    assert shown(0.0) == 0.0 and shown(0.0005) == 0.0 and shown(1.0) == 1.0
+    assert 0.3 < shown(0.02) < shown(0.1) < 0.9  # louder is further along
+    for mark in (0.05, 0.3, 0.5, 0.95):
+        assert shown(loudness_of(mark)) == pytest.approx(mark)
+
+
+def test_sound_below_the_sensitivity_mark_is_not_speech() -> None:
+    from abel_voice.hearing import loudness_of
+
+    leak = frames(8.0, 0.02)  # headphones heard by the microphone: loud enough to count when the room is learnt
+    assert run(Listener(), frames(0.5, 0.001), leak)[0] is None  # taken for someone speaking
+    mark = 0.6
+    assert loudness_of(mark) > 0.03
+    assert run(Listener(sensitivity=mark), frames(0.5, 0.001), leak)[0] == "nothing"
+    result, _ = run(Listener(sensitivity=mark), frames(0.5, 0.02), frames(1.0, 0.15), frames(2.0, 0.02))
+    assert result == "done"  # a voice above the mark is heard, and the leak after it counts as the pause
+
+
+def test_the_sensitivity_setting_is_nothing_or_a_mark_on_the_meter() -> None:
+    from abel_voice.hearing import sensitivity
+
+    assert sensitivity(0) == 0.0 and sensitivity(0.4) == 0.4
+    for bad in (True, "0.4", None, -0.1, 0.99, 2):
+        with pytest.raises(ValueError):
+            sensitivity(bad)

@@ -82,7 +82,7 @@ def quiet_for(her: Client, seconds: float, kind: str = "status") -> bool:
 def test_abel_panel_reaches_the_avatar(served) -> None:
     server, _, tmp_path = served
     her = Client(tmp_path / "abel.sock")
-    assert her.hello["protocol"] == PROTOCOL == 12
+    assert her.hello["protocol"] == PROTOCOL == 13
     for action in ("toggle", "open", "close"):
         assert notice(tmp_path, {"type": "panel", "action": action}) == {"type": "panel_done", "shown": True}
         assert her.until("panel") == {"type": "panel", "action": action}
@@ -307,3 +307,125 @@ def test_her_words_are_counted_out_at_the_voices_pace(served) -> None:
     seen = [her.until("word") for _ in range(3)]
     assert seen[-1] == {"type": "word", "index": 1, "of": 2}
     assert quiet_for(her, 0.4, kind="word")
+
+
+# --- how loud the microphone is: levels for the listening pill and the settings page --------------------
+
+
+def levels_line(tmp_path: Path, source: str) -> socket.socket:
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.settimeout(5)
+    sock.connect(str(tmp_path / "abel-notify.sock"))
+    sock.sendall(json.dumps({"type": "voice_levels", "source": source}).encode() + b"\n")
+    return sock
+
+
+def closed(sock: socket.socket) -> bool:
+    """True when the core has hung up on this line."""
+    sock.settimeout(3)
+    try:
+        return sock.recv(64) == b""
+    except (TimeoutError, OSError):
+        return False
+
+
+def next_level(her: Client) -> dict:
+    """The next level that is one (not the word that a line has closed)."""
+    while (message := her.until("level")).get("over"):
+        pass
+    return message
+
+
+def test_levels_from_the_voice_service_reach_the_avatar_and_nothing_else(served, monkeypatch) -> None:
+    server, _, tmp_path = served
+    monkeypatch.setattr(ipc, "LEVEL_GAP_S", 0.0)
+    her = Client(tmp_path / "abel.sock")
+    line = levels_line(tmp_path, "talk")
+    for value in ("0.000", "0.412", "1.000"):
+        line.sendall(value.encode() + b"\n")
+    assert [her.until("level") for _ in range(3)] == [{"type": "level", "source": "talk", "value": v} for v in (0.0, 0.412, 1.0)]
+    line.sendall(b'{"type": "notify", "text": "not a level"}\n')  # anything but a number ends the line
+    assert closed(line)
+    assert her.until("level") == {"type": "level", "source": "talk", "value": 0.0, "over": True}  # the avatar is told the microphone closed
+    for junk in (b"nan\n", b"1.5\n", b"-0.2\n", b"0." + b"1" * 40 + b"\n"):
+        line = levels_line(tmp_path, "talk")
+        line.sendall(b"0.5\n" + junk + b"0.7\n")
+        assert next_level(her)["value"] == 0.5 and closed(line)
+        assert her.until("level")["over"] is True  # and nothing of what came after the junk
+    log = (tmp_path / "audit.jsonl").read_text()
+    assert "level" not in log and "0.412" not in log  # shown and forgotten
+
+
+def test_levels_are_thinned_and_one_line_of_a_kind_is_listened_to(served, monkeypatch) -> None:
+    server, _, tmp_path = served
+    her = Client(tmp_path / "abel.sock")
+    first = levels_line(tmp_path, "talk")
+    first.sendall(b"0.1\n")
+    assert her.until("level")["value"] == 0.1
+    second = levels_line(tmp_path, "talk")
+    assert closed(second)  # the first is still open
+    first.sendall(b"0.2\n" * 50)  # far faster than a screen needs
+    time.sleep(0.2)
+    first.sendall(b"0.9\n")
+    seen = []
+    while (message := her.until("level"))["value"] != 0.9:
+        seen.append(message)
+    assert len(seen) <= 2
+    monkeypatch.setattr(ipc, "LEVEL_WAIT_S", 0.1)
+    silent = levels_line(tmp_path, "meter")
+    assert closed(silent)  # nobody asked for the meter
+
+
+def test_a_line_of_levels_is_not_taken_on_the_avatars_own_connection_nor_the_meter_on_the_notice_socket(served) -> None:
+    server, _, tmp_path = served
+    her = Client(tmp_path / "abel.sock")
+    her.send({"type": "voice_levels", "source": "talk"})
+    assert her.until("error")["code"] == "bad_message"
+    assert notice(tmp_path, {"type": "meter", "on": True})["type"] == "error"
+
+
+def test_the_meter_is_asked_of_the_voice_service_while_the_avatar_shows_it(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setattr(ipc, "LEVEL_GAP_S", 0.0)
+    (tmp_path / "home").mkdir()
+    asked: list[dict] = []
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    listener.bind(str(tmp_path / "abel-voice.sock"))
+    listener.listen(4)
+
+    def voice_service() -> None:
+        while True:
+            conn, _ = listener.accept()
+            with conn:
+                asked.append(json.loads(conn.recv(65536).split(b"\n")[0]))
+                conn.sendall(b'{"ok": true, "state": "metering"}\n')
+
+    threading.Thread(target=voice_service, daemon=True).start()
+    policy = Policy.default(home=tmp_path / "home", etc=tmp_path / "etc")
+    agent = Agent(FakeLLM(), build_registry(policy), AuditLog(tmp_path / "audit.jsonl"), policy=policy)
+    server = IpcServer(agent, tmp_path / "abel.sock", notify_path=tmp_path / "abel-notify.sock", voice_path=tmp_path / "abel-voice.sock")
+    server.start()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        her = Client(tmp_path / "abel.sock")
+        her.send({"type": "meter", "on": True})
+        line = levels_line(tmp_path, "meter")
+        line.sendall(b"0.3\n")
+        assert her.until("level") == {"type": "level", "source": "meter", "value": 0.3}
+        assert asked == [{"type": "meter", "action": "start"}]
+        her.send({"type": "meter", "on": False})
+        deadline = time.monotonic() + 3
+        while len(asked) < 2 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert asked[1] == {"type": "meter", "action": "stop"}
+        line.sendall(b"0.4\n")
+        assert closed(line) and quiet_for(her, 0.2, "level")  # nobody is looking: the line is dropped
+        her.send({"type": "meter", "on": True})
+        her.file.close()
+        her.sock.close()  # the avatar goes away with the meter open
+        deadline = time.monotonic() + 3
+        while len(asked) < 4 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert asked[2:] == [{"type": "meter", "action": "start"}, {"type": "meter", "action": "stop"}]
+    finally:
+        server.close()

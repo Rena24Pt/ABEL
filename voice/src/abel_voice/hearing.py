@@ -6,10 +6,13 @@ is covered by tests.
 - ``Listener`` is fed 20 ms frames (16 kHz, mono, floats from -1 to 1). It learns how loud the
   room is, notices when someone starts to speak, and says when they have stopped (a pause of
   ``end_silence_s``), or when the utterance has reached its longest allowed length.
+- ``shown`` and ``loudness_of`` turn a loudness into a place on a meter (0 to 1) and back. The
+  microphone sensitivity setting is such a place: sound below it is not speech.
 """
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 
@@ -20,6 +23,10 @@ FRAME = 320  # 20 ms
 MIN_LEVEL = 0.010  # quieter than this is never speech
 OVER_NOISE = 3.0  # speech is this many times louder than the room
 MIN_SPEECH_S = 0.25  # shorter bursts are a click or a cough
+# The two ends of the meter, in decibels below the loudest a microphone can give: under the first nothing
+# shows, the second is full. A quiet room is then near the left end, and speech in the middle and above it.
+QUIET_DB, LOUD_DB = -50.0, 0.0
+SENSITIVITY_HIGH = 0.95  # the highest the sensitivity mark may be put (0 means: learn the room)
 
 
 def level(frame: np.ndarray) -> float:
@@ -27,8 +34,32 @@ def level(frame: np.ndarray) -> float:
     return float(np.sqrt(np.mean(np.square(frame, dtype=np.float64)))) if len(frame) else 0.0
 
 
+def shown(loud: float) -> float:
+    """A loudness as a place on the meter, 0 to 1. Ears hear in ratios, so the meter does too: each
+    step up is so many times louder, not so much more."""
+    if loud <= 0.0:
+        return 0.0
+    return min(1.0, max(0.0, (20.0 * math.log10(loud) - QUIET_DB) / (LOUD_DB - QUIET_DB)))
+
+
+def loudness_of(mark: float) -> float:
+    """The loudness a place on the meter stands for (the reverse of ``shown``)."""
+    return 10.0 ** ((QUIET_DB + min(1.0, max(0.0, mark)) * (LOUD_DB - QUIET_DB)) / 20.0)
+
+
+def sensitivity(value: object) -> float:
+    """The sensitivity setting, if this is one: 0 (learn the room), or a mark on the meter."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("not a number")
+    if not 0 <= value <= SENSITIVITY_HIGH:
+        raise ValueError("out of range")
+    return float(value)
+
+
 @dataclass
 class Listener:
+    sensitivity: float = 0.0  # 0: the room is learnt; otherwise a mark on the meter, and quieter sound is ignored
+    last: float = 0.0  # how loud the newest frame was
     end_silence_s: float = 1.2
     max_s: float = 30.0
     give_up_s: float | None = 6.0  # nothing said for this long: stop listening (None: wait for ever)
@@ -43,8 +74,8 @@ class Listener:
     def feed(self, frame: np.ndarray) -> str | None:
         """Take one frame. Returns "done" when an utterance has ended, "nothing" when the wait for
         speech is over, None while it goes on."""
-        loud = level(frame)
-        speaking = loud > max(MIN_LEVEL, self.noise * OVER_NOISE)
+        loud = self.last = level(frame)
+        speaking = loud > self.floor()
         self._heard += 1
         if not speaking:
             self.noise = 0.95 * self.noise + 0.05 * loud  # the room, learnt slowly from the quiet frames
@@ -75,6 +106,12 @@ class Listener:
         if self._quiet_frames * FRAME / RATE >= self.end_silence_s:
             return "done" if self._speech_frames * FRAME / RATE >= MIN_SPEECH_S else "nothing"
         return None
+
+    def floor(self) -> float:
+        """Sound has to be louder than this to count as speech."""
+        if self.sensitivity > 0:
+            return loudness_of(self.sensitivity)
+        return max(MIN_LEVEL, self.noise * OVER_NOISE)
 
     def audio(self) -> np.ndarray:
         return np.concatenate(self.frames).astype(np.float32) if self.frames else np.zeros(0, dtype=np.float32)

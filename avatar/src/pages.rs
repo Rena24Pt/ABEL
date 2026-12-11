@@ -204,6 +204,8 @@ pub enum Control {
     /// Choices as cards, each with a title and a line of help.
     Pick,
     Slider { min: f64, max: f64, step: f64 },
+    /// A mark on the microphone's live level meter, from 0 ("automatic") up to this.
+    Meter { highest: f64 },
     /// A list, one chip per item.
     Chips,
     Text,
@@ -237,6 +239,10 @@ pub fn control_of(field: &Field) -> Control {
                 Control::Slider { min, max, step }
             }
             _ => Control::Number,
+        },
+        "meter" => match field.max {
+            Some(highest) if highest.is_finite() && highest > 0.0 && highest <= 1.0 => Control::Meter { highest },
+            _ => by_kind(),
         },
         "chips" => Control::Chips,
         "text" => Control::Text,

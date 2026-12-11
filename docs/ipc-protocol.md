@@ -1,6 +1,6 @@
 # IPC protocol: avatar ↔ core
 
-Version 12. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
+Version 13. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
 user typed or clicked. They talk over a Unix socket.
 
 - **Socket:** `$XDG_RUNTIME_DIR/abel.sock`, created by the core with mode 600. Start the core with
@@ -138,7 +138,8 @@ Since version 6. The full panel's pages are described by the core and drawn by t
     the same value, is answered with `settings_done` or an `error` that names the field, and never asks.
   - Every field has a `control`: `switch`, `segment` (a few short choices side by side), `pick` (choices as
     cards: `options`, each `{value, title, help, tone}`, tone `out` for one that sends data off the machine),
-    `slider` (with `min`, `max`, `step`, `unit`), `chips` (a list, one chip per item), `list` (a drop-down),
+    `slider` (with `min`, `max`, `step`, `unit`), `meter` (since version 13: a mark on the microphone's live
+    level meter, with `min`, `max`, `step`; 0 means automatic), `chips` (a list, one chip per item), `list` (a drop-down),
     `text`, `number` or `secret`; and `badges`: `asks_first` (a change in some direction shows a card) and
     `restart` (it takes effect when the voice service restarts).
 - Every text is one plain line of at most 300 characters; a block has at most 200 rows and says how many more
@@ -298,6 +299,32 @@ becomes `{"type": "heard", "text": "..."}`. The avatar shows that text as the us
 run as a command. After answering, the core hands the answer to the voice service's own socket
 (`abel-voice.sock`: `{"type": "speak", "text": ..., "spoken": true|false}`), which decides by its settings
 whether to say it. `Not in this version yet` no longer lists the `listening` and `speaking` states.
+
+### How loud the microphone is (protocol 13)
+
+So that the user can see she hears them, the voice service tells how loud the microphone is, as a place on
+a meter from 0 to 1 (a logarithmic scale: a quiet room sits near 0, speech in the middle and above).
+
+- **To the core.** A connection to the notice socket whose first line is
+  `{"type": "voice_levels", "source": "talk"|"meter"}` stays open, and every line after it is one number
+  (`0.412`). `talk`: a request is being listened to; what is not speech (below the sensitivity mark, or below
+  the learnt room) is sent as `0`. `meter`: the Voice page shows its meter; the level is sent as it is. The
+  core ends the line at the first thing that is not a number from 0 to 1, after 2 s of silence, after 45 s
+  (`talk`) or 330 s (`meter`), when no avatar is connected, and for `meter` when no avatar asked for it. It
+  listens to one line of each kind at a time and answers nothing.
+- **To the avatar.** `{"type": "level", "source": "talk"|"meter", "value": 0.412}`, at most about twenty a
+  second. When a `talk` line ends the avatar gets `{"type": "level", "source": "talk", "value": 0, "over": true}`:
+  the microphone has closed.
+- **The meter is asked for.** `{"type": "meter", "on": true|false}` (the avatar's own connection only) while
+  the Voice page shows the meter. The core passes it to the voice service (`{"type": "meter", "action":
+  "start"|"stop"}` on its socket), which opens the microphone for loudness only, recognises and keeps
+  nothing, and stops by itself after five minutes or when the core stops taking the levels. The core also
+  stops it when the avatar disconnects.
+- A level is shown and forgotten: it is not logged, reaches no model and can start nothing.
+
+The avatar draws the `talk` levels as the bars of the listening pill (a layer surface `abel-listen`, bottom
+middle of the monitor in use, no keyboard, no clicks), which shows from the `listening` state until her
+answer starts, and the `meter` levels on the Voice page under the sensitivity mark.
 
 - Since version 6, `heard` may carry `"answer": true|false`: the core adds it only for a plain yes or no that was
   said after the user's key and reported by the voice service's own process. The avatar applies it only to the

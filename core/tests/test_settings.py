@@ -369,7 +369,7 @@ def test_every_voice_setting_is_listed_with_its_value_and_never_asks(files, home
     files.voice.write_text("# mine\n" + VOICE_TOML)
     fields = voice_fields(files, home)
     assert set(fields) == {f"voice.{k}" for k in ("sound", "blip_pitch", "voice", "volume", "pace", "expression", "speak", "wake_word", "microphone", "model", "words",
-                                                    "eleven_voice", "eleven_model", "eleven_monthly_chars")}  # fmt: skip
+                                                    "sensitivity", "eleven_voice", "eleven_model", "eleven_monthly_chars")}  # fmt: skip
     assert (fields["voice.sound"].value, fields["voice.volume"].value, fields["voice.speak"].value) == ("blips", 0.4, "all")
     assert fields["voice.pace"].value == 1.0 and fields["voice.wake_word"].value is False and fields["voice.microphone"].value is None  # what applies when not written
     assert fields["voice.sound"].choices == ("blips", "voice", "elevenlabs") and fields["voice.speak"].choices == ("spoken", "all", "none")
@@ -406,11 +406,26 @@ def test_the_core_and_the_voice_service_agree_on_the_keys() -> None:
 
     source = (Path(__file__).parents[2] / "voice/src/abel_voice/engines.py").read_text()
     known = set(re.findall(r'"([a-z_]+)"', re.search(r"unknown = set\(data\) - \{([^}]*)\}", source).group(1)))
-    assert known == {spec.key for spec in settings._VOICE_SPECS} and len(known) == 14
+    assert known == {spec.key for spec in settings._VOICE_SPECS} and len(known) == 15
     for name, pattern in [("_VOICE_RE", settings._VOICE_NAME), ("_SOURCE_RE", settings._SOURCE_NAME)]:
         assert re.search(rf'^{name} = re\.compile\(r"(.*)"\)$', source, re.M).group(1) == pattern.pattern, name
     assert re.search(r'^_WORD_RE = re\.compile\(r"(.*)"\)$', source, re.M).group(1) == settings._HEARD_WORD.pattern
     assert "MAX_WORDS = 40" in source and {spec.key: spec.limits for spec in settings._VOICE_SPECS}["words"] == (0, 40)
+    hearing = (Path(__file__).parents[2] / "voice/src/abel_voice/hearing.py").read_text()
+    assert "SENSITIVITY_HIGH = 0.95 " in hearing and {spec.key: spec.limits for spec in settings._VOICE_SPECS}["sensitivity"] == (0, 0.95)
+
+
+def test_the_microphone_sensitivity_is_a_mark_that_never_asks(files, home) -> None:
+    files.voice.write_text(VOICE_TOML)
+    assert voice_fields(files, home)["voice.sensitivity"].value == 0.0  # not written: she learns the room
+    planned = settings.plan(files, home, "voice.sensitivity", 0.45)
+    assert planned.widens is False  # it changes what she takes for speech, not what she may do
+    settings.write(planned)
+    assert "sensitivity = 0.45" in files.voice.read_text() and voice_fields(files, home)["voice.sensitivity"].value == 0.45
+    for bad in (0.99, -0.1, "high", True):
+        with pytest.raises(settings.SettingsError) as refused:
+            settings.plan(files, home, "voice.sensitivity", bad)
+        assert refused.value.code == "bad_value"
 
 
 def test_the_words_she_should_know_are_a_checked_list(files, home) -> None:

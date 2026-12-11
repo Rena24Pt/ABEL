@@ -46,7 +46,7 @@ from abel_core.tools.base import ConfirmRequest, PermissionLevel
 from abel_core.text import sanitize
 from abel_core.tools import system as system_tools
 
-PROTOCOL = 12
+PROTOCOL = 13
 MAX_TYPED_CHARS = 200  # how much typed text a suggestion request may carry
 CONTEXT_SIZE_TTL_S = 30.0
 MAX_LINE_BYTES = 64 * 1024
@@ -67,6 +67,9 @@ SESSION_EVENTS_PER_MINUTE = 120
 PANEL_EVENTS_PER_MINUTE = 30
 STATUS_EVERY_S = 2.0  # how often a watching panel is told the brain, the model and the GPU memory
 STATUS_MODEL_TTL_S = 10.0  # the model server is asked which model is loaded at most this often
+LEVELS_AT_MOST_S = {"talk": 45.0, "meter": 330.0}  # a line of levels is dropped after this long, whoever sends it
+LEVEL_WAIT_S = 2.0  # a line that sends nothing for this long is dropped
+LEVEL_GAP_S = 0.045  # at most about twenty levels a second reach the avatar
 VOICE_ANSWER_TIMEOUT_S = 0.5  # the voice only has to say what it will do; an answer never waits longer for it
 VOICE_TROUBLE_AFTER_S = 16.0  # after the answer's speech bubble has gone
 
@@ -332,6 +335,23 @@ class _AttachPart(_Strict):
     data: str = Field(max_length=64_000)
 
 
+class _Levels(_Strict):
+    """The first line of a line of levels from the voice service: how loud the microphone is, as a
+    place on a meter (0 to 1), one number per line from then on. ``talk``: a request is being
+    listened to; ``meter``: the settings page shows its meter. Passed to the avatar, never logged."""
+
+    type: Literal["voice_levels"]
+    source: Literal["talk", "meter"]
+
+
+class _Meter(_Strict):
+    """The avatar shows the microphone's meter (or stopped showing it): the voice service is asked
+    to send the levels meanwhile."""
+
+    type: Literal["meter"]
+    on: bool
+
+
 class _Watch(_Strict):
     """The avatar's full panel is open (or closed again): send it the readouts meanwhile."""
 
@@ -343,9 +363,9 @@ _INCOMING = {"user_message": _UserMessage, "confirm_response": _ConfirmResponse,
              "complete": _Complete, "notify": _Notify, "voice": _Voice, "session": _SessionEvent,
              "settings_get": _SettingsGet, "settings_set": _SettingsSet, "key_set": _KeySet,
              "panel": _Panel, "watch": _Watch, "page_get": _PageGet, "attach_part": _AttachPart, "overlay": _Overlay,
-             "direct_message": _Direct, "quick_get": _QuickGet}  # fmt: skip
+             "direct_message": _Direct, "quick_get": _QuickGet, "voice_levels": _Levels, "meter": _Meter}  # fmt: skip
 # What only the avatar's own connection may send; the notice socket refuses these.
-_MAIN_ONLY = (_SettingsGet, _SettingsSet, _KeySet, _PageGet, _AttachPart, _Direct, _QuickGet)
+_MAIN_ONLY = (_SettingsGet, _SettingsSet, _KeySet, _PageGet, _AttachPart, _Direct, _QuickGet, _Meter)
 
 
 def _parse(line: bytes) -> _Strict | None:
@@ -414,7 +434,8 @@ class _IpcConfirmer:
 
     def __init__(self, link: _Link, timeout_s: float, watching: Callable[[_Link, bool], None] | None = None,
                  page: Callable[[_Link, _PageGet], None] | None = None,
-                 quick: Callable[[_Link], None] | None = None) -> None:  # fmt: skip
+                 quick: Callable[[_Link], None] | None = None, meter: Callable[[bool], None] | None = None) -> None:  # fmt: skip
+        self._meter = meter  # and the microphone's meter may be closed
         self._link = link
         self._timeout_s = timeout_s
         self._watching = watching  # the panel may start or stop watching while a card is open
@@ -449,6 +470,8 @@ class _IpcConfirmer:
                 self._page(self._link, message)
             elif isinstance(message, _QuickGet) and self._quick is not None:
                 self._quick(self._link)
+            elif isinstance(message, _Meter) and self._meter is not None:
+                self._meter(message.on)
             elif isinstance(message, _ConfirmResponse):
                 self._link.send(_error("nothing_to_confirm", "That is not the confirmation that is open."))
             elif message is None:
@@ -494,6 +517,8 @@ class IpcServer:
         self._avatar: _Link | None = None  # the connected avatar, for notices
         self.voice_path = Path(voice_path) if voice_path is not None else None
         self._voice_times: list[float] = []
+        self._level_lines: set[str] = set()  # the kinds of level line that are open now: one of each at most
+        self._metering = False  # the avatar asked for the microphone's meter
         self.sessions = Sessions()  # coding agents at work elsewhere on this PC, as they report themselves
         self._session_times: list[float] = []
         self._notice_times: list[float] = []
@@ -596,6 +621,9 @@ class IpcServer:
             if isinstance(message, _Voice):
                 link.send(self._voice_event(message, pid))
                 return
+            if isinstance(message, _Levels):
+                self._pass_levels(link, message.source)
+                return
             if isinstance(message, _SessionEvent):
                 link.send(self._session_event(message))
                 return
@@ -676,13 +704,14 @@ class IpcServer:
                 self._avatar = link
                 self._brain_told = None  # a new avatar knows nothing yet
                 self.agent.audit.log("ipc_connect")
-                self.agent.confirmer = _IpcConfirmer(link, self.confirm_timeout_s, self._watching, self._page, self._quick)
+                self.agent.confirmer = _IpcConfirmer(link, self.confirm_timeout_s, self._watching, self._page, self._quick, self._meter)
                 self._converse(link)
             finally:
                 self.agent.confirmer = DenyAll()
                 self._current = None
                 self._avatar = None
                 self._watching(link, False)  # nobody is looking at the readouts any more
+                self._meter(False)  # nor at the microphone's meter
                 try:
                     self.agent.audit.log("ipc_disconnect")
                 except Exception:  # an unwritable audit log must not keep the lock held
@@ -706,7 +735,7 @@ class IpcServer:
             if line is None:
                 return
             message = _parse(line)
-            if message is None or isinstance(message, (_Notify, _Voice, _SessionEvent)):  # those have a socket of their own
+            if message is None or isinstance(message, (_Notify, _Voice, _SessionEvent, _Levels)):  # those have a socket of their own
                 link.send(_error("bad_message", "That message is not valid."))
             elif isinstance(message, _ConfirmResponse):
                 link.send(_error("nothing_to_confirm", "There is no open confirmation."))
@@ -723,6 +752,8 @@ class IpcServer:
                 link.send(_error("bad_message", "That message is not valid."))  # it comes over the notice socket
             elif isinstance(message, _Watch):
                 self._watching(link, message.on)
+            elif isinstance(message, _Meter):
+                self._meter(message.on)
             elif isinstance(message, _PageGet):
                 self._page(link, message)
             elif isinstance(message, _QuickGet):
@@ -948,6 +979,57 @@ class IpcServer:
         if isinstance(pace, bool) or not isinstance(pace, (int, float)) or not 1.0 <= pace <= 200.0:
             return None
         return float(pace)
+
+    def _pass_levels(self, link: _Link, source: str) -> None:
+        """Pass a line of levels on to the avatar: a number from 0 to 1 per line, until the sender
+        stops, sends something else, or has had its time. A level is shown and forgotten: it is not
+        logged, reaches no model and can start nothing."""
+        with self._notice_lock:
+            if source in self._level_lines:
+                return  # one line of each kind: a second sender is not listened to
+            self._level_lines.add(source)
+        started, last = time.monotonic(), 0.0
+        try:
+            while not self._closed and time.monotonic() - started < LEVELS_AT_MOST_S[source]:
+                try:
+                    line = link.read_line(LEVEL_WAIT_S)
+                except (TimeoutError, _TooLong):
+                    break
+                if line is None or len(line) > 12:
+                    break
+                try:
+                    value = float(line.decode("ascii"))
+                except (UnicodeDecodeError, ValueError):
+                    break
+                if not 0.0 <= value <= 1.0:  # also: not a number at all
+                    break
+                avatar, now = self._avatar, time.monotonic()
+                if avatar is None or (source == "meter" and not self._metering):
+                    break  # nobody to show it to: the sender finds its line closed and stops
+                if now - last < LEVEL_GAP_S:
+                    continue
+                last = now
+                try:
+                    avatar.send({"type": "level", "source": source, "value": round(value, 3)})
+                except OSError:
+                    break
+        finally:
+            with self._notice_lock:
+                self._level_lines.discard(source)
+            avatar = self._avatar
+            if source == "talk" and avatar is not None:
+                try:
+                    avatar.send({"type": "level", "source": "talk", "value": 0.0, "over": True})  # the microphone has closed
+                except OSError:
+                    pass
+
+    def _meter(self, on: bool) -> None:
+        """The avatar shows the microphone's meter, or no longer does: tell the voice service."""
+        if on == self._metering and not on:
+            return
+        self._metering = on
+        if self.voice_path is not None:
+            self._ask_voice({"type": "meter", "action": "start" if on else "stop"})
 
     def _ask_voice(self, request: dict[str, Any]) -> dict[str, Any] | None:
         """One request to the voice service and its answer; None when it is not there."""
@@ -1262,7 +1344,7 @@ class IpcServer:
         log = self.agent.audit.log
         if planned.widens or always_ask:
             request = ConfirmRequest(uuid.uuid4().hex[:12], "setting", PermissionLevel.CHANGE, planned.summary, planned.details)
-            approved = _IpcConfirmer(link, self.confirm_timeout_s, self._watching, self._page, self._quick).confirm(request) is True
+            approved = _IpcConfirmer(link, self.confirm_timeout_s, self._watching, self._page, self._quick, self._meter).confirm(request) is True
             link.send({"type": "state", "value": self._at_ease()})
             if not approved:
                 log("setting_refused", field=planned.field, code="declined")

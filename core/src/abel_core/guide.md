@@ -452,7 +452,14 @@ Talking to ABEL and hearing her answer. Everything runs on this PC.
   recogniser is told them beforehand and then hears and spells them right. Her brain is also told when a
   request was spoken, so that a word that only sounds right ("our" for "hour") is read as what you meant.
   A bigger hearing model (`small.en`, same page) hears better and takes about a second and a half longer.
-  While she listens after "Abel, listen" (or the key) her card says so. To check how she hears you, run
+  While she listens after "Abel, listen" (or the key) a pill at the bottom of the screen says LISTENING and
+  its bars follow your voice; it says THINKING until her answer starts.
+  **When she hears your headphones:** Settings → Voice → "Microphone sensitivity" shows how loud the
+  microphone is right now, with a mark on it. Sound left of the mark is ignored: by her when she listens
+  to a request, by her spoken commands, and by the pill's bars. Drag the mark, or press "Set it for me":
+  stay silent with your headphones playing, then say a sentence, and she proposes a mark between the two.
+  With the mark at the far left she learns how loud the room is herself (`sensitivity = 0` in `voice.toml`).
+  The meter needs the microphone while that page is open: only loudness is read, nothing is recognised or kept. To check how she hears you, run
   `abel-voice try`: it listens for 45 seconds and prints which phrases it found; nothing is recorded.
 - **Settings** are in `voice.toml` next to the other settings files (all optional):
 

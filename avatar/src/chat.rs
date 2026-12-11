@@ -39,6 +39,8 @@ const MAX_ENTRIES: usize = 60;
 const TYPING_LEAD_MS: u64 = 90;
 const MAX_REMEMBERED_INPUTS: usize = 30;
 const RETRY_SECONDS: u32 = 3;
+/// How often the core is asked again for the microphone's levels while the meter stays on screen.
+const METER_AGAIN: std::time::Duration = std::time::Duration::from_secs(240);
 
 const CSS: &str = "
 @keyframes abel-in { from { opacity: 0; } to { opacity: 1; } }
@@ -142,6 +144,8 @@ pub enum Body {
     Corner,
     /// The user's key, or a script: show or hide her, or open the chat line.
     Overlay(overlay::Event),
+    /// How loud the user's voice is while she listens (0 to 1), and whether the microphone has closed.
+    Level(f32, bool),
     /// The brain that answers changed: her colour follows.
     Colour(overlay::Colour),
     /// A word of her answer was just spoken.
@@ -288,6 +292,9 @@ pub struct Chat {
     /// Which corner she is in (for the behaviour page), and whether her overlay wants the readouts.
     corner_left: Cell<bool>,
     overlay_watches: Cell<bool>,
+    /// The core was asked for the microphone's levels (the Voice page's meter is on screen).
+    metering: Cell<bool>,
+    meter_turn: Cell<u32>,
     watching: Cell<bool>,
     /// The typed command whose menu is awaited: its line in the log is taken away when the menu
     /// opens, because the command that really runs is the one picked.
@@ -647,6 +654,8 @@ impl Chat {
             page_blocks: RefCell::new(Vec::new()),
             corner_left: Cell::new(false),
             overlay_watches: Cell::new(false),
+            metering: Cell::new(false),
+            meter_turn: Cell::new(0),
             watching: Cell::new(false),
             asked_bubble: RefCell::new(None),
             key_for: RefCell::new(None),
@@ -971,6 +980,7 @@ impl Chat {
     fn become_small(&self) {
         self.leave_full();
         self.panel_size.set(panel::Size::Small);
+        self.sync_meter();
         self.show_entries();
         self.stay();
         self.place(self.place.get()); // its own corner again
@@ -1004,6 +1014,30 @@ impl Chat {
         let wanted = self.overlay_watches.get() || self.panel_size.get() == panel::Size::Full;
         if self.watching.replace(wanted) != wanted {
             self.send(&ToCore::Watch { on: wanted });
+        }
+    }
+
+    /// Ask the core for the microphone's levels while the Voice page shows its meter, and stop when
+    /// it does not: the microphone is open for the meter only as long as someone looks at it.
+    fn sync_meter(&self) {
+        let wanted = self.panel_size.get() == panel::Size::Full && self.tab.get() == Tab::Voice && crate::meter::built();
+        if self.metering.replace(wanted) == wanted {
+            return;
+        }
+        self.send(&ToCore::Meter { on: wanted });
+        let turn = self.meter_turn.get().wrapping_add(1);
+        self.meter_turn.set(turn);
+        if wanted {
+            // The voice service closes the microphone by itself after a few minutes, in case nobody
+            // tells it to: while the page stays up, it is asked again before that.
+            let weak = self.me.borrow().clone();
+            glib::timeout_add_local(METER_AGAIN, move || match weak.upgrade() {
+                Some(chat) if chat.metering.get() && chat.meter_turn.get() == turn => {
+                    chat.send(&ToCore::Meter { on: true });
+                    glib::ControlFlow::Continue
+                }
+                _ => glib::ControlFlow::Break,
+            });
         }
     }
 
@@ -1050,6 +1084,8 @@ impl Chat {
             return;
         }
         if changed {
+            crate::meter::forget();
+            self.sync_meter();
             self.show_side(None); // a page's drawer goes with the page
             self.side_open.set(false);
             self.page_said.replace(String::new());
@@ -1096,6 +1132,7 @@ impl Chat {
             }
         };
         let chosen = pages::chosen_card(self.card_chosen.borrow().get(page).map(String::as_str), blocks);
+        crate::meter::forget(); // the page is drawn anew: a meter on it says so itself
         let built = page_view::build(blocks, &chosen, &own, &self.page_said.borrow(), self.saved.borrow().is_some(), self.side_open.get(), chars, &open, &tell);
         self.show_side(if self.side_open.get() { page_view::side(blocks, &tell) } else { None });
         page_view::retype(&built, &drafts);
@@ -1106,6 +1143,7 @@ impl Chat {
         }
         let adjustment = self.page.vadjustment();
         glib::idle_add_local_once(move || adjustment.set_value(at));
+        self.sync_meter();
     }
 
     /// Something was pressed or changed on a page. A button's line goes the way a typed line goes.
@@ -1415,6 +1453,7 @@ impl Chat {
         self.drop_picker();
         self.answer(false);
         let was = self.panel_size.replace(panel::Size::Closed);
+        self.sync_meter();
         self.stay(); // closed: no timer
         if was == panel::Size::Full {
             self.leave_full();
@@ -2408,6 +2447,8 @@ impl Chat {
                 // A new connection knows nothing: if something shows the readouts, ask for them again.
                 self.watching.set(false);
                 self.sync_watch();
+                self.metering.set(false);
+                self.sync_meter();
                 self.set_tag(Tag::Standby, "");
                 self.tell_body(Body::Mood(Mood::Idle));
                 if let Some(text) = self.say_first.take() {
@@ -2428,6 +2469,11 @@ impl Chat {
                     self.entry.set_position(-1);
                 }
             }
+            FromCore::Level { source, value, over } => match source.as_str() {
+                "talk" => self.tell_body(Body::Level(value, over)),
+                "meter" if self.metering.get() => crate::meter::level(value),
+                _ => {}
+            },
             FromCore::Step { request_id, kind, text, tool, ok, ms, about, cut } => self.step(&request_id, &kind, &text, &tool, ok, ms, &about, cut),
             FromCore::State { value } => {
                 if !matches!(value.as_str(), "thinking" | "confirm_request" | "speaking" | "listening") {

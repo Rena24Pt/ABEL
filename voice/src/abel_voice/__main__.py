@@ -9,6 +9,7 @@ and from ABEL's core) and tells the core what it hears through the core's notice
     {"type": "hush"}                                          stop talking and listening
     {"type": "status"}
     {"type": "reload"}                                        read voice.toml again (after a change)
+    {"type": "meter", "action": "start"|"stop"}              the microphone's level, for the settings page
 
 Every request gets one line back: ``{"ok": true, "state": "idle"|"listening"|"speaking"}``.
 The socket is the user's own (mode 600, peer checked); nothing here runs a command from a
@@ -83,6 +84,31 @@ def report_to_core(event: str, text: str | None, by: str | None = None) -> None:
         pass
 
 
+class LevelLine:
+    """One connection to the core for as long as levels are sent: a first line that says what they
+    are for, then a number per line. Sending never waits: a level that cannot go at once is dropped."""
+
+    def __init__(self, source: str) -> None:
+        self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            self._sock.settimeout(1)
+            self._sock.connect(str(runtime_dir() / CORE_SOCKET_NAME))
+            self._sock.sendall(json.dumps({"type": "voice_levels", "source": source}).encode("utf-8") + b"\n")
+            self._sock.setblocking(False)
+        except OSError:
+            self._sock.close()
+            raise
+
+    def send(self, value: float) -> None:
+        try:
+            self._sock.send(f"{value:.3f}\n".encode("ascii"))
+        except BlockingIOError:
+            pass  # the core is busy: this level is not worth waiting for
+
+    def close(self) -> None:
+        self._sock.close()
+
+
 def overlay_to_core(action: str) -> None:
     """Ask the core to show or hide her (what ``abel show`` and ``abel hide`` do). Silent when the core is not there."""
     try:
@@ -131,6 +157,8 @@ def answer(voice: Voice, line: bytes) -> dict:
         return {"ok": True, "state": voice.status()}
     if kind == "status" and set(request) == {"type"}:
         return {"ok": True, "state": voice.status()}
+    if kind == "meter" and request.get("action") in ("start", "stop") and set(request) == {"type", "action"}:
+        return {"ok": True, "state": voice.meter(request["action"])}
     if kind == "reload" and set(request) == {"type"}:
         # The settings file was changed (by the control panel): read it again. It reads its own file
         # and nothing it is told; what went wrong is in the service's log, not in the answer.
@@ -325,7 +353,7 @@ def main() -> int:
         new = Config.load()
         return {"mouth": Mouth(new.voice, pace=new.pace, expression=new.expression), "speaker": Speaker(new.volume),
                 "blipper": Blipper(new.blip_pitch) if new.sound == "blips" else None, "speak": new.speak,
-                "microphone": lambda: Microphone(new.microphone), "words": new.words,
+                "microphone": lambda: Microphone(new.microphone), "words": new.words, "sensitivity": new.sensitivity,
                 "restart": new.wake_word != config.wake_word or new.model != config.model}  # fmt: skip
 
     spotter = None
@@ -338,7 +366,7 @@ def main() -> int:
             print("abel-voice: her spoken commands are switched on but the keyword model is not installed. Run:  abel-voice install keywords", file=sys.stderr, flush=True)
     voice = Voice(ears=Ears(config.model, words=config.words), mouth=Mouth(config.voice, pace=config.pace, expression=config.expression), microphone=lambda: Microphone(config.microphone),
                   speaker=Speaker(config.volume), report=report_to_core, sound_file=sound_file, speak=config.speak, wake_word=config.wake_word,
-                  spotter=spotter, overlay=overlay_to_core,
+                  spotter=spotter, overlay=overlay_to_core, levels=LevelLine, sensitivity=config.sensitivity,
                   blipper=Blipper(config.blip_pitch) if config.sound == "blips" else None, reload=again)  # fmt: skip
     stop = threading.Event()
 

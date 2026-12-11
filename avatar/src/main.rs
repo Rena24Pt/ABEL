@@ -18,6 +18,8 @@
 mod bubble;
 mod chat;
 mod hypr;
+mod listen;
+mod meter;
 mod orb;
 mod overlay;
 mod page_view;
@@ -44,8 +46,6 @@ use overlay::{Event, Shown};
 const APP_ID: &str = "dev.abel.avatar";
 const USAGE: &str = "usage: abel-avatar [--show] [--chat] [--say TEXT] [--type TEXT] [--page NAME]";
 /// How long her "trouble" look lasts after something went wrong.
-const LISTENING_HEADING: &str = "listening";
-const LISTENING_TEXT: &str = "Go ahead, I'm listening.";
 const TROUBLE_FOR: Duration = Duration::from_secs(6);
 
 const CSS: &str = "
@@ -89,8 +89,8 @@ struct Abel {
     shown: Cell<Shown>,
     remembered: RefCell<state::Remembered>,
     mood: Cell<chat::Mood>,
-    /// Her card says that she is listening (and nothing has replaced that yet).
-    listening_card: Cell<bool>,
+    /// The pill at the bottom of the screen while the microphone is open for a request.
+    pill: Rc<listen::Pill>,
     trouble: RefCell<Option<glib::SourceId>>,
 }
 
@@ -137,7 +137,7 @@ impl Abel {
             shown: Cell::new(Shown::default()),
             remembered: RefCell::new(remembered),
             mood: Cell::new(chat::Mood::Idle),
-            listening_card: Cell::new(false),
+            pill: listen::Pill::new(app),
             trouble: RefCell::new(None),
         });
         abel.chat.set_corner(abel.remembered.borrow().corner_left);
@@ -289,7 +289,9 @@ impl Abel {
                     self.place_chat();
                 }
             }
+            chat::Body::Level(value, over) => self.pill.level(value, over),
             chat::Body::Colour(colour) => {
+                self.pill.set_colour(colour);
                 self.orb.set_colour(colour);
                 inside.set_colour(colour);
             }
@@ -311,7 +313,6 @@ impl Abel {
                 if !self.shown.get().visible {
                     self.happened(if say.stay { Event::Notice } else { Event::Voice });
                 }
-                self.listening_card.set(false);
                 self.place_bubble();
                 self.bubble.say(say);
             }
@@ -338,17 +339,13 @@ impl Abel {
                 if mood == chat::Mood::Listening {
                     self.happened(Event::Voice); // she is there while she listens
                 }
-                // The microphone is open: her card says so, because appearing alone looks the same as
-                // "Abel, appear". It is replaced by what she heard, or taken away when she heard nothing.
-                if mood == chat::Mood::Listening && !self.chat.is_open() {
-                    self.place_bubble();
-                    self.bubble.say(bubble::Say { heading: Some(LISTENING_HEADING.into()), text: Some(LISTENING_TEXT.into()), ..Default::default() });
-                    self.listening_card.set(true);
-                } else if self.listening_card.replace(false) {
-                    self.bubble.hide();
-                    if mood == chat::Mood::Idle {
-                        self.happened(Event::VoiceOver); // nothing was said: she goes as she came
-                    }
+                // The microphone is open: the pill at the bottom of the screen says so and follows the
+                // user's voice (appearing alone looks the same as "Abel, appear"). It stays while she
+                // thinks about what she heard and goes when her answer starts, or when she heard nothing.
+                let (was, now) = (self.pill.phase(), listen::after(self.pill.phase(), mood));
+                self.pill.show(now, self.monitor().map(|(monitor, _)| monitor).as_ref());
+                if was == Some(listen::Phase::Listening) && mood == chat::Mood::Idle {
+                    self.happened(Event::VoiceOver); // nothing was said: she goes as she came
                 }
                 self.mood.set(mood);
                 let look = match mood {
