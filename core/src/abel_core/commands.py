@@ -315,13 +315,32 @@ def _direct_command(agent: Agent, line: str, out: TextIO) -> None:
         problem = chat.set(key, value)
         agent.audit.log("direct_setting", key=sanitize(key)[:40], ok=problem is None)  # the value stays out: a system text is the owner's writing
         print(sanitize(problem) if problem else f"Direct chat: {key} is now {dict((k, v) for k, v, _ in chat.described())[key]}.", file=out)
+    elif verb in ("load", "unload") and (verb == "load") == bool(more.strip()):
+        # The model in the server's memory, changed from the direct chat's page. ABEL's own brain is
+        # not told: a brain that names its model takes it back with its next question.
+        manager = getattr(agent, "models", None)
+        if manager is None:
+            print("No model server is set up that can load a model.", file=out)
+            return
+        try:
+            if verb == "load":
+                model = manager.switch(more.strip())
+                print(f"{sanitize(model.id)} is loaded. The direct chat talks to it now.", file=out)
+            else:
+                manager.unload()
+                print("The model is unloaded: its memory is free.", file=out)
+            agent.audit.log("direct_model", action=verb, model=sanitize(more.strip())[:60], ok=True)
+        except Exception as exc:  # noqa: BLE001  (ModelError and whatever the server did)
+            agent.audit.log("direct_model", action=verb, model=sanitize(more.strip())[:60], ok=False)
+            print(sanitize(str(exc))[:300] or "The model server refused.", file=out)
     elif not rest.strip():
         print("The direct chat talks straight to the local model: no persona, no tools, no memory.", file=out)
         for key, shown, what in chat.described():
             print(f"  {key}: {sanitize(shown)[:80]}  ({what})", file=out)
-        print("Change one with /direct set KEY VALUE ('default' unsets it); /direct clear forgets its conversation.", file=out)
+        print("Change one with /direct set KEY VALUE ('default' unsets it); /direct clear forgets its conversation;", file=out)
+        print("/direct load NAME and /direct unload change the model in memory.", file=out)
     else:
-        print("Usage: /direct [set KEY VALUE | clear]", file=out)
+        print("Usage: /direct [set KEY VALUE | clear | load NAME | unload]", file=out)
 
 
 def _server_command(agent: Agent, line: str, out: TextIO) -> None:

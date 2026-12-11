@@ -412,3 +412,66 @@ def test_her_own_requests_carry_the_kept_sampling(server: _Server, tmp_path: Pat
     llm.chat([{"role": "user", "content": "hi"}])
     sent = server.posts("/v1/chat/completions")[-1]
     assert sent["temperature"] == 0.4 and "top_p" not in sent
+
+
+# --- loading and unloading from the direct chat's page --------------------------------------------------
+
+
+class _Manager:
+    """Stands in for the model manager: two models, one in memory."""
+
+    def __init__(self) -> None:
+        from abel_core.models import ModelInfo
+
+        self._info, self.loaded, self.can_load, self.did = ModelInfo, "big", True, []
+
+    def list(self):
+        return [self._info(id=name, name=name, status="loaded" if name == self.loaded else "unloaded", current=name == self.loaded) for name in ("big", "other")]
+
+    def switch(self, name: str):
+        from abel_core.models import ModelError
+
+        if name not in ("big", "other"):
+            raise ModelError("not_found", f"There is no model called {name!r}.")
+        self.loaded = name
+        self.did.append(("load", name))
+        return self.list()[("big", "other").index(name)]
+
+    def unload(self) -> None:
+        self.loaded = None
+        self.did.append(("unload", ""))
+
+
+def test_a_model_is_loaded_and_unloaded_from_the_direct_page_without_telling_her_brain(running, server: _Server) -> None:
+    agent, tmp_path = running
+    agent.models = manager = _Manager()
+    remembered = getattr(agent.llm, "config", None)
+    bar = pages.build(agent, None, tmp_path, "direct")[0]
+    assert [(a.label, a.run) for a in bar.rows[0].actions] == [("Load other", "/direct load other"), ("Unload", "/direct unload"), ("Clear", "/direct clear")]
+    assert "other is loaded" in run_text_command(agent, "/direct load other") and manager.did == [("load", "other")]
+    assert getattr(agent.llm, "config", None) == remembered  # her own brain was not pointed at it
+    assert [a.label for a in pages.build(agent, None, tmp_path, "direct")[0].rows[0].actions] == ["Load big", "Unload", "Clear"]
+    assert "unloaded" in run_text_command(agent, "/direct unload")
+    assert [a.label for a in pages.build(agent, None, tmp_path, "direct")[0].rows[0].actions] == ["Load big", "Load other", "Clear"]
+    assert "no model called" in run_text_command(agent, "/direct load nowhere")
+    for wrong in ("/direct load", "/direct unload now"):
+        assert "Usage" in run_text_command(agent, wrong)
+    log = [json.loads(line) for line in (tmp_path / "audit.jsonl").read_text().splitlines()]
+    assert [(e["action"], e["model"], e["ok"]) for e in log if e["event"] == "direct_model"] == [("load", "other", True), ("unload", "", True), ("load", "nowhere", False)]
+    manager.can_load = False
+    assert [a.label for a in pages.build(agent, None, tmp_path, "direct")[0].rows[0].actions] == ["Clear"]  # a server that cannot: no buttons that would fail
+
+
+def test_every_direct_setting_is_a_request_field_and_is_explained(running, server: _Server) -> None:
+    agent, tmp_path = running
+    side = pages.as_message("direct", pages.build(agent, None, tmp_path, "direct"))["blocks"][1]
+    assert all(len(f["explain"]) > 60 for f in side["fields"]) and len(side["fields"]) == len(direct.SETTINGS) == 12
+    talk = direct.for_agent(agent)
+    for key, value in (("min_p", "0.05"), ("repetition_penalty", "1.1"), ("presence_penalty", "-0.5"), ("frequency_penalty", "0.2"),
+                       ("thinking_temperature", "0.6"), ("reasoning_budget_tokens", "0"), ("seed", "7")):  # fmt: skip
+        assert talk.set(key, value) is None
+    assert talk.set("repetition_penalty", "0") is not None and talk.set("seed", "1.5") is not None
+    talk.ask("hi")
+    sent = server.seen[-1][2]
+    assert {k: sent[k] for k in ("min_p", "repetition_penalty", "presence_penalty", "frequency_penalty", "thinking_temperature", "reasoning_budget_tokens", "seed")} == {
+        "min_p": 0.05, "repetition_penalty": 1.1, "presence_penalty": -0.5, "frequency_penalty": 0.2, "thinking_temperature": 0.6, "reasoning_budget_tokens": 0, "seed": 7}  # fmt: skip

@@ -575,6 +575,13 @@ def _server_tiles(listed: list[Any]) -> list[Block]:
 _DIRECT_SHOWN: dict[str, tuple[str, Any, float | None]] = {
     "temperature": ("Temperature", 0.7, 0.05), "top_p": ("Top P", 1.0, 0.01), "top_k": ("Top K", 0, 1),
     "max_tokens": ("Longest answer, in tokens", None, None), "system": ("System text", "", None),
+    "min_p": ("Min P", 0.0, 0.01), "repetition_penalty": ("Repetition penalty", 1.0, 0.01), "presence_penalty": ("Presence penalty", 0.0, 0.05),
+    "frequency_penalty": ("Frequency penalty", 0.0, 0.05), "thinking_temperature": ("Thinking temperature", 1.0, 0.05),
+    "reasoning_budget_tokens": ("Thinking budget, in tokens", None, None), "seed": ("Seed", None, None),
+}  # fmt: skip
+_DIRECT_EXPLAINED = {
+    "max_tokens": "The most tokens one answer may be, thinking included. A thinking model that runs out before it starts to answer gives nothing: raise this, or lower the thinking budget. Left at default the rest of the context is free.",
+    "system": "A text of your own that the model gets before the conversation: who it should be, how it should answer. Nothing is added to it: no persona, no tools, no memory.",
 }  # fmt: skip
 
 
@@ -598,12 +605,24 @@ def _direct(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
         field = settings.Field(f"direct.{key}", label, "text" if kind == "text" else "number", rests if unset and (slider or kind == "text") else value,
                                help=clean(what, 200), limits=(low, high) if slider else None)  # fmt: skip
         fields.append(field)
-        extras[field.id] = {"unset": unset, "resets": True, "step": step, "unit": ""}
+        explain = _DIRECT_EXPLAINED.get(key) or _EXPLAINED.get(f"sampling.{key}") or _EXPLAINED.get(key)
+        extras[field.id] = {"unset": unset, "resets": True, "step": step, "unit": "", "explain": explain}
     turns = f"{chat.turns} turn" + ("" if chat.turns == 1 else "s")
+    # Loading and unloading from here, by a button: a model each that is installed and not in memory.
+    switches: list[Action] = []
+    manager = getattr(agent, "models", None)
+    try:
+        found = list(manager.list()) if manager is not None else []
+    except Exception:
+        found = []
+    if found and manager.can_load:
+        switches = [Action(f"Load {clean(m.id, 40)}", f"/direct load {m.id}") for m in found[:6] if m.status != "loaded" and m.status != "unavailable"]
+        if any(m.status == "loaded" for m in found):
+            switches.append(Action("Unload", "/direct unload"))
     set_now = " · ".join(f"{key} {shown}" for key, shown, _ in chat.described() if key != "system" and shown != "the model's own")
     return [
         Block("rows", now, f"{turns} · no persona, no tools, no memory · nothing is saved, nothing leaves this machine",
-              rows=(Row("", actions=(Action("Clear", "/direct clear"),)),), summary=set_now or "the model's own sampling", look="bar"),
+              rows=(Row("", actions=(*switches, Action("Clear", "/direct clear"))),), summary=set_now or "the model's own sampling", look="bar"),
         Block("fields", "Sampling", fields=tuple(fields), help="For the direct chat only. What is left at default is not sent.", extras=extras, look="side"),
     ]
 

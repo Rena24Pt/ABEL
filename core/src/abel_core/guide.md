@@ -637,10 +637,13 @@ overlay ever takes the keyboard or a click: you type and click through it as if 
   never shown), add and remove; and the local models, load and unload. Under the local models are the model
   server's own defaults (temperature, idle unload, memory left free: `/server`) as sliders and switches,
   changed through the server's own interface and used from the next load. One marked DEFAULT is not set;
-  Reset hands a value back to the server. DIRECT CHAT, the third page there, talks straight to the local
+  Reset hands a value back to the server. DIRECT CHAT, the last page there, talks straight to the local
   model: no persona, no rules, no tools, no memory. The Sampling button on its top line opens its own sampling
   values and system text beside the conversation (`/direct`); it has its
-  own conversation that is kept nowhere. It never loads a model by itself. SETTINGS: voice (how she sounds and
+  own conversation that is kept nowhere. It never loads a model by itself: the Load and Unload buttons on its
+  top line do (`/direct load NAME`, `/direct unload`), without changing which model her own brain uses. A "?"
+  beside a setting explains it when the pointer rests on it. SERVER, between them, shows what the model server
+  says about itself: speed, requests, the graphics card, and a map of the model's experts. SETTINGS: voice (how she sounds and
   listens), behaviour (how she addresses you, rest mode, her corner), privacy (private places, local-only
   folders, budgets, and what she may do without asking). ACTIVITY: the log of what she did, newest first,
   with today's spend (read-only), and about: services, keys, where the settings files are, and this guide.

@@ -48,6 +48,13 @@ SETTINGS: dict[str, tuple[str, float, float, str]] = {
     "temperature": ("number", 0.0, 2.0, "How freely it chooses words (0: always the likeliest)"),
     "top_p": ("number", 0.01, 1.0, "Choose among the likeliest words that add up to this share"),
     "top_k": ("whole", 0, 200, "Choose among this many likeliest words (0: no limit)"),
+    "min_p": ("number", 0.0, 1.0, "Drop words less than this share as likely as the best one"),
+    "repetition_penalty": ("number", 0.5, 2.0, "Make recently used words less likely (1: off)"),
+    "presence_penalty": ("number", -2.0, 2.0, "Take a fixed amount off words that already appeared (0: off)"),
+    "frequency_penalty": ("number", -2.0, 2.0, "Take more off a word the more often it appeared (0: off)"),
+    "thinking_temperature": ("number", 0.0, 2.0, "A temperature of its own for the thinking"),
+    "reasoning_budget_tokens": ("whole", 0, 100_000, "The most tokens it may think before answering (0: no thinking)"),
+    "seed": ("whole", 0, 2**31 - 1, "Fix the random draws, so the same question gives the same answer"),
     "max_tokens": ("whole", 1, 8192, "The longest answer, in tokens"),
     "system": ("text", 0, MAX_SYSTEM_CHARS, "A system text of your own, sent before the conversation"),
 }

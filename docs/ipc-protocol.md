@@ -387,4 +387,5 @@ The core sends the line to the model server on this machine with that page's con
 (no system prompt unless the owner set one for the page, no tools), and never loads a model for it.
 `thinking` is what a thinking model reasoned first, when the server reports it; it is shown apart and is not
 part of the conversation sent next time. The page's settings and its Clear button are ordinary commands
-(`/direct set KEY VALUE`, `/direct clear`); the model server's defaults are `/server set KEY VALUE`.
+(`/direct set KEY VALUE`, `/direct clear`, and `/direct load NAME` / `/direct unload`, which change the model in the
+server's memory without pointing her own brain at it); the model server's defaults are `/server set KEY VALUE`.
