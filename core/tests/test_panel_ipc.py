@@ -465,3 +465,20 @@ def test_words_are_thinned_too(served) -> None:
     while her.until("words")["text"] != "the last":
         seen += 1
     assert seen <= 3
+
+
+def test_levels_are_taken_only_from_the_voice_service_while_it_runs(served, monkeypatch) -> None:
+    import os
+
+    server, _, tmp_path = served
+    monkeypatch.setattr(ipc, "LEVEL_GAP_S", 0.0)
+    her = Client(tmp_path / "abel.sock")
+    server.voice_pid = lambda: 4_000_000  # the voice service is another process than this one
+    stranger = levels_line(tmp_path, "talk")
+    assert json.loads(stranger.makefile().readline())["code"] == "refused"
+    stranger.close()
+    server.voice_pid = os.getpid  # this process is the voice service
+    line = levels_line(tmp_path, "talk")
+    line.sendall(b"0.500\n")
+    assert her.until("level") == {"type": "level", "source": "talk", "value": 0.5}
+    line.close()

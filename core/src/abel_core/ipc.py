@@ -626,6 +626,13 @@ class IpcServer:
                 link.send(self._voice_event(message, pid))
                 return
             if isinstance(message, _Levels):
+                # While the voice service runs as its unit, only its own process is believed about the
+                # microphone: another program of the user's could otherwise hold the line and show
+                # words of its own in the pill. (No such unit running: a voice service started by hand.)
+                service = self.voice_pid()
+                if service is not None and pid != service:
+                    link.send(_error("refused", "Only the voice service reports levels."))
+                    return
                 self._pass_levels(link, message.source)
                 return
             if isinstance(message, _SessionEvent):
@@ -848,6 +855,7 @@ class IpcServer:
         host = sanitize((brain.url or "").split("://", 1)[-1].split("/", 1)[0].split("@")[-1])[:80]
         if brain.location == "local":
             model = "unknown (the model server did not answer)"
+            self._cold = False
             try:
                 if agent.models is not None:
                     found = agent.models.list()

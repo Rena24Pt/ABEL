@@ -43,6 +43,7 @@ MAX_HISTORY_CHARS = 24000  # of earlier turns sent along, when the model's conte
 HISTORY_SHARE, CHARS_A_TOKEN = 0.7, 3  # with a known context: earlier turns may fill this share of it (a token is at least about three characters)
 MAX_SYSTEM_CHARS = 2000
 MAX_THINKING_CHARS = 4000
+REFUSED = (400, 413, 422)  # the request itself was not taken
 MAX_STREAM_BYTES = 4_000_000  # of one streamed answer, as sent
 DEFAULT_TIMEOUT_S = 180.0
 THIS_MACHINE = ("127.0.0.1", "localhost", "::1")
@@ -332,17 +333,24 @@ class Direct:
         kept = list(self._history)
         while kept and sum(len(q) + len(a) for q, a in kept) > room:
             kept.pop(0)
-        messages: list[dict[str, str]] = []
-        if self._settings.get("system"):
-            messages.append({"role": "system", "content": self._settings["system"]})
-        for asked, answered in kept:
-            messages += [{"role": "user", "content": asked}, {"role": "assistant", "content": answered}]
-        messages.append({"role": "user", "content": question})
-        body: dict[str, Any] = {"model": model, **{k: SENT_AS.get(k, {}).get(v, v) for k, v in self._settings.items() if k != "system"}, "messages": messages}
-        if on_piece is not None:
-            status, data = _streamed(self._root + "/chat/completions", body, self._timeout, on_piece)
-        else:
-            status, data = _fetch(self._root + "/chat/completions", body, self._timeout)
+        while True:
+            messages: list[dict[str, str]] = []
+            if self._settings.get("system"):
+                messages.append({"role": "system", "content": self._settings["system"]})
+            for asked, answered in kept:
+                messages += [{"role": "user", "content": asked}, {"role": "assistant", "content": answered}]
+            messages.append({"role": "user", "content": question})
+            body: dict[str, Any] = {"model": model, **{k: SENT_AS.get(k, {}).get(v, v) for k, v in self._settings.items() if k != "system"}, "messages": messages}
+            if on_piece is not None:
+                status, data = _streamed(self._root + "/chat/completions", body, self._timeout, on_piece)
+            else:
+                status, data = _fetch(self._root + "/chat/completions", body, self._timeout)
+            if status not in REFUSED or not kept:
+                break
+            # Refused as it is (most likely too long for the context: text can take more tokens than
+            # its length suggests). The older half of the conversation leaves and it is asked again,
+            # so a full conversation never ends in a page that refuses every line.
+            kept = kept[(len(kept) + 1) // 2 :]
         if status == 0:
             return Reply(error="unreachable", model=model)
         if status != 200 or not isinstance(data, dict):
@@ -444,9 +452,10 @@ class ServerSettings:
 
     def set(self, key: str, text: str) -> str | None:
         """Change one of them ('default' unsets it). Returns why not, or None when the server took it."""
-        kind = SERVER_KEYS.get(key)
+        kind = SERVER_KEYS.get(key) or (("whole" if SAMPLING[key][1] else "number") if key in SAMPLING else None)
         if kind is None:
-            return f"That is not a setting that can be changed here. The settings: {', '.join(SERVER_KEYS)}."
+            return f"That is not a setting that can be changed here. The settings: {', '.join(dict.fromkeys((*SERVER_KEYS, *SAMPLING)))}."
+        lowest = SAMPLING[key][2] if key in SAMPLING else 0  # a sampling value has its own range; the rest are never negative
         text = text.strip()
         value: Any
         if text.casefold() in ("", "default", "none"):
@@ -460,8 +469,8 @@ class ServerSettings:
                 value = int(text) if kind == "whole" else float(text)
             except ValueError:
                 return f"{key} must be a {'whole ' if kind == 'whole' else ''}number (or 'default')."
-            if not math.isfinite(value) or value < 0:
-                return f"{key} must be 0 or more (or 'default')."
+            if not math.isfinite(value) or value < min(lowest, 0):
+                return f"{key} must be {min(lowest, 0):g} or more (or 'default')."
         status, data = _fetch(self._root + "/config", {"set": {key: value}}, self._timeout)
         if status == 200:
             return None

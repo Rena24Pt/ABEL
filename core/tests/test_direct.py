@@ -31,6 +31,7 @@ class _Server:
         self.answer: Any = {"choices": [{"message": {"content": "Hello there."}}], "usage": {"prompt_tokens": 9, "completion_tokens": 3}}
         self.status = 200
         self.basalt = False  # no /config; a /props that names the engine
+        self.refuse_over: int | None = None  # refuse (400) a conversation of more messages than this: a full context
         self.events: list[dict[str, Any]] | None = None  # answer a streamed request with these, as server-sent events
         self.config: Any = {"file": "strata-x.json", "keys": [
             {"key": "sampling.temperature", "value": 0.7, "help": "Default temperature", "kind": "number"},
@@ -72,6 +73,8 @@ class _Server:
                     if value == "bad":
                         return self._send(400, {"error": {"message": f"{key} must be a number"}})
                     return self._send(200, {**outer.config, "changed": [key]})
+                if outer.refuse_over is not None and len(body.get("messages", [])) > outer.refuse_over:
+                    return self._send(400, {"error": {"message": "the prompt is longer than the context"}})
                 if body.get("stream") and outer.events is not None and outer.status == 200:
                     raw = b"".join(b"data: " + json.dumps(event).encode() + b"\n\n" for event in outer.events) + b"data: [DONE]\n\n"
                     self.send_response(200)
@@ -600,3 +603,33 @@ def test_a_big_context_keeps_a_long_conversation_and_a_full_one_says_what_left(s
 def test_the_thinking_effort_is_kept_between_starts(server: _Server, tmp_path: Path) -> None:
     assert chat(server, tmp_path).set("reasoning_effort", "low") is None
     assert chat(server, tmp_path).value("reasoning_effort") == "low"
+
+
+def test_every_sampling_setting_offered_can_be_set_kept_and_handed_back(server: _Server, tmp_path: Path) -> None:
+    from abel_core.llm import kept_sampling
+
+    server.basalt = True
+    kept = tmp_path / "state" / "server.json"
+    settings = direct.ServerSettings(server.url, kept, timeout_s=5)
+    for key, (field, whole, low, high) in SAMPLING.items():
+        middle = (low + high) // 2 if whole else (low + high) / 2
+        assert settings.set(key, f"{middle:g}" if not whole else str(int(middle))) is None, key
+        assert kept_sampling(kept)[key] == middle, key
+        assert settings.set(key, f"{low:g}" if not whole else str(int(low))) is None, key  # the lowest offered, negative ones too
+        assert "between" in settings.set(key, str(high + 1 if whole else high + 0.5)), key
+        assert settings.set(key, "default") is None and key not in kept_sampling(kept), key
+    assert "not a setting" in settings.set("sampling.tfs", "0.9") and "not a setting" in settings.set("api_key", "x")
+
+
+def test_a_conversation_the_server_refuses_as_too_long_sheds_its_older_half_and_is_asked_again(server: _Server, tmp_path: Path) -> None:
+    talk = chat(server, tmp_path)
+    for n in range(8):
+        talk.ask(f"question {n}")
+    server.refuse_over = 9  # room for four earlier turns and the question
+    reply = talk.ask("and this?")
+    assert reply.error is None and reply.text == "Hello there."
+    sent = server.posts("/v1/chat/completions")
+    assert [len(body["messages"]) for body in sent[-2:]] == [17, 9] and sent[-1]["messages"][0]["content"] == "question 4"
+    assert talk.turns == 5 and talk.left_out == 4  # and the page says that older turns are no longer sent
+    server.refuse_over = 0  # refused even alone: that is said, and nothing is lost
+    assert talk.ask("too much").error == "server_error" and talk.turns == 5

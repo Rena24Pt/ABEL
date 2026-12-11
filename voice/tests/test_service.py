@@ -799,6 +799,27 @@ def test_the_meter_ends_by_itself(tmp_path: Path) -> None:
     wait_for(lambda: mic.closed)
 
 
+def test_a_meter_asked_for_again_runs_its_full_time_from_then(tmp_path: Path) -> None:
+    from abel_voice import service
+
+    class Endless(Mic):  # a microphone that never runs out, a frame every few milliseconds
+        def read(self):
+            time.sleep(0.002)
+            return self.parts[0]
+
+    now = [0.0]
+    mic = Endless(frames(0.1, 0.02))
+    voice, _ = make(tmp_path, mics=[mic], levels=Levels(), clock=lambda: now[0])
+    voice.meter("start")
+    now[0] = service.METER_AT_MOST_S - 60  # the page asks again before the time is up
+    assert voice.meter("start") == "metering"
+    now[0] = service.METER_AT_MOST_S + 100  # past the first asking's time, within the second's
+    time.sleep(0.2)
+    assert not mic.closed
+    now[0] = 2 * service.METER_AT_MOST_S
+    wait_for(lambda: mic.closed)
+
+
 def test_a_changed_sensitivity_is_used_for_requests_and_for_her_spoken_commands(tmp_path: Path) -> None:
     from abel_voice.hearing import loudness_of
 

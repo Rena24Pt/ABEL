@@ -20,3 +20,12 @@ def no_real_sealing(monkeypatch):
     from abel_core import keys
 
     monkeypatch.setattr(keys, "sealer", lambda: None)
+
+
+@pytest.fixture(autouse=True)
+def no_real_voice_service(monkeypatch):
+    """No test asks systemd which process the voice service is: a machine where it runs would give
+    other answers than one where it does not. A test that needs one sets ``server.voice_pid``."""
+    from abel_core import ipc
+
+    monkeypatch.setattr(ipc, "voice_service_pid", lambda: None)

@@ -142,6 +142,7 @@ class LocalLLM:
         self.config = config or LLMConfig.from_env()
         self._remembered: str | None = None
         self._no_stream = False
+        self._has_streamed = False
         # Local servers ignore the API key, but the client requires a value.
         # Redirects are not followed: the conversation (and the key) go to the configured address only.
         self._client = OpenAI(
@@ -273,11 +274,15 @@ class LocalLLM:
         try:
             if on_thought is not None and not self._no_stream:
                 try:
-                    return self._streamed(model, messages, extra, on_thought)
+                    reply = self._streamed(model, messages, extra, on_thought)
+                    self._has_streamed = True
+                    return reply
                 except openai.APIStatusError as exc:
                     if exc.status_code not in _NO_STREAM_STATUSES:
                         raise
-                    self._no_stream = True  # asked again below, the plain way
+                    # Asked again below, the plain way. A server that has never streamed for us is not
+                    # asked to again; one that has refused this request for another reason (too long, say).
+                    self._no_stream = not self._has_streamed
             resp = self._client.chat.completions.create(model=model, messages=messages, **extra)
         except openai.APITimeoutError as exc:  # subclass of APIConnectionError: check it first
             raise LLMUnavailableError(f"The model did not answer within {self.config.timeout_s:.0f} s.") from exc

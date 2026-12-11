@@ -41,6 +41,7 @@ class Voice:
         self.live = live  # makes out the words while the user speaks, for the pill; None: bars only
         self._levels = levels  # opens a line for loudness levels (see above); None: none are sent
         self._meter: threading.Event | None = None  # set to stop the meter that is running
+        self._meter_since = 0.0  # when the meter was last asked for
         self.sensitivity = 0.0
         self.spotter = spotter  # finds her spoken commands in the sound; None: she has none
         self._overlay = overlay or (lambda action: None)  # asks the core to show or hide her
@@ -153,6 +154,7 @@ class Voice:
                     running.set()
                 self._meter = None
                 return "stopped"
+            self._meter_since = self.clock()  # asked for (again): it runs its full time from now
             if running is not None:
                 return "metering"
             stop = threading.Event()
@@ -165,8 +167,8 @@ class Voice:
         try:
             microphone = self._microphone()
             try:
-                started, peak, count = self.clock(), 0.0, 0
-                while not stop.is_set() and line.open and self.clock() - started < METER_AT_MOST_S:
+                peak, count = 0.0, 0
+                while not stop.is_set() and line.open and self.clock() - self._meter_since < METER_AT_MOST_S:
                     frame = microphone.read()
                     if frame is None:
                         break

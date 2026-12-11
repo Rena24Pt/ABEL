@@ -42,6 +42,7 @@ const RETRY_SECONDS: u32 = 3;
 /// How often the core is asked again for the microphone's levels while the meter stays on screen.
 /// How often the server page is asked for again while it is on screen.
 const SERVER_AGAIN: std::time::Duration = std::time::Duration::from_secs(3);
+const SERVER_WAITS: std::time::Duration = std::time::Duration::from_secs(60);
 const METER_AGAIN: std::time::Duration = std::time::Duration::from_secs(240);
 
 const CSS: &str = "
@@ -150,6 +151,8 @@ pub enum Body {
     Level(f32, bool),
     /// The user's words for the listening pill changed (`Chat::words` has them): as they form, then as they were heard.
     Words,
+    /// Something was heard after listening: an answer follows (or a question was answered).
+    Heard,
     /// The brain that answers changed: her colour follows.
     Colour(overlay::Colour),
     /// A word of her answer was just spoken.
@@ -273,6 +276,8 @@ pub struct Chat {
     direct_follow: Rc<Cell<bool>>,
     /// The card that shows what the model writes right now, with what it has written so far.
     direct_live: RefCell<Option<DirectLive>>,
+    /// When the server page was last asked for and not yet answered.
+    page_asked: Cell<Option<std::time::Instant>>,
     filter: gtk::Entry,
     page_said: RefCell<String>,
     /// How she is getting to the answer she works on: the request it belongs to, its steps, and the
@@ -686,6 +691,7 @@ impl Chat {
             direct_scroller,
             direct_follow,
             direct_live: RefCell::new(None),
+            page_asked: Cell::new(None),
             sections,
             chip,
             accent_css,
@@ -1175,7 +1181,14 @@ impl Chat {
         let weak = self.me.borrow().clone();
         glib::timeout_add_local(SERVER_AGAIN, move || match weak.upgrade() {
             Some(chat) if chat.tab.get() == Tab::Server && chat.is_open() && chat.panel_size.get() == panel::Size::Full => {
-                chat.refresh_page();
+                // Not asked again while the last asking is unanswered (the core is busy with a request):
+                // askings would pile up and all be answered at once afterwards. After a long while it
+                // is asked anyway, in case that answer never comes.
+                let waiting = chat.page_asked.get().is_some_and(|since| since.elapsed() < SERVER_WAITS);
+                if !waiting {
+                    chat.page_asked.set(Some(std::time::Instant::now()));
+                    chat.refresh_page();
+                }
                 glib::ControlFlow::Continue
             }
             Some(chat) => {
@@ -2777,6 +2790,7 @@ impl Chat {
                 self.tell_body(Body::Code(working, waiting));
             }
             FromCore::Heard { text, answer } => {
+                self.tell_body(Body::Heard);
                 self.show_words(text.clone()); // what was really heard takes the place of the words that formed
                 // A question is open in her speech bubble: what is said now is its answer or
                 // nothing. A plain yes or no that the core vouches for answers it; anything else
@@ -2839,7 +2853,10 @@ impl Chat {
             }
             // A request from outside (the key, a script) never closes the panel under an open
             // question: closing counts as "no", and only the user at the panel may say that.
-            FromCore::Page { page, blocks } => self.draw_page(&page, &blocks),
+            FromCore::Page { page, blocks } => {
+                self.page_asked.set(None);
+                self.draw_page(&page, &blocks);
+            }
             FromCore::DirectPiece { kind, text } => self.direct_piece(&kind, &text),
             FromCore::DirectReply { text, ok, thinking } => {
                 self.end_direct_live();
@@ -2949,6 +2966,11 @@ impl Chat {
 
     /// No core: say so, drop what was open, and look again in a few seconds.
     fn lost(self: &Rc<Self>, why: &str) {
+        // Whatever she was showing of a request belongs to a core that is gone: it must not end up
+        // folded under the next answer.
+        self.end_steps(false);
+        self.fold.take();
+        self.page_asked.set(None);
         self.end_direct_live(); // nothing more of that answer will come
         self.quick_ok.set(false);
         self.show_quick(Vec::new());

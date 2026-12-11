@@ -92,6 +92,8 @@ struct Abel {
     mood: Cell<chat::Mood>,
     /// The pill at the bottom of the screen while the microphone is open for a request.
     pill: Rc<listen::Pill>,
+    /// The microphone was opened and nothing has been heard yet.
+    unheard: Cell<bool>,
     trouble: RefCell<Option<glib::SourceId>>,
 }
 
@@ -139,6 +141,7 @@ impl Abel {
             remembered: RefCell::new(remembered),
             mood: Cell::new(chat::Mood::Idle),
             pill: listen::Pill::new(app),
+            unheard: Cell::new(false),
             trouble: RefCell::new(None),
         });
         abel.chat.set_corner(abel.remembered.borrow().corner_left);
@@ -292,6 +295,7 @@ impl Abel {
             }
             chat::Body::Level(value, over) => self.pill.level(value, over),
             chat::Body::Words => self.pill.words(&self.chat.words()),
+            chat::Body::Heard => self.unheard.set(false),
             chat::Body::Colour(colour) => {
                 self.pill.set_colour(colour);
                 self.orb.set_colour(colour);
@@ -340,13 +344,15 @@ impl Abel {
             chat::Body::Mood(mood) => {
                 if mood == chat::Mood::Listening {
                     self.happened(Event::Voice); // she is there while she listens
+                    self.unheard.set(true);
                 }
                 // The microphone is open: the pill at the bottom of the screen says so and follows the
                 // user's voice (appearing alone looks the same as "Abel, appear"). It stays while she
                 // thinks about what she heard and goes when her answer starts, or when she heard nothing.
-                let (was, now) = (self.pill.phase(), listen::after(self.pill.phase(), mood));
+                let now = listen::after(self.pill.phase(), mood);
                 self.pill.show(now, self.monitor().map(|(monitor, _)| monitor).as_ref());
-                if was == Some(listen::Phase::Listening) && mood == chat::Mood::Idle {
+                // (Not judged by the pill: it already reads THINKING when the microphone closes, heard or not.)
+                if mood == chat::Mood::Idle && self.unheard.replace(false) {
                     self.happened(Event::VoiceOver); // nothing was said: she goes as she came
                 }
                 self.mood.set(mood);
