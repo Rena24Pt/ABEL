@@ -640,7 +640,8 @@ overlay ever takes the keyboard or a click: you type and click through it as if 
   Reset hands a value back to the server. DIRECT CHAT, the last page there, talks straight to the local
   model: no persona, no rules, no tools, no memory. The Sampling button on its top line opens its own sampling
   values and system text beside the conversation (`/direct`); it has its
-  own conversation that is kept nowhere. It never loads a model by itself: the Load and Unload buttons on its
+  own conversation that is kept nowhere. Its thinking and its answer show while they are written; "Thinking
+  effort" there sets how hard it thinks (off, low, medium, high, max). It never loads a model by itself: the Load and Unload buttons on its
   top line do (`/direct load NAME`, `/direct unload`), without changing which model her own brain uses. A "?"
   beside a setting explains it when the pointer rests on it. SERVER, between them, shows what the model server
   says about itself: speed, requests, the graphics card, and a map of the model's experts. SETTINGS: voice (how she sounds and

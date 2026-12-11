@@ -26,8 +26,10 @@ import contextlib
 import json
 import math
 import os
+import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -40,6 +42,7 @@ MAX_ANSWER_CHARS = 16000
 MAX_HISTORY_CHARS = 24000
 MAX_SYSTEM_CHARS = 2000
 MAX_THINKING_CHARS = 4000
+MAX_STREAM_BYTES = 4_000_000  # of one streamed answer, as sent
 DEFAULT_TIMEOUT_S = 180.0
 THIS_MACHINE = ("127.0.0.1", "localhost", "::1")
 
@@ -53,12 +56,18 @@ SETTINGS: dict[str, tuple[str, float, float, str]] = {
     "presence_penalty": ("number", -2.0, 2.0, "Take a fixed amount off words that already appeared (0: off)"),
     "frequency_penalty": ("number", -2.0, 2.0, "Take more off a word the more often it appeared (0: off)"),
     "thinking_temperature": ("number", 0.0, 2.0, "A temperature of its own for the thinking"),
+    "reasoning_effort": ("choice", 0, 0, "How hard it thinks before answering"),
     "reasoning_budget_tokens": ("whole", 0, 100_000, "The most tokens it may think before answering (0: no thinking)"),
     "seed": ("whole", 0, 2**31 - 1, "Fix the random draws, so the same question gives the same answer"),
     "max_tokens": ("whole", 1, 8192, "The longest answer, in tokens"),
     "system": ("text", 0, MAX_SYSTEM_CHARS, "A system text of your own, sent before the conversation"),
 }
 UNSET = ("", "default", "none", "off")
+# What a choice may be. "off" is sent as the server's own word for it.
+CHOICES: dict[str, tuple[str, ...]] = {"reasoning_effort": ("off", "low", "medium", "high", "max")}
+SENT_AS = {"reasoning_effort": {"off": "none"}}
+PIECES_EVERY_S = 0.1  # the pieces of a streamed answer are handed on in batches this far apart
+MAX_LIVE_CHARS = 40_000  # of one answer's thinking and text shown while they are written
 
 
 @dataclass(frozen=True)
@@ -107,6 +116,74 @@ def _fetch(url: str, body: dict[str, Any] | None, timeout_s: float) -> tuple[int
         return 0, None
 
 
+class _Pieces:
+    """Hands the pieces of a streamed answer on in batches, a kind at a time, up to a limit.
+    Whatever the listener raises is its own trouble, never the request's."""
+
+    def __init__(self, tell: Callable[[str, str], None], clock: Callable[[], float] = time.monotonic) -> None:
+        self._tell, self._clock = tell, clock
+        self._kind, self._waiting, self._sent_at, self._room = "", [], 0.0, MAX_LIVE_CHARS
+
+    def add(self, kind: str, piece: str) -> None:
+        if kind != self._kind:
+            self.flush()
+            self._kind = kind
+        self._waiting.append(piece)
+        if self._clock() - self._sent_at >= PIECES_EVERY_S:
+            self.flush()
+
+    def flush(self) -> None:
+        text, self._waiting = "".join(self._waiting)[: self._room], []
+        self._room -= len(text)
+        if text:
+            self._sent_at = self._clock()
+            with contextlib.suppress(Exception):
+                self._tell(self._kind, text)
+
+
+def _streamed(url: str, body: dict[str, Any], timeout_s: float, on_piece: Callable[[str, str], None]) -> tuple[int, Any]:
+    """The same request, read as it is written (server-sent events): the pieces go to ``on_piece``
+    and the whole comes back in the shape of a plain answer. A server that answers plainly anyway is
+    read plainly. 0 as the status: it could not be reached, or the stream broke off."""
+    request = urllib.request.Request(url, method="POST")
+    request.add_header("Content-Type", "application/json")
+    payload = json.dumps({**body, "stream": True, "stream_options": {"include_usage": True}}).encode("utf-8")
+    pieces = _Pieces(on_piece)
+    said: dict[str, list[str]] = {"thought": [], "answer": []}
+    finish, usage, size = None, None, 0
+    try:
+        with urllib.request.urlopen(request, data=payload, timeout=timeout_s) as response:  # noqa: S310 - http to this machine only
+            if "text/event-stream" not in (response.headers.get("Content-Type") or ""):
+                return response.status, _parsed(response.read())
+            for raw in response:
+                size += len(raw)
+                if size > MAX_STREAM_BYTES:
+                    break
+                line = raw.decode("utf-8", "replace").strip()
+                if not line.startswith("data:") or line[5:].strip() == "[DONE]":
+                    continue
+                event = _parsed(line[5:].strip().encode("utf-8"))
+                if not isinstance(event, dict):
+                    continue
+                if isinstance(event.get("usage"), dict):
+                    usage = event["usage"]
+                choices = event.get("choices")
+                first = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
+                finish = first.get("finish_reason") or finish
+                delta = first.get("delta") if isinstance(first.get("delta"), dict) else {}
+                for kind, found in (("thought", delta.get("reasoning_content") or delta.get("reasoning")), ("answer", delta.get("content"))):
+                    if isinstance(found, str) and found:
+                        said[kind].append(found)
+                        pieces.add(kind, found)
+            pieces.flush()
+            return response.status, {"choices": [{"message": {"content": "".join(said["answer"]), "reasoning_content": "".join(said["thought"])},
+                                                  "finish_reason": finish}], "usage": usage or {}}  # fmt: skip
+    except urllib.error.HTTPError as exc:
+        return exc.code, _parsed(exc.read())
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return 0, None
+
+
 def _parsed(raw: bytes) -> Any:
     try:
         return json.loads(raw)
@@ -120,6 +197,12 @@ def _value(key: str, text: str) -> tuple[Any, str | None]:
         return None, f"There is no setting called {key!r}. The settings: {', '.join(SETTINGS)}."
     kind, low, high, _ = SETTINGS[key]
     text = text.strip()
+    if kind == "choice":
+        if text.casefold() in CHOICES[key]:
+            return text.casefold(), None
+        if text.casefold() in ("", "default"):
+            return None, None
+        return None, f"{key} is one of: {', '.join(CHOICES[key])} (or 'default')."
     if text.casefold() in UNSET:
         return None, None
     if kind == "text":
@@ -209,7 +292,9 @@ class Direct:
             return next((m["id"] for m, state in zip(models, states, strict=True) if state == "loaded"), None)
         return models[0]["id"] if models else None
 
-    def ask(self, question: str) -> Reply:
+    def ask(self, question: str, on_piece: Callable[[str, str], None] | None = None) -> Reply:
+        """Ask the model. With ``on_piece`` the answer is streamed: it gets ("thought" or "answer",
+        text) in small batches while the model writes; the reply at the end is the same either way."""
         question = question.strip()
         if not question:
             return Reply(error="empty_question")
@@ -231,8 +316,11 @@ class Direct:
         for asked, answered in kept:
             messages += [{"role": "user", "content": asked}, {"role": "assistant", "content": answered}]
         messages.append({"role": "user", "content": question})
-        body: dict[str, Any] = {"model": model, **{k: v for k, v in self._settings.items() if k != "system"}, "messages": messages}
-        status, data = _fetch(self._root + "/chat/completions", body, self._timeout)
+        body: dict[str, Any] = {"model": model, **{k: SENT_AS.get(k, {}).get(v, v) for k, v in self._settings.items() if k != "system"}, "messages": messages}
+        if on_piece is not None:
+            status, data = _streamed(self._root + "/chat/completions", body, self._timeout, on_piece)
+        else:
+            status, data = _fetch(self._root + "/chat/completions", body, self._timeout)
         if status == 0:
             return Reply(error="unreachable", model=model)
         if status != 200 or not isinstance(data, dict):

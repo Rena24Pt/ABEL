@@ -383,6 +383,11 @@ The panel's Direct page talks to the local model itself. Main socket only.
 {"type": "direct_reply", "text": "No model is loaded. Load one on this page first.", "ok": false}
 ```
 
+While the model writes, the core hands on what it writes in small batches (about ten a second), first the
+thinking, then the answer: `{"type": "direct_piece", "kind": "thought" | "answer", "text": "..."}`. They are
+for showing only and are never logged; the `direct_reply` that follows carries the whole and replaces them.
+An avatar that does not know the message loses nothing but the live view.
+
 The core sends the line to the model server on this machine with that page's conversation and nothing else
 (no system prompt unless the owner set one for the page, no tools), and never loads a model for it.
 `thinking` is what a thinking model reasoned first, when the server reports it; it is shown apart and is not

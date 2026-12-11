@@ -269,6 +269,10 @@ pub struct Chat {
     /// The direct chat's own conversation (under its page): what was asked of the local model itself.
     direct_log: gtk::Box,
     direct_scroller: gtk::ScrolledWindow,
+    /// Whether the direct conversation stays at its newest entry (false while the user reads further up).
+    direct_follow: Rc<Cell<bool>>,
+    /// The card that shows what the model writes right now, with what it has written so far.
+    direct_live: RefCell<Option<DirectLive>>,
     filter: gtk::Entry,
     page_said: RefCell<String>,
     /// How she is getting to the answer she works on: the request it belongs to, its steps, and the
@@ -369,7 +373,8 @@ fn chars_for(width: i32) -> i32 {
 const READOUT_BAR: i32 = panel::STUDIO_WIDTH - 30;
 
 /// How much of a model's thinking the direct chat shows above its answer, in characters.
-const DIRECT_THINKING_SHOWN: usize = 500;
+/// The most a live card keeps of one kind of text (the core stops sooner).
+const DIRECT_LIVE_BYTES: usize = 200_000;
 
 /// How wide the name of a detail is on a question's card, when its value sits beside it.
 const DETAIL_NAME_WIDTH: i32 = 96;
@@ -391,6 +396,44 @@ fn body_command(text: &str) -> Option<Body> {
         "/corner" => Some(Body::Corner),
         _ => None,
     }
+}
+
+/// What the direct chat shows of an answer that is still being written.
+struct DirectLive {
+    card: gtk::Box,
+    head: gtk::Label,
+    thought: gtk::Label,
+    answer: gtk::Label,
+    thinking: String,
+    saying: String,
+}
+
+/// Keep a list at its newest entry while the user is there: whenever it grows, and not while they
+/// read further up. (A new entry is placed in a later pass, so the scrolling waits for the event loop.)
+fn follow_end(scroller: &gtk::ScrolledWindow) -> Rc<Cell<bool>> {
+    let follow = Rc::new(Cell::new(true));
+    let queued = Rc::new(Cell::new(false));
+    let adjustment = scroller.vadjustment();
+    adjustment.connect_changed({
+        let follow = follow.clone();
+        move |adjustment| {
+            if !follow.get() || queued.replace(true) {
+                return;
+            }
+            let (adjustment, follow, queued) = (adjustment.clone(), follow.clone(), queued.clone());
+            glib::idle_add_local_once(move || {
+                queued.set(false);
+                if follow.get() {
+                    adjustment.set_value(adjustment.upper() - adjustment.page_size());
+                }
+            });
+        }
+    });
+    adjustment.connect_value_changed({
+        let follow = follow.clone();
+        move |adjustment| follow.set(adjustment.value() >= adjustment.upper() - adjustment.page_size() - 2.0)
+    });
+    follow
 }
 
 impl Chat {
@@ -567,6 +610,7 @@ impl Chat {
         direct_scroller.set_vexpand(true);
         direct_scroller.set_child(Some(&direct_log));
         direct_scroller.set_visible(false);
+        let direct_follow = follow_end(&direct_scroller);
         panel.append(&direct_scroller);
         panel.append(&question);
         // The images that wait to go with the next message: a line of names, and a way to drop them.
@@ -640,6 +684,8 @@ impl Chat {
             tabs,
             direct_log,
             direct_scroller,
+            direct_follow,
+            direct_live: RefCell::new(None),
             sections,
             chip,
             accent_css,
@@ -2079,8 +2125,62 @@ impl Chat {
                 self.direct_log.remove(&oldest);
             }
         }
-        let adjustment = self.direct_scroller.vadjustment();
-        glib::idle_add_local_once(move || adjustment.set_value(adjustment.upper() - adjustment.page_size()));
+    }
+
+    /// A piece of what the model writes right now: its thinking, then its answer, growing in one card
+    /// at the end of the direct conversation. The reply itself replaces the card.
+    fn direct_piece(&self, kind: &str, text: &str) {
+        if !matches!(kind, "thought" | "answer") {
+            return; // a kind this build does not know
+        }
+        if self.direct_live.borrow().is_none() {
+            let card = gtk::Box::new(gtk::Orientation::Vertical, 4);
+            card.add_css_class("abel-live");
+            let head = gtk::Label::new(None);
+            head.add_css_class("abel-live-head");
+            head.set_xalign(0.0);
+            let thought = self.text_label("", "abel-live-text");
+            let answer = self.text_label("", "abel-answer-text");
+            for label in [&thought, &answer] {
+                label.set_selectable(false);
+                label.set_visible(false);
+            }
+            card.append(&head);
+            card.append(&thought);
+            card.append(&answer);
+            self.add_direct(&card);
+            *self.direct_live.borrow_mut() = Some(DirectLive { card, head, thought, answer, thinking: String::new(), saying: String::new() });
+        }
+        let mut live = self.direct_live.borrow_mut();
+        let Some(live) = live.as_mut() else { return };
+        let (kept, label) = if kind == "thought" { (&mut live.thinking, &live.thought) } else { (&mut live.saying, &live.answer) };
+        if kept.len() + text.len() <= DIRECT_LIVE_BYTES {
+            kept.push_str(text);
+        }
+        label.set_text(kept.trim_start());
+        label.set_visible(!kept.trim().is_empty());
+        live.head.set_text(if live.saying.trim().is_empty() { "Thinking…" } else { "Answering…" });
+    }
+
+    /// The live card goes: the reply has arrived, the conversation was cleared, or the core is gone.
+    fn end_direct_live(&self) {
+        if let Some(live) = self.direct_live.take() {
+            if live.card.parent().is_some() {
+                self.direct_log.remove(&live.card);
+            }
+        }
+    }
+
+    /// What the model thought before an answer, folded away under one line.
+    fn thought_fold(&self, thinking: &str) -> gtk::Expander {
+        let words = thinking.split_whitespace().count();
+        let fold = gtk::Expander::new(Some(&format!("Thought first · {words} word{}", if words == 1 { "" } else { "s" })));
+        fold.add_css_class("abel-fold");
+        let lines = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        lines.add_css_class("abel-steps");
+        lines.append(&self.text_label(thinking, "abel-step-text"));
+        fold.set_child(Some(&lines));
+        fold
     }
 
     /// An answer as a card: its words with the Markdown shown, each code block in a box of its own.
@@ -2150,6 +2250,8 @@ impl Chat {
                 return self.add_direct(&self.text_label("ABEL's core is not running, so the model cannot be reached.", "abel-note"));
             }
             let text: String = text.chars().take(protocol::MAX_TEXT_CHARS.min(8000)).collect();
+            self.end_direct_live();
+            self.direct_follow.set(true); // a line of your own: back to the newest entry
             self.add_direct(&self.text_label(&text, "abel-user"));
             return self.send(&ToCore::DirectMessage { text });
         }
@@ -2202,6 +2304,7 @@ impl Chat {
         let Some(connection) = connection.as_ref() else { return };
         if matches!(message, ToCore::Command { text, .. } if text.trim() == "/direct clear") {
             // The core forgets the direct conversation: what is shown of it goes too.
+            self.end_direct_live();
             while let Some(entry) = self.direct_log.first_child() {
                 self.direct_log.remove(&entry);
             }
@@ -2737,12 +2840,12 @@ impl Chat {
             // A request from outside (the key, a script) never closes the panel under an open
             // question: closing counts as "no", and only the user at the panel may say that.
             FromCore::Page { page, blocks } => self.draw_page(&page, &blocks),
+            FromCore::DirectPiece { kind, text } => self.direct_piece(&kind, &text),
             FromCore::DirectReply { text, ok, thinking } => {
+                self.end_direct_live();
                 if !thinking.trim().is_empty() {
-                    // What the model thought first: small and dim, cut short, plain text.
-                    let shown: String = thinking.trim().chars().take(DIRECT_THINKING_SHOWN).collect();
-                    let more = if thinking.trim().chars().count() > DIRECT_THINKING_SHOWN { " …" } else { "" };
-                    self.add_direct(&self.text_label(&format!("thought: {shown}{more}"), "abel-note"));
+                    // What the model thought first: folded under one line, plain text.
+                    self.add_direct(&self.thought_fold(thinking.trim()));
                 }
                 if ok {
                     self.add_direct(&self.answer_card(&text));
@@ -2846,6 +2949,7 @@ impl Chat {
 
     /// No core: say so, drop what was open, and look again in a few seconds.
     fn lost(self: &Rc<Self>, why: &str) {
+        self.end_direct_live(); // nothing more of that answer will come
         self.quick_ok.set(false);
         self.show_quick(Vec::new());
         self.changes.borrow_mut().clear(); // nothing that was waiting for an answer will get one

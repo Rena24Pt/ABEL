@@ -231,6 +231,13 @@ pub enum FromCore {
         #[serde(default)]
         blocks: Vec<Block>,
     },
+    /// A piece of what the local model writes in the direct chat, while it writes: `kind` is
+    /// "thought" or "answer". Shown until the reply itself arrives.
+    DirectPiece {
+        #[serde(default)]
+        kind: String,
+        text: String,
+    },
     /// The local model's answer in the direct chat (`ok` false: why there is none, in plain words).
     DirectReply {
         text: String,
@@ -785,6 +792,7 @@ mod tests {
         assert_eq!(parse(r#"{"type":"direct_reply","text":"Hello.","ok":true,"model":"m","tokens_out":3}"#), Some(FromCore::DirectReply { text: "Hello.".into(), ok: true, thinking: String::new() }));
         assert_eq!(parse(r#"{"type":"direct_reply","text":"No model is loaded."}"#), Some(FromCore::DirectReply { text: "No model is loaded.".into(), ok: false, thinking: String::new() }));
         assert!(matches!(parse(r#"{"type":"direct_reply","text":"x","ok":true,"thinking":"hm"}"#), Some(FromCore::DirectReply { thinking, .. }) if thinking == "hm"));
+        assert_eq!(parse(r#"{"type":"direct_piece","kind":"thought","text":"Hm, "}"#), Some(FromCore::DirectPiece { kind: "thought".into(), text: "Hm, ".into() }));
         assert_eq!(ToCore::DirectMessage { text: "hi".into() }.line(), "{\"type\":\"direct_message\",\"text\":\"hi\"}\n");
         assert_eq!(parse(r#"{"type":"status","gpu_used_mb":-5}"#), None); // not a number of megabytes: the whole line is skipped
         assert_eq!(ToCore::Watch { on: true }.line(), "{\"type\":\"watch\",\"on\":true}\n");

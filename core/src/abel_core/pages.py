@@ -578,8 +578,10 @@ _DIRECT_SHOWN: dict[str, tuple[str, Any, float | None]] = {
     "min_p": ("Min P", 0.0, 0.01), "repetition_penalty": ("Repetition penalty", 1.0, 0.01), "presence_penalty": ("Presence penalty", 0.0, 0.05),
     "frequency_penalty": ("Frequency penalty", 0.0, 0.05), "thinking_temperature": ("Thinking temperature", 1.0, 0.05),
     "reasoning_budget_tokens": ("Thinking budget, in tokens", None, None), "seed": ("Seed", None, None),
+    "reasoning_effort": ("Thinking effort", None, None),
 }  # fmt: skip
 _DIRECT_EXPLAINED = {
+    "reasoning_effort": "How hard the model thinks before it answers. Off: no thinking at all, the fastest. Low to max: more and longer thinking, which helps with hard questions and costs time and tokens. Left at default the model's own level holds (high for this one). The thinking budget below caps it in tokens whatever the level.",
     "max_tokens": "The most tokens one answer may be, thinking included. A thinking model that runs out before it starts to answer gives nothing: raise this, or lower the thinking budget. Left at default the rest of the context is free.",
     "system": "A text of your own that the model gets before the conversation: who it should be, how it should answer. Nothing is added to it: no persona, no tools, no memory.",
 }  # fmt: skip
@@ -601,9 +603,12 @@ def _direct(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
         label, rests, step = _DIRECT_SHOWN.get(key, (key, None, None))
         value = chat.value(key)
         unset = value is None
-        slider = kind != "text" and step is not None
-        field = settings.Field(f"direct.{key}", label, "text" if kind == "text" else "number", rests if unset and (slider or kind == "text") else value,
-                               help=clean(what, 200), limits=(low, high) if slider else None)  # fmt: skip
+        slider = kind in ("number", "whole") and step is not None
+        if kind == "choice":
+            field = settings.Field(f"direct.{key}", label, "choice", value, choices=direct.CHOICES[key], help=clean(what, 200))
+        else:
+            field = settings.Field(f"direct.{key}", label, "text" if kind == "text" else "number", rests if unset and (slider or kind == "text") else value,
+                                   help=clean(what, 200), limits=(low, high) if slider else None)  # fmt: skip
         fields.append(field)
         explain = _DIRECT_EXPLAINED.get(key) or _EXPLAINED.get(f"sampling.{key}") or _EXPLAINED.get(key)
         extras[field.id] = {"unset": unset, "resets": True, "step": step, "unit": "", "explain": explain}

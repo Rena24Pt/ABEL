@@ -1280,8 +1280,13 @@ class IpcServer:
             link.send({"type": "direct_reply", "text": "There is no model server on this machine to talk to directly.", "ok": False})
             return
         link.send({"type": "state", "value": "thinking"})
+
+        def piece(kind: str, words: str) -> None:
+            # What the model writes, while it writes: shown only, never logged.
+            link.send({"type": "direct_piece", "kind": kind, "text": sanitize(words)})
+
         try:
-            reply = chat.ask(text)
+            reply = chat.ask(text, piece)
         except Exception:
             reply = direct.Reply(error="server_error")
         with contextlib.suppress(Exception):

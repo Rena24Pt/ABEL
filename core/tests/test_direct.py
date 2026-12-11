@@ -31,6 +31,7 @@ class _Server:
         self.answer: Any = {"choices": [{"message": {"content": "Hello there."}}], "usage": {"prompt_tokens": 9, "completion_tokens": 3}}
         self.status = 200
         self.basalt = False  # no /config; a /props that names the engine
+        self.events: list[dict[str, Any]] | None = None  # answer a streamed request with these, as server-sent events
         self.config: Any = {"file": "strata-x.json", "keys": [
             {"key": "sampling.temperature", "value": 0.7, "help": "Default temperature", "kind": "number"},
             {"key": "idle_unload_s", "value": None, "help": "Unload after", "kind": "number"},
@@ -71,6 +72,13 @@ class _Server:
                     if value == "bad":
                         return self._send(400, {"error": {"message": f"{key} must be a number"}})
                     return self._send(200, {**outer.config, "changed": [key]})
+                if body.get("stream") and outer.events is not None and outer.status == 200:
+                    raw = b"".join(b"data: " + json.dumps(event).encode() + b"\n\n" for event in outer.events) + b"data: [DONE]\n\n"
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    return self.wfile.write(raw)
                 self._send(outer.status, outer.answer)
 
         self.http = HTTPServer(("127.0.0.1", 0), Handler)
@@ -465,7 +473,7 @@ def test_a_model_is_loaded_and_unloaded_from_the_direct_page_without_telling_her
 def test_every_direct_setting_is_a_request_field_and_is_explained(running, server: _Server) -> None:
     agent, tmp_path = running
     side = pages.as_message("direct", pages.build(agent, None, tmp_path, "direct"))["blocks"][1]
-    assert all(len(f["explain"]) > 60 for f in side["fields"]) and len(side["fields"]) == len(direct.SETTINGS) == 12
+    assert all(len(f["explain"]) > 60 for f in side["fields"]) and len(side["fields"]) == len(direct.SETTINGS) == 13
     talk = direct.for_agent(agent)
     for key, value in (("min_p", "0.05"), ("repetition_penalty", "1.1"), ("presence_penalty", "-0.5"), ("frequency_penalty", "0.2"),
                        ("thinking_temperature", "0.6"), ("reasoning_budget_tokens", "0"), ("seed", "7")):  # fmt: skip
@@ -475,3 +483,82 @@ def test_every_direct_setting_is_a_request_field_and_is_explained(running, serve
     sent = server.seen[-1][2]
     assert {k: sent[k] for k in ("min_p", "repetition_penalty", "presence_penalty", "frequency_penalty", "thinking_temperature", "reasoning_budget_tokens", "seed")} == {
         "min_p": 0.05, "repetition_penalty": 1.1, "presence_penalty": -0.5, "frequency_penalty": 0.2, "thinking_temperature": 0.6, "reasoning_budget_tokens": 0, "seed": 7}  # fmt: skip
+
+
+# --- the answer while it is written, and how hard the model thinks ----------------------------------------
+
+
+def _delta(**what: Any) -> dict[str, Any]:
+    return {"choices": [{"delta": what}]}
+
+
+def test_a_streamed_answer_hands_on_its_pieces_and_ends_as_the_same_reply(server: _Server, tmp_path: Path) -> None:
+    server.events = [_delta(role="assistant"), _delta(reasoning_content="Seventeen times "), _delta(reasoning_content="twenty-three."),
+                     _delta(content="It is "), _delta(content="391."), {"choices": [{"delta": {}, "finish_reason": "stop"}]},
+                     {"choices": [], "usage": {"prompt_tokens": 12, "completion_tokens": 9}}]  # fmt: skip
+    talk, pieces = chat(server, tmp_path), []
+    reply = talk.ask("What is 17 times 23?", lambda kind, text: pieces.append((kind, text)))
+    assert (reply.text, reply.thinking, reply.error, reply.tokens_out) == ("It is 391.", "Seventeen times twenty-three.", None, 9)
+    # In order, a kind at a time; together they are the whole (how they are batched is a matter of timing).
+    assert [kind for kind, _ in pieces] == sorted((kind for kind, _ in pieces), key=("thought", "answer").index)
+    assert "".join(text for kind, text in pieces if kind == "thought") == "Seventeen times twenty-three."
+    assert "".join(text for kind, text in pieces if kind == "answer") == "It is 391."
+    sent = server.posts("/v1/chat/completions")[-1]
+    assert sent["stream"] is True and talk.turns == 1
+    # A listener that fails is its own trouble; thinking that used up the tokens is still explained.
+    server.events = [_delta(reasoning_content="Hm, "), _delta(reasoning_content="long."), {"choices": [{"delta": {}, "finish_reason": "length"}]}]
+    cut = talk.ask("Again?", lambda kind, text: 1 / 0)
+    assert (cut.error, cut.thinking) == ("cut", "Hm, long.") and talk.turns == 1
+    # A server that answers plainly to a streamed request is read plainly; trouble is the same trouble.
+    server.events = None
+    assert talk.ask("Plainly?", lambda kind, text: pieces.append(("late", text))).text == "Hello there."
+    server.status = 500
+    assert talk.ask("Broken?", lambda kind, text: None).error == "server_error"
+
+
+def test_the_pieces_are_batched_and_stop_at_the_limit() -> None:
+    now, told = [0.0], []
+    pieces = direct._Pieces(lambda kind, text: told.append((kind, text)), clock=lambda: now[0])
+    now[0] = 1.0
+    pieces.add("thought", "a")  # the first goes at once
+    pieces.add("thought", "b")
+    pieces.add("thought", "c")  # too soon: these wait
+    assert told == [("thought", "a")]
+    pieces.add("answer", "d")  # another kind: what waited goes first
+    assert told == [("thought", "a"), ("thought", "bc")]
+    now[0] = 2.0
+    pieces.add("answer", "x" * (direct.MAX_LIVE_CHARS + 50))
+    pieces.flush()
+    assert sum(len(text) for _, text in told) == direct.MAX_LIVE_CHARS
+
+
+def test_the_thinking_effort_is_a_choice_and_off_is_sent_in_the_servers_word(running, server: _Server) -> None:
+    agent, tmp_path = running
+    talk = direct.for_agent(agent)
+    assert "one of: off, low, medium, high, max" in talk.set("reasoning_effort", "enormous")
+    assert talk.set("reasoning_effort", "High") is None and talk.value("reasoning_effort") == "high"
+    talk.ask("hi")
+    assert server.posts("/v1/chat/completions")[-1]["reasoning_effort"] == "high"
+    assert direct.set_from_page(agent, "direct.reasoning_effort", "off") is None  # "off" is a level here, not "unset"
+    talk.ask("hi")
+    assert server.posts("/v1/chat/completions")[-1]["reasoning_effort"] == "none"
+    side = pages.as_message("direct", pages.build(agent, None, tmp_path, "direct"))["blocks"][1]
+    field = next(f for f in side["fields"] if f["id"] == "direct.reasoning_effort")
+    assert (field["control"], field["choices"], field["value"], field["unset"], field["resets"]) == ("list", ["off", "low", "medium", "high", "max"], "off", False, True)  # five do not fit a row of buttons in the narrow panel
+    assert direct.set_from_page(agent, "direct.reasoning_effort", "default") is None and talk.value("reasoning_effort") is None
+    talk.ask("hi")
+    assert "reasoning_effort" not in server.posts("/v1/chat/completions")[-1]
+
+
+def test_the_pieces_reach_the_avatar_before_the_reply_and_stay_out_of_the_log(running, server: _Server) -> None:
+    agent, tmp_path = running
+    server.events = [_delta(reasoning_content="A private thought."), _delta(content="The answer."), {"choices": [{"delta": {}, "finish_reason": "stop"}]}]
+    her = Client(tmp_path / "abel.sock")
+    her.send({"type": "direct_message", "text": "Think about it."})
+    first = her.until("direct_piece")
+    assert (first["kind"], first["text"]) == ("thought", "A private thought.")
+    assert her.until("direct_piece") == {"type": "direct_piece", "kind": "answer", "text": "The answer."}
+    reply = her.until("direct_reply")
+    assert (reply["text"], reply["thinking"], reply["ok"]) == ("The answer.", "A private thought.", True)
+    log = (tmp_path / "audit.jsonl").read_text()
+    assert "private thought" not in log and "The answer" not in log
