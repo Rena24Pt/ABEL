@@ -105,6 +105,13 @@ class LevelLine:
         except BlockingIOError:
             pass  # the core is busy: this level is not worth waiting for
 
+    def say(self, words: str) -> None:
+        """The words made out so far (a line that is a JSON string, where a level is a number)."""
+        try:
+            self._sock.send(json.dumps(words[:200]).encode("utf-8") + b"\n")
+        except BlockingIOError:
+            pass
+
     def close(self) -> None:
         self._sock.close()
 
@@ -244,6 +251,30 @@ def install_keywords() -> int:
     return 0
 
 
+def install_live() -> int:
+    """Download the small model that shows the user's words while they speak, check it, and unpack it."""
+    from abel_voice import keywords, live
+
+    folder = data_dir() / "live"
+    print("Downloading the live-words model (about 130 MB; 44 MB of it is kept)...", flush=True)
+    try:
+        live.unpack(live.download(), folder)
+    except keywords.KeywordsError as exc:
+        print(f"abel-voice: {exc}", file=sys.stderr)
+        return 1
+    print(f"Installed the live-words model in {folder}.\nRestart the voice service; your words then form in the pill while you speak "
+          "(\"Show my words as I speak\" on the VOICE page switches it off).")
+    return 0
+
+
+def live_words(wanted: bool):
+    """The live-words recogniser when it is wanted and installed, else None."""
+    from abel_voice import live
+
+    folder = data_dir() / "live"
+    return live.Live(folder) if wanted and live.installed(folder) else None
+
+
 def try_keywords(seconds: int = 45) -> int:
     """Listen for a while and print which of her spoken commands were found. Nothing is recorded."""
     from abel_voice import keywords
@@ -327,6 +358,8 @@ def cli() -> int:
     args = sys.argv[1:]
     if args == ["install", "keywords"]:
         return install_keywords()
+    if args == ["install", "live"]:
+        return install_live()
     if args == ["try"]:
         return try_keywords()
     if args[:1] == ["install"] and len(args) == 2:
@@ -353,7 +386,7 @@ def main() -> int:
         new = Config.load()
         return {"mouth": Mouth(new.voice, pace=new.pace, expression=new.expression), "speaker": Speaker(new.volume),
                 "blipper": Blipper(new.blip_pitch) if new.sound == "blips" else None, "speak": new.speak,
-                "microphone": lambda: Microphone(new.microphone), "words": new.words, "sensitivity": new.sensitivity,
+                "microphone": lambda: Microphone(new.microphone), "words": new.words, "sensitivity": new.sensitivity, "live": live_words(new.live_words),
                 "restart": new.wake_word != config.wake_word or new.model != config.model}  # fmt: skip
 
     spotter = None
@@ -366,7 +399,7 @@ def main() -> int:
             print("abel-voice: her spoken commands are switched on but the keyword model is not installed. Run:  abel-voice install keywords", file=sys.stderr, flush=True)
     voice = Voice(ears=Ears(config.model, words=config.words), mouth=Mouth(config.voice, pace=config.pace, expression=config.expression), microphone=lambda: Microphone(config.microphone),
                   speaker=Speaker(config.volume), report=report_to_core, sound_file=sound_file, speak=config.speak, wake_word=config.wake_word,
-                  spotter=spotter, overlay=overlay_to_core, levels=LevelLine, sensitivity=config.sensitivity,
+                  spotter=spotter, overlay=overlay_to_core, levels=LevelLine, sensitivity=config.sensitivity, live=live_words(config.live_words),
                   blipper=Blipper(config.blip_pitch) if config.sound == "blips" else None, reload=again)  # fmt: skip
     stop = threading.Event()
 

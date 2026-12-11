@@ -453,7 +453,10 @@ Talking to ABEL and hearing her answer. Everything runs on this PC.
   request was spoken, so that a word that only sounds right ("our" for "hour") is read as what you meant.
   A bigger hearing model (`small.en`, same page) hears better and takes about a second and a half longer.
   While she listens after "Abel, listen" (or the key) a pill at the bottom of the screen says LISTENING and
-  its bars follow your voice; it says THINKING until her answer starts.
+  its bars follow your voice; it says THINKING until her answer starts. Your words form beside the bars
+  while you speak (a small model on this PC; install it once with `abel-voice install live`). They are only
+  for you to see and are often a little wrong: what she is asked is what she hears when you stop, which
+  then takes their place. Settings → Voice → "Show my words as I speak" switches them off.
   **When she hears your headphones:** Settings → Voice → "Microphone sensitivity" shows how loud the
   microphone is right now, with a mark on it. Sound left of the mark is ignored: by her when she listens
   to a request, by her spoken commands, and by the pill's bars. Drag the mark, or press "Set it for me":

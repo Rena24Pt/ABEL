@@ -127,45 +127,46 @@ def installed(folder: Path) -> bool:
     return all((folder / name).is_file() for name in FILES)
 
 
-def unpack(archive: bytes, folder: Path, sha256: str = ARCHIVE_SHA256) -> None:
+def unpack(archive: bytes, folder: Path, sha256: str = ARCHIVE_SHA256, *, model: str = MODEL, files: tuple[str, ...] = FILES,
+           most: int = MAX_FILE_BYTES, what: str = "keyword model") -> None:  # fmt: skip
     """Check the downloaded archive against the pinned hash, then write only the files named above,
     under their plain names. Nothing else in the archive is touched, whatever its path says."""
     if hashlib.sha256(archive).hexdigest() != sha256:
-        raise KeywordsError("The downloaded keyword model is not the file that was expected (its hash differs). Nothing was installed.")
-    wanted = {f"{MODEL}/{name}": name for name in FILES}
+        raise KeywordsError(f"The downloaded {what} is not the file that was expected (its hash differs). Nothing was installed.")
+    wanted = {f"{model}/{name}": name for name in files}
     found: dict[str, bytes] = {}
     try:
         with tarfile.open(fileobj=io.BytesIO(archive), mode="r:bz2") as tar:
             for member in tar:
                 name = wanted.get(member.name)
-                if name is None or not member.isfile() or member.size > MAX_FILE_BYTES:
+                if name is None or not member.isfile() or member.size > most:
                     continue
                 source = tar.extractfile(member)
                 if source is not None:
-                    found[name] = source.read(MAX_FILE_BYTES + 1)[:MAX_FILE_BYTES]
+                    found[name] = source.read(most + 1)[:most]
     except (tarfile.TarError, OSError, EOFError) as exc:
-        raise KeywordsError(f"The keyword model archive cannot be read: {exc}") from exc
-    if set(found) != set(FILES):
-        raise KeywordsError("The keyword model archive does not hold the files that were expected.")
+        raise KeywordsError(f"The {what} archive cannot be read: {exc}") from exc
+    if set(found) != set(files):
+        raise KeywordsError(f"The {what} archive does not hold the files that were expected.")
     folder.mkdir(parents=True, exist_ok=True)
     for name, data in found.items():
         (folder / name).write_bytes(data)
 
 
-def download(fetch: Callable[[str], bytes] | None = None) -> bytes:
+def download(fetch: Callable[[str], bytes] | None = None, *, url: str = ARCHIVE_URL, most: int = MAX_ARCHIVE_BYTES, what: str = "keyword model") -> bytes:
     """The archive's bytes, from the one fixed address."""
     if fetch is not None:
-        return fetch(ARCHIVE_URL)
+        return fetch(url)
     import urllib.request
 
-    request = urllib.request.Request(ARCHIVE_URL, headers={"User-Agent": "abel-voice"})
+    request = urllib.request.Request(url, headers={"User-Agent": "abel-voice"})
     try:
-        with urllib.request.urlopen(request, timeout=60) as answer:  # noqa: S310  (a fixed https address)
-            data = answer.read(MAX_ARCHIVE_BYTES + 1)
+        with urllib.request.urlopen(request, timeout=300) as answer:  # noqa: S310  (a fixed https address)
+            data = answer.read(most + 1)
     except OSError as exc:
-        raise KeywordsError(f"The keyword model could not be downloaded: {exc}") from exc
-    if len(data) > MAX_ARCHIVE_BYTES:
-        raise KeywordsError("The keyword model download is larger than expected. Nothing was installed.")
+        raise KeywordsError(f"The {what} could not be downloaded: {exc}") from exc
+    if len(data) > most:
+        raise KeywordsError(f"The {what} download is larger than expected. Nothing was installed.")
     return data
 
 

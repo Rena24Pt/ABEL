@@ -51,6 +51,7 @@ class Config:
     microphone: str = ""  # a PipeWire source name; empty: the default microphone
     model: str = "base.en"
     words: tuple[str, ...] = ()  # names and terms the user says often: told to the recogniser beforehand
+    live_words: bool = True  # show the user's words while they speak (needs the live-words model: abel-voice install live)
     sensitivity: float = 0.0  # 0: she learns how loud the room is; else a mark on the meter (up to 0.95) below which sound is ignored
     volume: float = 0.4  # how loud she speaks, 0.05 to 1.0 (1.0 is as loud as the system volume allows)
     sound: str = "blips"  # how she "talks": blips in step with the text, or a spoken voice
@@ -74,7 +75,7 @@ class Config:
             data = tomllib.loads(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
             raise ConfigError(f"Cannot read {path}: {exc}") from exc
-        unknown = set(data) - {"voice", "wake_word", "speak", "microphone", "model", "words", "volume", "pace", "expression", "sound", "blip_pitch", "sensitivity",
+        unknown = set(data) - {"voice", "wake_word", "speak", "microphone", "model", "words", "volume", "pace", "expression", "sound", "blip_pitch", "sensitivity", "live_words",
                                "eleven_voice", "eleven_model", "eleven_monthly_chars"}
         if unknown:
             raise ConfigError(f"{path}: unknown key(s) {sorted(unknown)}")
@@ -83,6 +84,8 @@ class Config:
             raise ConfigError(f"{path}: voice must be a Piper voice name like en_GB-alan-medium")
         if config.wake_word not in (True, False):
             raise ConfigError(f"{path}: wake_word must be true or false")
+        if config.live_words not in (True, False):
+            raise ConfigError(f"{path}: live_words must be true or false")
         if config.speak not in SPEAK_CHOICES:
             raise ConfigError(f"{path}: speak must be one of {', '.join(SPEAK_CHOICES)}")
         if not isinstance(config.microphone, str) or (config.microphone and not _SOURCE_RE.fullmatch(config.microphone)):

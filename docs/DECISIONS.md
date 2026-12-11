@@ -733,3 +733,31 @@ headphones. Built as designed in `docs/interface-redesign-design.md`, with these
   to the voice's ordinary loudness. The owner takes it or not; taking it is an ordinary change of the
   setting. Changing the setting asks nothing: it changes what counts as speech, not what she may do.
 - **Not built:** a Test button for her voice on the Voice page, and the words inside the pill (part 4).
+
+## 2026-12-11: Words that form (part 4 of the interface redesign)
+
+The owner wanted to see their words appear while they speak, inside the listening pill. Protocol 14.
+
+- **A second, streaming recogniser, for the eyes only.** whisper only runs once the user has stopped, so
+  the words while speaking come from a small streaming model (`voice/src/abel_voice/live.py`, through the
+  `sherpa-onnx` library that the spoken commands already use: no new dependency). What it makes out is
+  shown in the pill and nowhere else: the core never takes it for a request, a command or a yes or no,
+  gives it to no model and logs nothing of it. What she is asked is still whisper's text of the whole
+  utterance, which takes the live words' place in the pill when the user stops.
+- **The model:** `sherpa-onnx-streaming-zipformer-en-20M-2023-02-17` (English, about 20 million
+  parameters, Apache-2.0), the int8 files only (44 MB on disk). Chosen for its cost, not its accuracy:
+  measured on this machine, 0.1 to 0.3 s of one core for 3 to 5 s of speech, loaded in a quarter of a
+  second, on the CPU. It gets names and unusual words wrong ("Hyprland" became "hyper land"); the owner was
+  told, and whisper's text replaces it. Installed with `abel-voice install live` from a fixed address,
+  checked against a pinned SHA-256, and only its four named files are written.
+- **Only speech reaches it.** It is fed the utterance's own frames (from just before the first word), so
+  sound under the sensitivity mark or under the learnt room is never made into words. When no avatar is
+  taking the levels, the words are not worked out at all. A model that is missing or fails leaves the bars.
+- **One line for levels and words.** The words go over the levels connection as JSON strings between the
+  numbers, at most five a second from the voice service and ten a second to the avatar, 200 characters.
+- **A setting:** "Show my words as I speak" (`voice.live_words`, on by default, applied on reload).
+- **Also in this round:** the level bars lagged the voice because the recorder (`pw-record`) hands its
+  sound over in blocks of an eighth of a second when its output is a pipe; it is now started unbuffered
+  (`stdbuf -o0`: 21 ms pieces), levels go out 25 times a second, and the voice service logs which spoken
+  command it heard.
+- **Not built:** a Test button for her voice on the Voice page.

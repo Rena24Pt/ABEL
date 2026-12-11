@@ -82,7 +82,7 @@ def quiet_for(her: Client, seconds: float, kind: str = "status") -> bool:
 def test_abel_panel_reaches_the_avatar(served) -> None:
     server, _, tmp_path = served
     her = Client(tmp_path / "abel.sock")
-    assert her.hello["protocol"] == PROTOCOL == 13
+    assert her.hello["protocol"] == PROTOCOL == 14
     for action in ("toggle", "open", "close"):
         assert notice(tmp_path, {"type": "panel", "action": action}) == {"type": "panel_done", "shown": True}
         assert her.until("panel") == {"type": "panel", "action": action}
@@ -429,3 +429,39 @@ def test_the_meter_is_asked_of_the_voice_service_while_the_avatar_shows_it(tmp_p
         assert asked[2:] == [{"type": "meter", "action": "start"}, {"type": "meter", "action": "stop"}]
     finally:
         server.close()
+
+
+def test_the_words_so_far_reach_the_pill_and_nothing_else(served, monkeypatch) -> None:
+    server, _, tmp_path = served
+    monkeypatch.setattr(ipc, "WORDS_GAP_S", 0.0)
+    her = Client(tmp_path / "abel.sock")
+    line = levels_line(tmp_path, "talk")
+    line.sendall(b'0.5\n"Open my"\n0.6\n"Open my config\\nfile \\u001b[31m"\n')
+    assert her.until("words") == {"type": "words", "text": "Open my"}
+    assert her.until("words")["text"] == "Open my config file [31m"  # one line, nothing that steers a terminal
+    line.sendall(json.dumps("x" * 500).encode() + b"\n")
+    assert len(her.until("words")["text"]) == 200
+    line.sendall(b'"yes"\n')  # words are never an answer, a request or a command
+    assert her.until("words") == {"type": "words", "text": "yes"}
+    assert quiet_for(her, 0.2, "heard") and server.agent.confirmer is not None
+    line.sendall(b'{"type": "words"}\n')
+    assert closed(line)
+    log = (tmp_path / "audit.jsonl").read_text()
+    assert "Open my" not in log and "words" not in log and "request" not in log
+    meter = levels_line(tmp_path, "meter")
+    her.send({"type": "meter", "on": True})
+    meter.sendall(b'"spoken on the meter line"\n')
+    assert closed(meter)  # the meter is loudness only
+
+
+def test_words_are_thinned_too(served) -> None:
+    server, _, tmp_path = served
+    her = Client(tmp_path / "abel.sock")
+    line = levels_line(tmp_path, "talk")
+    line.sendall(b"".join(json.dumps(f"word {n}").encode() + b"\n" for n in range(40)))
+    time.sleep(0.3)
+    line.sendall(b'"the last"\n')
+    seen = 0
+    while her.until("words")["text"] != "the last":
+        seen += 1
+    assert seen <= 3

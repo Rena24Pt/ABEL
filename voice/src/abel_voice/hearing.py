@@ -107,6 +107,11 @@ class Listener:
             return "done" if self._speech_frames * FRAME / RATE >= MIN_SPEECH_S else "nothing"
         return None
 
+    @property
+    def started(self) -> bool:
+        """Someone has begun to speak (``frames`` then holds the utterance so far, with a little before it)."""
+        return self._started
+
     def floor(self) -> float:
         """Sound has to be louder than this to count as speech."""
         if self.sensitivity > 0:

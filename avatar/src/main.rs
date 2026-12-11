@@ -290,6 +290,7 @@ impl Abel {
                 }
             }
             chat::Body::Level(value, over) => self.pill.level(value, over),
+            chat::Body::Words => self.pill.words(&self.chat.words()),
             chat::Body::Colour(colour) => {
                 self.pill.set_colour(colour);
                 self.orb.set_colour(colour);

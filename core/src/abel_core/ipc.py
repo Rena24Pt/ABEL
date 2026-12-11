@@ -46,7 +46,7 @@ from abel_core.tools.base import ConfirmRequest, PermissionLevel
 from abel_core.text import sanitize
 from abel_core.tools import system as system_tools
 
-PROTOCOL = 13
+PROTOCOL = 14
 MAX_TYPED_CHARS = 200  # how much typed text a suggestion request may carry
 CONTEXT_SIZE_TTL_S = 30.0
 MAX_LINE_BYTES = 64 * 1024
@@ -69,6 +69,8 @@ STATUS_EVERY_S = 2.0  # how often a watching panel is told the brain, the model 
 STATUS_MODEL_TTL_S = 10.0  # the model server is asked which model is loaded at most this often
 LEVELS_AT_MOST_S = {"talk": 45.0, "meter": 330.0}  # a line of levels is dropped after this long, whoever sends it
 LEVEL_WAIT_S = 2.0  # a line that sends nothing for this long is dropped
+WORDS_GAP_S = 0.1  # and at most ten times a second the words made out so far
+MAX_LIVE_CHARS = 200
 LEVEL_GAP_S = 0.03  # at most about thirty levels a second reach the avatar
 VOICE_ANSWER_TIMEOUT_S = 0.5  # the voice only has to say what it will do; an answer never waits longer for it
 VOICE_TROUBLE_AFTER_S = 16.0  # after the answer's speech bubble has gone
@@ -338,7 +340,9 @@ class _AttachPart(_Strict):
 class _Levels(_Strict):
     """The first line of a line of levels from the voice service: how loud the microphone is, as a
     place on a meter (0 to 1), one number per line from then on. ``talk``: a request is being
-    listened to; ``meter``: the settings page shows its meter. Passed to the avatar, never logged."""
+    listened to; ``meter``: the settings page shows its meter. Passed to the avatar, never logged.
+    On a ``talk`` line a line may also be a JSON string: the words made out so far while the user
+    speaks, shown in the listening pill and nowhere else."""
 
     type: Literal["voice_levels"]
     source: Literal["talk", "meter"]
@@ -988,14 +992,36 @@ class IpcServer:
             if source in self._level_lines:
                 return  # one line of each kind: a second sender is not listened to
             self._level_lines.add(source)
-        started, last = time.monotonic(), 0.0
+        started, last, last_words = time.monotonic(), 0.0, 0.0
         try:
             while not self._closed and time.monotonic() - started < LEVELS_AT_MOST_S[source]:
                 try:
                     line = link.read_line(LEVEL_WAIT_S)
                 except (TimeoutError, _TooLong):
                     break
-                if line is None or len(line) > 12:
+                if line is None:
+                    break
+                if line[:1] == b'"' and source == "talk":
+                    # The words so far, for the eyes only: shown in the pill, never taken for a request,
+                    # a command or an answer, never logged. What she is asked comes later, as `heard`.
+                    try:
+                        words = json.loads(line[: MAX_LIVE_CHARS * 8].decode("utf-8")) if len(line) <= MAX_LIVE_CHARS * 8 else None
+                    except (UnicodeDecodeError, ValueError):
+                        words = None
+                    if not isinstance(words, str):
+                        break
+                    avatar, now = self._avatar, time.monotonic()
+                    if avatar is None:
+                        break
+                    if now - last_words < WORDS_GAP_S:
+                        continue
+                    last_words = now
+                    try:
+                        avatar.send({"type": "words", "text": clean_notice(words).replace("\n", " ")[:MAX_LIVE_CHARS]})
+                    except OSError:
+                        break
+                    continue
+                if len(line) > 12:
                     break
                 try:
                     value = float(line.decode("ascii"))

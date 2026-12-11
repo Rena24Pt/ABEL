@@ -11,6 +11,8 @@ at a time: while she speaks the microphone is not listened to, so she never hear
 (0 to 1), 25 times a second: while a request is being listened to (``talk``: what is below
 the sensitivity mark is sent as 0, so the bars only move for speech), and while the settings
 page shows its meter (``meter``: as it is). A level is a number; no sound leaves this program.
+With a live-words recogniser (``live``, see live.py) the words made out so far go over the same
+line while the user speaks: for the eyes only. What she is asked is what ``ears`` hears afterwards.
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ from abel_voice.keywords import Pause
 IDLE_UNLOAD_S = 180.0  # models are dropped after this long without use
 MAX_HEARD_CHARS = 1000
 LEVEL_EVERY = 2  # frames per level sent: one every 40 ms
+SEND_WORDS_EVERY_S = 0.2  # the words so far go out at most this often
 METER_AT_MOST_S = 300.0  # the settings page's meter closes the microphone by itself after this long
 
 
@@ -34,7 +37,8 @@ class Voice:
                  sound_file: Callable[[], object], speak: str = "spoken", wake_word: bool = False,
                  clock: Callable[[], float] = time.monotonic, blipper=None, reload: Callable[[], dict] | None = None,
                  spotter=None, overlay: Callable[[str], None] | None = None,
-                 levels: Callable[[str], object] | None = None, sensitivity: float = 0.0) -> None:  # fmt: skip
+                 levels: Callable[[str], object] | None = None, sensitivity: float = 0.0, live=None) -> None:  # fmt: skip
+        self.live = live  # makes out the words while the user speaks, for the pill; None: bars only
         self._levels = levels  # opens a line for loudness levels (see above); None: none are sent
         self._meter: threading.Event | None = None  # set to stop the meter that is running
         self.sensitivity = 0.0
@@ -74,6 +78,8 @@ class Voice:
                 self.ears.words = tuple(new["words"])  # from the next thing she hears
         if "sensitivity" in new:
             self.hear_from(new["sensitivity"])
+        if "live" in new:
+            self.live = new["live"]
         return new.get("restart") is True
 
     # --- listening on request ------------------------------------------------------------------
@@ -102,12 +108,17 @@ class Voice:
             microphone = self._microphone()
             line = self._line("talk")
             result, peak, count = None, 0.0, 0
+            words = _Words(self.live if line.open else None, self.clock)  # nobody to show them to: not worked out
             try:
                 while not stop.is_set():
                     frame = microphone.read()
                     result = listener.feed(frame) if frame is not None else "nothing"
                     if result is not None:
                         break
+                    if listener.started:
+                        said = words.so_far(listener.frames)
+                        if said is not None:
+                            line.say(said)
                     peak, count = max(peak, listener.last), count + 1
                     if count >= LEVEL_EVERY:
                         # What is not speech is sent as nothing: the bars move for the user's voice only.
@@ -319,6 +330,8 @@ class Voice:
             return False
         self.mouth.unload()
         self.ears.unload()  # her spoken commands do not use the recogniser
+        if self.live is not None:
+            self.live.unload()
         return True
 
     def status(self) -> str:
@@ -352,6 +365,14 @@ class _Line:
         except Exception:  # noqa: BLE001
             self.close()
 
+    def say(self, words: str) -> None:
+        if not self.open:
+            return
+        try:
+            self._line.say(words)
+        except Exception:  # noqa: BLE001
+            self.close()
+
     def close(self) -> None:
         line, self._line, self.open = self._line, None, False
         try:
@@ -359,3 +380,34 @@ class _Line:
                 line.close()
         except Exception:  # noqa: BLE001
             pass
+
+
+class _Words:
+    """The words so far of the utterance being listened to, from the live recogniser. Only speech
+    reaches it (the utterance's frames, from just before the first word), so sound under the
+    sensitivity mark is never made into words. A recogniser that fails is left out for this request:
+    the words are an extra, the listening goes on."""
+
+    def __init__(self, live, clock: Callable[[], float]) -> None:
+        self._live, self._clock = live, clock
+        self._fed, self._last, self._sent_at = 0, "", float("-inf")
+
+    def so_far(self, frames: list) -> str | None:
+        """Take the frames that are new. The words, when they changed and it is time to send them."""
+        if self._live is None:
+            return None
+        try:
+            if self._fed == 0:
+                self._live.start()
+            text = ""
+            for frame in frames[self._fed :]:
+                text = self._live.feed(frame)
+            new, self._fed = self._fed < len(frames), len(frames)
+        except Exception:  # noqa: BLE001  (no model, a broken model)
+            self._live = None
+            return None
+        now = self._clock()
+        if not new or not text or text == self._last or now - self._sent_at < SEND_WORDS_EVERY_S:
+            return None
+        self._last, self._sent_at = text, now
+        return text

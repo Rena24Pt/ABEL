@@ -1,6 +1,6 @@
 # IPC protocol: avatar ↔ core
 
-Version 13. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
+Version 14. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
 user typed or clicked. They talk over a Unix socket.
 
 - **Socket:** `$XDG_RUNTIME_DIR/abel.sock`, created by the core with mode 600. Start the core with
@@ -320,6 +320,21 @@ a meter from 0 to 1 (a logarithmic scale: a quiet room sits near 0, speech in th
   "start"|"stop"}` on its socket), which opens the microphone for loudness only, recognises and keeps
   nothing, and stops by itself after five minutes or when the core stops taking the levels. The core also
   stops it when the avatar disconnects.
+
+### The words as they form (protocol 14)
+
+While the user speaks a request, a small streaming recogniser in the voice service makes out the words so
+far (when its model is installed and "Show my words as I speak" is on). They are **for the eyes only**.
+
+- **To the core.** On the `talk` levels line, a line that is a JSON string (`"Open my config"`) is the
+  words so far, the whole text each time. Only sound that counts as speech reaches the recogniser. A string
+  on a `meter` line ends that line.
+- **To the avatar.** `{"type": "words", "text": "Open my config"}`, at most ten a second, cleaned like a
+  notice, one line, at most 200 characters. The avatar shows the text in the listening pill and does nothing
+  else with it. When the user has stopped, the pill shows the text of `heard` in its place.
+- **What they are not.** The core never takes these words for a request, a command or an answer to a
+  question, sends them to no model and writes them to no log. What she is asked is what the hearing model
+  makes of the whole utterance afterwards (`heard`), as before.
 - A level is shown and forgotten: it is not logged, reaches no model and can start nothing.
 
 The avatar draws the `talk` levels as the bars of the listening pill (a layer surface `abel-listen`, bottom

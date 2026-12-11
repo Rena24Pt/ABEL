@@ -2,6 +2,9 @@
 //! for a request (the talk key, or "Abel, listen"). It says LISTENING and its bars follow the
 //! user's voice, so that they can see she hears them; then THINKING until her answer starts.
 //!
+//! When the voice service makes out the words while the user speaks, they form beside the bars and
+//! the pill grows with them; when the user has stopped, what was really heard takes their place.
+//!
 //! It takes no keyboard and no clicks, and it exists only while it shows: the window is built when
 //! the microphone opens and dropped when it is put away.
 //!
@@ -128,11 +131,16 @@ const CSS: &str = "
 window.abel-listen { background: none; }
 .abel-listen-pill { background: rgba(13, 15, 21, 0.93); border: 1px solid rgba(255, 255, 255, 0.10); border-radius: 26px; padding: 11px 22px 11px 20px; }
 .abel-listen-word { color: #d5dbe8; font-size: 12px; font-weight: 700; letter-spacing: 2px; }
+.abel-listen-words { color: #eef0f5; font-size: 13px; margin-left: 4px; }
 ";
+
+/// How many characters of the words the pill shows before it cuts their start off.
+const WORDS_CHARS: i32 = 54;
 
 struct Open {
     window: gtk::Window,
     word: gtk::Label,
+    words: gtk::Label,
     phase: Cell<Phase>,
     bars: RefCell<Bars>,
     tick: glib::SourceId,
@@ -203,6 +211,16 @@ impl Pill {
         }
     }
 
+    /// The user's words: as they form while they speak, then as they were heard. The newest end is
+    /// what shows when they do not fit.
+    pub fn words(&self, text: &str) {
+        if let Some(open) = self.open.borrow().as_ref() {
+            let text = text.trim();
+            open.words.set_text(text);
+            open.words.set_visible(!text.is_empty());
+        }
+    }
+
     fn build(&self, phase: Phase, monitor: Option<&gdk::Monitor>) -> Rc<Open> {
         let window = gtk::Window::builder().application(&self.app).decorated(false).resizable(false).build();
         window.add_css_class("abel-listen");
@@ -225,8 +243,15 @@ impl Pill {
         area.set_content_width((BARS as f64 * BAR.0 + (BARS as f64 - 1.0) * BAR.1) as i32);
         area.set_content_height(BAR.2 as i32);
         area.set_valign(gtk::Align::Center);
+        let words = gtk::Label::new(None);
+        words.add_css_class("abel-listen-words");
+        words.set_single_line_mode(true);
+        words.set_ellipsize(gtk::pango::EllipsizeMode::Start);
+        words.set_max_width_chars(WORDS_CHARS);
+        words.set_visible(false);
         pill.append(&word);
         pill.append(&area);
+        pill.append(&words);
         window.set_child(Some(&pill));
 
         let heights = Rc::new(Cell::new([0.0f32; BARS]));
@@ -266,7 +291,7 @@ impl Pill {
                 area.queue_draw();
                 glib::ControlFlow::Continue
             });
-            Open { window: window.clone(), word, phase: Cell::new(phase), bars: RefCell::new(Bars::default()), tick }
+            Open { window: window.clone(), word, words, phase: Cell::new(phase), bars: RefCell::new(Bars::default()), tick }
         });
         window.present();
         open

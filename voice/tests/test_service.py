@@ -820,3 +820,97 @@ def test_the_settings_file_takes_a_sensitivity(tmp_path: Path) -> None:
         path.write_text(f"sensitivity = {bad}\n")
         with pytest.raises(ConfigError):
             Config.load(path)
+
+
+# --- the words as they form ----------------------------------------------------------------------
+
+
+class Live:
+    """Stands in for the live recogniser: counts what it is given and says a word more every half second."""
+
+    def __init__(self, fails: bool = False) -> None:
+        self.fed, self.started, self.unloaded, self.fails, self.loudest = 0, 0, 0, fails, 0.0
+
+    def start(self) -> None:
+        if self.fails:
+            raise RuntimeError("no model")
+        self.started, self.fed = self.started + 1, 0
+
+    def feed(self, frame) -> str:
+        from abel_voice.hearing import level
+
+        self.fed, self.loudest = self.fed + 1, max(self.loudest, level(frame))
+        return " ".join(["Open", "my", "config", "file"][: self.fed // 25])
+
+    def unload(self) -> None:
+        self.unloaded += 1
+
+
+class WordLine(Levels):
+    def __init__(self) -> None:
+        super().__init__()
+        self.words: list[str] = []
+
+    def say(self, words: str) -> None:
+        self.words.append(words)
+
+
+def test_the_words_so_far_are_sent_while_the_user_speaks_and_whisper_has_the_last_word(tmp_path: Path) -> None:
+    line, words, now = WordLine(), Live(), [0.0]
+
+    class Ticking(Mic):
+        def read(self):
+            now[0] += 0.02  # a frame is 20 ms
+            return super().read()
+
+    mic = Ticking(frames(1.0, 0.001) + frames(2.0, 0.2) + frames(1.5, 0.001))
+    voice, events = make(tmp_path, mics=[mic], ears=Ears("Open my Hyprland config file"), levels=line, live=words, clock=lambda: now[0])
+    voice.listen("start")
+    wait_for(lambda: ("heard", "Open my Hyprland config file") in events)
+    assert line.words == ["Open", "Open my", "Open my config", "Open my config file"]  # each once, as it changed
+    assert words.started == 1 and 100 <= words.fed <= 190  # the utterance, not the second of room before it
+    assert [e for e in events if e[0] == "heard"] == [("heard", "Open my Hyprland config file")]  # what she is asked is whisper's
+
+
+def test_sound_under_the_mark_is_never_made_into_words(tmp_path: Path) -> None:
+    line, words = WordLine(), Live()
+    voice, events = make(tmp_path, mics=[Mic(frames(8.0, 0.02))], ears=Ears("a video"), levels=line, live=words, sensitivity=0.6)
+    voice.listen("start")
+    wait_for(lambda: ("quiet", None) in events)
+    assert words.fed == 0 and words.started == 0 and line.words == []
+
+
+def test_without_a_recogniser_or_with_a_broken_one_the_listening_goes_on(tmp_path: Path) -> None:
+    for words in (None, Live(fails=True)):
+        line = WordLine()
+        mic = Mic(frames(0.3, 0.001) + frames(1.0, 0.2) + frames(1.5, 0.001))
+        voice, events = make(tmp_path, mics=[mic], ears=Ears("still heard"), levels=line, live=words)
+        voice.listen("start")
+        wait_for(lambda: ("heard", "still heard") in events)
+        assert line.words == [] and max(line.sent) > 0.6  # bars, no words
+    words = Live()
+    mic = Mic(frames(0.3, 0.001) + frames(1.0, 0.2) + frames(1.5, 0.001))
+    voice, events = make(tmp_path, mics=[mic], ears=Ears("nobody watches"), live=words)  # no line to the core
+    voice.listen("start")
+    wait_for(lambda: ("heard", "nobody watches") in events)
+    assert words.fed == 0  # with nobody to show them to, the words are not worked out
+
+
+def test_the_live_recogniser_is_dropped_with_the_other_models_and_follows_the_setting(tmp_path: Path) -> None:
+    words, now = Live(), [0.0]
+    voice, _ = make(tmp_path, live=words, clock=lambda: now[0], reload=lambda: {"mouth": Mouth(), "speaker": Speaker(), "blipper": None, "speak": "spoken",
+                                                                               "microphone": lambda: Mic([]), "live": None})  # fmt: skip
+    now[0] = IDLE_UNLOAD_S + 1
+    assert voice.tidy() and words.unloaded == 1
+    voice.reload()
+    assert voice.live is None  # switched off on the Voice page
+
+
+def test_the_settings_file_takes_the_live_words_switch(tmp_path: Path) -> None:
+    path = tmp_path / "voice.toml"
+    assert Config.load(path).live_words is True
+    path.write_text("live_words = false\n")
+    assert Config.load(path).live_words is False
+    path.write_text('live_words = "yes"\n')
+    with pytest.raises(ConfigError):
+        Config.load(path)

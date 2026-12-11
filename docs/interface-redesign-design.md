@@ -1,7 +1,7 @@
 # Interface redesign: live pages, visible reasoning, the listening pill
 
-Status: approved by the owner (2026-12-10). Parts 1 to 3 are built (see `docs/DECISIONS.md` for what
-differs from this text); part 4, the words that form, is not.
+Status: approved by the owner (2026-12-10). All four parts are built (see `docs/DECISIONS.md` for what
+differs from this text).
 
 ## Intent
 

@@ -146,6 +146,8 @@ pub enum Body {
     Overlay(overlay::Event),
     /// How loud the user's voice is while she listens (0 to 1), and whether the microphone has closed.
     Level(f32, bool),
+    /// The user's words for the listening pill changed (`Chat::words` has them): as they form, then as they were heard.
+    Words,
     /// The brain that answers changed: her colour follows.
     Colour(overlay::Colour),
     /// A word of her answer was just spoken.
@@ -294,6 +296,8 @@ pub struct Chat {
     overlay_watches: Cell<bool>,
     /// The core was asked for the microphone's levels (the Voice page's meter is on screen).
     metering: Cell<bool>,
+    /// The user's words for the listening pill.
+    words: RefCell<String>,
     meter_turn: Cell<u32>,
     watching: Cell<bool>,
     /// The typed command whose menu is awaited: its line in the log is taken away when the menu
@@ -655,6 +659,7 @@ impl Chat {
             corner_left: Cell::new(false),
             overlay_watches: Cell::new(false),
             metering: Cell::new(false),
+            words: RefCell::new(String::new()),
             meter_turn: Cell::new(0),
             watching: Cell::new(false),
             asked_bubble: RefCell::new(None),
@@ -1015,6 +1020,16 @@ impl Chat {
         if self.watching.replace(wanted) != wanted {
             self.send(&ToCore::Watch { on: wanted });
         }
+    }
+
+    fn show_words(&self, text: String) {
+        self.words.replace(text);
+        self.tell_body(Body::Words);
+    }
+
+    /// The user's words for the listening pill, as they are now.
+    pub fn words(&self) -> String {
+        self.words.borrow().clone()
     }
 
     /// Ask the core for the microphone's levels while the Voice page shows its meter, and stop when
@@ -2469,6 +2484,8 @@ impl Chat {
                     self.entry.set_position(-1);
                 }
             }
+            // Shown and nothing else: these words are never sent anywhere, typed anywhere or taken for an answer.
+            FromCore::Words { text } => self.show_words(text),
             FromCore::Level { source, value, over } => match source.as_str() {
                 "talk" => self.tell_body(Body::Level(value, over)),
                 "meter" if self.metering.get() => crate::meter::level(value),
@@ -2622,6 +2639,7 @@ impl Chat {
                 self.tell_body(Body::Code(working, waiting));
             }
             FromCore::Heard { text, answer } => {
+                self.show_words(text.clone()); // what was really heard takes the place of the words that formed
                 // A question is open in her speech bubble: what is said now is its answer or
                 // nothing. A plain yes or no that the core vouches for answers it; anything else
                 // leaves it open (it is never sent on as a new request, which could not be taken

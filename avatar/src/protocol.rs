@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The protocol version this avatar speaks.
-pub const VERSION: u32 = 13;
+pub const VERSION: u32 = 14;
 /// The longest API key the core accepts.
 pub const MAX_KEY_CHARS: usize = 512;
 /// The longest typed text a request for suggestions may carry.
@@ -159,6 +159,11 @@ pub enum FromCore {
         value: f32,
         #[serde(default)]
         over: bool,
+    },
+    /// The words made out so far while the user speaks: shown in the listening pill and nowhere
+    /// else. They are not what she is asked: that comes as `heard` when the user has stopped.
+    Words {
+        text: String,
     },
     /// The few commands worth one click right now, for the row above the entry line.
     Quick {
@@ -745,7 +750,7 @@ mod tests {
         );
         assert_eq!(parse(r#"{"type":"settings_done","field":"x"}"#), Some(FromCore::SettingsDone { field: "x".into(), ok: false }));
         assert_eq!(parse(r#"{"type":"settings","sections":[]}"#), None); // the list of settings is for the panel, which does not exist yet
-        assert_eq!(VERSION, 13);
+        assert_eq!(VERSION, 14);
         let thought = parse(r#"{"type":"step","request_id":"r1","kind":"thought","text":"Let me look.","cut":true}"#);
         assert!(matches!(thought, Some(FromCore::Step { ref kind, ref text, cut: true, .. }) if kind == "thought" && text == "Let me look."));
         let tool = parse(r#"{"type":"step","request_id":"r1","kind":"tool","tool":"read_file","ok":true,"ms":250,"about":"path: ~/a"}"#);
@@ -782,6 +787,7 @@ mod tests {
         assert_eq!(parse(r#"{"type":"level","source":"talk","value":0.412}"#), Some(FromCore::Level { source: "talk".into(), value: 0.412, over: false }));
         assert_eq!(parse(r#"{"type":"level","source":"talk","value":0.0,"over":true}"#), Some(FromCore::Level { source: "talk".into(), value: 0.0, over: true }));
         assert_eq!(parse(r#"{"type":"level","source":"meter","value":"loud"}"#), None);
+        assert_eq!(parse(r#"{"type":"words","text":"Open my"}"#), Some(FromCore::Words { text: "Open my".into() }));
     }
 
     #[test]

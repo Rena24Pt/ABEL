@@ -390,7 +390,7 @@ _VOICE_TILES = (
     ("How she talks", "major", "Blips are made on this machine. The online voice sends the answer's text out.",
      ("sound", "volume", "blip_pitch", "speak", "pace", "expression", "voice")),
     ("Listening", "minor", "The talk key always works. Her spoken commands keep the microphone open. While this page is open the microphone "
-     "is read for the meter: only how loud it is, nothing is recognised or kept.", ("wake_word", "sensitivity", "microphone")),
+     "is read for the meter: only how loud it is, nothing is recognised or kept.", ("wake_word", "sensitivity", "live_words", "microphone")),
     ("Words she should know", "major", "Names and terms the recogniser gets wrong.", ("words",)),
     ("Hearing model", "minor", "Bigger hears better and answers later.", ("model",)),
     ("Online voice", "wide", "", ("eleven_voice", "eleven_model", "eleven_monthly_chars")),

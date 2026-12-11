@@ -428,7 +428,8 @@ hears goes to the core as text, exactly as if it had been typed, and what she an
 
 - **Listening when asked:** `abel listen` (bind it to a key) opens the microphone until you stop talking; the
   same again ends it early. A small pill at the bottom of the monitor you are on says LISTENING, and its
-  bars follow your voice, so you can see that she hears you; her answer is typed out on her card. Speech is recognised by whisper.cpp (`base.en`, on the CPU, about half a second for
+  bars follow your voice, so you can see that she hears you; with the small live-words model installed
+  (`abel-voice install live`) your words form beside the bars while you speak, for your eyes only. Her answer is typed out on her card. Speech is recognised by whisper.cpp (`base.en`, on the CPU, about half a second for
   a sentence).
 - **Spoken commands, if you want them:** with `wake_word = true` in `~/.config/abel/voice.toml` the microphone
   is listened to all the time for three phrases, "Abel, appear", "Abel, disappear" and "Abel, listen", found
