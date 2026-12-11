@@ -246,3 +246,23 @@ def test_sound_under_the_sensitivity_level_never_reaches_the_model(tmp_path) -> 
     spotter.hears_from(None)
     with pytest.raises(KeywordsError):
         spotter.feed(leak)
+
+
+def test_a_quiet_microphone_is_followed_so_its_talk_wakes_the_model_and_is_made_louder(tmp_path: Path) -> None:
+    from abel_voice import keywords
+
+    spotter = keywords.Spotter(tmp_path)
+    assert spotter.gain == 1.0 and keywords.LOUD <= 0.004  # a voice at 0.01 is talk, not the room
+    for _ in range(200):
+        spotter._follow(0.002)  # the room: learnt nothing from it
+    assert spotter.gain == 1.0
+    for _ in range(200):
+        spotter._follow(0.016)
+    assert spotter.gain == pytest.approx(keywords.GAIN_TO / 0.016, rel=0.05)
+    for _ in range(400):
+        spotter._follow(0.0045)
+    assert spotter.gain == keywords.GAIN_AT_MOST  # never more than this
+    for _ in range(400):
+        spotter._follow(0.3)
+    assert spotter.gain == 1.0  # a loud microphone is left as it is
+    assert keywords.OWN["disappear"] == keywords.OWN["listen"]  # the two that were found least often

@@ -36,10 +36,15 @@ SAID = {"appear": "Abel, appear", "disappear": "Abel, disappear", "listen": "Abe
 BOOST, THRESHOLD = 1.5, 0.15  # how much a phrase is favoured, and how sure the model must be (0 to 1)
 # "Abel, listen" is the one the owner's own voice was heard least reliably on, so it is favoured more.
 # Measured on the synthetic clips, this setting found the same phrases and fired on the same few look-alikes.
-OWN = {"listen": (2.0, 0.10)}
+OWN = {"listen": (2.0, 0.10), "disappear": (2.0, 0.10)}
 LOOSE = (3.0, 0.05)  # a far more sensitive setting, only for `abel-voice try`: "would a looser setting have found it?"
 SETTLE_S = 1.0  # quiet for this long after talk: the model starts afresh
-LOUD = 0.010  # a frame at least this loud (root mean square) counts as talk
+# A frame at least this loud (root mean square) counts as talk. Measured on a quiet microphone (a
+# voice whose loudest moments reach 0.03): at 0.010 most of a phrase was under it and none was found.
+LOUD = 0.004
+# A quiet voice is made louder before the model hears it, up to this many times, towards this loudness
+# (measured: found somewhat more often; the model was trained on louder speech).
+GAIN_TO, GAIN_AT_MOST = 0.08, 10.0
 BEFORE_FRAMES = 25  # half a second of sound kept from before the first loud frame
 PAUSE_S = 2.0  # at most one command in this time: an echo or a repeat does not act twice
 
@@ -187,6 +192,8 @@ class Spotter:
         self._engine = None
         self._streams: list = []
         self._settled = Settled()
+        self.gain = 1.0  # how many times louder the model gets the sound: follows the voice, see ``_follow``
+        self._voice: float | None = None  # how loud talk has been lately
         self._awake = False  # the model is only run from the first loud sound until it is quiet again
         self._before: deque = deque(maxlen=BEFORE_FRAMES)
 
@@ -206,12 +213,20 @@ class Spotter:
         )  # fmt: skip
         self._streams = [self._engine.create_stream()] + [self._engine.create_stream(keyword_line(w, self.boost, self.threshold)) for w in words[1:]]
 
+    def _follow(self, loud: float) -> None:
+        """Learn how loud this microphone's talk is, slowly and from the loud frames only."""
+        if loud < self._settled.loud:
+            return
+        self._voice = loud if self._voice is None else 0.97 * self._voice + 0.03 * loud
+        self.gain = min(GAIN_AT_MOST, max(1.0, GAIN_TO / self._voice))
+
     def feed(self, samples) -> str | None:
         """Give it the next piece of sound (floats, 16 kHz). The command that was just completed, if any.
 
         While the room is quiet the model is not run at all: the last half second is kept aside, and
         when something loud comes that half second goes in first, so the start of a phrase is not lost."""
         loud = _level(samples)
+        self._follow(loud)
         if self._settled.clear_now(loud):
             self.reset()
             self._awake = False
@@ -229,7 +244,7 @@ class Spotter:
         heard: list[str | None] = []
         for piece in pieces:
             for stream in self._streams:
-                stream.accept_waveform(RATE, piece)
+                stream.accept_waveform(RATE, piece * self.gain if self.gain != 1.0 else piece)
                 while self._engine.is_ready(stream):
                     self._engine.decode_stream(stream)
                     result = self._engine.get_result(stream)
