@@ -128,6 +128,10 @@ Since version 6. The full panel's pages are described by the core and drawn by t
     heading), `chips` (the rows' actions as chips in a tile), `bar` (one line above a conversation: title,
     text, `summary`, a button per `side` block, the first row's actions) and `side` (not on the page: shown in
     the drawer beside it while its button in the bar is pressed).
+  - Two more looks draw a block's `numbers` (up to four lists of up to 1024 numbers): `map` (per cell: where
+    it is, 0 to 3; how warm, 0 to 1; whether it is in use now, 0 or 1) and `chart` (bars side by side, one
+    list per colour, the newest entry last). A field may carry `explain`: a longer text about what the setting
+    does, shown when the pointer rests on its "?". An avatar that knows neither leaves them out.
   - Since version 11 a row may have `when` (a time of day), `mark` (a small light: `green`, `blue`, `violet`,
     `white`, `amber`, `off`), `result` (how it ended, at the right), `more` (details shown when the row is
     clicked) and `keys` (key caps at the right). An action may have `show` instead of a command: pressing it

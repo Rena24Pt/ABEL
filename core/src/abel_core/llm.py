@@ -37,6 +37,17 @@ SAMPLING: dict[str, tuple[str, bool, float, float]] = {
     "sampling.top_p": ("top_p", False, 0.0, 1.0),
     "sampling.top_k": ("top_k", True, 0, 1000),
     "sampling.min_p": ("min_p", False, 0.0, 1.0),
+    "sampling.repetition_penalty": ("repetition_penalty", False, 0.5, 2.0),
+    "sampling.presence_penalty": ("presence_penalty", False, -2.0, 2.0),
+    "sampling.frequency_penalty": ("frequency_penalty", False, -2.0, 2.0),
+    "sampling.penalty_last_n": ("penalty_last_n", True, 0, 4096),
+    "sampling.thinking_temperature": ("thinking_temperature", False, 0.0, 2.0),
+    "sampling.seed": ("seed", True, 0, 2**31 - 1),
+    "sampling.tfs": ("tfs", False, 0.0, 1.0),
+    "sampling.typical": ("typical", False, 0.0, 1.0),
+    "sampling.top_a": ("top_a", False, 0.0, 1.0),
+    "sampling.xtc_probability": ("xtc_probability", False, 0.0, 1.0),
+    "sampling.xtc_threshold": ("xtc_threshold", False, 0.0, 0.5),
     "reasoning_budget_tokens": ("reasoning_budget_tokens", True, 0, 100_000),
 }
 MAX_SAMPLING_BYTES = 4096

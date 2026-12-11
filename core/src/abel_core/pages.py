@@ -102,7 +102,10 @@ LAYOUTS = ("wide", "major", "minor")
 #   chips     the rows' actions as chips, in a tile
 #   bar       one line above a conversation: title, text, the summary, a button per "side" block, the first row's actions
 #   side      not on the page: in the drawer beside it, when its button in the bar is pressed
-LOOKS = ("", "list", "stats", "filters", "timeline", "chips", "bar", "side")
+#   map       ``numbers`` as a field of cells: per cell where it is (0 to 3), how warm (0 to 1), and whether it is in use now
+#   chart     ``numbers`` as bars side by side: one list per colour, a bar per entry, the newest last
+LOOKS = ("", "list", "stats", "filters", "timeline", "chips", "bar", "side", "map", "chart")
+MAX_NUMBERS = 1024  # per list of a map or a chart
 
 
 @dataclass(frozen=True)
@@ -127,6 +130,7 @@ class Block:
     # More about some of its fields, by field id: "unset" (the value shown is only where the control
     # rests: nothing is set), "resets" (it can be handed back with the value "default"), "step", "unit".
     extras: dict[str, dict[str, Any]] = _extra_field(default_factory=dict)
+    numbers: tuple[tuple[float, ...], ...] = ()  # what a map or a chart draws
 
 
 # A choice shown as cards to pick from: per value its title, a line of help, and a tone
@@ -197,6 +201,8 @@ def _extras(field: settings.Field, extra: dict[str, Any] | None) -> dict[str, An
         out["step"] = step
     if isinstance(unit, str):
         out["unit"] = clean(unit, 12)
+    if isinstance(extra.get("explain"), str):
+        out["explain"] = clean(extra["explain"], 500)  # shown when the pointer rests on the setting's "?"
     return out
 
 
@@ -219,7 +225,8 @@ def as_message(page: str, blocks: list[Block]) -> dict[str, Any]:
         out.append({"kind": block.kind, "title": block.title, "text": block.text, "tone": block.tone, "rows": rows, "fields": fields,
                     "entry": asdict(block.entry) if block.entry else None, "folded": block.folded, "summary": clean(block.summary, 160),
                     "layout": block.layout if block.layout in LAYOUTS else "wide", "of": clean(block.of, 60), "help": clean(block.help, 200),
-                    "cards": cards, "look": block.look if block.look in LOOKS else ""})  # fmt: skip
+                    "cards": cards, "look": block.look if block.look in LOOKS else "",
+                    "numbers": [[round(n, 3) for n in one[:MAX_NUMBERS] if _num(n) is not None] for one in block.numbers[:4]]})  # fmt: skip
     return {"type": "page", "page": page, "blocks": out}
 
 
@@ -505,14 +512,51 @@ _SERVER_SHOWN: dict[str, tuple[str, str, str, tuple[float, float] | None, Any, f
     "sampling.top_p": ("Top P", "Sampling", "number", (0.0, 1.0), 1.0, 0.01, ""),
     "sampling.top_k": ("Top K", "Sampling", "number", (0, 64), 0, 1, ""),
     "sampling.min_p": ("Min P", "Sampling", "number", (0.0, 1.0), 0.0, 0.01, ""),
+    "sampling.repetition_penalty": ("Repetition penalty", "Repetition", "number", (0.5, 2.0), 1.0, 0.01, ""),
+    "sampling.presence_penalty": ("Presence penalty", "Repetition", "number", (-2.0, 2.0), 0.0, 0.05, ""),
+    "sampling.frequency_penalty": ("Frequency penalty", "Repetition", "number", (-2.0, 2.0), 0.0, 0.05, ""),
+    "sampling.penalty_last_n": ("Penalty window", "Repetition", "number", (0, 4096), 64, 16, "tokens"),
+    "sampling.thinking_temperature": ("Thinking temperature", "Thinking", "number", (0.0, 2.0), 1.0, 0.05, ""),
+    "sampling.seed": ("Seed", "Rarely needed", "number", None, None, None, ""),
+    "sampling.tfs": ("Tail-free (TFS)", "Rarely needed", "number", (0.0, 1.0), 1.0, 0.01, ""),
+    "sampling.typical": ("Typical", "Rarely needed", "number", (0.0, 1.0), 1.0, 0.01, ""),
+    "sampling.top_a": ("Top A", "Rarely needed", "number", (0.0, 1.0), 0.0, 0.01, ""),
+    "sampling.xtc_probability": ("XTC chance", "Rarely needed", "number", (0.0, 1.0), 0.0, 0.01, ""),
+    "sampling.xtc_threshold": ("XTC threshold", "Rarely needed", "number", (0.0, 0.5), 0.1, 0.01, ""),
     "fit_max_tokens": ("Shorten an answer that would not fit", "Context", "switch", None, True, None, ""),
     "drop_oldest": ("Drop the oldest turns when full", "Context", "switch", None, False, None, ""),
-    "reasoning_budget_tokens": ("Thinking budget, in tokens", "Context", "number", None, None, None, ""),
+    "reasoning_budget_tokens": ("Thinking budget, in tokens", "Thinking", "number", None, None, None, ""),
     "vram_reserve_mib": ("Graphics memory left free", "Memory", "number", (0, 8192), 704, 64, "MiB"),
     "idle_unload_s": ("Unload when idle for", "Memory", "number", (0, 7200), 0, 60, "s"),
 }
-_SERVER_TILES = (("Sampling", "major", "How it chooses words."), ("Context", "minor", "When a conversation gets long."),
-                 ("Memory", "wide", "Graphics memory, and when the model lets go of it."))  # fmt: skip
+_SERVER_TILES = (("Sampling", "major", "How it chooses words."), ("Thinking", "minor", "Before it answers."), ("Context", "minor", "When a conversation gets long."),
+                 ("Repetition", "major", "Against saying the same thing again."), ("Memory", "wide", "Graphics memory, and when the model lets go of it."),
+                 ("Rarely needed", "wide", "Other ways to cut the list of likely words. Leave them unless you know you want one."))  # fmt: skip
+_SERVER_FOLDED = ("Rarely needed",)
+# What each of them does, for the "?" beside its name. The model picks every next word (token) from a
+# list of candidates with a probability each; most of these settings shape that list.
+_EXPLAINED = {
+    "sampling.temperature": "How adventurous the choice of each next word is. 0 always takes the likeliest word (the same answer every time); around 0.6 to 1.0 is ordinary; higher gets more varied and, past about 1.3, starts to ramble.",
+    "sampling.top_p": "Keeps only the likeliest words that together make up this share of the probability, and drops the long tail of unlikely ones. 0.95 drops the least likely 5%; 1 switches it off. Lower is safer and plainer.",
+    "sampling.top_k": "Keeps only this many of the likeliest words at each step. 20 to 40 is common; 0 switches it off. Several of the rarely needed settings only work with a value from 1 to 64 here.",
+    "sampling.min_p": "Drops every word that is less than this share as likely as the best one. 0.05 means: at least a twentieth as likely as the top word. 0 switches it off. It adapts by itself: strict when the model is sure, loose when it is not.",
+    "sampling.repetition_penalty": "Makes words that were used recently (inside the penalty window) less likely, by dividing their score. 1 is off; 1.05 to 1.15 is a gentle push against loops; much higher makes text strange, and it also hurts code, where repeating names is right.",
+    "sampling.presence_penalty": "Takes a fixed amount off every word that has appeared at all in the window, however often: a nudge towards new subjects. 0 is off; below 0 does the opposite.",
+    "sampling.frequency_penalty": "Takes more off a word the more often it has appeared in the window: against a word or phrase said over and over. 0 is off.",
+    "sampling.penalty_last_n": "How many of the newest tokens the three penalties look back over. 64 is the server's default; 0 switches the penalties off.",
+    "sampling.thinking_temperature": "A temperature of its own for the model's thinking, before the answer. Lower makes the reasoning steadier while the answer keeps the ordinary temperature. Left at default, thinking uses the ordinary one.",
+    "reasoning_budget_tokens": "The most tokens the model may spend thinking before it must answer. 0 means no thinking at all (fastest); a few thousand is plenty for everyday requests. Left at default the server decides.",
+    "sampling.seed": "A number that fixes the random draws, so that the same request gives the same answer again. Only useful for comparing settings or reproducing something. Left at default every answer is drawn freshly.",
+    "sampling.tfs": "Tail-free sampling: cuts the list of words where the probabilities flatten out into a tail. 1 is off; 0.95 is a typical value. Needs Top K from 1 to 64.",
+    "sampling.typical": "Locally typical sampling: keeps the words whose likelihood is close to what is expected at this point, dropping both the very predictable and the very odd. 1 is off. Needs Top K from 1 to 64.",
+    "sampling.top_a": "Drops words that are unlikely compared with the square of the best word's probability: strict when the model is sure, loose otherwise. 0 is off. Needs Top K from 1 to 64.",
+    "sampling.xtc_probability": "XTC (exclude top choices): with this chance at each step, the most likely words are removed so that a less obvious one is taken. Makes prose less predictable. 0 is off. Needs Top K from 1 to 64.",
+    "sampling.xtc_threshold": "For XTC: words at least this likely count as top choices and may be removed (all but the least likely of them). 0.1 is the usual value.",
+    "fit_max_tokens": "When an answer would not fit in what is left of the context, the server shortens the answer's allowed length instead of refusing the request.",
+    "drop_oldest": "When the conversation no longer fits, the server drops its oldest turns to make room. Off, a conversation that is too long is refused.",
+    "vram_reserve_mib": "How much graphics memory the model server leaves free for the desktop, the browser and games. More left free means more of the model sits in ordinary memory, which is slower.",
+    "idle_unload_s": "After this many seconds without a request the model is unloaded and its memory given back. 0 keeps it loaded.",
+}  # fmt: skip
 
 
 def _server_tiles(listed: list[Any]) -> list[Block]:
@@ -530,9 +574,11 @@ def _server_tiles(listed: list[Any]) -> list[Block]:
                 continue
             field = settings.Field(f"server.{key}", label, kind, value, help=clean(setting.help, 200), limits=limits)
             fields.append(field)
-            extras[field.id] = {"unset": unset, "resets": True, "step": step, "unit": unit}
+            extras[field.id] = {"unset": unset, "resets": True, "step": step, "unit": unit, "explain": _EXPLAINED.get(key)}
         if fields:
-            tiles.append(Block("fields", title, fields=tuple(fields), layout=layout, help=help_, extras=extras))
+            folded = title in _SERVER_FOLDED
+            tiles.append(Block("fields", title, fields=tuple(fields), layout=layout, help=help_, extras=extras, folded=folded,
+                               summary=f"{sum(1 for f in fields if not extras[f.id]['unset'])} set" if folded else ""))  # fmt: skip
     return tiles
 
 
@@ -693,6 +739,23 @@ def _server_request(entry: dict) -> Row:
                mark="green" if ended in ("stop", "tool_calls", "") else "amber", result="" if took is None else f"{took:.1f} s", more=", ".join(more))  # fmt: skip
 
 
+def _experts(found: dict) -> Block | None:
+    """The server's sample of the model's experts as a map: where each lives (0 graphics memory, 1
+    another card, 2 ordinary memory, 3 the disk), how often it was looked up lately (0 to 1, against
+    the busiest), and whether it is being looked up right now."""
+    tier, recent, routed = (found.get(name) if isinstance(found.get(name), list) else [] for name in ("tier", "recent", "routed"))
+    if not tier or not (len(tier) == len(recent) == len(routed)):
+        return None
+    where = tuple(float(min(3, max(0, int(_num(t) or 0)))) for t in tier)
+    busiest = max((_num(r) or 0.0 for r in recent), default=0.0)
+    warm = tuple((_num(r) or 0.0) / busiest if busiest > 0 else 0.0 for r in recent)
+    now = tuple(1.0 if (_num(r) or 0.0) > 0 else 0.0 for r in routed)
+    off_card = sum(1 for t in where if t > 0)
+    return Block("rows", "Experts", layout="major", look="map", numbers=(where, warm, now),
+                 help=f"{len(where)} of the model's {_count(found.get('total'))} experts, sampled evenly. Brighter: looked up more lately. "
+                      f"Warm colour: kept outside the graphics memory ({off_card} of these) and in use now.")  # fmt: skip
+
+
 def _server(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     """What the model server says about itself: state, speed, its newest requests and the hardware.
     Figures only: the server reports sizes and times of requests, never their text."""
@@ -723,6 +786,14 @@ def _server(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
         Card("", "Tokens", _count(totals.get("written")), badges=(f"written; {_count(totals.get('prompt'))} read", f"{reused}% from the cache"), stat=("", reused)),
     )  # fmt: skip
     blocks = [Block("cards", cards=cards, look="stats")]
+    experts = _experts(part("experts_map"))
+    if experts is not None:
+        blocks.append(experts)
+    oldest_first = requests[:SERVER_REQUESTS][::-1]
+    if oldest_first:
+        read = tuple(max(0.0, (_num(r.get("prompt_tokens")) or 0.0) - (_num(r.get("reused")) or 0.0)) for r in oldest_first)
+        blocks.append(Block("rows", "Tokens per request", layout="minor", look="chart", help="Grey: read from the prompt (what the cache did not have). Coloured: written. Oldest left.",
+                            numbers=(read, tuple(_num(r.get("output_tokens")) or 0.0 for r in oldest_first))))  # fmt: skip
     rows = tuple(_server_request(entry) for entry in requests[:SERVER_REQUESTS])
     blocks.append(Block("rows", "Recent requests", rows=rows, look="timeline") if rows else _text("No request since the server started.", "dim", "Recent requests"))
     gpus = [g for g in hardware.get("gpus") or [] if isinstance(g, dict)]

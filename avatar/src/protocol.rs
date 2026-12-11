@@ -385,6 +385,9 @@ pub struct Field {
     /// It can be handed back, by sending the value "default".
     #[serde(default)]
     pub resets: bool,
+    /// What the setting does, at more length: shown when the pointer rests on its "?".
+    #[serde(default)]
+    pub explain: String,
 }
 
 /// One choice of a field that is picked from cards.
@@ -462,13 +465,16 @@ pub struct Block {
     #[serde(default)]
     pub of: String,
     /// How it is drawn when not as a plain tile: "list", "stats", "filters", "timeline", "chips",
-    /// "bar" (one line above a conversation) or "side" (in the drawer, not on the page).
+    /// "bar" (one line above a conversation), "side" (in the drawer, not on the page), "map" or "chart" (pictures of `numbers`).
     #[serde(default)]
     pub look: String,
     #[serde(default)]
     pub help: String,
     #[serde(default)]
     pub cards: Vec<Card>,
+    /// What a "map" or a "chart" draws (see figures.rs).
+    #[serde(default)]
+    pub numbers: Vec<Vec<f32>>,
 }
 
 /// What the avatar sends.

@@ -17,6 +17,7 @@
 
 mod bubble;
 mod chat;
+mod figures;
 mod hypr;
 mod listen;
 mod meter;

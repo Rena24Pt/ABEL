@@ -480,3 +480,44 @@ def test_the_server_page_survives_a_server_that_is_away_bare_or_strange(world) -
     assert blocks[0].look == "stats" and {row.text: row.result for row in block(blocks, "Graphics card").rows}["Load"] == "–%"
     agent.models = None
     assert "no model server" in pages.build(agent, files, home, "server")[0].text.lower()
+
+
+def test_the_server_page_draws_the_experts_and_the_tokens_per_request(world) -> None:
+    import time as _time
+
+    agent, files, home, _ = world
+    now = _time.time()
+    agent.models = _Figures({
+        "totals": {"requests": 2}, "live": {"state": "idle"},
+        "requests": [{"time": now - 5, "prompt_tokens": 1000, "reused": 900, "output_tokens": 40}, {"time": now - 50, "prompt_tokens": 300, "reused": 500, "output_tokens": 700}],
+        "experts_map": {"total": 10240, "tier": [0, 2, 9, 0], "recent": [10.0, 40.0, 0.0, "x"], "routed": [0.0, 3.0, 0.0, 0.0]},
+    })  # fmt: skip
+    blocks = pages.build(agent, files, home, "server")
+    experts, chart = block(blocks, "Experts"), block(blocks, "Tokens per request")
+    assert experts.look == "map" and experts.numbers == ((0.0, 2.0, 3.0, 0.0), (0.25, 1.0, 0.0, 0.0), (0.0, 1.0, 0.0, 0.0))
+    assert "4 of the model's 10,240 experts" in experts.help and "(2 of these)" in experts.help
+    assert chart.look == "chart" and chart.numbers == ((0.0, 100.0), (700.0, 40.0))  # oldest first; read = what the cache did not have
+    sent = pages.as_message("server", blocks)["blocks"]
+    assert [b["numbers"] for b in sent if b["look"] == "map"] == [[[0.0, 2.0, 3.0, 0.0], [0.25, 1.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]]]
+    agent.models = _Figures({"totals": {}, "experts_map": {"tier": [0, 1], "recent": [1.0], "routed": []}})
+    assert all(b.look != "map" for b in pages.build(agent, files, home, "server"))  # lists that do not match: no map
+    long = pages.Block("rows", "x", look="map", numbers=(tuple(float(n) for n in range(5000)), (float("nan"), 1.0)))
+    numbers = pages.as_message("server", [long])["blocks"][0]["numbers"]
+    assert len(numbers[0]) == pages.MAX_NUMBERS and numbers[1] == [1.0]
+
+
+def test_every_setting_the_model_server_takes_from_her_is_explained() -> None:
+    from abel_core import direct, llm
+
+    assert set(llm.SAMPLING) <= set(pages._SERVER_SHOWN) and set(pages._SERVER_SHOWN) <= set(pages._EXPLAINED)
+    listed = [direct.ServerSetting(key, "not set", "", None) for key in llm.SAMPLING]
+    tiles = pages._server_tiles(listed)
+    assert [tile.title for tile in tiles] == ["Sampling", "Thinking", "Repetition", "Rarely needed"]
+    assert tiles[-1].folded and tiles[-1].summary == "0 set"
+    sent = pages.as_message("models", tiles)["blocks"]
+    fields = {f["id"]: f for tile in sent for f in tile["fields"]}
+    assert len(fields) == len(llm.SAMPLING) and all(len(f["explain"]) > 60 and f["unset"] for f in fields.values())
+    assert fields["server.sampling.repetition_penalty"]["control"] == "slider" and fields["server.sampling.seed"]["control"] == "number"
+    for key, (_, _, _, limits, _, _, _) in pages._SERVER_SHOWN.items():
+        if key in llm.SAMPLING and limits is not None:
+            assert (llm.SAMPLING[key][2], llm.SAMPLING[key][3])[0] <= limits[0] and limits[1] <= llm.SAMPLING[key][3]  # a slider never offers what is refused

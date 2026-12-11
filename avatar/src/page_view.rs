@@ -92,6 +92,8 @@ pub const CSS: &str = "
 .abel-page scale.abel-meter-mark trough, .abel-page scale.abel-meter-mark highlight { background: none; }
 .abel-page scale.abel-meter-mark slider { background-color: #e8e9ee; border: 1px solid #0f1117; border-radius: 3px; min-width: 4px; min-height: 20px; margin: -9px -3px; }
 .abel-meter-level { color: @abel_accent; }
+.abel-outer label.abel-badge.help { border-radius: 9px; padding: 0 6px; color: #aeb3c2; }
+.abel-outer label.abel-badge.help:hover { color: @abel_accent; border-color: alpha(@abel_accent, 0.5); }
 .abel-saved { background-color: alpha(@abel_accent, 0.08); border: 1px solid alpha(@abel_accent, 0.3); border-radius: 10px; padding: 4px 10px; }
 .abel-brow { background-color: #15171d; border: 1px solid #262a35; border-radius: 10px; padding: 7px 14px; transition: border-color 150ms, background-color 150ms; }
 .abel-brow:hover { background-color: #181b22; }
@@ -319,6 +321,9 @@ fn field(field: &Field, chars: i32, narrow: bool, tell: &Tell) -> gtk::Box {
     }
     if field.unset {
         name.append(&badge("DEFAULT", "", "Nothing is set here: the default holds. Change it to set a value of your own."));
+    }
+    if !field.explain.is_empty() {
+        name.append(&badge("?", "help", &field.explain));
     }
     words.append(&name);
     if !field.help.is_empty() {
@@ -707,6 +712,18 @@ fn tile(block: &Block, chars: i32, open: &dyn Fn(&str) -> bool, tell: &Tell) -> 
         }
         _ => {}
     }
+    if matches!(block.look.as_str(), "map" | "chart") {
+        // A picture of numbers: the numbers are kept beside it (figures.rs), so they can change without the page being built again.
+        crate::figures::set(&block.look, &block.numbers);
+        let tile = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        tile.add_css_class("abel-tile");
+        tile.append(&label(&block.title, "abel-tile-title", chars));
+        tile.append(&crate::figures::area(&block.look));
+        if !block.help.is_empty() {
+            tile.append(&label(&block.help, "abel-tile-help", chars));
+        }
+        return tile.upcast();
+    }
     let inside = contents(block, chars, tell);
     if block.title.is_empty() && block.help.is_empty() && block.fields.is_empty() && block.rows.is_empty() && block.entry.is_none() {
         return inside.upcast(); // a line of text on the page itself, not a tile
@@ -744,6 +761,43 @@ fn tile(block: &Block, chars: i32, open: &dyn Fn(&str) -> bool, tell: &Tell) -> 
     }
     tile.append(&inside);
     tile.upcast()
+}
+
+fn each(widget: &gtk::Widget, found: &mut Vec<gtk::Widget>) {
+    if widget.is::<gtk::Label>() || widget.is::<gtk::ProgressBar>() {
+        found.push(widget.clone());
+    }
+    let mut child = widget.first_child();
+    while let Some(one) = child {
+        each(&one, found);
+        child = one.next_sibling();
+    }
+}
+
+/// Put what a newly built page says into the page already on screen, when the two have the same
+/// shape (the same labels and bars in the same places, each of the same kind): then only the texts
+/// change and nothing is drawn anew. False when the shapes differ: the new page has to be shown.
+/// For a page that is looked at again every few seconds.
+pub fn carried(old: &gtk::Widget, new: &gtk::Widget) -> bool {
+    let (mut before, mut after) = (Vec::new(), Vec::new());
+    each(old, &mut before);
+    each(new, &mut after);
+    if before.len() != after.len() || before.iter().zip(&after).any(|(a, b)| a.type_() != b.type_() || a.css_classes() != b.css_classes()) {
+        return false;
+    }
+    for (a, b) in before.iter().zip(&after) {
+        if let (Some(a), Some(b)) = (a.downcast_ref::<gtk::Label>(), b.downcast_ref::<gtk::Label>()) {
+            if a.label() != b.label() {
+                a.set_label(&b.label());
+            }
+            if a.tooltip_text() != b.tooltip_text() {
+                a.set_tooltip_text(b.tooltip_text().as_deref());
+            }
+        } else if let (Some(a), Some(b)) = (a.downcast_ref::<gtk::ProgressBar>(), b.downcast_ref::<gtk::ProgressBar>()) {
+            a.set_fraction(b.fraction());
+        }
+    }
+    true
 }
 
 /// The whole page, as rows of tiles on twelve columns (`pages::tile_rows`). `chosen` is the card

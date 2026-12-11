@@ -1175,6 +1175,15 @@ impl Chat {
         let chosen = pages::chosen_card(self.card_chosen.borrow().get(page).map(String::as_str), blocks);
         crate::meter::forget(); // the page is drawn anew: a meter on it says so itself
         let built = page_view::build(blocks, &chosen, &own, &self.page_said.borrow(), self.saved.borrow().is_some(), self.side_open.get(), chars, &open, &tell);
+        // The server page is looked at again every few seconds: when it has the shape it had, only
+        // its texts and pictures change, so nothing flashes.
+        if page == "server" && self.page_drawn.borrow().0 == page {
+            if let Some(old) = self.page.child() {
+                if page_view::carried(&old, built.upcast_ref()) {
+                    return;
+                }
+            }
+        }
         self.show_side(if self.side_open.get() { page_view::side(blocks, &tell) } else { None });
         page_view::retype(&built, &drafts);
         self.page.set_child(Some(&built));
