@@ -36,7 +36,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from abel_core import attachments, commands, keys, pages, persona, settings, speech
+from abel_core import attachments, commands, direct, keys, pages, persona, settings, speech
 from abel_core import menus as command_menus
 from abel_core.brains import AGENT_KINDS
 from abel_core.agent import Agent, AgentReply
@@ -46,7 +46,7 @@ from abel_core.tools.base import ConfirmRequest, PermissionLevel
 from abel_core.text import sanitize
 from abel_core.tools import system as system_tools
 
-PROTOCOL = 10
+PROTOCOL = 11
 MAX_TYPED_CHARS = 200  # how much typed text a suggestion request may carry
 CONTEXT_SIZE_TTL_S = 30.0
 MAX_LINE_BYTES = 64 * 1024
@@ -1191,6 +1191,15 @@ class IpcServer:
         """The user's own actions on the settings: list them, change one, store a key."""
         # A change that is not made says which setting it was, so the page that waits for it knows.
         named = {"field": message.field} if isinstance(message, _SettingsSet) else {}
+        if isinstance(message, _SettingsSet) and message.field.startswith(direct.PAGE_PREFIXES):
+            # The model server's defaults and the direct chat's settings: not in the settings files.
+            # They go where their commands (/server set, /direct set) go, and loosen nothing.
+            try:
+                problem = direct.set_from_page(self.agent, message.field, message.value)
+            except Exception:
+                problem = "That could not be done, and nothing was changed."
+            link.send(_error("bad_value", sanitize(problem)[:300], **named) if problem else {"type": "settings_done", "field": message.field, "ok": True, "asked": False})
+            return
         if self.files is None:
             link.send(_error("not_available", "Settings cannot be read or changed here.", **named))
             return

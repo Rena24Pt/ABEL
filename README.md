@@ -406,13 +406,15 @@ nothing on the system.
   one-click commands that follow her state (load the last model, wake, saved chats, a new conversation).
 - **The pages** (`pages.rs`, `page_view.rs`) are tiles, described by the core and drawn by one generic view:
   the core says which control a setting gets (a switch, a few choices side by side, cards to pick from, a
-  slider with its range, a chip per list item) and marks what asks first or needs a restart; each brain is a
-  card in its own colour. A change is sent the moment it is made, one at a time; the core alone decides
+  slider with its range, a chip per list item) and marks what asks first or needs a restart; the brains are a
+  list grouped by where they run. The log is today's figures, filter chips and one plain line per event,
+  grouped by day; the model server's own defaults are sliders and switches that can be handed back. A change is sent the moment it is made, one at a time; the core alone decides
   whether it may be made, and a refused change puts the page back. A saved change shows a line with Undo,
   which is an ordinary change judged like any other.
 - **The direct chat** (`core/src/abel_core/direct.py`, a page in the Models section): straight to the local
-  model with nothing added: no persona, no working rules, no tools, no memory. Its own sampling values and
-  system text, a conversation that lives in memory only, and a log entry with sizes, never the text. It is
+  model with nothing added: no persona, no working rules, no tools, no memory. The conversation has the whole
+  page; its own sampling values and system text open in the drawer beside it. The conversation lives in
+  memory only, and the log gets sizes, never the text. It is
   safe by what it lacks: it has no tools, and it talks only to a model server on this machine. The same page
   group shows a short list of the model server's own defaults, changed through the server's own settings
   interface (which checks each value and keeps a backup of its file).

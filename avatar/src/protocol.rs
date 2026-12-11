@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The protocol version this avatar speaks.
-pub const VERSION: u32 = 10;
+pub const VERSION: u32 = 11;
 /// The longest API key the core accepts.
 pub const MAX_KEY_CHARS: usize = 512;
 /// The longest typed text a request for suggestions may carry.
@@ -278,6 +278,12 @@ pub struct PageAction {
     /// Pressed twice before it is sent.
     #[serde(default)]
     pub sure: bool,
+    /// Not a command: the page is asked for again with this filter.
+    #[serde(default)]
+    pub show: Option<String>,
+    /// The one of several that holds now.
+    #[serde(default)]
+    pub on: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Default)]
@@ -290,6 +296,21 @@ pub struct Row {
     pub actions: Vec<PageAction>,
     #[serde(default)]
     pub tone: String,
+    /// A time of day, before the text.
+    #[serde(default)]
+    pub when: String,
+    /// A small light before the text: "green", "blue", "violet", "white", "amber" or "off".
+    #[serde(default)]
+    pub mark: String,
+    /// How it ended, at the right.
+    #[serde(default)]
+    pub result: String,
+    /// Details, shown when the row is clicked.
+    #[serde(default)]
+    pub more: String,
+    /// Keys to press, as key caps at the right.
+    #[serde(default)]
+    pub keys: Vec<String>,
 }
 
 /// One setting as a page shows it. `value` is whatever the core says it is now.
@@ -324,6 +345,12 @@ pub struct Field {
     pub options: Vec<PickOption>,
     #[serde(default)]
     pub badges: Vec<String>,
+    /// Nothing is set: `value` is only where the control rests.
+    #[serde(default)]
+    pub unset: bool,
+    /// It can be handed back, by sending the value "default".
+    #[serde(default)]
+    pub resets: bool,
 }
 
 /// One choice of a field that is picked from cards.
@@ -368,6 +395,9 @@ pub struct Card {
     pub actions: Vec<PageAction>,
     #[serde(default)]
     pub current: bool,
+    /// The heading it is listed under.
+    #[serde(default)]
+    pub group: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Default)]
@@ -397,6 +427,10 @@ pub struct Block {
     /// Shown only while the card with this id is the chosen one.
     #[serde(default)]
     pub of: String,
+    /// How it is drawn when not as a plain tile: "list", "stats", "filters", "timeline", "chips",
+    /// "bar" (one line above a conversation) or "side" (in the drawer, not on the page).
+    #[serde(default)]
+    pub look: String,
     #[serde(default)]
     pub help: String,
     #[serde(default)]
@@ -680,7 +714,7 @@ mod tests {
         );
         assert_eq!(parse(r#"{"type":"settings_done","field":"x"}"#), Some(FromCore::SettingsDone { field: "x".into(), ok: false }));
         assert_eq!(parse(r#"{"type":"settings","sections":[]}"#), None); // the list of settings is for the panel, which does not exist yet
-        assert_eq!(VERSION, 10);
+        assert_eq!(VERSION, 11);
     }
 
     #[test]

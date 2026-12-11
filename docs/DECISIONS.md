@@ -647,3 +647,22 @@ Design: `docs/interface-redesign-design.md`; plan: `docs/plans/2026-12-10-live-p
   portal); the comparison between the two builds is what counts.
 - **Not tried by hand** (an agent cannot click): every control on a page, choosing a brain card, Use, the
   saved line and Undo, a refused change going back, Copy, the quick actions.
+
+## 2026-12-11: Second round on the pages (the owner's first look)
+
+The owner tried the tiles and asked for four changes, chosen from a second mockup. Protocol 11.
+
+- **Brains are a grouped list, not cards.** The coloured glow and the small orb on each card read as noise.
+  A brain's colour now shows only on the row that is chosen or in use.
+- **The model server's defaults are controls.** Sliders and switches under plain names, in three tiles. The
+  server reports no ranges, so the core gives each slider one of its own; the server still checks every
+  value. A setting nothing is set for is marked DEFAULT and its control rests at a sensible place; Reset
+  sends the value `default`.
+- **These settings travel as `settings_set`.** Fields named `server.*` and `direct.*` are not in the settings
+  files. The core hands them to the same code as `/server set` and `/direct set`, so a page can do nothing a
+  typed command could not, and no card is involved: they loosen nothing.
+- **The direct chat owns its page.** One line on top; its settings open in the drawer on the right, in place
+  of the readouts, so a value can be changed while the conversation stays in view.
+- **The log is read, not searched.** Today's figures (counted from the newest 2000 events), filter chips in
+  place of the typed filter, and one plain line per event grouped by day, in this machine's time. Only the
+  fields on the allowlist are shown, as before; a click shows them by name.

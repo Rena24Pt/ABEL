@@ -298,6 +298,10 @@ pub struct Chat {
     /// Everything in the window: the studio column (full size only) and the chat.
     outer: gtk::Box,
     studio: gtk::Box,
+    /// The settings of the page beside it, in the drawer in place of the readouts while they are
+    /// open (the direct chat's sampling). Only what the core's page says is for the drawer.
+    side: gtk::ScrolledWindow,
+    side_open: Cell<bool>,
     /// Where her picture is put at full size.
     stage: gtk::Box,
     readouts: gtk::Box,
@@ -556,6 +560,11 @@ impl Chat {
         let studio = gtk::Box::new(gtk::Orientation::Vertical, 0);
         studio.add_css_class("abel-studio");
         studio.set_size_request(panel::STUDIO_WIDTH, -1);
+        let side = gtk::ScrolledWindow::new();
+        side.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        side.set_vexpand(true);
+        side.set_visible(false);
+        studio.append(&side);
         studio.append(&readouts);
         studio.append(&stage);
         studio.set_visible(false);
@@ -635,6 +644,8 @@ impl Chat {
             panel_size: Cell::new(panel::Size::Closed),
             outer,
             studio,
+            side,
+            side_open: Cell::new(false),
             stage,
             readouts,
             readouts_shown: RefCell::new(Vec::new()),
@@ -1020,13 +1031,15 @@ impl Chat {
             return;
         }
         if changed {
+            self.show_side(None); // a page's drawer goes with the page
+            self.side_open.set(false);
             self.page_said.replace(String::new());
             self.saved.take(); // the saved line and its Undo belong to the page they were made on
             self.page.set_child(gtk::Widget::NONE);
             if self.filter.text() != "" {
                 return self.filter.set_text(""); // its change asks for the page
             }
-            self.filter.set_placeholder_text(Some(if tab == Tab::Log { "Show only: cloud, confirmations, settings, tools" } else { "Filter" }));
+            self.filter.set_placeholder_text(Some("Filter"));
         }
         self.refresh_page();
     }
@@ -1064,7 +1077,8 @@ impl Chat {
             }
         };
         let chosen = pages::chosen_card(self.card_chosen.borrow().get(page).map(String::as_str), blocks);
-        let built = page_view::build(blocks, &chosen, &own, &self.page_said.borrow(), self.saved.borrow().is_some(), chars, &open, &tell);
+        let built = page_view::build(blocks, &chosen, &own, &self.page_said.borrow(), self.saved.borrow().is_some(), self.side_open.get(), chars, &open, &tell);
+        self.show_side(if self.side_open.get() { page_view::side(blocks, &tell) } else { None });
         page_view::retype(&built, &drafts);
         self.page.set_child(Some(&built));
         self.page_drawn.replace((page.to_string(), pages::shown_values(blocks)));
@@ -1106,6 +1120,18 @@ impl Chat {
                 let blocks = self.page_blocks.borrow().clone();
                 self.draw_page(&page, &blocks);
             }
+            page_view::Act::Filter(filter) => {
+                if self.filter.text() == filter {
+                    self.refresh_page();
+                } else {
+                    self.filter.set_text(&filter); // its change asks for the page
+                }
+            }
+            page_view::Act::Side => {
+                self.side_open.set(!self.side_open.get());
+                let blocks = self.page_blocks.borrow().clone();
+                self.draw_page(self.tab.get().name(), &blocks);
+            }
             page_view::Act::Fold { title, open } => {
                 let key = format!("{}/{title}", self.tab.get().name());
                 let mut opened = self.opened.borrow_mut();
@@ -1125,7 +1151,7 @@ impl Chat {
         }
         let (label, before) = {
             let blocks = self.page_blocks.borrow();
-            pages::field_on(&blocks, &field).map_or((String::new(), serde_json::Value::Null), |found| (found.label.clone(), found.value.clone()))
+            pages::field_on(&blocks, &field).map_or((String::new(), serde_json::Value::Null), |found| (found.label.clone(), pages::before_of(found)))
         };
         let first = {
             let mut changes = self.changes.borrow_mut();
@@ -1134,6 +1160,21 @@ impl Chat {
         };
         if first {
             self.send(&ToCore::SettingsSet { field, value });
+        }
+    }
+
+    /// Put a page's own settings into the drawer, in place of the readouts, or take them out again.
+    /// The drawer is wider while they are there, and the chat gives that width up.
+    fn show_side(&self, content: Option<gtk::Box>) {
+        let open = content.is_some() && self.panel_size.get() == panel::Size::Full;
+        self.side.set_child(content.as_ref().filter(|_| open));
+        self.side.set_visible(open);
+        self.readouts.set_visible(!open);
+        self.stage.set_vexpand(!open); // she keeps her place at the bottom; the settings get the height
+        let width = if open { panel::SIDE_WIDTH } else { panel::STUDIO_WIDTH };
+        self.studio.set_size_request(width, -1);
+        if self.panel_size.get() == panel::Size::Full {
+            self.panel.set_size_request(panel::full_area(self.monitor.get()).2 - width, -1);
         }
     }
 
@@ -1172,6 +1213,8 @@ impl Chat {
 
     fn leave_full(&self) {
         self.show_tab(Tab::Chat);
+        self.show_side(None);
+        self.side_open.set(false);
         self.sections.set_visible(false);
         self.outer.remove_css_class("abel-full");
         self.outer.set_size_request(-1, -1);

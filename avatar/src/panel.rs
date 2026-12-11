@@ -8,6 +8,8 @@
 
 /// Room for her 240-pixel picture and a margin.
 pub const STUDIO_WIDTH: i32 = 264;
+/// The drawer's width while a page's own settings stand in it.
+pub const SIDE_WIDTH: i32 = 340;
 /// The full size is never smaller than this (a smaller monitor gets the small size only) ...
 pub const FULL_MIN: (i32, i32) = (1000, 620);
 /// ... and never larger than this, however large the monitor.

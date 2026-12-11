@@ -1,6 +1,6 @@
 # IPC protocol: avatar ↔ core
 
-Version 10. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
+Version 11. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
 user typed or clicked. They talk over a Unix socket.
 
 - **Socket:** `$XDG_RUNTIME_DIR/abel.sock`, created by the core with mode 600. Start the core with
@@ -119,8 +119,23 @@ Since version 6. The full panel's pages are described by the core and drawn by t
     line for under its title, and `of`: when not empty, the block is shown only while the card with that id is
     the chosen one.
   - A block of kind `cards` has `cards`: each an `id`, a `title`, a `sub` line, a `colour` (`green`, `blue`,
-    `red` or empty), up to six short `badges`, a `stat` (`{label, percent}` or null, drawn as a ring), `actions`
-    and `current` (the one in use). Choosing a card is the avatar's own business; nothing is sent.
+    `red` or empty), up to six short `badges`, a `stat` (`{label, percent}` or null, drawn as a thin bar),
+    `actions`, `current` (the one in use) and `group` (the heading it is listed under). Choosing a card is the
+    avatar's own business; nothing is sent.
+  - **Since version 11**, a block has a `look` for when it is not a plain tile: `list` (cards as one row each,
+    under their `group`), `stats` (cards as figures side by side: `title`, the figure in `sub`, a note in the
+    first badge), `filters` (the first row's actions as chips), `timeline` (rows under the block's title as a
+    heading), `chips` (the rows' actions as chips in a tile), `bar` (one line above a conversation: title,
+    text, `summary`, a button per `side` block, the first row's actions) and `side` (not on the page: shown in
+    the drawer beside it while its button in the bar is pressed).
+  - Since version 11 a row may have `when` (a time of day), `mark` (a small light: `green`, `blue`, `violet`,
+    `white`, `amber`, `off`), `result` (how it ended, at the right), `more` (details shown when the row is
+    clicked) and `keys` (key caps at the right). An action may have `show` instead of a command: pressing it
+    asks for the page again with that text as the filter; `on` marks the one that holds.
+  - Since version 11 a field may be `unset` (its `value` is only where the control rests; nothing is set) and
+    `resets` (the value `"default"` hands it back). Fields whose id begins with `server.` or `direct.` are
+    not in the settings files: a `settings_set` for one does what `/server set` or `/direct set` does with
+    the same value, is answered with `settings_done` or an `error` that names the field, and never asks.
   - Every field has a `control`: `switch`, `segment` (a few short choices side by side), `pick` (choices as
     cards: `options`, each `{value, title, help, tone}`, tone `out` for one that sends data off the machine),
     `slider` (with `min`, `max`, `step`, `unit`), `chips` (a list, one chip per item), `list` (a drop-down),

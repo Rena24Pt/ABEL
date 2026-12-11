@@ -613,16 +613,18 @@ overlay ever takes the keyboard or a click: you type and click through it as if 
   numbers you type are applied with Enter or the Apply button beside them. Every other change
   is made at once; a line says what was saved, with Undo for a few seconds. A setting marked ASKS FIRST shows
   a card before it loosens something, and when you say no the page goes back to what it was. NEEDS A RESTART:
-  it counts when the voice service starts again. On the Brains page every brain is a card in its colour:
-  click one to see its settings below, "Use" switches to it.
+  it counts when the voice service starts again. On the Brains page the brains are a list, grouped by
+  where they run: click one to see its settings below, "Use" switches to it.
 - **Sections:** a click, Ctrl+1 to Ctrl+5, or Ctrl+Tab (page by page) switches. A section with several pages
   shows them in a small row. CHAT is the conversation. LIBRARY: your saved chats by folder (open, move,
   delete; a folder's instructions and brain), and memory: the facts and conversation notes she keeps, with a
   filter, a line to add a fact and a Forget button on each. MODELS: every brain's settings, its key (set,
   never shown), add and remove; and the local models, load and unload. Under the local models are the model
-  server's own defaults (temperature, idle unload, memory left free: `/server`), changed through the server's
-  own interface and used from the next load. DIRECT CHAT, the third page there, talks straight to the local
-  model: no persona, no rules, no tools, no memory; its own sampling values and system text (`/direct`), its
+  server's own defaults (temperature, idle unload, memory left free: `/server`) as sliders and switches,
+  changed through the server's own interface and used from the next load. One marked DEFAULT is not set;
+  Reset hands a value back to the server. DIRECT CHAT, the third page there, talks straight to the local
+  model: no persona, no rules, no tools, no memory. The Sampling button on its top line opens its own sampling
+  values and system text beside the conversation (`/direct`); it has its
   own conversation that is kept nowhere. It never loads a model by itself. SETTINGS: voice (how she sounds and
   listens), behaviour (how she addresses you, rest mode, her corner), privacy (private places, local-only
   folders, budgets, and what she may do without asking). ACTIVITY: the log of what she did, newest first,

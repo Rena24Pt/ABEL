@@ -295,11 +295,16 @@ def test_the_commands_and_the_pages(running, server: _Server) -> None:
     assert "Answer briefly." in run_text_command(agent, "/direct set system Answer briefly.")
     assert "Usage" in run_text_command(agent, "/direct nonsense")
     direct.for_agent(agent).ask("hi")
-    page = {b.title: b for b in pages.build(agent, None, tmp_path, "direct")}
-    assert [r.text for r in page["Now"].rows] == ["Model", "This conversation"] and page["Now"].rows[0].note == "inkling-2-mini"
-    assert page["Now"].rows[1].note == "1 turn" and page["Now"].rows[1].actions[0].run == "/direct clear"
-    assert page["Sampling"].summary == "temperature 0.2" and [r.text for r in page["Sampling"].rows] == list(direct.SETTINGS)
-    assert page["Sampling"].rows[0].actions[0].run == "/direct set temperature "
+    bar, side = pages.build(agent, None, tmp_path, "direct")
+    # One line above the conversation (the model, the turns, what is set) and the settings beside it.
+    assert (bar.look, bar.title, bar.summary) == ("bar", "inkling-2-mini", "temperature 0.2") and bar.text.startswith("1 turn · ")
+    assert bar.rows[0].actions[0].run == "/direct clear"
+    assert side.look == "side" and [f.id for f in side.fields] == [f"direct.{key}" for key in direct.SETTINGS]
+    shown = {f["id"]: f for f in pages.as_message("direct", [bar, side])["blocks"][1]["fields"]}
+    assert (shown["direct.temperature"]["control"], shown["direct.temperature"]["value"], shown["direct.temperature"]["unset"]) == ("slider", 0.2, False)
+    assert (shown["direct.top_p"]["control"], shown["direct.top_p"]["unset"], shown["direct.top_p"]["resets"]) == ("slider", True, True)
+    assert shown["direct.top_k"]["step"] == 1 and shown["direct.max_tokens"]["control"] == "number" and shown["direct.max_tokens"]["value"] is None
+    assert shown["direct.system"]["value"] == "Answer briefly." and shown["direct.system"]["control"] == "text"
     assert "forgotten" in run_text_command(agent, "/direct clear") and direct.for_agent(agent).turns == 0
     # The system text is the owner's writing: the log names the setting, never its value.
     assert "Answer briefly" not in (tmp_path / "audit.jsonl").read_text()
@@ -309,5 +314,50 @@ def test_the_commands_and_the_pages(running, server: _Server) -> None:
     assert server.posts("/config") == [{"set": {"sampling.temperature": 0.4}}]
     assert "not a setting" in run_text_command(agent, "/server set api_key x")
     models = {b.title: b for b in pages.build(agent, None, tmp_path, "models")}
-    if "Model server defaults" in models:  # this agent has a model manager
-        assert [r.text for r in models["Model server defaults"].rows] == ["sampling.temperature", "idle_unload_s"]
+    if "Sampling" in models:  # this agent has a model manager
+        assert [f.id for f in models["Sampling"].fields] == ["server.sampling.temperature"] and [f.id for f in models["Memory"].fields] == ["server.idle_unload_s"]
+
+
+def test_a_page_changes_these_settings_the_way_their_commands_do(running, server: _Server) -> None:
+    agent, tmp_path = running
+    her = Client(tmp_path / "abel.sock")
+    her.send({"type": "settings_set", "field": "direct.temperature", "value": 0.35})
+    assert her.until("settings_done") == {"type": "settings_done", "field": "direct.temperature", "ok": True, "asked": False}
+    assert direct.for_agent(agent).value("temperature") == 0.35
+    her.send({"type": "settings_set", "field": "direct.temperature", "value": "default"})  # handed back
+    her.until("settings_done")
+    assert direct.for_agent(agent).value("temperature") is None
+    her.send({"type": "settings_set", "field": "direct.temperature", "value": 9})
+    refused = her.until("error")
+    assert refused["code"] == "bad_value" and refused["field"] == "direct.temperature"  # the page that waits knows which
+    her.send({"type": "settings_set", "field": "direct.nonsense", "value": 1})
+    assert her.until("error")["field"] == "direct.nonsense"
+
+    her.send({"type": "settings_set", "field": "server.sampling.temperature", "value": 0.4})
+    assert her.until("settings_done")["field"] == "server.sampling.temperature"
+    her.send({"type": "settings_set", "field": "server.sampling.temperature", "value": "default"})
+    her.until("settings_done")
+    assert server.posts("/config") == [{"set": {"sampling.temperature": 0.4}}, {"set": {"sampling.temperature": None}}]
+    her.send({"type": "settings_set", "field": "server.api_key", "value": "x"})  # only the listed settings, as with the command
+    assert her.until("error")["code"] == "bad_value" and len(server.posts("/config")) == 2
+    her.send({"type": "settings_set", "field": "server.sampling.temperature", "value": ["a"]})
+    assert her.until("error")["code"] == "bad_value"
+    log = [json.loads(line) for line in (tmp_path / "audit.jsonl").read_text().splitlines()]
+    assert [e["key"] for e in log if e["event"] == "server_setting"] == ["sampling.temperature", "sampling.temperature", "api_key"]
+    assert all("value" not in e for e in log if e["event"] == "direct_setting")
+
+
+def test_the_server_defaults_are_tiles_of_controls(server: _Server) -> None:
+    listed = [direct.ServerSetting("sampling.temperature", "0.7", "Default temperature", 0.7), direct.ServerSetting("sampling.top_k", "not set", "Default top_k"),
+              direct.ServerSetting("drop_oldest", "not set", "Leave out the oldest"), direct.ServerSetting("vram_reserve_mib", "3072", "Left free", 3072),
+              direct.ServerSetting("idle_unload_s", "99999", "Unload after", 99999), direct.ServerSetting("unknown", "1", "?", 1)]  # fmt: skip
+    tiles = pages._server_tiles(listed)
+    assert [(t.title, t.layout) for t in tiles] == [("Sampling", "major"), ("Context", "minor"), ("Memory", "wide")]
+    shown = {f["id"]: f for b in pages.as_message("models", tiles)["blocks"] for f in b["fields"]}
+    assert "server.unknown" not in shown and all(f["resets"] for f in shown.values())
+    temperature, top_k = shown["server.sampling.temperature"], shown["server.sampling.top_k"]
+    assert (temperature["control"], temperature["value"], temperature["unset"], temperature["step"]) == ("slider", 0.7, False, 0.05)
+    assert (top_k["control"], top_k["unset"], top_k["step"], top_k["max"]) == ("slider", True, 1, 64)
+    assert (shown["server.drop_oldest"]["control"], shown["server.drop_oldest"]["value"], shown["server.drop_oldest"]["unset"]) == ("switch", False, True)
+    assert (shown["server.vram_reserve_mib"]["unit"], shown["server.vram_reserve_mib"]["step"]) == ("MiB", 64)
+    assert shown["server.idle_unload_s"]["control"] == "number"  # a value past the slider's end is typed, not dragged

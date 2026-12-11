@@ -61,10 +61,10 @@ def test_a_hostile_chat_title_arrives_plain_and_cut(world) -> None:  # noqa: F81
     assert len(title) <= pages.MAX_TEXT and not any(ord(c) < 0x20 for c in title)
 
 
-def test_hello_says_protocol_10(world) -> None:  # noqa: F811
+def test_hello_says_protocol_11(world) -> None:  # noqa: F811
     from abel_core.ipc import PROTOCOL
 
-    assert PROTOCOL == 10
+    assert PROTOCOL == 11
 
 
 def test_a_refused_change_says_which_setting_it_was(world) -> None:  # noqa: F811

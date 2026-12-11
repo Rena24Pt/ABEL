@@ -14,10 +14,10 @@ ever put on a page.
 from __future__ import annotations
 
 import math
-
 import os
 import stat
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field as _extra_field
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -58,6 +58,8 @@ class Action:
     label: str
     run: str  # the command line; one that ends in a space takes what the user types after it
     sure: bool = False  # the avatar asks "sure?" in place first; the command still decides
+    show: str | None = None  # not a command: the page is asked for again with this filter (``run`` is empty)
+    on: bool = False  # the one of several that holds now
 
 
 @dataclass(frozen=True)
@@ -66,6 +68,11 @@ class Row:
     note: str = ""
     actions: tuple[Action, ...] = ()
     tone: str = ""  # "", "warn" or "dim"
+    when: str = ""  # a time of day, shown before the text
+    mark: str = ""  # a small light before the text: "green", "blue", "violet", "white", "amber" or "off"
+    result: str = ""  # how it ended, shown at the right
+    more: str = ""  # details, shown when the row is clicked
+    keys: tuple[str, ...] = ()  # keys to press, shown as key caps at the right
 
 
 @dataclass(frozen=True)
@@ -81,10 +88,20 @@ class Card:
     stat: tuple[str, int] | None = None  # a label and a percentage, drawn as a ring
     actions: tuple[Action, ...] = ()
     current: bool = False  # the one in use now
+    group: str = ""  # cards shown as a list are grouped under this heading
 
 
 MAX_BADGES, MAX_BADGE_CHARS, MAX_CARDS = 6, 24, 24
 LAYOUTS = ("wide", "major", "minor")
+# How a block is drawn when not as a plain tile:
+#   list      cards as one row each, grouped by ``Card.group``
+#   stats     cards as figures side by side: title, the figure (``sub``), a note (the first badge), a bar (``stat``)
+#   filters   the first row's actions as chips; the one that is ``on`` is marked
+#   timeline  rows with a time, a light, a result and details, under the block's title as a heading
+#   chips     the rows' actions as chips, in a tile
+#   bar       one line above a conversation: title, text, the summary, a button per "side" block, the first row's actions
+#   side      not on the page: in the drawer beside it, when its button in the bar is pressed
+LOOKS = ("", "list", "stats", "filters", "timeline", "chips", "bar", "side")
 
 
 @dataclass(frozen=True)
@@ -105,6 +122,10 @@ class Block:
     of: str = ""  # shown only while the card with this id is the chosen one
     help: str = ""  # one line under the tile's title
     cards: tuple[Card, ...] = ()
+    look: str = ""  # one of LOOKS
+    # More about some of its fields, by field id: "unset" (the value shown is only where the control
+    # rests: nothing is set), "resets" (it can be handed back with the value "default"), "step", "unit".
+    extras: dict[str, dict[str, Any]] = _extra_field(default_factory=dict)
 
 
 # A choice shown as cards to pick from: per value its title, a line of help, and a tone
@@ -159,6 +180,19 @@ def shown_as(field: settings.Field) -> dict[str, Any]:
     return shown
 
 
+def _extras(field: settings.Field, extra: dict[str, Any] | None) -> dict[str, Any]:
+    """What a block adds about one of its fields, checked: only the known parts, each of its kind."""
+    if not extra:
+        return {}
+    out: dict[str, Any] = {"unset": extra.get("unset") is True, "resets": extra.get("resets") is True}
+    step, unit = extra.get("step"), extra.get("unit")
+    if field.limits and isinstance(step, (int, float)) and not isinstance(step, bool) and 0 < step < field.limits[1] - field.limits[0]:
+        out["step"] = step
+    if isinstance(unit, str):
+        out["unit"] = clean(unit, 12)
+    return out
+
+
 def _text(text: str, tone: str = "", title: str = "") -> Block:
     return Block("text", title=title, text=clean(text, 1000), tone=tone)
 
@@ -170,15 +204,15 @@ def as_message(page: str, blocks: list[Block]) -> dict[str, Any]:
         if len(block.rows) > MAX_ROWS:
             rows.append(asdict(Row(f"… {len(block.rows) - MAX_ROWS} more", tone="dim")))
         fields = [{"id": f.id, "label": f.label, "kind": f.kind, "value": f.value, "choices": list(f.choices), "help": f.help, "asks": f.asks,
-                   **shown_as(f)} for f in block.fields]  # fmt: skip
+                   **shown_as(f), **_extras(f, block.extras.get(f.id))} for f in block.fields]  # fmt: skip
         cards = [{"id": clean(c.id, 60), "title": clean(c.title, 60), "sub": clean(c.sub, 80), "colour": c.colour if c.colour in ("green", "blue", "red") else "",
                   "badges": [clean(b, MAX_BADGE_CHARS) for b in c.badges[:MAX_BADGES]],
                   "stat": {"label": clean(c.stat[0], 40), "percent": max(0, min(100, int(c.stat[1])))} if c.stat else None,
-                  "actions": [asdict(a) for a in c.actions], "current": c.current} for c in block.cards[:MAX_CARDS]]  # fmt: skip
+                  "actions": [asdict(a) for a in c.actions], "current": c.current, "group": clean(c.group, 40)} for c in block.cards[:MAX_CARDS]]  # fmt: skip
         out.append({"kind": block.kind, "title": block.title, "text": block.text, "tone": block.tone, "rows": rows, "fields": fields,
                     "entry": asdict(block.entry) if block.entry else None, "folded": block.folded, "summary": clean(block.summary, 160),
                     "layout": block.layout if block.layout in LAYOUTS else "wide", "of": clean(block.of, 60), "help": clean(block.help, 200),
-                    "cards": cards})  # fmt: skip
+                    "cards": cards, "look": block.look if block.look in LOOKS else ""})  # fmt: skip
     return {"type": "page", "page": page, "blocks": out}
 
 
@@ -308,7 +342,7 @@ def _brain_card(agent: Any, brain: str, fields: tuple[settings.Field, ...]) -> C
     current = getattr(getattr(agent, "brain", None), "name", None) == brain
     badges = tuple(part for part in _brain_summary(fields).split(" · ") if "model" not in part)
     return Card(brain, brain, sub, colour, badges, None,
-                () if current else (Action("Use", f"/brain {brain}"),), current)  # fmt: skip
+                () if current else (Action("Use", f"/brain {brain}"),), current, "Cloud and remote" if remote else "On this machine")  # fmt: skip
 
 
 def _today(agent: Any) -> Block | None:
@@ -318,8 +352,8 @@ def _today(agent: Any) -> Block | None:
         return None
     spent, cap, money = cloud.spent_today(), cloud.config.budget_per_day_usd, cloud.config.money
     percent = round(100 * spent / cap) if cap > 0 else 0
-    card = Card("", "Cloud spend", f"{money(spent)} of {money(cap)}", "", (), ("of today's budget", percent))
-    return Block("cards", "Today", cards=(card,), layout="minor", help="All cloud brains share one budget for the day.")
+    card = Card("", "Cloud today", money(spent), "", (f"of {money(cap)}",), ("", percent))
+    return Block("cards", "Today", cards=(card,), layout="minor", help="All cloud brains share one budget for the day.", look="stats")
 
 
 def _brains(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
@@ -336,7 +370,7 @@ def _brains(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
         cards.append(_brain_card(agent, brain, section.fields))
         rows = (Row("This brain", "", (Action("Set key", f"/brain key {brain}"), Action("Remove", f"/brain remove {brain}")), "dim"),)
         own.append(Block("fields", section.title, fields=section.fields, rows=rows, of=brain))
-    blocks.append(Block("cards", "Brains", cards=tuple(cards), help="Choose a card to see and change that brain's settings."))
+    blocks.append(Block("cards", "Brains", cards=tuple(cards), help="Choose one to see and change its settings.", look="list"))
     blocks.extend(own)
     more = Block("rows", "More", rows=(Row("Another brain", "a local server, a remote one, Claude Code or Codex", (Action("Add a brain", "/brain add"),)),),
                  layout="major")  # fmt: skip
@@ -442,15 +476,58 @@ def _models(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     server = direct.server_for(agent)
     listed = server.listed() if server is not None else []
     if listed:
-        defaults = tuple(Row(clean(s.key), f"{clean(s.value)} · {clean(s.help, 200)}",
-                             (Action("Change", f"/server set {s.key} "), Action("Default", f"/server set {s.key} default")))
-                         for s in listed)  # fmt: skip
-        blocks.append(Block("rows", "Model server defaults", "For every request that sets nothing itself. Used from the next load of the model.",
-                            defaults, folded=True, summary=f"{len(defaults)} settings of the server itself"))  # fmt: skip
+        blocks.append(_text("Model server defaults: for every request that sets nothing itself. Used from the next load of the model.", title=""))
+        blocks.extend(_server_tiles(listed))
         context = next((f"{m.context} tokens" for m in found if m.status == "loaded" and m.context), None)
         if context:
             blocks.append(_text(f"Context size of the loaded model: {context}. It is fixed when the model is installed and cannot be changed from here.", "dim"))
     return blocks
+
+
+# The model server's own defaults as a page shows them: the name, the tile, the kind, and for a
+# number its range, where the control rests while nothing is set, its step and its unit. The server
+# checks every value itself; these ranges only say how far a slider goes.
+_SERVER_SHOWN: dict[str, tuple[str, str, str, tuple[float, float] | None, Any, float | None, str]] = {
+    "sampling.temperature": ("Temperature", "Sampling", "number", (0.0, 2.0), 1.0, 0.05, ""),
+    "sampling.top_p": ("Top P", "Sampling", "number", (0.0, 1.0), 1.0, 0.01, ""),
+    "sampling.top_k": ("Top K", "Sampling", "number", (0, 64), 0, 1, ""),
+    "sampling.min_p": ("Min P", "Sampling", "number", (0.0, 1.0), 0.0, 0.01, ""),
+    "fit_max_tokens": ("Shorten an answer that would not fit", "Context", "switch", None, True, None, ""),
+    "drop_oldest": ("Drop the oldest turns when full", "Context", "switch", None, False, None, ""),
+    "reasoning_budget_tokens": ("Thinking budget, in tokens", "Context", "number", None, None, None, ""),
+    "vram_reserve_mib": ("Graphics memory left free", "Memory", "number", (0, 8192), 704, 64, "MiB"),
+    "idle_unload_s": ("Unload when idle for", "Memory", "number", (0, 7200), 0, 60, "s"),
+}
+_SERVER_TILES = (("Sampling", "major", "How it chooses words."), ("Context", "minor", "When a conversation gets long."),
+                 ("Memory", "wide", "Graphics memory, and when the model lets go of it."))  # fmt: skip
+
+
+def _server_tiles(listed: list[Any]) -> list[Block]:
+    by_key = {s.key: s for s in listed}
+    tiles = []
+    for title, layout, help_ in _SERVER_TILES:
+        fields, extras = [], {}
+        for key, (label, tile, kind, limits, rests, step, unit) in _SERVER_SHOWN.items():
+            setting = by_key.get(key)
+            if tile != title or setting is None:
+                continue
+            unset = setting.raw is None
+            value = rests if unset else setting.raw
+            if kind == "switch" and not isinstance(value, bool):
+                continue
+            field = settings.Field(f"server.{key}", label, kind, value, help=clean(setting.help, 200), limits=limits)
+            fields.append(field)
+            extras[field.id] = {"unset": unset, "resets": True, "step": step, "unit": unit}
+        if fields:
+            tiles.append(Block("fields", title, fields=tuple(fields), layout=layout, help=help_, extras=extras))
+    return tiles
+
+
+# The direct chat's settings on its page: per key the name, where a slider rests while nothing is set, and its step.
+_DIRECT_SHOWN: dict[str, tuple[str, Any, float | None]] = {
+    "temperature": ("Temperature", 0.7, 0.05), "top_p": ("Top P", 1.0, 0.01), "top_k": ("Top K", 0, 1),
+    "max_tokens": ("Longest answer, in tokens", None, None), "system": ("System text", "", None),
+}  # fmt: skip
 
 
 def _direct(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
@@ -461,48 +538,133 @@ def _direct(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
         return [_text("There is no model server on this machine to talk to directly.", "warn")]
     try:
         model = chat.model()
-        now = clean(model) if model else "none loaded: load one under Local models"
+        now = clean(model) if model else "no model loaded"
     except ConnectionError:
         now = "the model server is not answering"
-    rows = tuple(Row(key, f"{clean(shown, 120)} · {what}", (Action("Change", f"/direct set {key} "), Action("Default", f"/direct set {key} default")))
-                 for key, shown, what in chat.described())  # fmt: skip
+    fields, extras = [], {}
+    for key, (kind, low, high, what) in direct.SETTINGS.items():
+        label, rests, step = _DIRECT_SHOWN.get(key, (key, None, None))
+        value = chat.value(key)
+        unset = value is None
+        slider = kind != "text" and step is not None
+        field = settings.Field(f"direct.{key}", label, "text" if kind == "text" else "number", rests if unset and (slider or kind == "text") else value,
+                               help=clean(what, 200), limits=(low, high) if slider else None)  # fmt: skip
+        fields.append(field)
+        extras[field.id] = {"unset": unset, "resets": True, "step": step, "unit": ""}
     turns = f"{chat.turns} turn" + ("" if chat.turns == 1 else "s")
+    set_now = " · ".join(f"{key} {shown}" for key, shown, _ in chat.described() if key != "system" and shown != "the model's own")
     return [
-        _text("Straight to the local model: no persona, no working rules, no tools, no memory. What you type below goes to it "
-              "as it is, with this page's conversation. Nothing here is saved, and nothing leaves this machine."),
-        Block("rows", "Now", rows=(Row("Model", now), Row("This conversation", turns, (Action("Clear", "/direct clear"),)))),
-        Block("rows", "Sampling", "Sent only when set; otherwise the model server's own defaults apply.", rows, folded=True,
-              summary=" · ".join(f"{key} {shown}" for key, shown, _ in chat.described() if key != "system" and shown != "the model's own") or "the model's own"),  # fmt: skip
+        Block("rows", now, f"{turns} · no persona, no tools, no memory · nothing is saved, nothing leaves this machine",
+              rows=(Row("", actions=(Action("Clear", "/direct clear"),)),), summary=set_now or "the model's own sampling", look="bar"),
+        Block("fields", "Sampling", fields=tuple(fields), help="For the direct chat only. What is left at default is not sent.", extras=extras, look="side"),
     ]
 
 
 # --- the log and the rest ----------------------------------------------------------------------------
 
 
+_LOG_MARKS = {"tool_call": "green", "cloud_run": "blue", "cloud_step": "blue", "confirm_request": "white", "confirm_response": "white",
+              "setting_changed": "violet", "setting_refused": "violet", "memory_add": "green", "memory_forget": "green"}  # fmt: skip
+
+
+def _local(event: dict[str, Any]) -> datetime | None:
+    """When an event was logged, in this machine's time."""
+    try:
+        return datetime.fromisoformat(str(event.get("ts", ""))).astimezone()
+    except ValueError:
+        return None
+
+
+def _is_bad(event: dict[str, Any]) -> bool:
+    return event.get("ok") is False or event.get("outcome") == "error" or event.get("approved") is False or event.get("event") == "setting_refused"
+
+
 def _log_row(event: dict[str, Any]) -> Row:
+    """One event as a plain line: what happened, about what, and how it ended. Only the fields on
+    the allowlist are ever shown; the details (``more``) are those same fields by name."""
     kind = str(event.get("event", ""))
-    when = clean(event.get("ts", ""))[:19].replace("T", " ")
-    shown = [f"{name}: {clean(event[name], 80)}" for name in _LOG_FIELDS.get(kind, ()) if event.get(name) not in (None, "")]
-    cost = event.get("cost_usd")
-    if kind == "cloud_run" and isinstance(cost, (int, float)) and not isinstance(cost, bool) and cost > 0:
-        shown.append(f"about ${cost:.4f}")
-    bad = event.get("ok") is False or event.get("outcome") == "error" or event.get("approved") is False
-    return Row(f"{clean(kind).replace('_', ' ')}  ·  {when}", " · ".join(shown), tone="warn" if bad else "")
+    get = lambda name: clean(event.get(name), 60) if name in _LOG_FIELDS.get(kind, ()) and event.get(name) not in (None, "") else ""  # noqa: E731
+    bad = _is_bad(event)
+    failed = f"failed: {get('error_code')}" if get("error_code") else "failed"
+    if kind == "tool_call":
+        text, about, result = get("tool").replace("_", " ").capitalize() or "A tool", "asked first" if event.get("asked") is True else "", failed if bad else "ok"
+    elif kind == "confirm_request":
+        text, about, result = "Asked you", " · ".join(part for part in (get("tool") or get("action"), get("level")) if part), ""
+    elif kind == "confirm_response":
+        text, about, result = ("You said no", "", "declined") if bad else ("You said yes", "", "")
+    elif kind == "cloud_run":
+        cost = event.get("cost_usd")
+        paid = f"about ${cost:.4f}" if isinstance(cost, (int, float)) and not isinstance(cost, bool) and cost > 0 else ""
+        text, about, result = "Sent to a cloud brain", " · ".join(part for part in (get("brain"), get("mode").replace("_", " ")) if part), failed if bad else paid
+    elif kind == "cloud_step":
+        text, about, result = "Cloud step", get("tool"), failed if bad else get("outcome")
+    elif kind == "setting_changed":
+        text, about, result = "Setting changed", get("field"), "you said yes" if event.get("asked") is True else ""
+    elif kind == "setting_refused":
+        text, about, result = "Setting not changed", get("field"), get("code")
+    elif kind in ("memory_add", "memory_forget"):
+        text, about, result = ("Remembered a fact" if kind == "memory_add" else "Forgot a fact"), "", failed if bad else ""
+    else:
+        text, about, result = clean(kind).replace("_", " ").capitalize(), "", ""
+    at = _local(event)
+    more = " · ".join(f"{name}: {clean(event[name], 80)}" for name in _LOG_FIELDS.get(kind, ()) if event.get(name) not in (None, ""))
+    return Row(text, about, tone="warn" if bad else "", when=at.strftime("%H:%M") if at else "", mark="amber" if bad else _LOG_MARKS.get(kind, "white"),
+               result=result, more=more)  # fmt: skip
 
 
-def _log(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
-    kinds = LOG_FILTERS.get(wanted)
-    events = agent.audit.newest(LOG_ROWS, frozenset(kinds) if kinds else frozenset(_LOG_FIELDS))
-    blocks = []
+def _day(at: datetime | None, today: datetime) -> str:
+    if at is None:
+        return "Earlier"
+    if at.date() == today.date():
+        return "Today"
+    if at.date() == (today - timedelta(days=1)).date():
+        return "Yesterday"
+    return f"{at.day} {at.strftime('%B')}" + ("" if at.year == today.year else f" {at.year}")
+
+
+LOG_COUNTED = 2000  # how many of the newest events today's figures are counted from
+
+
+def _log_stats(agent: Any, today: datetime) -> Block:
+    """Today in four figures, counted from the newest events of the log."""
+    events = [e for e in agent.audit.newest(LOG_COUNTED, frozenset({"tool_call", "confirm_response", "cloud_run"}))
+              if (at := _local(e)) is not None and at.date() == today.date()]  # fmt: skip
+    of = lambda kind: [e for e in events if e.get("event") == kind]  # noqa: E731
+    tools, answers, sent = of("tool_call"), of("confirm_response"), of("cloud_run")
+    cards = []
     cloud = getattr(agent, "cloud", None)
     if cloud is not None:
         try:
-            config = cloud.config
-            blocks.append(_text(f"Today: {config.money(cloud.spent_today())} of {config.money(config.budget_per_day_usd)} (estimates)."))
+            spent, cap, money = cloud.spent_today(), cloud.config.budget_per_day_usd, cloud.config.money
+            cards.append(Card("", "Cloud today", money(spent), badges=(f"of {money(cap)}",), stat=("", round(100 * spent / cap) if cap > 0 else 0)))
         except Exception:
             pass
-    blocks.append(_text("Filters: cloud, confirmations, settings, tools. The file itself holds more; nothing here can change it.", "dim"))
-    blocks.append(Block("rows", "Newest first", "" if events else "Nothing logged yet.", tuple(_log_row(e) for e in events)))
+    failed, declined = sum(_is_bad(e) for e in tools), sum(_is_bad(e) for e in answers)
+    cards += [Card("", "Tool calls today", str(len(tools)), badges=(f"{failed} failed" if failed else "none failed",)),
+              Card("", "Questions to you", str(len(answers)), badges=(f"{declined} declined" if declined else "none declined",)),
+              Card("", "Sent off the machine", str(len(sent)), badges=("request" if len(sent) == 1 else "requests",))]  # fmt: skip
+    return Block("cards", cards=tuple(cards), look="stats")
+
+
+_LOG_CHIPS = (("", "All"), ("tools", "Tools"), ("confirmations", "Questions"), ("cloud", "Cloud"), ("settings", "Settings"), ("failed", "Failed or declined"))
+
+
+def _log(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
+    wanted = wanted if wanted in LOG_FILTERS or wanted == "failed" else ""
+    kinds = LOG_FILTERS.get(wanted)
+    events = agent.audit.newest(LOG_COUNTED if wanted == "failed" else LOG_ROWS, frozenset(kinds) if kinds else frozenset(_LOG_FIELDS))
+    if wanted == "failed":
+        events = [e for e in events if _is_bad(e)][:LOG_ROWS]
+    today = datetime.now().astimezone()
+    blocks = [_log_stats(agent, today),
+              Block("rows", rows=(Row("", actions=tuple(Action(label, "", show=name, on=name == wanted) for name, label in _LOG_CHIPS)),), look="filters")]  # fmt: skip
+    days: dict[str, list[Row]] = {}
+    for event in events:
+        days.setdefault(_day(_local(event), today), []).append(_log_row(event))
+    blocks.extend(Block("rows", day, rows=tuple(rows), look="timeline") for day, rows in days.items())
+    if not events:
+        blocks.append(_text("Nothing of that kind is logged." if wanted else "Nothing logged yet.", "dim"))
+    blocks.append(_text("Click a line for its details. The file itself holds more; nothing here can change it.", "dim"))
     return blocks
 
 
@@ -536,18 +698,21 @@ def _about(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
         model = "not set up" if manager is None else ("a model is loaded" if any(m.status == "loaded" for m in manager.list()) else "no model is loaded")
     except Exception:
         model = "not answering"
-    services = (Row("Core", "running (it is answering you)"), Row("Voice", "running" if _is_socket(runtime / "abel-voice.sock") else "not running"),
-                Row("Local model", model))  # fmt: skip
-    keys = (Row("Show or hide her", "the key bound to `abel show`"), Row("Open the chat", "the key bound to `abel chat`"),
-            Row("Talk to her", "the key bound to `abel listen`"), Row("Small and full size", "Ctrl+M"),
-            Row("Sections", "Ctrl+1 to Ctrl+5, Ctrl+Tab"), Row("Text size", "Ctrl and +, - or 0; Ctrl and the wheel"), Row("Close", "Esc"))  # fmt: skip
+    voice = _is_socket(runtime / "abel-voice.sock")
+    services = (Row("Core", "running", mark="green"), Row("Voice", "running" if voice else "not running", mark="green" if voice else "off"),
+                Row("Local model", model, mark="green" if model == "a model is loaded" else "off"))  # fmt: skip
+    keys = (Row("Show or hide her", keys=("abel show",)), Row("Open the chat", keys=("abel chat",)), Row("Talk to her", keys=("abel listen",)),
+            Row("Small and full size", keys=("Ctrl", "M")), Row("Sections", keys=("Ctrl", "1 … 5")), Row("Next page", keys=("Ctrl", "Tab")),
+            Row("Text size", keys=("Ctrl", "+", "-", "0")), Row("Close", keys=("Esc",)))  # fmt: skip
     blocks = [_text(f"ABEL {version}, protocol {PROTOCOL}. A desktop companion with a local brain and cloud brains you choose."),
-              Block("rows", "Services", rows=services), Block("rows", "Keys", rows=keys)]  # fmt: skip
+              Block("rows", "Services", rows=services, layout="minor", help="What is running right now."),
+              Block("rows", "Keys", rows=keys, layout="major", help="The first three are commands: bind each to a key in your desktop's settings."),
+              Block("rows", "Guide", rows=(Row("", actions=tuple(Action(name.capitalize(), f"/guide {name}") for name in guide.topics())),),
+                    layout="major", help="Short pages on how she works.", look="chips")]  # fmt: skip
     if files is not None:
-        where = tuple(Row(label, _short(path, home)) for label, path in (("Permissions and places", files.policy), ("Brains", files.brains),
+        where = tuple(Row(label, result=_short(path, home)) for label, path in (("Permissions and places", files.policy), ("Brains", files.brains),
                       ("Cloud budgets", files.cloud), ("Voice", files.voice), ("Keys (sealed)", files.keys)))  # fmt: skip
-        blocks.append(Block("rows", "Settings files", rows=where))
-    blocks.append(Block("rows", "Guide", rows=tuple(Row(name.capitalize(), "", (Action("Read", f"/guide {name}"),)) for name in guide.topics())))
+        blocks.append(Block("rows", "Settings files", rows=where, layout="minor", help="Where the settings on these pages are kept."))
     return blocks
 
 

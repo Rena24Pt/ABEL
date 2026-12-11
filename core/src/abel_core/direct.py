@@ -171,6 +171,10 @@ class Direct:
         self._settings = changed
         return None
 
+    def value(self, key: str) -> Any:
+        """What one setting is set to, or None while the model server's own holds."""
+        return self._settings.get(key)
+
     def described(self) -> list[tuple[str, str, str]]:
         """Each setting: its name, its value as shown, what it is."""
         rows = []
@@ -263,6 +267,7 @@ class ServerSetting:
     key: str
     value: str
     help: str
+    raw: Any = None  # the value itself: a number, on or off, or None while the server's own default holds
 
 
 class ServerSettings:
@@ -282,7 +287,8 @@ class ServerSettings:
                 continue
             value = entry.get("value")
             shown = "not set" if value is None else ("on" if value is True else "off" if value is False else str(value))
-            found.append(ServerSetting(entry["key"], shown[:60], str(entry.get("help") or "")[:240]))
+            raw = value if isinstance(value, (bool, int, float)) and (isinstance(value, bool) or math.isfinite(value)) else None
+            found.append(ServerSetting(entry["key"], shown[:60], str(entry.get("help") or "")[:240], raw))
         return found
 
     def set(self, key: str, text: str) -> str | None:
@@ -317,6 +323,38 @@ class ServerSettings:
 
 
 # --- for the commands, the pages and the socket -------------------------------------------------------
+
+
+# Settings a page changes that are not in the settings files: the model server's own defaults and
+# the direct chat's. A page sends them as it sends any setting; they go where their commands go.
+PAGE_PREFIXES = ("server.", "direct.")
+
+
+def set_from_page(agent: Any, field: str, value: Any) -> str | None:
+    """One of them, changed on a page: what ``/server set`` or ``/direct set`` would do with the
+    same value ("default" unsets it). Returns why not, or None when it is done."""
+    if isinstance(value, (list, dict)):
+        return "That setting takes one value."
+    if value is None:
+        text = "default"
+    elif isinstance(value, bool):
+        text = "on" if value else "off"
+    else:
+        text = f"{value:g}" if isinstance(value, float) else str(value)
+    place, _, key = field.partition(".")
+    if place == "server":
+        server = server_for(agent)
+        if server is None:
+            return "There is no model server on this machine."
+        problem = server.set(key, text)
+        agent.audit.log("server_setting", key=key[:40], value=text[:40], ok=problem is None)
+        return problem
+    chat = for_agent(agent)
+    if chat is None:
+        return "There is no model server on this machine to talk to directly."
+    problem = chat.set(key, text)
+    agent.audit.log("direct_setting", key=key[:40], ok=problem is None)  # the value stays out: a system text is the owner's writing
+    return problem
 
 
 def local_url(agent: Any) -> str | None:

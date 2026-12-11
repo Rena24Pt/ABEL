@@ -69,7 +69,7 @@ impl Tab {
 
     /// Pages that have a filter line at the top.
     pub fn filtered(self) -> bool {
-        matches!(self, Tab::Memory | Tab::Log)
+        matches!(self, Tab::Memory) // the log is filtered with the chips on its page
     }
 }
 
@@ -191,8 +191,8 @@ pub fn change(field: &Field, input: &str) -> Option<Value> {
 /// The avatar's own row on the behaviour page: which corner she is in (decided here, not in the
 /// core). Its button is her own command, which the chat box already knows.
 pub fn own_behaviour(corner_left: bool) -> Vec<Row> {
-    let other = Action { label: if corner_left { "Top right" } else { "Top left" }.to_string(), run: "/corner".to_string(), sure: false };
-    vec![Row { text: "Her corner".to_string(), note: format!("top {} of the screen", if corner_left { "left" } else { "right" }), actions: vec![other], tone: String::new() }]
+    let other = Action { label: if corner_left { "Top right" } else { "Top left" }.to_string(), run: "/corner".to_string(), ..Default::default() };
+    vec![Row { text: "Her corner".to_string(), note: format!("top {} of the screen", if corner_left { "left" } else { "right" }), actions: vec![other], tone: String::new(), ..Default::default() }]
 }
 
 /// The widget a setting is changed with.
@@ -346,7 +346,46 @@ pub fn tile_rows(layouts: &[&str]) -> Vec<Vec<(usize, u8)>> {
 
 /// Which blocks are shown while this card is the chosen one: those of no card, and its own.
 pub fn shown_blocks(blocks: &[Block], chosen: &str) -> Vec<usize> {
-    blocks.iter().enumerate().filter(|(_, block)| block.of.is_empty() || block.of == chosen).map(|(at, _)| at).collect()
+    blocks.iter().enumerate().filter(|(_, block)| block.look != "side" && (block.of.is_empty() || block.of == chosen)).map(|(at, _)| at).collect()
+}
+
+/// Cards under their headings, in the order the headings first appear: per heading, which cards.
+pub fn card_groups(cards: &[protocol::Card]) -> Vec<(String, Vec<usize>)> {
+    let mut groups: Vec<(String, Vec<usize>)> = Vec::new();
+    for (at, card) in cards.iter().enumerate() {
+        match groups.iter_mut().find(|(name, _)| *name == card.group) {
+            Some((_, of)) => of.push(at),
+            None => groups.push((card.group.clone(), vec![at])),
+        }
+    }
+    groups
+}
+
+/// What a setting was before a change, for Undo: its value, or "default" (which hands it back)
+/// when nothing was set.
+pub fn before_of(field: &Field) -> Value {
+    if field.unset { Value::String("default".to_string()) } else { field.value.clone() }
+}
+
+/// Chips of these lengths (in characters) as lines that fit a width: which chips are on each line.
+pub fn chip_lines(lengths: &[usize], room: usize) -> Vec<Vec<usize>> {
+    const AROUND: usize = 4; // a chip's padding and the gap after it, in characters
+    let mut lines: Vec<Vec<usize>> = Vec::new();
+    let mut used = 0;
+    for (at, length) in lengths.iter().enumerate() {
+        let wants = length + AROUND;
+        match lines.last_mut() {
+            Some(line) if used + wants <= room => {
+                line.push(at);
+                used += wants;
+            }
+            _ => {
+                lines.push(vec![at]);
+                used = wants;
+            }
+        }
+    }
+    lines
 }
 
 /// The card a page starts on: the one in use, else the first that can be chosen.
@@ -442,7 +481,7 @@ mod tests {
         let names: std::collections::HashSet<_> = Tab::ALL.iter().map(|tab| tab.name()).collect();
         assert_eq!((Tab::ALL.len(), names.len()), (11, 11));
         assert_eq!((Tab::Chat.title(), Tab::Chats.title(), Tab::Models.title()), ("Chat", "Saved chats", "Local models"));
-        assert!(Tab::Memory.filtered() && Tab::Log.filtered() && !Tab::Chats.filtered());
+        assert!(Tab::Memory.filtered() && !Tab::Log.filtered() && !Tab::Chats.filtered());
     }
 
     #[test]
@@ -477,7 +516,7 @@ mod tests {
 
     #[test]
     fn a_button_sends_its_line_and_an_entry_its_line_with_what_was_typed() {
-        let action = |run: &str| Action { label: "x".into(), run: run.into(), sure: false };
+        let action = |run: &str| Action { label: "x".into(), run: run.into(), ..Default::default() };
         assert_eq!(line_for(&action("/memory forget 3"), "ignored"), Some("/memory forget 3".to_string()));
         assert_eq!(line_for(&action("/memory add "), "  likes tea  "), Some("/memory add likes tea".to_string()));
         assert_eq!(line_for(&action("/memory add "), "   "), None);
@@ -513,7 +552,7 @@ mod tests {
         let line = r#"{"type":"page","page":"memory","blocks":[{"kind":"rows","title":"Facts","rows":[{"text":"/reset","note":"n","actions":[{"label":"Forget","run":"/memory forget 3","sure":true}]}],"entry":{"label":"Add","run":"/memory add "}},{"kind":"hologram","surprise":1},{}]}"#;
         let Some(FromCore::Page { page, blocks }) = parse(line) else { panic!("not read") };
         assert_eq!((page.as_str(), blocks.len()), ("memory", 3));
-        assert_eq!(blocks[0].rows[0].actions, vec![Action { label: "Forget".into(), run: "/memory forget 3".into(), sure: true }]);
+        assert_eq!(blocks[0].rows[0].actions, vec![Action { label: "Forget".into(), run: "/memory forget 3".into(), sure: true, ..Default::default() }]);
         assert_eq!(blocks[0].entry.as_ref().map(|entry| entry.run.as_str()), Some("/memory add "));
         // A row whose text looks like a command has no button for it: buttons come from `actions` only.
         assert_eq!(blocks[0].rows[0].text, "/reset");
@@ -710,5 +749,33 @@ mod tests {
         assert_eq!(slider_value(&odd, 3.0), serde_json::json!(3));
         assert_eq!(slider_value(&odd, 19.0), serde_json::json!(23));
         assert_eq!(slider_value(&odd, 999.0), serde_json::json!(53));
+    }
+    #[test]
+    fn cards_are_listed_under_their_headings_in_the_order_given() {
+        let card = |id: &str, group: &str| protocol::Card { id: id.into(), group: group.into(), ..Default::default() };
+        let cards = [card("local", "On this machine"), card("claude", "Cloud"), card("second", "On this machine"), card("codex", "Cloud")];
+        assert_eq!(card_groups(&cards), vec![("On this machine".to_string(), vec![0, 2]), ("Cloud".to_string(), vec![1, 3])]);
+        assert_eq!(card_groups(&[]), vec![]);
+    }
+
+    #[test]
+    fn a_block_for_the_drawer_is_not_on_the_page() {
+        let blocks = [Block { look: "bar".into(), ..Default::default() }, Block { look: "side".into(), ..Default::default() }];
+        assert_eq!(shown_blocks(&blocks, ""), vec![0]);
+    }
+
+    #[test]
+    fn undo_of_a_setting_that_was_not_set_hands_it_back() {
+        let unset = Field { value: serde_json::json!(0.7), unset: true, ..Default::default() };
+        assert_eq!(before_of(&unset), serde_json::json!("default"));
+        assert_eq!(before_of(&Field { value: serde_json::json!(0.7), ..Default::default() }), serde_json::json!(0.7));
+    }
+
+    #[test]
+    fn chips_wrap_to_the_room_there_is() {
+        assert_eq!(chip_lines(&[5, 5, 5], 30), vec![vec![0, 1, 2]]);
+        assert_eq!(chip_lines(&[5, 5, 5], 20), vec![vec![0, 1], vec![2]]);
+        assert_eq!(chip_lines(&[50], 10), vec![vec![0]]); // one that is too long still gets its line
+        assert!(chip_lines(&[], 10).is_empty());
     }
 }

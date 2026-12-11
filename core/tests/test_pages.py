@@ -157,19 +157,43 @@ def test_the_log_shows_only_allowed_fields_newest_first(world) -> None:
     agent.audit.log("tool_call", tool="read_file", params={"path": "~/Vault/secret-plan.md"}, outcome="ok", secret="x")
     agent.audit.log("cloud_run", brain="claude", mode="read_only", cost_usd=0.02, asked=True, task="private words")
     agent.audit.log("setting_changed", field="deny.paths", asked=True, old=["~/a"], new=[])
-    rows = block(pages.build(agent, files, home, "log"), "Newest first").rows
-    text = " | ".join(r.text + " " + r.note for r in rows)
-    assert rows[0].text.startswith("setting changed") and "deny.paths" in rows[0].note
-    assert "claude" in text and "read_file" in text
+    built = pages.build(agent, files, home, "log")
+    rows = block(built, "Today").rows
+    assert block(built, "Today").look == "timeline"
+    assert (rows[0].text, rows[0].note, rows[0].result, rows[0].mark) == ("Setting changed", "deny.paths", "you said yes", "violet")
+    assert (rows[1].text, rows[1].note, rows[1].result) == ("Sent to a cloud brain", "claude · read only", "about $0.0200")
+    assert (rows[2].text, rows[2].result) == ("Read file", "ok") and rows[2].more == "tool: read_file · outcome: ok"
+    assert all(len(r.when) == 5 and r.when[2] == ":" for r in rows)
+    sent = json.dumps(pages.as_message("log", built))
     for hidden in ("secret-plan", "private words", "~/a", "'x'", "params"):
-        assert hidden not in text
+        assert hidden not in sent
     agent.audit.log("setting_refused", field="deny.paths", code="declined")
     agent.audit.log("cloud_run", brain="claude", mode="read_only", ok=False, error_code="over_budget")
-    newest = block(pages.build(agent, files, home, "log"), "Newest first").rows
-    assert "error_code: over_budget" in newest[0].note and "code: declined" in newest[1].note  # why it failed is shown
-    only = block(pages.build(agent, files, home, "log", filter="cloud"), "Newest first").rows
-    assert len(only) == 2 and all(r.text.startswith("cloud run") for r in only)
-    assert not any(r.actions for r in rows)  # read-only
+    newest = block(pages.build(agent, files, home, "log"), "Today").rows
+    assert (newest[0].result, newest[0].mark, newest[0].tone) == ("failed: over_budget", "amber", "warn")  # why it failed is shown
+    assert (newest[1].text, newest[1].result, newest[1].mark) == ("Setting not changed", "declined", "amber")
+    only = block(pages.build(agent, files, home, "log", filter="cloud"), "Today").rows
+    assert len(only) == 2 and all(r.text == "Sent to a cloud brain" for r in only)
+    bad = block(pages.build(agent, files, home, "log", filter="failed"), "Today").rows
+    assert [r.text for r in bad] == ["Sent to a cloud brain", "Setting not changed"]
+    assert not any(a.run for b in built for r in b.rows for a in r.actions)  # read-only: nothing on it is a command
+
+
+def test_the_log_has_todays_figures_and_filters_to_press(world) -> None:
+    agent, files, home, _ = world
+    agent.audit.log("tool_call", tool="list_dir", outcome="ok")
+    agent.audit.log("tool_call", tool="open_path", outcome="error", error_code="not_found")
+    agent.audit.log("confirm_response", approved=False)
+    agent.audit.log("cloud_run", brain="claude", mode="read_only", cost_usd=0.01)
+    old = json.dumps({"ts": "2020-01-05T10:00:00.000+00:00", "event": "tool_call", "tool": "list_dir", "outcome": "ok"})
+    agent.audit.path.write_text(old + "\n" + agent.audit.path.read_text())
+    built = pages.build(agent, files, home, "log", filter="tools")
+    stats, chips = built[0], built[1]
+    assert stats.look == "stats" and [(c.title, c.sub, c.badges[0]) for c in stats.cards if c.title != "Cloud today"] == [
+        ("Tool calls today", "2", "1 failed"), ("Questions to you", "1", "1 declined"), ("Sent off the machine", "1", "request")]
+    assert chips.look == "filters" and [(a.label, a.show, a.on, a.run) for a in chips.rows[0].actions][:2] == [("All", "", False, ""), ("Tools", "tools", True, "")]
+    assert [b.title for b in built if b.look == "timeline"] == ["Today", "5 January 2020"]  # grouped by day, newest first
+    assert not any(a.on for a in pages.build(agent, files, home, "log", filter="nonsense")[1].rows[0].actions[1:])  # an unknown filter is "All"
 
 
 def test_the_log_page_survives_a_missing_and_a_huge_log(world) -> None:
@@ -196,8 +220,9 @@ def test_about_lists_the_guide_and_starts_no_program(world, monkeypatch) -> None
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("a page must not start a program"))
     monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: pytest.fail("a page must not start a program"))
     blocks = pages.build(agent, files, home, "about")
-    topics = block(blocks, "Guide").rows
-    assert [r.actions[0].run for r in topics] == [f"/guide {name}" for name in guide.topics()]
+    assert block(blocks, "Guide").look == "chips"
+    assert [a.run for a in block(blocks, "Guide").rows[0].actions] == [f"/guide {name}" for name in guide.topics()]
+    assert [(r.text, r.mark) for r in block(blocks, "Services").rows][0] == ("Core", "green")
     assert str(home) not in json.dumps(pages.as_message("about", blocks))  # paths are shown with ~
 
 
@@ -226,7 +251,10 @@ def test_every_button_is_a_command_he_knows(world) -> None:
     for page in pages.PAGES:
         for b in pages.build(agent, files, home, page):
             for action in [a for r in b.rows for a in r.actions] + ([b.entry] if b.entry else []):
-                seen.add(action.run.split()[0])
+                if action.show is None:  # a filter chip is not a command: it asks for the page again
+                    seen.add(action.run.split()[0])
+                else:
+                    assert action.run == ""
     assert seen and seen <= known, seen - known
 
 
@@ -380,7 +408,7 @@ def test_a_page_message_carries_how_each_field_is_shown() -> None:
 
 def test_the_about_page_names_the_keys_as_they_are_now(world) -> None:
     agent, files, home, _ = world
-    keys = {r.text: r.note for r in block(pages.build(agent, files, home, "about"), "Keys").rows}
-    assert keys["Show or hide her"] == "the key bound to `abel show`" and keys["Open the chat"] == "the key bound to `abel chat`"
-    assert keys["Sections"] == "Ctrl+1 to Ctrl+5, Ctrl+Tab" and keys["Text size"] == "Ctrl and +, - or 0; Ctrl and the wheel"
+    keys = {r.text: r.keys for r in block(pages.build(agent, files, home, "about"), "Keys").rows}
+    assert keys["Show or hide her"] == ("abel show",) and keys["Open the chat"] == ("abel chat",) and keys["Talk to her"] == ("abel listen",)
+    assert keys["Sections"] == ("Ctrl", "1 … 5") and keys["Text size"] == ("Ctrl", "+", "-", "0") and keys["Close"] == ("Esc",)
     assert "abel panel" not in json.dumps(pages.as_message("about", pages.build(agent, files, home, "about")))

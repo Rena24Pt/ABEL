@@ -29,6 +29,10 @@ pub enum Act {
     Choose { card: String },
     /// The change the saved line tells of is taken back.
     Undo,
+    /// The page is asked for again, with this filter.
+    Filter(String),
+    /// The drawer beside the page is opened or closed (the direct chat's settings).
+    Side,
 }
 
 pub type Tell = Rc<dyn Fn(Act)>;
@@ -46,11 +50,11 @@ pub const CSS: &str = "
 .abel-page-row { padding: 4px 8px; border-bottom: 1px solid #1b1e26; }
 .abel-outer label.abel-row-text { color: #e8e9ee; font-size: 12px; }
 .abel-outer label.abel-row-note { color: #8d92a3; font-size: 11px; }
-.abel-page button.act, .abel-page button.pick { background-image: none; background-color: #15171d; color: #d6d8e0; border: 1px solid #262a35; border-radius: 8px; padding: 2px 10px; min-height: 0; font-size: 11px; box-shadow: none; }
+.abel-page button.act, .abel-side button.act, .abel-page button.pick { background-image: none; background-color: #15171d; color: #d6d8e0; border: 1px solid #262a35; border-radius: 8px; padding: 2px 10px; min-height: 0; font-size: 11px; box-shadow: none; }
 .abel-page button.act:hover, .abel-page button.pick:hover { background-color: #1f222b; }
 .abel-page button.sure { border-color: #ffb347; color: #ffb347; }
 .abel-page button.pick.on { border-color: @abel_accent; color: @abel_accent; }
-.abel-page entry, .abel-page textview, .abel-panel entry.abel-filter { background-color: #15171d; color: #e8e9ee; border: 1px solid #262a35; border-radius: 8px; padding: 2px 8px; min-height: 0; font-size: 12px; }
+.abel-page entry, .abel-side entry, .abel-page textview, .abel-panel entry.abel-filter { background-color: #15171d; color: #e8e9ee; border: 1px solid #262a35; border-radius: 8px; padding: 2px 8px; min-height: 0; font-size: 12px; }
 .abel-page textview text { background: none; color: #e8e9ee; }
 .abel-page entry.bad { border-color: #ffb347; }
 .abel-page dropdown > button { background-image: none; background-color: #15171d; color: #d6d8e0; border: 1px solid #262a35; border-radius: 8px; padding: 1px 8px; min-height: 0; font-size: 11px; box-shadow: none; }
@@ -74,32 +78,59 @@ pub const CSS: &str = "
 .abel-page button.abel-pick.on { border-color: @abel_accent; background-color: alpha(@abel_accent, 0.14); box-shadow: 0 0 18px -8px @abel_accent; }
 .abel-outer label.abel-pick-title { color: #e8e9ee; font-size: 13px; font-weight: bold; }
 .abel-outer label.abel-row-note.out { color: #ffb347; }
-.abel-page switch { background-color: #2a2e3a; border: none; border-radius: 999px; min-width: 38px; min-height: 20px; transition: background-color 180ms; }
-.abel-page switch:checked { background-color: alpha(@abel_accent, 0.4); }
-.abel-page switch image { color: transparent; }
-.abel-page switch slider { background-color: #9aa0b2; border: none; box-shadow: none; border-radius: 999px; min-width: 16px; min-height: 16px; margin: 2px; }
-.abel-page switch:checked slider { background-color: @abel_accent; }
-.abel-page scale { padding: 6px 0; min-height: 0; }
-.abel-page scale trough { background-color: #262a35; border: none; border-radius: 2px; min-height: 4px; }
-.abel-page scale highlight { background-color: @abel_accent; border: none; border-radius: 2px; }
-.abel-page scale slider { background-color: #e8e9ee; border: 2px solid @abel_accent; box-shadow: none; border-radius: 999px; min-width: 10px; min-height: 10px; margin: -5px; }
+.abel-page switch, .abel-side switch { background-color: #2a2e3a; border: none; border-radius: 999px; min-width: 38px; min-height: 20px; transition: background-color 180ms; }
+.abel-page switch:checked, .abel-side switch:checked { background-color: alpha(@abel_accent, 0.4); }
+.abel-page switch image, .abel-side switch image { color: transparent; }
+.abel-page switch slider, .abel-side switch slider { background-color: #9aa0b2; border: none; box-shadow: none; border-radius: 999px; min-width: 16px; min-height: 16px; margin: 2px; }
+.abel-page switch:checked slider, .abel-side switch:checked slider { background-color: @abel_accent; }
+.abel-page scale, .abel-side scale { padding: 6px 0; min-height: 0; }
+.abel-page scale trough, .abel-side scale trough { background-color: #262a35; border: none; border-radius: 2px; min-height: 4px; }
+.abel-page scale highlight, .abel-side scale highlight { background-color: @abel_accent; border: none; border-radius: 2px; min-width: 4px; min-height: 4px; }
+.abel-page scale slider, .abel-side scale slider { background-color: #e8e9ee; border: 2px solid @abel_accent; box-shadow: none; border-radius: 999px; min-width: 10px; min-height: 10px; margin: -5px; }
 .abel-outer label.abel-slider-value { color: #e8e9ee; font-family: monospace; font-size: 12px; }
 .abel-saved { background-color: alpha(@abel_accent, 0.08); border: 1px solid alpha(@abel_accent, 0.3); border-radius: 10px; padding: 4px 10px; }
-.abel-cards { padding: 0; }
-.abel-cards flowboxchild { padding: 0; }
-.abel-card { border: 1px solid #262a35; border-radius: 16px; padding: 14px 16px; background-image: linear-gradient(170deg, alpha(#8d92a3, 0.10), #15171d 55%); transition: border-color 200ms, box-shadow 200ms; }
-.abel-card.green { background-image: linear-gradient(170deg, alpha(#4df28c, 0.13), #15171d 55%); }
-.abel-card.blue { background-image: linear-gradient(170deg, alpha(#4d9eff, 0.13), #15171d 55%); }
-.abel-card.red { background-image: linear-gradient(170deg, alpha(#ff4d57, 0.13), #15171d 55%); }
-.abel-card.green:hover { border-color: alpha(#4df28c, 0.45); }
-.abel-card.blue:hover { border-color: alpha(#4d9eff, 0.45); }
-.abel-card.red:hover { border-color: alpha(#ff4d57, 0.45); }
-.abel-card.green.chosen { border-color: #4df28c; box-shadow: 0 0 22px -10px #4df28c; }
-.abel-card.blue.chosen { border-color: #4d9eff; box-shadow: 0 0 22px -10px #4d9eff; }
-.abel-card.red.chosen { border-color: #ff4d57; box-shadow: 0 0 22px -10px #ff4d57; }
-.abel-card.plain.chosen { border-color: #8d92a3; }
-.abel-outer label.abel-card-title { color: #e8e9ee; font-size: 15px; font-weight: bold; }
+.abel-brow { background-color: #15171d; border: 1px solid #262a35; border-radius: 10px; padding: 7px 14px; transition: border-color 150ms, background-color 150ms; }
+.abel-brow:hover { background-color: #181b22; }
+.abel-brow.green.chosen { border-color: #4df28c; }
+.abel-brow.blue.chosen { border-color: #4d9eff; }
+.abel-brow.red.chosen { border-color: #ff4d57; }
+.abel-brow.plain.chosen { border-color: #8d92a3; }
+.abel-outer label.abel-inuse { font-size: 9px; letter-spacing: 1px; font-weight: bold; }
+.abel-outer .abel-brow.green label.abel-inuse { color: #4df28c; }
+.abel-outer .abel-brow.blue label.abel-inuse { color: #4d9eff; }
+.abel-outer .abel-brow.red label.abel-inuse { color: #ff4d57; }
+.abel-outer label.abel-card-title { color: #e8e9ee; font-size: 13px; font-weight: bold; }
 .abel-outer label.abel-card-sub { color: #8d92a3; font-family: monospace; font-size: 12px; }
+.abel-outer label.abel-day { color: #8d92a3; font-size: 10px; font-weight: bold; letter-spacing: 1px; margin-top: 6px; }
+.abel-stat { background-color: #15171d; border: 1px solid #262a35; border-radius: 14px; padding: 11px 14px; }
+.abel-outer label.abel-stat-label { color: #8d92a3; font-size: 10px; letter-spacing: 1px; }
+.abel-outer label.abel-stat-figure { color: #e8e9ee; font-size: 21px; font-weight: bold; }
+.abel-page progressbar.abel-meter { margin-top: 6px; }
+.abel-page progressbar.abel-meter trough { background-color: #262a35; border: none; border-radius: 2px; min-height: 3px; }
+.abel-page progressbar.abel-meter progress { background-color: @abel_accent; border: none; border-radius: 2px; min-height: 3px; }
+.abel-page button.abel-fchip, .abel-studio button.abel-fchip { background-image: none; background-color: transparent; color: #8d92a3; border: 1px solid #262a35; border-radius: 999px; padding: 2px 12px; min-height: 0; font-size: 12px; box-shadow: none; }
+.abel-page button.abel-fchip:hover { color: @abel_accent; border-color: alpha(@abel_accent, 0.38); }
+.abel-page button.abel-fchip.on { color: @abel_accent; border-color: alpha(@abel_accent, 0.38); background-color: alpha(@abel_accent, 0.14); }
+.abel-timeline .abel-page-row { padding: 5px 10px; border-bottom: none; border-radius: 9px; }
+.abel-timeline .abel-page-row:hover { background-color: #15171d; }
+.abel-outer label.abel-row-when { color: #6c7182; font-family: monospace; font-size: 11px; }
+.abel-outer label.abel-row-result { color: #8d92a3; font-size: 11px; }
+.abel-outer .abel-page-row.warn label.abel-row-result { color: #ffb347; }
+.abel-outer label.abel-row-more { color: #8d92a3; font-family: monospace; font-size: 11px; padding: 2px 0 2px 0; }
+.abel-outer label.abel-mark { font-size: 9px; }
+.abel-outer label.abel-mark.green { color: #4df28c; }
+.abel-outer label.abel-mark.blue { color: #4d9eff; }
+.abel-outer label.abel-mark.violet { color: #b48cff; }
+.abel-outer label.abel-mark.white { color: #e8e9ee; }
+.abel-outer label.abel-mark.amber { color: #ffb347; }
+.abel-outer label.abel-mark.off { color: #4a4f5e; }
+.abel-outer label.abel-key { color: #e8e9ee; font-family: monospace; font-size: 11px; background-color: #0c0d11; border: 1px solid #262a35; border-bottom-width: 2px; border-radius: 6px; padding: 0 7px; }
+.abel-headline { padding: 2px 2px 8px 2px; border-bottom: 1px solid #262a35; }
+.abel-outer label.abel-bar-title { color: #e8e9ee; font-family: monospace; font-size: 12px; }
+.abel-outer label.abel-pill { color: #8d92a3; font-family: monospace; font-size: 11px; border: 1px solid #262a35; border-radius: 999px; padding: 0 9px; }
+.abel-page button.act.on { border-color: alpha(@abel_accent, 0.38); color: @abel_accent; background-color: alpha(@abel_accent, 0.14); }
+.abel-side { padding: 0 0 8px 0; }
+.abel-side .abel-field { padding: 9px 0; }
 .abel-chips { padding: 0; }
 .abel-chips flowboxchild { padding: 0; min-width: 0; }
 .abel-chip { border: 1px solid #262a35; border-radius: 999px; padding: 0 2px 0 10px; }
@@ -152,22 +183,103 @@ fn button(action: &PageAction, tell: &Tell) -> gtk::Button {
 }
 
 fn row(row: &Row, chars: i32, tell: &Tell) -> gtk::Box {
-    let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    line.add_css_class("abel-page-row");
+    let whole = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    whole.add_css_class("abel-page-row");
     if !row.tone.is_empty() {
-        line.add_css_class(if row.tone == "warn" { "warn" } else { "dim" });
+        whole.add_css_class(if row.tone == "warn" { "warn" } else { "dim" });
     }
-    let words = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let timed = !row.when.is_empty();
+    if timed {
+        let when = gtk::Label::new(Some(&row.when));
+        when.add_css_class("abel-row-when");
+        when.set_width_chars(5);
+        line.append(&when);
+    }
+    if !row.mark.is_empty() {
+        let mark = gtk::Label::new(Some("●"));
+        mark.add_css_class("abel-mark");
+        mark.add_css_class(match row.mark.as_str() {
+            "green" => "green",
+            "blue" => "blue",
+            "violet" => "violet",
+            "amber" => "amber",
+            "off" => "off",
+            _ => "white",
+        });
+        mark.set_valign(gtk::Align::Center);
+        line.append(&mark);
+    }
+    // An event's line has its words side by side; any other row has the note under the text.
+    let words = gtk::Box::new(if timed { gtk::Orientation::Horizontal } else { gtk::Orientation::Vertical }, if timed { 10 } else { 0 });
     words.set_hexpand(true);
-    words.append(&label(&row.text, "abel-row-text", chars));
+    words.append(&label(&row.text, "abel-row-text", if timed { chars / 2 } else { chars }));
     if !row.note.is_empty() {
-        words.append(&label(&row.note, "abel-row-note", chars));
+        words.append(&label(&row.note, "abel-row-note", if timed { chars / 2 } else { chars }));
     }
     line.append(&words);
+    if !row.result.is_empty() {
+        let result = gtk::Label::new(Some(&row.result));
+        result.add_css_class("abel-row-result");
+        result.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+        result.set_max_width_chars(44);
+        line.append(&result);
+    }
+    for key in &row.keys {
+        let cap = gtk::Label::new(Some(key));
+        cap.add_css_class("abel-key");
+        cap.set_valign(gtk::Align::Center);
+        line.append(&cap);
+    }
     for action in &row.actions {
         line.append(&button(action, tell));
     }
-    line
+    whole.append(&line);
+    if !row.more.is_empty() {
+        let more = label(&row.more, "abel-row-more", chars);
+        more.set_visible(false);
+        more.set_margin_start(if timed { 62 } else { 0 });
+        whole.append(&more);
+        let click = gtk::GestureClick::new();
+        click.connect_released(move |_, _, _, _| more.set_visible(!more.is_visible()));
+        whole.add_controller(click);
+        whole.set_cursor_from_name(Some("pointer"));
+    }
+    whole
+}
+
+/// Buttons as chips, on as many lines as they need (`pages::chip_lines`). A chip that is a filter
+/// asks for the page again; any other is its command, as a button is.
+fn chips(actions: &[PageAction], chars: i32, tell: &Tell) -> gtk::Box {
+    let whole = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    let lengths: Vec<usize> = actions.iter().map(|action| action.label.chars().count()).collect();
+    for line in pages::chip_lines(&lengths, chars.max(10) as usize) {
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        for at in line {
+            let action = &actions[at];
+            let chip = match &action.show {
+                Some(filter) => {
+                    let chip = gtk::Button::with_label(&action.label);
+                    chip.set_focus_on_click(false);
+                    let (tell, filter) = (tell.clone(), filter.clone());
+                    chip.connect_clicked(move |_| tell(Act::Filter(filter.clone())));
+                    chip
+                }
+                None => {
+                    let chip = button(action, tell);
+                    chip.remove_css_class("act");
+                    chip
+                }
+            };
+            chip.add_css_class("abel-fchip");
+            if action.on {
+                chip.add_css_class("on");
+            }
+            row.append(&chip);
+        }
+        whole.append(&row);
+    }
+    whole
 }
 
 fn badge(text: &str, class: &str, tip: &str) -> gtk::Label {
@@ -185,7 +297,7 @@ fn badge(text: &str, class: &str, tip: &str) -> gtk::Label {
 
 /// One setting: its name, what it is now, and the control that fits it (`pages::control_of`).
 /// A control only reports the new value; whether it may be set is the core's decision.
-fn field(field: &Field, chars: i32, tell: &Tell) -> gtk::Box {
+fn field(field: &Field, chars: i32, narrow: bool, tell: &Tell) -> gtk::Box {
     let whole = gtk::Box::new(gtk::Orientation::Vertical, 6);
     whole.add_css_class("abel-field");
     let head = gtk::Box::new(gtk::Orientation::Horizontal, 12);
@@ -201,16 +313,27 @@ fn field(field: &Field, chars: i32, tell: &Tell) -> gtk::Box {
             _ => {}
         }
     }
+    if field.unset {
+        name.append(&badge("DEFAULT", "", "Nothing is set here: the default holds. Change it to set a value of your own."));
+    }
     words.append(&name);
     if !field.help.is_empty() {
         words.append(&label(&field.help, "abel-row-note", chars / 2));
     }
     head.append(&words);
     whole.append(&head);
+    // Where the control stands: beside the words, or under them where there is little width.
+    let place = if narrow {
+        let under = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        whole.append(&under);
+        under
+    } else {
+        head.clone()
+    };
     // What the control holds now: what the page showed, then every value sent since. (Comparing
     // with what the page showed would swallow a change back to it, made before the page is redrawn.)
     let set = {
-        let (tell, id, held) = (tell.clone(), field.id.clone(), std::cell::RefCell::new(field.value.clone()));
+        let (tell, id, held) = (tell.clone(), field.id.clone(), std::cell::RefCell::new(if field.unset { Value::Null } else { field.value.clone() }));
         Rc::new(move |value: Value| {
             if value != *held.borrow() && !value.is_null() {
                 held.replace(value.clone());
@@ -247,7 +370,7 @@ fn field(field: &Field, chars: i32, tell: &Tell) -> gtk::Box {
                 set(Value::Bool(on));
                 glib::Propagation::Proceed
             });
-            head.append(&switch);
+            place.append(&switch);
         }
         Control::Segment => {
             let group = gtk::Box::new(gtk::Orientation::Horizontal, 2);
@@ -266,7 +389,7 @@ fn field(field: &Field, chars: i32, tell: &Tell) -> gtk::Box {
                 });
                 group.append(&pick);
             }
-            head.append(&group);
+            place.append(&group);
         }
         Control::Pick => {
             let group = gtk::Box::new(gtk::Orientation::Horizontal, 10);
@@ -298,12 +421,13 @@ fn field(field: &Field, chars: i32, tell: &Tell) -> gtk::Box {
         Control::Slider { min, max, step } => {
             let scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, min, max, step);
             scale.set_draw_value(false);
-            scale.set_size_request(170, -1);
+            scale.set_size_request(if narrow { 120 } else { 170 }, -1);
+            scale.set_hexpand(narrow);
             scale.set_valign(gtk::Align::Center);
             scale.set_focus_on_click(false);
             let at = field.value.as_f64().unwrap_or(min);
             scale.set_value(at);
-            let shown = gtk::Label::new(Some(&pages::slider_text(field, at, &field.unit)));
+            let shown = gtk::Label::new(Some(&if field.unset { "default".to_string() } else { pages::slider_text(field, at, &field.unit) }));
             shown.add_css_class("abel-slider-value");
             shown.set_width_chars(7);
             shown.set_xalign(1.0);
@@ -322,8 +446,8 @@ fn field(field: &Field, chars: i32, tell: &Tell) -> gtk::Box {
                     }
                 });
             });
-            head.append(&scale);
-            head.append(&shown);
+            place.append(&scale);
+            place.append(&shown);
         }
         Control::Chips => {
             let chips = gtk::FlowBox::new();
@@ -393,13 +517,14 @@ fn field(field: &Field, chars: i32, tell: &Tell) -> gtk::Box {
                     typed(choice);
                 }
             });
-            head.append(&list);
+            place.append(&list);
         }
         Control::Text | Control::Number => {
             let entry = gtk::Entry::new();
             entry.set_widget_name(&format!("{FIELD}{}", field.id)); // found again when the page is redrawn (`typed`)
             entry.set_text(&now);
-            entry.set_width_chars(if field.kind == "number" { 8 } else { 24 });
+            entry.set_width_chars(if field.kind == "number" { 8 } else if narrow { 14 } else { 24 });
+            entry.set_hexpand(narrow);
             entry.set_valign(gtk::Align::Center);
             let apply_it = Rc::new(move |entry: &gtk::Entry| {
                 if typed(entry.text().as_str()) { entry.remove_css_class("bad") } else { entry.add_css_class("bad") }
@@ -417,10 +542,21 @@ fn field(field: &Field, chars: i32, tell: &Tell) -> gtk::Box {
                     apply_it(&entry);
                 }
             });
-            head.append(&entry);
-            head.append(&apply);
+            place.append(&entry);
+            place.append(&apply);
         }
-        Control::Secret => head.append(&label(&now, "abel-row-note", 30)), // a key's state, or a kind not known here: shown, not changed
+        Control::Secret => place.append(&label(&now, "abel-row-note", 30)), // a key's state, or a kind not known here: shown, not changed
+    }
+    if field.resets && !field.unset {
+        // Handed back: the default holds again. An ordinary change, sent like any other.
+        let reset = gtk::Button::with_label("Reset");
+        reset.add_css_class("act");
+        reset.set_focus_on_click(false);
+        reset.set_valign(gtk::Align::Center);
+        reset.set_tooltip_text(Some("Back to the default"));
+        let (tell, id) = (tell.clone(), field.id.clone());
+        reset.connect_clicked(move |_| tell(Act::Set { field: id.clone(), value: Value::String("default".to_string()) }));
+        place.append(&reset);
     }
     whole
 }
@@ -506,10 +642,15 @@ fn contents(block: &Block, chars: i32, tell: &Tell) -> gtk::Box {
         page.append(&text);
     }
     for one in &block.fields {
-        page.append(&field(one, chars, tell));
+        page.append(&field(one, chars, false, tell));
     }
-    for one in &block.rows {
-        page.append(&row(one, chars, tell));
+    if block.look == "chips" {
+        let all: Vec<PageAction> = block.rows.iter().flat_map(|row| row.actions.clone()).collect();
+        page.append(&chips(&all, chars, tell));
+    } else {
+        for one in &block.rows {
+            page.append(&row(one, chars, tell));
+        }
     }
     if let Some(entry) = block.entry.clone() {
         let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -541,6 +682,23 @@ fn contents(block: &Block, chars: i32, tell: &Tell) -> gtk::Box {
 /// One block as a tile: its title, a line of help, and what is in it (closed to one line when
 /// the block comes folded).
 fn tile(block: &Block, chars: i32, open: &dyn Fn(&str) -> bool, tell: &Tell) -> gtk::Widget {
+    match block.look.as_str() {
+        "filters" => {
+            let all: Vec<PageAction> = block.rows.iter().flat_map(|row| row.actions.clone()).collect();
+            return chips(&all, chars, tell).upcast();
+        }
+        "timeline" => {
+            // A day of events: a heading and its lines, on the page itself.
+            let day = gtk::Box::new(gtk::Orientation::Vertical, 2);
+            day.add_css_class("abel-timeline");
+            day.append(&label(&block.title.to_uppercase(), "abel-day", chars));
+            for one in &block.rows {
+                day.append(&row(one, chars, tell));
+            }
+            return day.upcast();
+        }
+        _ => {}
+    }
     let inside = contents(block, chars, tell);
     if block.title.is_empty() && block.help.is_empty() && block.fields.is_empty() && block.rows.is_empty() && block.entry.is_none() {
         return inside.upcast(); // a line of text on the page itself, not a tile
@@ -583,7 +741,8 @@ fn tile(block: &Block, chars: i32, open: &dyn Fn(&str) -> bool, tell: &Tell) -> 
 /// The whole page, as rows of tiles on twelve columns (`pages::tile_rows`). `chosen` is the card
 /// whose own blocks are shown, `own` are rows the avatar adds itself (her behaviour), `said` the
 /// last thing that happened on this page (a command's answer).
-pub fn build(blocks: &[Block], chosen: &str, own: &[Row], said: &str, undo: bool, chars: i32, open: &dyn Fn(&str) -> bool, tell: &Tell) -> gtk::Box {
+#[allow(clippy::too_many_arguments)]
+pub fn build(blocks: &[Block], chosen: &str, own: &[Row], said: &str, undo: bool, side_open: bool, chars: i32, open: &dyn Fn(&str) -> bool, tell: &Tell) -> gtk::Box {
     let whole = gtk::Box::new(gtk::Orientation::Vertical, 8);
     whole.add_css_class("abel-page");
     if !said.is_empty() {
@@ -615,7 +774,11 @@ pub fn build(blocks: &[Block], chosen: &str, own: &[Row], said: &str, undo: bool
         let mut column = 0;
         for (at, span) in row {
             let room = (chars * i32::from(span) / 12 - 6).max(24);
-            let widget = if shown[at].kind == "cards" { cards(shown[at], chosen, room, tell) } else { tile(shown[at], room, open, tell) };
+            let widget = match (shown[at].look.as_str(), shown[at].kind.as_str()) {
+                ("bar", _) => bar(shown[at], blocks, side_open, tell),
+                (_, "cards") => cards(shown[at], chosen, room, tell),
+                _ => tile(shown[at], room, open, tell),
+            };
             grid.attach(&widget, column, line as i32, i32::from(span), 1);
             column += i32::from(span);
         }
@@ -624,160 +787,167 @@ pub fn build(blocks: &[Block], chosen: &str, own: &[Row], said: &str, undo: bool
     whole
 }
 
-fn rgb(colour: &str) -> (f64, f64, f64) {
-    match colour {
-        "green" => (0.302, 0.949, 0.549),
-        "blue" => (0.302, 0.620, 1.0),
-        "red" => (1.0, 0.302, 0.341),
-        _ => (0.553, 0.573, 0.639),
+/// The one line above a conversation: what it talks to, a few words about it, what is set, a
+/// button for each block that lives in the drawer, and the block's own buttons.
+fn bar(block: &Block, all: &[Block], side_open: bool, tell: &Tell) -> gtk::Widget {
+    let line = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    line.add_css_class("abel-headline");
+    let title = gtk::Label::new(Some(&block.title));
+    title.add_css_class("abel-bar-title");
+    line.append(&title);
+    let text = gtk::Label::new(Some(&block.text));
+    text.add_css_class("abel-row-note");
+    text.set_xalign(0.0);
+    text.set_hexpand(true);
+    text.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    line.append(&text);
+    if !block.summary.is_empty() {
+        let pill = gtk::Label::new(Some(&block.summary));
+        pill.add_css_class("abel-pill");
+        pill.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        pill.set_max_width_chars(40);
+        pill.set_valign(gtk::Align::Center);
+        line.append(&pill);
     }
-}
-
-/// A percentage as a ring, with the figure in its middle.
-fn ring(percent: u8, colour: &str) -> gtk::DrawingArea {
-    let area = gtk::DrawingArea::new();
-    area.set_content_width(46);
-    area.set_content_height(46);
-    area.set_valign(gtk::Align::Center);
-    let (percent, (r, g, b)) = (f64::from(percent.min(100)), rgb(colour));
-    area.set_draw_func(move |_, cr, width, height| {
-        let (x, y, radius) = (f64::from(width) / 2.0, f64::from(height) / 2.0, f64::from(width.min(height)) / 2.0 - 4.0);
-        let top = -std::f64::consts::FRAC_PI_2;
-        cr.set_line_width(4.0);
-        cr.set_source_rgb(0.149, 0.165, 0.208);
-        cr.arc(x, y, radius, 0.0, std::f64::consts::TAU);
-        let _ = cr.stroke();
-        if percent > 0.0 {
-            cr.set_line_cap(gtk::cairo::LineCap::Round);
-            cr.set_source_rgb(r, g, b);
-            cr.arc(x, y, radius, top, top + std::f64::consts::TAU * percent / 100.0);
-            let _ = cr.stroke();
+    for side in all.iter().filter(|one| one.look == "side") {
+        let open = gtk::Button::with_label(&side.title);
+        open.add_css_class("act");
+        if side_open {
+            open.add_css_class("on");
         }
-        let text = format!("{percent:.0}%");
-        cr.select_font_face("monospace", gtk::cairo::FontSlant::Normal, gtk::cairo::FontWeight::Normal);
-        cr.set_font_size(10.0);
-        cr.set_source_rgb(0.91, 0.914, 0.933);
-        if let Ok(size) = cr.text_extents(&text) {
-            cr.move_to(x - size.width() / 2.0 - size.x_bearing(), y - size.height() / 2.0 - size.y_bearing());
-            let _ = cr.show_text(&text);
+        open.set_focus_on_click(false);
+        open.set_valign(gtk::Align::Center);
+        let tell = tell.clone();
+        open.connect_clicked(move |_| tell(Act::Side));
+        line.append(&open);
+    }
+    for action in block.rows.iter().flat_map(|row| &row.actions) {
+        line.append(&button(action, tell));
+    }
+    line.upcast()
+}
+
+/// What stands in the drawer beside a page while it is open there: the blocks that are for it,
+/// each with its settings one under the other. None when the page has no such block.
+pub fn side(blocks: &[Block], tell: &Tell) -> Option<gtk::Box> {
+    let mut found = blocks.iter().filter(|block| block.look == "side").peekable();
+    found.peek()?;
+    let whole = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    whole.add_css_class("abel-side");
+    for block in found {
+        let head = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let title = label(&block.title, "abel-tile-title", 20);
+        title.set_hexpand(true);
+        head.append(&title);
+        let close = gtk::Button::with_label("Close");
+        close.add_css_class("act");
+        close.set_focus_on_click(false);
+        let told = tell.clone();
+        close.connect_clicked(move |_| told(Act::Side));
+        head.append(&close);
+        whole.append(&head);
+        if !block.help.is_empty() {
+            whole.append(&label(&block.help, "abel-tile-help", 36));
         }
-    });
-    area
+        for one in &block.fields {
+            whole.append(&field(one, 72, true, tell));
+        }
+    }
+    Some(whole)
 }
 
-/// The small round glow that stands for her orb in a brain's colour.
-fn dot(colour: &str) -> gtk::DrawingArea {
-    let area = gtk::DrawingArea::new();
-    area.set_content_width(32);
-    area.set_content_height(32);
-    area.set_valign(gtk::Align::Start);
-    let (r, g, b) = rgb(colour);
-    area.set_draw_func(move |_, cr, width, height| {
-        let (x, y, radius) = (f64::from(width) / 2.0, f64::from(height) / 2.0, f64::from(width.min(height)) / 2.0);
-        let glow = gtk::cairo::RadialGradient::new(x - radius * 0.25, y - radius * 0.25, 0.0, x, y, radius);
-        glow.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.95);
-        glow.add_color_stop_rgba(0.35, r, g, b, 0.9);
-        glow.add_color_stop_rgba(1.0, r, g, b, 0.0);
-        let _ = cr.set_source(&glow);
-        cr.arc(x, y, radius, 0.0, std::f64::consts::TAU);
-        let _ = cr.fill();
-    });
-    area
-}
-
-/// A block of cards: one per thing (a brain), in its colour. A click on a card that has an id
-/// chooses it (`Act::Choose`); nothing is sent for that.
+/// A block of cards. As a list: one row per thing (a brain) under its heading; a click on a row
+/// that has an id chooses it (`Act::Choose`), and nothing is sent for that. As figures ("stats"):
+/// a small tile per figure, side by side.
 fn cards(block: &Block, chosen: &str, chars: i32, tell: &Tell) -> gtk::Widget {
     let whole = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    if block.look == "stats" && !block.title.is_empty() {
+        whole.add_css_class("abel-tile"); // figures with a title are a tile; bare ones are tiles each
+    }
     if !block.title.is_empty() {
         whole.append(&label(&block.title, "abel-tile-title", chars));
     }
     if !block.help.is_empty() {
         whole.append(&label(&block.help, "abel-tile-help", chars));
     }
-    let flow = gtk::FlowBox::new();
-    flow.set_selection_mode(gtk::SelectionMode::None);
-    flow.set_homogeneous(true);
-    flow.set_min_children_per_line(if chars > 90 { 3 } else { 1 });
-    flow.set_max_children_per_line(if chars > 90 { 3 } else { 1 });
-    flow.set_row_spacing(12);
-    flow.set_column_spacing(12);
-    flow.add_css_class("abel-cards");
-    for card in &block.cards {
-        let one = gtk::Box::new(gtk::Orientation::Vertical, 8);
-        one.add_css_class("abel-card");
-        one.add_css_class(match card.colour.as_str() {
-            "green" => "green",
-            "blue" => "blue",
-            "red" => "red",
-            _ => "plain",
-        });
-        if !card.id.is_empty() && card.id == chosen {
-            one.add_css_class("chosen");
-        }
-        let head = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-        if !card.id.is_empty() {
-            head.append(&dot(&card.colour));
-        }
-        let words = gtk::Box::new(gtk::Orientation::Vertical, 1);
-        words.set_hexpand(true);
-        let name = gtk::Label::new(Some(&card.title));
-        name.add_css_class("abel-card-title");
-        name.set_xalign(0.0);
-        name.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        words.append(&name);
-        if !card.sub.is_empty() {
-            let sub = gtk::Label::new(Some(&card.sub));
-            sub.add_css_class("abel-card-sub");
-            sub.set_xalign(0.0);
-            sub.set_ellipsize(gtk::pango::EllipsizeMode::End);
-            words.append(&sub);
-        }
-        head.append(&words);
-        if card.current {
-            head.append(&badge("IN USE", "accent", ""));
-        }
-        if let Some(stat) = &card.stat {
-            head.append(&ring(stat.percent, &card.colour));
-        }
-        one.append(&head);
-        if let Some(stat) = card.stat.as_ref().filter(|stat| !stat.label.is_empty()) {
-            one.append(&label(&stat.label, "abel-row-note", 30));
-        }
-        if !card.badges.is_empty() {
-            let badges = gtk::FlowBox::new();
-            badges.set_selection_mode(gtk::SelectionMode::None);
-            badges.set_homogeneous(false);
-            badges.set_max_children_per_line(6);
-            badges.set_row_spacing(4);
-            badges.set_column_spacing(4);
-            badges.add_css_class("abel-chips");
-            for text in &card.badges {
-                let one_badge = badge(text, "", "");
-                one_badge.set_halign(gtk::Align::Start);
-                badges.insert(&one_badge, -1);
+    if block.look == "stats" {
+        let line = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        line.set_homogeneous(true);
+        for card in &block.cards {
+            let one = gtk::Box::new(gtk::Orientation::Vertical, 2);
+            if block.title.is_empty() {
+                one.add_css_class("abel-stat");
             }
-            one.append(&badges);
-        }
-        if !card.actions.is_empty() {
-            let line = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-            line.set_halign(gtk::Align::End);
-            line.set_valign(gtk::Align::End);
-            line.set_vexpand(true);
-            for action in &card.actions {
-                line.append(&button(action, tell));
+            one.append(&label(&card.title.to_uppercase(), "abel-stat-label", 30));
+            let figure = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            let big = gtk::Label::new(Some(&card.sub));
+            big.add_css_class("abel-stat-figure");
+            figure.append(&big);
+            if let Some(note) = card.badges.first() {
+                let note = gtk::Label::new(Some(note));
+                note.add_css_class("abel-row-note");
+                note.set_valign(gtk::Align::Baseline);
+                figure.append(&note);
             }
-            one.append(&line);
+            one.append(&figure);
+            if let Some(stat) = &card.stat {
+                let meter = gtk::ProgressBar::new();
+                meter.add_css_class("abel-meter");
+                meter.set_fraction(f64::from(stat.percent.min(100)) / 100.0);
+                one.append(&meter);
+            }
+            line.append(&one);
         }
-        if !card.id.is_empty() {
-            let click = gtk::GestureClick::new();
-            let (tell, id) = (tell.clone(), card.id.clone());
-            click.connect_released(move |_, _, _, _| tell(Act::Choose { card: id.clone() }));
-            one.add_controller(click);
-            one.set_cursor_from_name(Some("pointer"));
-        }
-        flow.insert(&one, -1);
+        whole.append(&line);
+        return whole.upcast();
     }
-    whole.append(&flow);
+    for (group, of) in pages::card_groups(&block.cards) {
+        if !group.is_empty() {
+            whole.append(&label(&group.to_uppercase(), "abel-day", chars));
+        }
+        for at in of {
+            let card = &block.cards[at];
+            let one = gtk::Box::new(gtk::Orientation::Horizontal, 14);
+            one.add_css_class("abel-brow");
+            one.add_css_class(match card.colour.as_str() {
+                "green" => "green",
+                "blue" => "blue",
+                "red" => "red",
+                _ => "plain",
+            });
+            if !card.id.is_empty() && card.id == chosen {
+                one.add_css_class("chosen");
+            }
+            let fixed = |text: &str, class: &str, width: i32| {
+                let label = gtk::Label::new(Some(text));
+                label.add_css_class(class);
+                label.set_xalign(0.0);
+                label.set_width_chars(width);
+                label.set_max_width_chars(width);
+                label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                label
+            };
+            one.append(&fixed(if card.current { "IN USE" } else { "" }, "abel-inuse", 7));
+            one.append(&fixed(&card.title, "abel-card-title", 16));
+            one.append(&fixed(&card.sub, "abel-card-sub", 28));
+            let facts = gtk::Label::new(Some(&card.badges.join(" · ")));
+            facts.add_css_class("abel-row-note");
+            facts.set_xalign(0.0);
+            facts.set_hexpand(true);
+            facts.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            one.append(&facts);
+            for action in &card.actions {
+                one.append(&button(action, tell));
+            }
+            if !card.id.is_empty() {
+                let click = gtk::GestureClick::new();
+                let (tell, id) = (tell.clone(), card.id.clone());
+                click.connect_released(move |_, _, _, _| tell(Act::Choose { card: id.clone() }));
+                one.add_controller(click);
+                one.set_cursor_from_name(Some("pointer"));
+            }
+            whole.append(&one);
+        }
+    }
     whole.upcast()
 }
