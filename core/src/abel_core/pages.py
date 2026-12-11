@@ -517,12 +517,7 @@ _SERVER_SHOWN: dict[str, tuple[str, str, str, tuple[float, float] | None, Any, f
     "sampling.frequency_penalty": ("Frequency penalty", "Repetition", "number", (-2.0, 2.0), 0.0, 0.05, ""),
     "sampling.penalty_last_n": ("Penalty window", "Repetition", "number", (0, 4096), 64, 16, "tokens"),
     "sampling.thinking_temperature": ("Thinking temperature", "Thinking", "number", (0.0, 2.0), 1.0, 0.05, ""),
-    "sampling.seed": ("Seed", "Rarely needed", "number", None, None, None, ""),
-    "sampling.tfs": ("Tail-free (TFS)", "Rarely needed", "number", (0.0, 1.0), 1.0, 0.01, ""),
-    "sampling.typical": ("Typical", "Rarely needed", "number", (0.0, 1.0), 1.0, 0.01, ""),
-    "sampling.top_a": ("Top A", "Rarely needed", "number", (0.0, 1.0), 0.0, 0.01, ""),
-    "sampling.xtc_probability": ("XTC chance", "Rarely needed", "number", (0.0, 1.0), 0.0, 0.01, ""),
-    "sampling.xtc_threshold": ("XTC threshold", "Rarely needed", "number", (0.0, 0.5), 0.1, 0.01, ""),
+    "sampling.seed": ("Seed", "Sampling", "number", None, None, None, ""),
     "fit_max_tokens": ("Shorten an answer that would not fit", "Context", "switch", None, True, None, ""),
     "drop_oldest": ("Drop the oldest turns when full", "Context", "switch", None, False, None, ""),
     "reasoning_budget_tokens": ("Thinking budget, in tokens", "Thinking", "number", None, None, None, ""),
@@ -530,15 +525,14 @@ _SERVER_SHOWN: dict[str, tuple[str, str, str, tuple[float, float] | None, Any, f
     "idle_unload_s": ("Unload when idle for", "Memory", "number", (0, 7200), 0, 60, "s"),
 }
 _SERVER_TILES = (("Sampling", "major", "How it chooses words."), ("Thinking", "minor", "Before it answers."), ("Context", "minor", "When a conversation gets long."),
-                 ("Repetition", "major", "Against saying the same thing again."), ("Memory", "wide", "Graphics memory, and when the model lets go of it."),
-                 ("Rarely needed", "wide", "Other ways to cut the list of likely words. Leave them unless you know you want one."))  # fmt: skip
-_SERVER_FOLDED = ("Rarely needed",)
+                 ("Repetition", "major", "Against saying the same thing again."), ("Memory", "wide", "Graphics memory, and when the model lets go of it."))  # fmt: skip
+_SERVER_FOLDED: tuple[str, ...] = ()
 # What each of them does, for the "?" beside its name. The model picks every next word (token) from a
 # list of candidates with a probability each; most of these settings shape that list.
 _EXPLAINED = {
     "sampling.temperature": "How adventurous the choice of each next word is. 0 always takes the likeliest word (the same answer every time); around 0.6 to 1.0 is ordinary; higher gets more varied and, past about 1.3, starts to ramble.",
     "sampling.top_p": "Keeps only the likeliest words that together make up this share of the probability, and drops the long tail of unlikely ones. 0.95 drops the least likely 5%; 1 switches it off. Lower is safer and plainer.",
-    "sampling.top_k": "Keeps only this many of the likeliest words at each step. 20 to 40 is common; 0 switches it off. Several of the rarely needed settings only work with a value from 1 to 64 here.",
+    "sampling.top_k": "Keeps only this many of the likeliest words at each step. 20 to 40 is common; 0 switches it off.",
     "sampling.min_p": "Drops every word that is less than this share as likely as the best one. 0.05 means: at least a twentieth as likely as the top word. 0 switches it off. It adapts by itself: strict when the model is sure, loose when it is not.",
     "sampling.repetition_penalty": "Makes words that were used recently (inside the penalty window) less likely, by dividing their score. 1 is off; 1.05 to 1.15 is a gentle push against loops; much higher makes text strange, and it also hurts code, where repeating names is right.",
     "sampling.presence_penalty": "Takes a fixed amount off every word that has appeared at all in the window, however often: a nudge towards new subjects. 0 is off; below 0 does the opposite.",
@@ -547,11 +541,6 @@ _EXPLAINED = {
     "sampling.thinking_temperature": "A temperature of its own for the model's thinking, before the answer. Lower makes the reasoning steadier while the answer keeps the ordinary temperature. Left at default, thinking uses the ordinary one.",
     "reasoning_budget_tokens": "The most tokens the model may spend thinking before it must answer. 0 means no thinking at all (fastest); a few thousand is plenty for everyday requests. Left at default the server decides.",
     "sampling.seed": "A number that fixes the random draws, so that the same request gives the same answer again. Only useful for comparing settings or reproducing something. Left at default every answer is drawn freshly.",
-    "sampling.tfs": "Tail-free sampling: cuts the list of words where the probabilities flatten out into a tail. 1 is off; 0.95 is a typical value. Needs Top K from 1 to 64.",
-    "sampling.typical": "Locally typical sampling: keeps the words whose likelihood is close to what is expected at this point, dropping both the very predictable and the very odd. 1 is off. Needs Top K from 1 to 64.",
-    "sampling.top_a": "Drops words that are unlikely compared with the square of the best word's probability: strict when the model is sure, loose otherwise. 0 is off. Needs Top K from 1 to 64.",
-    "sampling.xtc_probability": "XTC (exclude top choices): with this chance at each step, the most likely words are removed so that a less obvious one is taken. Makes prose less predictable. 0 is off. Needs Top K from 1 to 64.",
-    "sampling.xtc_threshold": "For XTC: words at least this likely count as top choices and may be removed (all but the least likely of them). 0.1 is the usual value.",
     "fit_max_tokens": "When an answer would not fit in what is left of the context, the server shortens the answer's allowed length instead of refusing the request.",
     "drop_oldest": "When the conversation no longer fits, the server drops its oldest turns to make room. Off, a conversation that is too long is refused.",
     "vram_reserve_mib": "How much graphics memory the model server leaves free for the desktop, the browser and games. More left free means more of the model sits in ordinary memory, which is slower.",

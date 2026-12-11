@@ -43,11 +43,8 @@ SAMPLING: dict[str, tuple[str, bool, float, float]] = {
     "sampling.penalty_last_n": ("penalty_last_n", True, 0, 4096),
     "sampling.thinking_temperature": ("thinking_temperature", False, 0.0, 2.0),
     "sampling.seed": ("seed", True, 0, 2**31 - 1),
-    "sampling.tfs": ("tfs", False, 0.0, 1.0),
-    "sampling.typical": ("typical", False, 0.0, 1.0),
-    "sampling.top_a": ("top_a", False, 0.0, 1.0),
-    "sampling.xtc_probability": ("xtc_probability", False, 0.0, 1.0),
-    "sampling.xtc_threshold": ("xtc_threshold", False, 0.0, 0.5),
+    # Not here: tfs, typical, top_a, xtc_*, dynatemp_*, smoothing_*. Basalt refuses a request that sets one
+    # (HTTP 400) unless it was started with `more-samplers` on, so a kept value would break every request.
     "reasoning_budget_tokens": ("reasoning_budget_tokens", True, 0, 100_000),
 }
 MAX_SAMPLING_BYTES = 4096

@@ -512,8 +512,8 @@ def test_every_setting_the_model_server_takes_from_her_is_explained() -> None:
     assert set(llm.SAMPLING) <= set(pages._SERVER_SHOWN) and set(pages._SERVER_SHOWN) <= set(pages._EXPLAINED)
     listed = [direct.ServerSetting(key, "not set", "", None) for key in llm.SAMPLING]
     tiles = pages._server_tiles(listed)
-    assert [tile.title for tile in tiles] == ["Sampling", "Thinking", "Repetition", "Rarely needed"]
-    assert tiles[-1].folded and tiles[-1].summary == "0 set"
+    assert [tile.title for tile in tiles] == ["Sampling", "Thinking", "Repetition"]
+    assert not {"sampling.tfs", "sampling.typical", "sampling.top_a", "sampling.xtc_probability"} & set(llm.SAMPLING)  # the server refuses these as it is started
     sent = pages.as_message("models", tiles)["blocks"]
     fields = {f["id"]: f for tile in sent for f in tile["fields"]}
     assert len(fields) == len(llm.SAMPLING) and all(len(f["explain"]) > 60 and f["unset"] for f in fields.values())
