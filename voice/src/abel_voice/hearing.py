@@ -20,8 +20,10 @@ import numpy as np
 
 RATE = 16000
 FRAME = 320  # 20 ms
-MIN_LEVEL = 0.010  # quieter than this is never speech
-OVER_NOISE = 3.0  # speech is this many times louder than the room
+MIN_LEVEL = 0.006  # quieter than this is never speech
+OVER_NOISE = 2.5  # speech is this many times louder than the room
+KEEPS = 0.6  # once someone speaks, this share of the floor still counts: the soft ends of words belong to them
+FULL_DB = 12.0  # a voice this far over the floor fills the bars; a louder one sets the measure for a while
 MIN_SPEECH_S = 0.25  # shorter bursts are a click or a cough
 # The two ends of the meter, in decibels below the loudest a microphone can give: under the first nothing
 # shows, the second is full. A quiet room is then near the left end, and speech in the middle and above it.
@@ -42,6 +44,22 @@ def shown(loud: float) -> float:
     return min(1.0, max(0.0, (20.0 * math.log10(loud) - QUIET_DB) / (LOUD_DB - QUIET_DB)))
 
 
+@dataclass
+class Strength:
+    """How strongly a voice stands out, 0 to 1, for the bars of the listening pill: measured from
+    the floor (what does not count as speech is 0) up to the loudest this speaker has been lately,
+    so a quiet microphone moves the bars as much as a loud one."""
+
+    top: float = FULL_DB  # decibels over the floor that fill the bars
+
+    def of(self, loud: float, floor: float) -> float:
+        if loud <= floor or floor <= 0.0:
+            return 0.0
+        over = 20.0 * math.log10(loud / floor)
+        self.top = max(FULL_DB, over, self.top * 0.99)  # a shout is forgotten within a few seconds
+        return round(0.2 + 0.8 * over / self.top, 3)
+
+
 def loudness_of(mark: float) -> float:
     """The loudness a place on the meter stands for (the reverse of ``shown``)."""
     return 10.0 ** ((QUIET_DB + min(1.0, max(0.0, mark)) * (LOUD_DB - QUIET_DB)) / 20.0)
@@ -60,6 +78,7 @@ def sensitivity(value: object) -> float:
 class Listener:
     sensitivity: float = 0.0  # 0: the room is learnt; otherwise a mark on the meter, and quieter sound is ignored
     last: float = 0.0  # how loud the newest frame was
+    loudest: float = 0.0  # and the loudest so far
     end_silence_s: float = 1.2
     max_s: float = 30.0
     give_up_s: float | None = 6.0  # nothing said for this long: stop listening (None: wait for ever)
@@ -75,7 +94,8 @@ class Listener:
         """Take one frame. Returns "done" when an utterance has ended, "nothing" when the wait for
         speech is over, None while it goes on."""
         loud = self.last = level(frame)
-        speaking = loud > self.floor()
+        speaking = loud > self.floor() * (KEEPS if self._started else 1.0)
+        self.loudest = max(self.loudest, loud)
         self._heard += 1
         if not speaking:
             self.noise = 0.95 * self.noise + 0.05 * loud  # the room, learnt slowly from the quiet frames

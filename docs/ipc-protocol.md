@@ -307,8 +307,9 @@ a meter from 0 to 1 (a logarithmic scale: a quiet room sits near 0, speech in th
 
 - **To the core.** A connection to the notice socket whose first line is
   `{"type": "voice_levels", "source": "talk"|"meter"}` stays open, and every line after it is one number
-  (`0.412`). `talk`: a request is being listened to; what is not speech (below the sensitivity mark, or below
-  the learnt room) is sent as `0`. `meter`: the Voice page shows its meter; the level is sent as it is. The
+  (`0.412`). `talk`: a request is being listened to; the number says how strongly the voice stands out (from
+  what just counts as speech up to the loudest the speaker has been lately), and what is not speech (below
+  the sensitivity mark, or below the learnt room) is sent as `0`. `meter`: the Voice page shows its meter; the level is sent as it is. The
   core ends the line at the first thing that is not a number from 0 to 1, after 2 s of silence, after 45 s
   (`talk`) or 330 s (`meter`), when no avatar is connected, and for `meter` when no avatar asked for it. It
   listens to one line of each kind at a time and answers nothing.

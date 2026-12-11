@@ -22,7 +22,7 @@ import threading
 import time
 from collections.abc import Callable
 
-from abel_voice.hearing import Listener, level, loudness_of, shown, speakable
+from abel_voice.hearing import KEEPS, Listener, Strength, level, loudness_of, shown, speakable
 from abel_voice.keywords import Pause
 
 IDLE_UNLOAD_S = 180.0  # models are dropped after this long without use
@@ -107,7 +107,7 @@ class Voice:
             listener = Listener(give_up_s=give_up_s, sensitivity=self.sensitivity)
             microphone = self._microphone()
             line = self._line("talk")
-            result, peak, count = None, 0.0, 0
+            result, peak, count, strength = None, 0.0, 0, Strength()
             words = _Words(self.live if line.open else None, self.clock)  # nobody to show them to: not worked out
             try:
                 while not stop.is_set():
@@ -121,12 +121,15 @@ class Voice:
                             line.say(said)
                     peak, count = max(peak, listener.last), count + 1
                     if count >= LEVEL_EVERY:
-                        # What is not speech is sent as nothing: the bars move for the user's voice only.
-                        line.send(shown(peak) if peak > listener.floor() else 0.0)
+                        # What is not speech is sent as nothing: the bars move for the user's voice only,
+                        # and by how far it stands out, not by how loud this microphone happens to be.
+                        line.send(strength.of(peak, listener.floor() * (KEEPS if listener.started else 1.0)))
                         peak, count = 0.0, 0
             finally:
                 microphone.close()
                 line.close()
+            # Loudness only, for when "she did not hear me": where speech began and how loud it got.
+            print(f"abel-voice: listened ({result or 'stopped'}): speech from {shown(listener.floor()):.0%} of the meter, loudest {shown(listener.loudest):.0%}", file=sys.stderr, flush=True)
             # Nothing was said: the recogniser is not even loaded for it.
             text = self.ears.hear(listener.audio())[:MAX_HEARD_CHARS] if result != "nothing" else ""
         except Exception:  # noqa: BLE001  (no microphone, no model: nothing was heard)

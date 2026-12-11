@@ -133,3 +133,36 @@ def test_the_sensitivity_setting_is_nothing_or_a_mark_on_the_meter() -> None:
     for bad in (True, "0.4", None, -0.1, 0.99, 2):
         with pytest.raises(ValueError):
             sensitivity(bad)
+
+
+def test_the_bars_measure_how_far_a_voice_stands_out_not_how_loud_the_microphone_is() -> None:
+    from abel_voice.hearing import Strength
+
+    for floor in (0.006, 0.05):  # a quiet microphone and a loud one
+        strength = Strength()
+        assert strength.of(floor, floor) == 0.0 and strength.of(floor / 2, floor) == 0.0
+        faint, ordinary, full = (strength.of(floor * times, floor) for times in (1.2, 2.0, 4.0))
+        assert 0.2 < faint < ordinary < full == 1.0
+    strength = Strength()
+    assert strength.of(0.6, 0.006) == 1.0  # a shout
+    assert strength.of(0.024, 0.006) < 0.5  # sets the measure for a moment
+    for _ in range(300):
+        strength.of(0.007, 0.006)
+    assert strength.of(0.024, 0.006) == 1.0  # and is forgotten
+
+
+def test_once_someone_speaks_the_soft_ends_of_their_words_still_count() -> None:
+    from abel_voice.hearing import FRAME, Listener, loudness_of
+
+    def tone(loud: float, seconds: float) -> list[np.ndarray]:
+        return [np.full(FRAME, loud, dtype=np.float32) for _ in range(int(seconds * 50))]
+
+    floor = loudness_of(0.5)
+    listener = Listener(sensitivity=0.5)
+    soft = tone(floor * 0.8, 2.0)
+    assert all(listener.feed(frame) is None for frame in soft) and not listener.started  # soft alone starts nothing
+    for frame in tone(floor * 2, 0.3):
+        listener.feed(frame)
+    assert listener.started
+    assert all(listener.feed(frame) is None for frame in soft)  # it goes on, where it would have ended after 1.2 s
+    assert listener.loudest == pytest.approx(floor * 2)

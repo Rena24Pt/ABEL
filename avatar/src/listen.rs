@@ -31,10 +31,6 @@ const ABOVE_EDGE: i32 = 56;
 const TICK: Duration = Duration::from_millis(33);
 /// The bars' place: each bar's width, the gap between two, and how tall the tallest is.
 const BAR: (f64, f64, f64) = (4.0, 4.0, 28.0);
-/// A level this far along the meter is a quiet voice; the bars start to rise from here.
-const FROM: f32 = 0.3;
-/// And this much further along they are at their full height.
-const SPAN: f32 = 0.5;
 /// How much of the middle bar's height each bar gets, by its distance from the middle.
 const SHARE: [f32; 6] = [1.0, 0.9, 0.76, 0.6, 0.44, 0.3];
 
@@ -65,13 +61,13 @@ pub fn after(now: Option<Phase>, mood: Mood) -> Option<Phase> {
     }
 }
 
-/// How high the middle bar stands for this level (0 to 1 along the meter), as a share of its full
-/// height. Nothing at all stays nothing: the voice service sends 0 for sound that is not speech.
+/// How high the middle bar stands for this level (0 to 1: how strongly the voice stands out), as a
+/// share of its full height. Nothing at all stays nothing: the voice service sends 0 for sound that is not speech.
 pub fn lift(level: f32) -> f32 {
     if !level.is_finite() || level <= 0.0 {
         return 0.0;
     }
-    ((level - FROM) / SPAN).clamp(0.12, 1.0)
+    level.clamp(0.12, 1.0)
 }
 
 /// The bars: the newest level stands in the middle and moves outwards, two bars per level, so a
@@ -320,17 +316,17 @@ mod tests {
         assert_eq!(lift(0.0), 0.0);
         assert_eq!(lift(-1.0), 0.0);
         assert_eq!(lift(f32::NAN), 0.0);
-        assert!(lift(0.1) > 0.0); // above the mark, however quiet: it shows
-        assert!(lift(0.45) < lift(0.6) && lift(0.6) < lift(0.75));
-        assert_eq!(lift(0.9), 1.0);
+        assert!(lift(0.05) > 0.0); // speech, however faint: it shows
+        assert!(lift(0.3) < lift(0.6) && lift(0.6) < lift(0.9));
         assert_eq!(lift(1.0), 1.0);
+        assert_eq!(lift(3.0), 1.0);
     }
 
     #[test]
     fn a_level_starts_in_the_middle_and_runs_outwards() {
         let mut bars = Bars::default();
         assert_eq!(bars.wanted(), [0.0; BARS]);
-        bars.push(0.9);
+        bars.push(1.0);
         let first = bars.wanted();
         assert_eq!(first[5], 1.0);
         assert!(first[4] > 0.8 && first[4] == first[6]); // the bars beside the middle rise with it
@@ -351,7 +347,7 @@ mod tests {
     #[test]
     fn bars_rise_quickly_fall_slowly_and_come_to_rest() {
         let mut bars = Bars::default();
-        bars.push(0.9);
+        bars.push(1.0);
         let up = bars.step()[5];
         assert!(up > 0.5 && up < 1.0);
         bars.rest();
