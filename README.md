@@ -6,6 +6,24 @@
 for everyday questions, cloud brains for the hard ones, typed tools instead of a shell, and security by design.
 On the screen she is a quiet orb in a corner that appears when called and never gets in the way.
 
+![The chat window: a question, the fold "How she got there" open with her thoughts and tool steps, and the answer](docs/screenshots/chat.png)
+
+| | |
+|---|---|
+| ![The orb in its corner with a notice card under it](docs/screenshots/orb.png) | **The orb.** Hidden until called by a key, a spoken command or a notice. It takes no keyboard focus and no clicks; its colour is the brain in use. |
+| ![The listening pill: bars and the words heard so far](docs/screenshots/pill.png) | **Listening.** While the microphone is open, a pill shows the voice's level and the words as they form. |
+
+<details>
+<summary>More screenshots: settings and the model server page</summary>
+
+![The Voice settings page, drawn as tiles with switches, sliders and choices](docs/screenshots/voice.png)
+
+![The Server page: speed, requests, a map of the model's experts and tokens per request](docs/screenshots/server.png)
+
+</details>
+
+The screenshots show a test instance with made-up figures and a scripted answer, not a real conversation.
+
 The rules it is built to are in [`docs/PRINCIPLES.md`](docs/PRINCIPLES.md); every decision and its reason in
 [`docs/DECISIONS.md`](docs/DECISIONS.md).
 
