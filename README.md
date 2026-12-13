@@ -229,11 +229,18 @@ try to give it instructions. So the design limits what it *can* do instead of tr
 ## Run it
 
 Requirements: [uv](https://docs.astral.sh/uv/), `fd` and `ripgrep`, and a local OpenAI-compatible server
-with a model that supports tool calling (Basalt or PolyStrata at `http://127.0.0.1:8080/v1`, or LM Studio). For the
+with a model that supports tool calling. For the
 cloud brain: [Claude Code](https://code.claude.com/), logged in; for workspace mode also `bubblewrap` and
 `socat`. Optionally a second cloud agent, the Codex CLI (logged in; it needs `bubblewrap`): a brain of
 `kind = "codex"`, shut into a permission profile that opens only the folders you share. For the avatar: a Rust
 toolchain, GTK 4 and `gtk4-layer-shell`, on a Wayland compositor with layer-shell (built and used on Hyprland).
+
+**The model server.** The primary engine is [Basalt](https://github.com/jesdga95/basalt) (MIT; NVIDIA Blackwell
+cards only), at `http://127.0.0.1:8080/v1`, with Qwen4-35B-A3B as the everyday model: ABEL is built, tested and
+evaluated against it. With Basalt she can list, load and unload models, keeps her own sampling defaults and
+sends them with each request, streams the model's thinking, and shows the server's figures on the Server page.
+PolyStrata (the engine before it) is still supported the same way, and any other OpenAI-compatible server
+(LM Studio, for example) works for the conversation itself, without the model management and the Server page.
 
 ```bash
 cd core
@@ -434,8 +441,8 @@ nothing on the system.
   page; its own sampling values and system text open in the drawer beside it. The conversation lives in
   memory only, and the log gets sizes, never the text. It is
   safe by what it lacks: it has no tools, and it talks only to a model server on this machine. The same page
-  group shows a short list of the model server's own defaults, changed through the server's own settings
-  interface (which checks each value and keeps a backup of its file).
+  group shows the model's sampling defaults (with Basalt, kept by ABEL and sent with each of her requests),
+  the installed models with Load and Unload, and the Server page with the engine's own figures.
 
 Run it by hand: `cd avatar && cargo run --release -- --show`. Tests: `cargo test`.
 
