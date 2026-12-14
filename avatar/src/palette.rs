@@ -20,11 +20,13 @@ pub struct Place {
     pub tab: Tab,
     /// The setting to bring into view on that page, if it is one.
     pub field: Option<String>,
+    /// The folded group it is in, which has to be opened to show it.
+    pub fold: Option<String>,
 }
 
 /// The pages, in the order of the top bar.
 pub fn pages() -> Vec<Place> {
-    Tab::ALL.into_iter().map(|tab| Place { label: tab.title().to_string(), place: if tab == Tab::Chat { "The conversation" } else { Section::of(tab).label() }.to_string(), tab, field: None }).collect()
+    Tab::ALL.into_iter().map(|tab| Place { label: tab.title().to_string(), place: if tab == Tab::Chat { "The conversation" } else { Section::of(tab).label() }.to_string(), tab, field: None, fold: None }).collect()
 }
 
 /// The pages whose settings are listed: they are asked for once when the palette first opens.
@@ -34,13 +36,16 @@ pub const WITH_SETTINGS: [Tab; 5] = [Tab::Voice, Tab::Behaviour, Tab::Privacy, T
 pub fn settings(tab: Tab, blocks: &[Block]) -> Vec<Place> {
     let mut places = Vec::new();
     for block in blocks {
+        if !block.of.trim().is_empty() {
+            continue; // settings of one card (a brain): only the chosen card's are on the page
+        }
         for field in &block.fields {
             let (label, id) = (field.label.trim(), field.id.trim());
             if label.is_empty() || id.is_empty() {
                 continue;
             }
             let place = if block.title.trim().is_empty() || block.title.trim().eq_ignore_ascii_case(label) { tab.title().to_string() } else { format!("{}, {}", tab.title(), block.title.trim()) };
-            places.push(Place { label: label.chars().take(80).collect(), place: place.chars().take(80).collect(), tab, field: Some(id.to_string()) });
+            places.push(Place { label: label.chars().take(80).collect(), place: place.chars().take(80).collect(), tab, field: Some(id.to_string()), fold: block.folded.then(|| block.title.clone()) });
         }
     }
     places
@@ -118,6 +123,11 @@ mod tests {
         assert_eq!(settings.len(), 4); // the two without a name or an id are left out
         assert_eq!((settings[1].label.as_str(), settings[1].place.as_str(), settings[1].field.as_deref()), ("Microphone sensitivity", "Voice, Listening", Some("voice.sensitivity")));
         assert_eq!(settings[2].place, "Voice"); // named like its group: the group is not said twice
+        let other = vec![Block { title: "Sampling".into(), folded: true, fields: vec![field("server.top_k", "Top K")], ..Default::default() },
+                         Block { title: "haiku".into(), of: "haiku".into(), fields: vec![field("brains.haiku.ask", "Asks")], ..Default::default() }];
+        let found = super::settings(Tab::Models, &other);
+        assert_eq!(found.len(), 1); // a card's own settings are left out: only the chosen card's are drawn
+        assert_eq!((found[0].fold.as_deref(), settings[0].fold.as_deref()), (Some("Sampling"), None));
     }
 
     #[test]

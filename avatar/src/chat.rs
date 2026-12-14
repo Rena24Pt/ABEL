@@ -576,6 +576,7 @@ impl Chat {
             sections.append(&button);
         }
         let chip = gtk::Label::new(None);
+        chip.set_ellipsize(gtk::pango::EllipsizeMode::End); // a long brain and model name never widens the small box
         chip.add_css_class("abel-brain");
         chip.set_visible(false);
         let meter = gtk::Label::new(None);
@@ -1466,7 +1467,7 @@ impl Chat {
         self.watch_server();
         let at = self.page.vadjustment().value(); // the place the user had scrolled to is kept
         let column = pages::one_column(self.tab.get());
-        let chars = if column { chars_for(page_view::COLUMN + 44) } else { chars_for(self.text_width()) - 8 };
+        let chars = if column { chars_for(page_view::COLUMN + 44) } else { chars_for(self.panel_width() - 2 * panel::FULL_PAD) - 8 };
         let (tab, opened) = (self.tab.get().name(), self.opened.borrow());
         let open = |title: &str| opened.contains(&format!("{tab}/{title}"));
         // What the user had typed into other fields and not applied stays when the same page is drawn again.
@@ -1638,6 +1639,7 @@ impl Chat {
     }
 
     fn leave_full(&self) {
+        self.drop_palette();
         self.show_tab(Tab::Chat);
         self.show_side(None);
         self.side_open.set(false);
@@ -1670,7 +1672,9 @@ impl Chat {
     /// else the top bar says it in a word.
     fn sync_crown(&self) {
         let there = self.outer.has_css_class("abel-full") && self.tab.get() == Tab::Chat;
-        self.crown.set_visible(there);
+        // A long list of choices needs her room: on a 1080-high screen the entry line would leave it.
+        let rows = std::iter::successors(self.suggest.first_child(), |row| row.next_sibling()).count();
+        self.crown.set_visible(there && !(self.suggest.is_visible() && rows > 8));
         self.tag.set_visible(!there);
         self.meter.set_visible(!there); // her first ring says it
         self.corner.set_visible(!there && self.outer.has_css_class("abel-full")); // on a page she is small, beside her name
@@ -1697,6 +1701,11 @@ impl Chat {
         self.scrim.set_visible(true);
         self.list_places();
         self.seek.grab_focus();
+    }
+
+    /// The palette is put away without a word (the window closes or becomes small under it).
+    fn drop_palette(&self) {
+        self.scrim.set_visible(false);
     }
 
     fn close_palette(&self) {
@@ -1765,6 +1774,9 @@ impl Chat {
         let place = self.listed.borrow().get(line).and_then(|&at| self.known.borrow().get(at).cloned());
         self.close_palette();
         let Some(place) = place else { return };
+        if let Some(fold) = &place.fold {
+            self.opened.borrow_mut().insert(format!("{}/{fold}", place.tab.name()));
+        }
         self.sought.replace(place.field);
         if self.tab.get() == place.tab {
             self.refresh_page(); // already there: drawn again, so the setting is found
@@ -1953,6 +1965,7 @@ impl Chat {
 
     /// Hide the box. An unanswered question from the core is answered with no.
     pub fn close(&self) {
+        self.drop_palette();
         self.end_key_entry();
         self.drop_picker();
         self.answer(false);
@@ -2824,6 +2837,7 @@ impl Chat {
             self.suggest.append(&button);
         }
         self.suggest.set_visible(true);
+        self.sync_crown();
     }
 
     /// Carry out what the picker decided after a key or a click.
@@ -2873,6 +2887,7 @@ impl Chat {
         }
         self.suggest.remove_css_class("abel-picker");
         self.suggest.set_visible(false);
+        self.sync_crown();
         self.suggestions.replace(Vec::new());
     }
 
@@ -2904,6 +2919,7 @@ impl Chat {
             self.suggest.append(&button);
         }
         self.suggest.set_visible(!items.is_empty());
+        self.sync_crown();
         self.suggestions.replace(items);
         self.choose(0);
     }
@@ -3273,14 +3289,22 @@ impl Chat {
             // A request from outside (the key, a script) never closes the panel under an open
             // question: closing counts as "no", and only the user at the panel may say that.
             FromCore::Page { page, blocks } => {
-                self.page_asked.set(None);
+                if page == Tab::Server.name() {
+                    self.page_asked.set(None);
+                }
                 if let Some(tab) = crate::palette::WITH_SETTINGS.into_iter().find(|tab| tab.name() == page) {
                     // What the palette lists of this page: as the page says now.
                     let mut known = self.known.borrow_mut();
                     known.retain(|place| place.tab != tab || place.field.is_none());
                     known.extend(crate::palette::settings(tab, &blocks));
                     drop(known);
+                    let was = self.listed.borrow().get(self.place_chosen.get()).copied();
                     self.list_places();
+                    // The list may have grown under the user's hand: what they had chosen stays chosen.
+                    let again = was.and_then(|at| self.listed.borrow().iter().position(|&listed| listed == at));
+                    if let Some(line) = again {
+                        self.choose_place(line);
+                    }
                 }
                 self.draw_page(&page, &blocks);
             }
