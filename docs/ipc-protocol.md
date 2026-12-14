@@ -1,6 +1,6 @@
 # IPC protocol: avatar ↔ core
 
-Version 14. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
+Version 15. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
 user typed or clicked. They talk over a Unix socket.
 
 - **Socket:** `$XDG_RUNTIME_DIR/abel.sock`, created by the core with mode 600. Start the core with
@@ -363,6 +363,42 @@ answer starts, and the `meter` levels on the Voice page under the sensitivity ma
 - The core may hand the voice service speech it fetched itself (the online voice): `{"type": "play", "file": PATH,
   "chars": N}` on the voice socket. The file must be a real WAV file directly inside `$XDG_RUNTIME_DIR/abel-speech/`;
   anything else is refused. The answer carries `typing_ms` (the sound's length divided by the characters).
+
+## The teaching workspace (protocol 15)
+
+The Teach section of the window is drawn from one message, not from a page. Everything its buttons do is a
+`/course` command sent as `command`; the dialog for a new course has a message of its own, because a title,
+a goal of several lines and a list of places do not fit a command line well.
+
+Avatar to core (main socket only):
+
+```json
+{"type": "teach_get"}
+{"type": "teach_new", "title": "Algorithms", "goal": "Pass the exam", "language": "en", "paths": ["~/notes/algorithms"], "plan": true}
+```
+
+`language` is `en` or `pt`; `paths` (at most 40) are files and folders, each read through the permission
+engine exactly like a path typed after `/course add`: a private place is refused and said. With `plan` the
+plan is begun at once (local brain only, not while she rests).
+
+Core to avatar, in answer to either, after any `/course` command, and when a plan is ready:
+
+```json
+{"type": "teach", "said": "4 files added.", "problem": "",
+ "courses": [{"id": 1, "title": "Algorithms", "goal": "Pass the exam", "steps": 7, "files": 4}],
+ "open": {"id": 1, "title": "Algorithms", "goal": "Pass the exam", "language": "en", "predict": true, "local_only": false,
+          "files_count": 4, "chars": 51200, "large": false, "counted": "steps", "total": 7, "done": 2,
+          "files": [{"id": 3, "name": "week1.md", "kind": "markdown", "note": "Markdown, 5 sections", "local_only": false}],
+          "units": [{"key": "sorting", "title": "Sorting", "why": "...", "state": "checked", "needs": [], "size": 1800,
+                     "places": [{"file": "week1.md", "heading": "Merge sort"}], "steps": []}],
+          "working": false, "draft": null, "teacher": "local"}}
+{"type": "teach_ready", "text": "The plan is ready to look at."}
+```
+
+`open` is null while no course is open. `counted` says what `done` and `total` count (`units` for a course
+planned in two levels, else `steps`): the same things `units` lists. A unit's own steps are in its `steps`.
+`draft` is a plan she proposes (`unit`, `unit_title`, `notes`, `steps`), kept only when `/course accept` is
+sent. `teach_ready` is for when the workspace is not on screen: the avatar shows it as a notice then.
 
 ## Notices
 

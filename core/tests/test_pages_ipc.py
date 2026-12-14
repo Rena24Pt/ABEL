@@ -64,7 +64,7 @@ def test_a_hostile_chat_title_arrives_plain_and_cut(world) -> None:  # noqa: F81
 def test_hello_says_protocol_11(world) -> None:  # noqa: F811
     from abel_core.ipc import PROTOCOL
 
-    assert PROTOCOL == 14
+    assert PROTOCOL == 15
 
 
 def test_a_refused_change_says_which_setting_it_was(world) -> None:  # noqa: F811
@@ -86,3 +86,49 @@ def test_a_refused_change_says_which_setting_it_was(world) -> None:  # noqa: F81
     assert "field" not in w.her.until("error")  # an error that is not about a setting names none
     w.her.send({"type": "confirm_response", "id": request["id"], "approved": False})
     assert w.her.until("assistant_message")
+
+
+# --- the teaching workspace ----------------------------------------------------------------------------
+
+
+def test_the_workspace_is_described_and_a_course_is_made_from_the_dialog(world) -> None:  # noqa: F811
+    w = world()
+    w.her.send({"type": "teach_get"})
+    empty = w.her.until("teach")
+    assert empty["courses"] == [] and empty["open"] is None
+    notes = w.home / "notes"
+    notes.mkdir(exist_ok=True)
+    (notes / "week1.md").write_text("# Sorting\n\n## Merge sort\n\nSplit, sort the halves, merge them.\n")
+    w.her.send({"type": "teach_new", "title": "Algorithms", "goal": "Pass the exam", "language": "pt", "paths": [str(notes)], "plan": False})
+    made = w.her.until("teach")
+    course = made["open"]
+    assert course["title"] == "Algorithms" and course["language"] == "pt" and course["files_count"] == 1
+    assert course["counted"] == "steps" and course["total"] == 0 and course["draft"] is None and not course["working"]
+    assert made["said"].startswith("1 file added") and made["courses"][0]["id"] == course["id"]
+    # A command of the workspace is answered, and the workspace follows it.
+    w.her.send({"type": "command", "text": "/course close"})
+    assert w.her.until("teach")["open"] is None
+
+
+def test_the_dialog_cannot_reach_a_private_place_and_bad_requests_are_refused(world) -> None:  # noqa: F811
+    w = world()
+    secret = w.home / ".ssh"
+    secret.mkdir(exist_ok=True)
+    (secret / "notes.md").write_text("# Keys\n\nnot for a course\n")
+    w.her.send({"type": "teach_new", "title": "Keys", "paths": [str(secret)], "plan": False})
+    made = w.her.until("teach")
+    assert made["open"]["files_count"] == 0 and "left out" in made["said"]
+    for bad in ({"type": "teach_new", "title": ""}, {"type": "teach_new", "title": "x", "language": "de"},
+                {"type": "teach_new", "title": "x", "paths": ["a"] * 41}, {"type": "teach_get", "extra": 1}):  # fmt: skip
+        w.her.send(bad)
+        assert w.her.until("error")["code"] == "bad_message"
+
+
+def test_the_workspace_is_not_given_over_the_notice_socket(world) -> None:  # noqa: F811
+    w = world()
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(5)
+        sock.connect(str(w.tmp / "abel-notify.sock"))
+        sock.sendall(json.dumps({"type": "teach_new", "title": "x"}).encode() + b"\n")
+        answer = json.loads(sock.recv(65536).split(b"\n")[0])
+    assert answer["type"] == "error"

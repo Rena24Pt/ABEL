@@ -32,7 +32,7 @@ import tomllib
 import uuid
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
@@ -46,7 +46,7 @@ from abel_core.tools.base import ConfirmRequest, PermissionLevel
 from abel_core.text import sanitize
 from abel_core.tools import system as system_tools
 
-PROTOCOL = 14
+PROTOCOL = 15
 MAX_TYPED_CHARS = 200  # how much typed text a suggestion request may carry
 CONTEXT_SIZE_TTL_S = 30.0
 MAX_LINE_BYTES = 64 * 1024
@@ -284,6 +284,24 @@ class _PageGet(_Strict):
     filter: str = Field(default="", max_length=100)
 
 
+class _TeachGet(_Strict):
+    """The teaching workspace asks how its courses stand. Reading only."""
+
+    type: Literal["teach_get"]
+
+
+class _TeachNew(_Strict):
+    """The new-course dialog: a course made in one step (see course_view.create). The places are read
+    through the permission engine like a typed path."""
+
+    type: Literal["teach_new"]
+    title: str = Field(min_length=1, max_length=200)
+    goal: str = Field(default="", max_length=2000)
+    language: Literal["en", "pt"] = "en"
+    paths: list[Annotated[str, Field(min_length=1, max_length=1000)]] = Field(default_factory=list, max_length=40)
+    plan: bool = True
+
+
 class _QuickGet(_Strict):
     """The chat asks which quick actions to offer right now (menus.quick). Reading only."""
 
@@ -367,9 +385,10 @@ _INCOMING = {"user_message": _UserMessage, "confirm_response": _ConfirmResponse,
              "complete": _Complete, "notify": _Notify, "voice": _Voice, "session": _SessionEvent,
              "settings_get": _SettingsGet, "settings_set": _SettingsSet, "key_set": _KeySet,
              "panel": _Panel, "watch": _Watch, "page_get": _PageGet, "attach_part": _AttachPart, "overlay": _Overlay,
-             "direct_message": _Direct, "quick_get": _QuickGet, "voice_levels": _Levels, "meter": _Meter}  # fmt: skip
+             "direct_message": _Direct, "quick_get": _QuickGet, "voice_levels": _Levels, "meter": _Meter,
+             "teach_get": _TeachGet, "teach_new": _TeachNew}  # fmt: skip
 # What only the avatar's own connection may send; the notice socket refuses these.
-_MAIN_ONLY = (_SettingsGet, _SettingsSet, _KeySet, _PageGet, _AttachPart, _Direct, _QuickGet, _Meter)
+_MAIN_ONLY = (_SettingsGet, _SettingsSet, _KeySet, _PageGet, _AttachPart, _Direct, _QuickGet, _Meter, _TeachGet, _TeachNew)
 
 
 def _parse(line: bytes) -> _Strict | None:
@@ -773,6 +792,8 @@ class IpcServer:
                 self._page(link, message)
             elif isinstance(message, _QuickGet):
                 self._quick(link)
+            elif isinstance(message, (_TeachGet, _TeachNew)):
+                self._teach(link, message)
             elif isinstance(message, _AttachPart):
                 self._attach_part(link, message)
             elif isinstance(message, _Direct):
@@ -841,7 +862,20 @@ class IpcServer:
         except Exception:
             text = "That command failed unexpectedly."
         link.send({"type": "command_result", "text": text})
+        if line == "/course" or line.startswith("/course "):
+            self._teach(link, None)  # the workspace follows what its command did
         link.send({"type": "state", "value": self._at_ease()})
+
+    def _teach(self, link: _Link, message: Any) -> None:
+        """The teaching workspace as it stands; first the dialog's new course, when that is what was sent."""
+        from abel_core import course_view  # noqa: PLC0415
+
+        try:
+            if isinstance(message, _TeachNew):
+                course_view.create(self.agent, message.title, message.goal, message.language, list(message.paths), message.plan)
+            link.send(course_view.workspace(self.agent))
+        except Exception:
+            link.send(_error("internal_error", "The courses could not be read."))
 
     def _model_context(self) -> int | None:
         """The loaded model's context size in tokens, asked from the model server now and then."""
@@ -1333,7 +1367,7 @@ class IpcServer:
         hub.tell = tell
 
     def _course_tells(self, link: _Link | None) -> None:
-        """A plan that was made beside the conversation shows on the Courses page when it is ready."""
+        """A plan that was made beside the conversation shows in the teaching workspace when it is ready."""
         from abel_core import course_plans  # noqa: PLC0415
 
         desk = course_plans.for_agent(self.agent)
@@ -1342,10 +1376,12 @@ class IpcServer:
             return
 
         def tell() -> None:
+            from abel_core import course_view  # noqa: PLC0415
+
+            link.send(course_view.workspace(self.agent))  # drawn when the workspace is up; otherwise she says so
             if getattr(self, "_page_shown", "") == "courses":
                 link.send(pages.as_message("courses", pages.build(self.agent, self.files, self._home(), "courses")))
-            else:
-                link.send({"type": "notice", "title": "Courses", "text": "The plan is ready to look at, on the Courses page."})
+            link.send({"type": "teach_ready", "text": "The plan is ready to look at."})
 
         desk.tell = tell
 

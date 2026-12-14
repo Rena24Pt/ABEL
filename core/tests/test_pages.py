@@ -410,7 +410,7 @@ def test_the_about_page_names_the_keys_as_they_are_now(world) -> None:
     agent, files, home, _ = world
     keys = {r.text: r.keys for r in block(pages.build(agent, files, home, "about"), "Keys").rows}
     assert keys["Show or hide her"] == ("abel show",) and keys["Open the chat"] == ("abel chat",) and keys["Talk to her"] == ("abel listen",)
-    assert keys["Sections"] == ("Ctrl", "1 … 5") and keys["Text size"] == ("Ctrl", "+", "-", "0") and keys["Close"] == ("Esc",)
+    assert keys["Sections"] == ("Ctrl", "1 … 6") and keys["Text size"] == ("Ctrl", "+", "-", "0") and keys["Close"] == ("Esc",)
     assert "abel panel" not in json.dumps(pages.as_message("about", pages.build(agent, files, home, "about")))
 
 

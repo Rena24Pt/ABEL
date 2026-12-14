@@ -1143,7 +1143,7 @@ def _about(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     services = (Row("Core", "running", mark="green"), Row("Voice", "running" if voice else "not running", mark="green" if voice else "off"),
                 Row("Local model", model, mark="green" if model == "a model is loaded" else "off"))  # fmt: skip
     keys = (Row("Show or hide her", keys=("abel show",)), Row("Open the chat", keys=("abel chat",)), Row("Talk to her", keys=("abel listen",)),
-            Row("Small and full size", keys=("Ctrl", "M")), Row("Find a page or a setting", keys=("Ctrl", "K")), Row("Sections", keys=("Ctrl", "1 … 5")), Row("Next page", keys=("Ctrl", "Tab")),
+            Row("Small and full size", keys=("Ctrl", "M")), Row("Find a page or a setting", keys=("Ctrl", "K")), Row("Sections", keys=("Ctrl", "1 … 6")), Row("Next page", keys=("Ctrl", "Tab")),
             Row("Text size", keys=("Ctrl", "+", "-", "0")), Row("Close", keys=("Esc",)))  # fmt: skip
     blocks = [_text(f"ABEL {version}, protocol {PROTOCOL}. A desktop companion with a local brain and cloud brains you choose."),
               Block("rows", "Services", rows=services, layout="minor", help="What is running right now."),

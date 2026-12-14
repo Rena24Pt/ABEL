@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The protocol version this avatar speaks.
-pub const VERSION: u32 = 14;
+pub const VERSION: u32 = 15;
 /// The longest API key the core accepts.
 pub const MAX_KEY_CHARS: usize = 512;
 /// The longest typed text a request for suggestions may carry.
@@ -275,6 +275,12 @@ pub enum FromCore {
         answer: Option<bool>,
     },
     /// Something one of the user's scripts (or a reminder) wants said: shown, never answered.
+    /// The teaching workspace as it stands (see teach.rs).
+    Teach(crate::teach::Workspace),
+    /// A plan she was asked for is ready: said when the workspace is not what is on screen.
+    TeachReady {
+        text: String,
+    },
     Notice {
         text: String,
         #[serde(default)]
@@ -524,6 +530,16 @@ pub enum ToCore {
     DirectMessage { text: String },
     /// Which quick actions to offer right now (reading only).
     QuickGet,
+    /// How the courses stand (reading only).
+    TeachGet,
+    /// The new-course dialog, filled in.
+    TeachNew {
+        title: String,
+        goal: String,
+        language: String,
+        paths: Vec<String>,
+        plan: bool,
+    },
     /// One of the panel's pages, as it is now (reading only).
     PageGet {
         page: String,
@@ -773,7 +789,7 @@ mod tests {
         );
         assert_eq!(parse(r#"{"type":"settings_done","field":"x"}"#), Some(FromCore::SettingsDone { field: "x".into(), ok: false }));
         assert_eq!(parse(r#"{"type":"settings","sections":[]}"#), None); // the list of settings is for the panel, which does not exist yet
-        assert_eq!(VERSION, 14);
+        assert_eq!(VERSION, 15);
         let thought = parse(r#"{"type":"step","request_id":"r1","kind":"thought","text":"Let me look.","cut":true}"#);
         assert!(matches!(thought, Some(FromCore::Step { ref kind, ref text, cut: true, .. }) if kind == "thought" && text == "Let me look."));
         let tool = parse(r#"{"type":"step","request_id":"r1","kind":"tool","tool":"read_file","ok":true,"ms":250,"about":"path: ~/a"}"#);
@@ -849,6 +865,15 @@ mod tests {
         for other in ["", "hey, find my notes on TLS", "high load?", "history of git", "good", "good morning, what is on my disk", "say hi", "/help", "hi hi hi hi hi hi"] {
             assert!(!is_greeting(other), "{other}");
         }
+    }
+
+    #[test]
+    fn the_teaching_workspace_is_asked_for_and_read() {
+        assert_eq!(ToCore::TeachGet.line(), "{\"type\":\"teach_get\"}\n");
+        let new = ToCore::TeachNew { title: "Algorithms".into(), goal: String::new(), language: "pt".into(), paths: vec!["/tmp/a b".into()], plan: true };
+        assert_eq!(new.line(), "{\"type\":\"teach_new\",\"title\":\"Algorithms\",\"goal\":\"\",\"language\":\"pt\",\"paths\":[\"/tmp/a b\"],\"plan\":true}\n");
+        assert!(matches!(parse(r#"{"type": "teach", "courses": [{"id": 2, "title": "A"}], "open": null, "said": "", "problem": ""}"#), Some(FromCore::Teach(ref ws)) if ws.courses[0].id == 2 && ws.open.is_none()));
+        assert_eq!(parse(r#"{"type": "teach_ready", "text": "The plan is ready to look at."}"#), Some(FromCore::TeachReady { text: "The plan is ready to look at.".into() }));
     }
 
     #[test]

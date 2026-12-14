@@ -60,6 +60,8 @@ pub const CSS: &str = "
 .abel-page button.act:disabled, .abel-side button.act:disabled { opacity: 0.38; }
 .abel-page button.act image, .abel-side button.act image { -gtk-icon-size: 14px; margin-right: 6px; }
 .abel-page button.act.only image { margin-right: 0; }
+.abel-page button.act.only { padding: 0 7px; }
+.abel-page button.act.lg { min-height: 38px; padding: 0 18px; font-size: 14px; border-radius: 11px; }
 .abel-page button.act.primary, .abel-side button.act.primary { background-color: @abel_accent; color: #04120b; font-weight: 600; box-shadow: 0 0 18px -8px @abel_accent; }
 .abel-page button.act.primary:hover, .abel-side button.act.primary:hover { background-color: shade(@abel_accent, 1.14); color: #04120b; box-shadow: 0 0 22px -5px @abel_accent; }
 .abel-page button.act.primary:active, .abel-side button.act.primary:active { background-color: shade(@abel_accent, 0.84); box-shadow: none; }
@@ -212,7 +214,7 @@ pub fn plain_button(words: &str, kind: pages::Kind, icon: Option<&str>) -> gtk::
     button
 }
 
-fn button(action: &PageAction, tell: &Tell) -> gtk::Button {
+pub fn button(action: &PageAction, tell: &Tell) -> gtk::Button {
     let button = plain_button(&action.label, pages::kind_of(action), pages::icon_of(action));
     button.set_valign(gtk::Align::Center);
     let (action, tell) = (action.clone(), tell.clone());

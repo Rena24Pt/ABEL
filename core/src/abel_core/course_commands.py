@@ -104,7 +104,7 @@ def run(agent: Any, line: str, out: TextIO) -> None:
             if getattr(getattr(agent, "rest", None), "active", False):
                 raise CourseError("bad_text", "I am resting, and a plan needs the local model: /rest off first.")
             desk.start(agent.llm, course, unit)
-            print("Working on the plan: with a lot of material it takes a minute or two. It is shown on the Courses page (or /course) to accept.", file=out)
+            print("Working on the plan: with a lot of material it takes a minute or two. It is shown in the Teach section (or with /course) to accept.", file=out)
         elif verb == "accept" and not rest:
             draft = desk.accept()
             log("course_accept", course=draft.course, unit=bool(draft.parent), steps=len(draft.steps))

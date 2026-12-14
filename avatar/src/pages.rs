@@ -85,11 +85,13 @@ impl Tab {
     }
 }
 
-/// The five sections the window's top bar shows: fewer, clearer places than one tab per page.
+/// The six sections the window's top bar shows: fewer, clearer places than one tab per page.
 /// Each holds one or more of the pages.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Section {
     Chat,
+    /// Her courses: a workspace of its own, not a page of text.
+    Teach,
     Library,
     Models,
     Settings,
@@ -97,11 +99,12 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 5] = [Section::Chat, Section::Library, Section::Models, Section::Settings, Section::Activity];
+    pub const ALL: [Section; 6] = [Section::Chat, Section::Teach, Section::Library, Section::Models, Section::Settings, Section::Activity];
 
     pub fn label(self) -> &'static str {
         match self {
             Section::Chat => "Chat",
+            Section::Teach => "Teach",
             Section::Library => "Library",
             Section::Models => "Models",
             Section::Settings => "Settings",
@@ -113,7 +116,8 @@ impl Section {
     pub fn tabs(self) -> &'static [Tab] {
         match self {
             Section::Chat => &[Tab::Chat],
-            Section::Library => &[Tab::Chats, Tab::Memory, Tab::Courses],
+            Section::Teach => &[Tab::Courses],
+            Section::Library => &[Tab::Chats, Tab::Memory],
             Section::Models => &[Tab::Brains, Tab::Models, Tab::Server, Tab::Direct, Tab::Hub],
             Section::Settings => &[Tab::Voice, Tab::Behaviour, Tab::Privacy],
             Section::Activity => &[Tab::Log, Tab::About],
@@ -125,9 +129,9 @@ impl Section {
         Section::ALL.into_iter().find(|section| section.tabs().contains(&tab)).unwrap_or(Section::Chat)
     }
 
-    /// Ctrl+1 … Ctrl+5.
+    /// Ctrl+1 … Ctrl+6.
     pub fn from_key(digit: u32) -> Option<Section> {
-        (1..=5).contains(&digit).then(|| Section::ALL[digit as usize - 1])
+        (1..=6).contains(&digit).then(|| Section::ALL[digit as usize - 1])
     }
 }
 
@@ -586,7 +590,12 @@ pub fn kept_off_chat(tab: Tab, from_page: bool, line: &str) -> bool {
 /// started or was declined, a stop, a page opened in the browser), not a list the page already shows.
 pub fn said_on_page(line: &str) -> bool {
     let mut words = line.split_whitespace();
-    !(words.next() == Some("/hub") && matches!(words.next(), None | Some("search" | "next" | "previous" | "files" | "back")))
+    match (words.next(), words.next()) {
+        (Some("/hub"), None | Some("search" | "next" | "previous" | "files" | "back")) => false,
+        // What the teaching workspace shows by itself once it is done.
+        (Some("/course"), None | Some("open" | "close" | "language" | "predict" | "goal" | "discard")) => false,
+        _ => true,
+    }
 }
 
 /// Is this error the answer to a command (and not to a setting's change, or to asking for a page)?
@@ -649,7 +658,8 @@ mod tests {
 
     #[test]
     fn the_number_keys_and_tab_reach_every_tab() {
-        assert_eq!((Section::from_key(1), Section::from_key(5), Section::from_key(0), Section::from_key(6)), (Some(Section::Chat), Some(Section::Activity), None, None));
+        assert_eq!((Section::from_key(1), Section::from_key(2), Section::from_key(6), Section::from_key(0), Section::from_key(7)), (Some(Section::Chat), Some(Section::Teach), Some(Section::Activity), None, None));
+        assert_eq!((Section::of(Tab::Courses), Section::Teach.tabs().len(), Section::of(Tab::Memory)), (Section::Teach, 1, Section::Library));
         assert_eq!((Tab::Chat.next(false), Tab::About.next(false), Tab::Chat.next(true), Tab::Chats.next(true)), (Tab::Chats, Tab::Chat, Tab::About, Tab::Chat));
         let mut tab = Tab::Chat;
         for _ in 0..Tab::ALL.len() {

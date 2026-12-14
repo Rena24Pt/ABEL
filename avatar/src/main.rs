@@ -32,6 +32,7 @@ mod protocol;
 mod rings;
 mod state;
 mod steps;
+mod teach;
 mod text;
 
 use std::cell::{Cell, RefCell};

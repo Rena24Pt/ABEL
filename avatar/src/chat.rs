@@ -279,6 +279,11 @@ pub struct Chat {
     /// The quick actions above the entry line, and whether this core can be asked for them.
     quick: gtk::Box,
     quick_ok: Cell<bool>,
+    /// The teaching workspace: where it is drawn, what the core last said of it, what is open in it.
+    teach_place: gtk::Box,
+    teach: RefCell<Option<crate::teach::Workspace>>,
+    teach_view: RefCell<crate::teach::View>,
+    dialog: RefCell<Option<Rc<crate::teach::Dialog>>>,
     pastes: Cell<u32>,
     plus: gtk::Button,
     /// "context 22%": how full the model's memory of the conversation is.
@@ -545,7 +550,7 @@ impl Chat {
         accent_css.load_from_string(&accent_style(overlay::Colour::default().rgb()));
         let zoom_css = gtk::CssProvider::new();
         let css = gtk::CssProvider::new();
-        css.load_from_string(&format!("{CSS}{}{}", crate::rings::CSS, crate::page_view::CSS));
+        css.load_from_string(&format!("{CSS}{}{}{}", crate::rings::CSS, crate::page_view::CSS, crate::teach::CSS));
         if let Some(display) = gdk::Display::default() {
             for provider in [&accent_css, &css, &zoom_css] {
                 gtk::style_context_add_provider_for_display(&display, provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
@@ -784,6 +789,10 @@ impl Chat {
         panel.append(&scroller);
         panel.append(&filter);
         panel.append(&page);
+        let teach_place = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        teach_place.set_vexpand(true);
+        teach_place.set_visible(false);
+        panel.append(&teach_place);
         let direct_log = gtk::Box::new(gtk::Orientation::Vertical, 10);
         direct_log.add_css_class("abel-log");
         let direct_scroller = gtk::ScrolledWindow::new();
@@ -852,6 +861,10 @@ impl Chat {
             code,
             waiting,
             quick,
+            teach_place,
+            teach: RefCell::new(None),
+            teach_view: RefCell::new(crate::teach::View::default()),
+            dialog: RefCell::new(None),
             quick_ok: Cell::new(false),
             pastes: Cell::new(0),
             plus,
@@ -1063,6 +1076,15 @@ impl Chat {
                 chat.list_places();
             }
         });
+        // The new-course dialog stands on the same veil as the palette, one of them at a time.
+        let weak = Rc::downgrade(&chat);
+        let dialog = crate::teach::Dialog::new(move |asked| {
+            if let Some(chat) = weak.upgrade() {
+                crate::teach::soon(move || chat.dialog_asked(asked));
+            }
+        });
+        chat.scrim.append(&dialog.root);
+        chat.dialog.replace(Some(dialog));
         // A click beside the palette closes it.
         let aside = gtk::GestureClick::new();
         let weak = Rc::downgrade(&chat);
@@ -1070,7 +1092,9 @@ impl Chat {
             let Some(chat) = weak.upgrade() else { return };
             if chat.scrim.pick(x, y, gtk::PickFlags::DEFAULT).is_some_and(|hit| hit == *chat.scrim.upcast_ref::<gtk::Widget>()) {
                 click.set_state(gtk::EventSequenceState::Claimed);
-                chat.close_palette();
+                if !chat.dialog_open() {
+                    chat.close_palette(); // a form with something typed in it is not closed by a stray click
+                }
             }
         });
         chat.scrim.add_controller(aside);
@@ -1096,6 +1120,14 @@ impl Chat {
             let Some(chat) = weak.upgrade() else { return glib::Propagation::Proceed };
             chat.used.set(true);
             chat.stay();
+            if chat.dialog_open() {
+                // The dialog's fields have the keys; Esc puts it away.
+                if key == gdk::Key::Escape {
+                    chat.close_dialog();
+                    return glib::Propagation::Stop;
+                }
+                return glib::Propagation::Proceed;
+            }
             if modifiers.contains(gdk::ModifierType::CONTROL_MASK) && matches!(key, gdk::Key::k | gdk::Key::K) {
                 if chat.scrim.is_visible() { chat.close_palette() } else { chat.open_palette() }
                 return glib::Propagation::Stop;
@@ -1112,7 +1144,7 @@ impl Chat {
                 return glib::Propagation::Stop;
             }
             // Typing in a field of a page: the arrows, Tab and the rest are that field's own.
-            let in_page = gtk::prelude::GtkWindowExt::focus(&chat.window).is_some_and(|focused| focused.is_ancestor(&chat.page));
+            let in_page = gtk::prelude::GtkWindowExt::focus(&chat.window).is_some_and(|focused| focused.is_ancestor(&chat.page) || focused.is_ancestor(&chat.teach_place));
             if in_page && key != gdk::Key::Escape && !modifiers.contains(gdk::ModifierType::CONTROL_MASK) {
                 return glib::Propagation::Proceed;
             }
@@ -1416,7 +1448,12 @@ impl Chat {
         if self.key_for.borrow().is_none() {
             self.entry.set_placeholder_text(Some(self.hint()));
         }
-        self.page.set_visible(on_page);
+        // The teaching workspace has the whole panel: no page, no entry line under it.
+        let teaching = tab == Tab::Courses;
+        self.page.set_visible(on_page && !teaching);
+        self.teach_place.set_visible(teaching);
+        self.footer.set_visible(!teaching);
+        self.quick.set_visible(!teaching && self.quick.first_child().is_some());
         self.filter.set_visible(tab.filtered());
         self.scroller.set_visible(!on_page && (self.panel_size.get() == panel::Size::Full || self.log.first_child().is_some()));
         self.earlier.set_visible(false);
@@ -1435,6 +1472,9 @@ impl Chat {
             self.page_said.replace(String::new());
             self.saved.take(); // the saved line and its Undo belong to the page they were made on
             self.page.set_child(gtk::Widget::NONE);
+            if teaching {
+                self.draw_teach(); // what is known of it at once; the answer redraws it
+            }
             if self.filter.text() != "" {
                 return self.filter.set_text(""); // its change asks for the page
             }
@@ -1473,6 +1513,12 @@ impl Chat {
 
     fn refresh_page(&self) {
         let tab = self.tab.get();
+        if tab == Tab::Courses {
+            if self.panel_size.get() == panel::Size::Full {
+                self.send(&ToCore::TeachGet);
+            }
+            return;
+        }
         if tab != Tab::Chat && self.panel_size.get() == panel::Size::Full {
             self.send(&ToCore::PageGet { page: tab.name().to_string(), filter: self.filter.text().trim().chars().take(100).collect() });
         }
@@ -1741,8 +1787,11 @@ impl Chat {
 
     /// Open the command palette (Ctrl+K): at the full size only, which it brings about itself.
     fn open_palette(&self) {
-        if self.pending.borrow().is_some() || self.key_for.borrow().is_some() {
-            return; // a question or a key entry is open: that comes first
+        if self.pending.borrow().is_some() || self.key_for.borrow().is_some() || self.dialog_open() {
+            return; // a question, a key entry or the new-course dialog is open: that comes first
+        }
+        if let Some(palette) = self.scrim.first_child() {
+            palette.set_visible(true);
         }
         if self.panel_size.get() != panel::Size::Full {
             self.request(panel::Request::Switch);
@@ -1765,6 +1814,181 @@ impl Chat {
     /// The palette is put away without a word (the window closes or becomes small under it).
     fn drop_palette(&self) {
         self.scrim.set_visible(false);
+        if let Some(dialog) = self.dialog.borrow().as_ref() {
+            dialog.close();
+        }
+    }
+
+    fn dialog_open(&self) -> bool {
+        self.scrim.is_visible() && self.dialog.borrow().as_ref().is_some_and(|dialog| dialog.is_open())
+    }
+
+    fn open_dialog(&self) {
+        if self.pending.borrow().is_some() || self.key_for.borrow().is_some() {
+            return; // a question or a key entry is open: that comes first
+        }
+        if let Some(palette) = self.scrim.first_child() {
+            palette.set_visible(false);
+        }
+        self.scrim.set_visible(true);
+        if let Some(dialog) = self.dialog.borrow().as_ref() {
+            dialog.open();
+        }
+    }
+
+    fn close_dialog(&self) {
+        if let Some(dialog) = self.dialog.borrow().as_ref() {
+            dialog.close();
+        }
+        self.scrim.set_visible(false);
+    }
+
+    fn dialog_asked(&self, asked: crate::teach::Asked) {
+        match asked {
+            crate::teach::Asked::Cancel => self.close_dialog(),
+            crate::teach::Asked::Pick { folder } => self.pick_material(folder, true),
+            crate::teach::Asked::Create { title, goal, language, paths, plan } => {
+                self.close_dialog();
+                self.page_said.replace(String::new());
+                self.teach_view.replace(crate::teach::View::default());
+                self.send(&ToCore::TeachNew { title, goal, language, paths, plan });
+            }
+        }
+    }
+
+    /// The workspace as the core last described it, drawn anew; where the user had scrolled to is kept.
+    fn draw_teach(&self) {
+        if self.tab.get() != Tab::Courses {
+            return;
+        }
+        let Some(ws) = self.teach.borrow().clone() else { return };
+        {
+            // A step that is no longer in the plan is not chosen any more.
+            let mut view = self.teach_view.borrow_mut();
+            let there = match (&ws.open, &view.selected) {
+                (Some(course), Some(key)) => crate::teach::found(course, key).is_some(),
+                _ => false,
+            };
+            if !there {
+                view.selected = None;
+            }
+        }
+        let weak = self.me.borrow().clone();
+        let tell: crate::teach::Tell = Rc::new(move |act| {
+            // Done a moment later: the button that was pressed is gone when the workspace is drawn anew.
+            let weak = weak.clone();
+            crate::teach::soon(move || {
+                if let Some(chat) = weak.upgrade() {
+                    chat.teach_act(act);
+                }
+            });
+        });
+        let main = |root: &gtk::Widget| {
+            let mut child = root.first_child();
+            while let Some(one) = child {
+                if let Ok(scroller) = one.clone().downcast::<gtk::ScrolledWindow>() {
+                    return Some(scroller);
+                }
+                child = one.next_sibling();
+            }
+            None
+        };
+        let was = self.teach_place.first_child().and_then(|old| main(&old)).map(|scroller| scroller.vadjustment().value()).unwrap_or(0.0);
+        let built = crate::teach::build(&ws, &self.teach_view.borrow(), &self.page_said.borrow(), &tell);
+        if was > 0.0 {
+            if let Some(scroller) = main(&built) {
+                // Put back once the new content has its height.
+                let wanted = Cell::new(Some(was));
+                scroller.vadjustment().connect_changed(move |adjustment| {
+                    if let Some(value) = wanted.get() {
+                        if adjustment.upper() - adjustment.page_size() >= value - 1.0 {
+                            wanted.set(None);
+                            adjustment.set_value(value);
+                        }
+                    }
+                });
+            }
+        }
+        while let Some(child) = self.teach_place.first_child() {
+            self.teach_place.remove(&child);
+        }
+        self.teach_place.append(&built);
+    }
+
+    fn teach_act(&self, act: crate::teach::Act) {
+        self.end_key_entry();
+        match act {
+            crate::teach::Act::Run(line) => {
+                self.page_said.replace(String::new());
+                self.from_page.set(true);
+                self.typed(&line);
+                self.from_page.set(false);
+                return;
+            }
+            crate::teach::Act::New => return self.open_dialog(),
+            crate::teach::Act::Add { folder } => return self.pick_material(folder, false),
+            crate::teach::Act::Select(key) => self.teach_view.borrow_mut().selected = key,
+            crate::teach::Act::Unit(key) => {
+                let mut view = self.teach_view.borrow_mut();
+                // A unit's row shows its details and its own steps; pressed again while chosen, it folds them.
+                if view.selected.as_deref() == Some(key.as_str()) && view.unfolded.contains(&key) {
+                    view.unfolded.remove(&key);
+                } else {
+                    view.unfolded.insert(key.clone());
+                }
+                view.selected = Some(key);
+            }
+            crate::teach::Act::FoldPlan => {
+                let mut view = self.teach_view.borrow_mut();
+                view.plan_folded = !view.plan_folded;
+            }
+            crate::teach::Act::AllFiles => self.teach_view.borrow_mut().all_files = true,
+        }
+        self.draw_teach();
+    }
+
+    /// The file window for a course's material: for the dialog (the places are listed in it), or for the
+    /// open course (each place is added with the command a typed path would use).
+    fn pick_material(&self, folder: bool, for_dialog: bool) {
+        let dialog = gtk::FileDialog::builder().title(if folder { "Choose a folder of material" } else { "Choose files of material" }).modal(false).build();
+        dialog.set_initial_folder(Some(&gio::File::for_path(glib::home_dir())));
+        self.window.set_keyboard_mode(KeyboardMode::OnDemand);
+        self.window.set_visible(false); // the panel steps aside while the file window is open, and comes back
+        let weak = self.me.borrow().clone();
+        let chosen = move |paths: Option<Vec<String>>| {
+            let Some(chat) = weak.upgrade() else { return };
+            if chat.panel_size.get() != panel::Size::Closed {
+                chat.window.present();
+            }
+            let Some(paths) = paths else {
+                chat.page_said.replace("The file window could not be opened.".to_string());
+                return chat.draw_teach();
+            };
+            if for_dialog {
+                if let Some(dialog) = chat.dialog.borrow().as_ref() {
+                    dialog.add(paths);
+                }
+                return;
+            }
+            for line in paths.iter().filter_map(|path| crate::teach::quoted(path)).take(40) {
+                chat.from_page.set(true);
+                chat.typed(&format!("/course add {line}"));
+                chat.from_page.set(false);
+            }
+        };
+        let failed = |why: &glib::Error| !why.matches(gtk::DialogError::Dismissed) && !why.matches(gtk::DialogError::Cancelled);
+        let path_of = |file: gio::File| file.path().and_then(|path| path.to_str().map(str::to_string));
+        if folder {
+            dialog.select_folder(gtk::Window::NONE, gio::Cancellable::NONE, move |answer| match answer {
+                Ok(file) => chosen(Some(path_of(file).into_iter().collect())),
+                Err(why) => chosen(if failed(&why) { None } else { Some(Vec::new()) }),
+            });
+        } else {
+            dialog.open_multiple(gtk::Window::NONE, gio::Cancellable::NONE, move |answer| match answer {
+                Ok(files) => chosen(Some(files.iter::<gio::File>().flatten().filter_map(path_of).collect())),
+                Err(why) => chosen(if failed(&why) { None } else { Some(Vec::new()) }),
+            });
+        }
     }
 
     fn close_palette(&self) {
@@ -2186,7 +2410,7 @@ impl Chat {
         while let Some(child) = self.quick.first_child() {
             self.quick.remove(&child);
         }
-        self.quick.set_visible(!items.is_empty());
+        self.quick.set_visible(!items.is_empty() && self.tab.get() != Tab::Courses);
         for item in items {
             let button = gtk::Button::with_label(&item.label);
             button.set_focus_on_click(false);
@@ -3410,6 +3634,16 @@ impl Chat {
                 bubble.set_halign(gtk::Align::End);
                 self.add(&bubble);
                 self.send(&ToCore::UserMessage { text: text.to_string(), spoken: true });
+            }
+            FromCore::Teach(ws) => {
+                self.teach.replace(Some(ws));
+                self.draw_teach();
+            }
+            FromCore::TeachReady { text } => {
+                // With the workspace on screen it already shows the plan; otherwise she says so.
+                if !(self.tab.get() == Tab::Courses && self.panel_size.get() == panel::Size::Full) {
+                    self.handle(FromCore::Notice { text, title: Some("Courses".to_string()) });
+                }
             }
             FromCore::Notice { text, title } => {
                 // Shown as it came (plain text, no markup), under its heading. The body is told

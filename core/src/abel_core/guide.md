@@ -706,7 +706,7 @@ overlay ever takes the keyboard or a click: you type and click through it as if 
   a card before it loosens something, and when you say no the page goes back to what it was. NEEDS A RESTART:
   it counts when the voice service starts again. On the Brains page the brains are a list, grouped by
   where they run: click one to see its settings below, "Use" switches to it.
-- **Sections:** a click, Ctrl+1 to Ctrl+5, or Ctrl+Tab (page by page) switches. A section with several pages
+- **Sections:** a click, Ctrl+1 to Ctrl+6, or Ctrl+Tab (page by page) switches. A section with several pages
   shows them in a small row. CHAT is the conversation. LIBRARY: your saved chats by folder (open, move,
   delete; a folder's instructions and brain), and memory: the facts and conversation notes she keeps, with a
   filter, a line to add a fact and a Forget button on each. MODELS: every brain's settings, its key (set,

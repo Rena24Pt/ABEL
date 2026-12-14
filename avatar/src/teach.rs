@@ -1,0 +1,1143 @@
+//! The teaching workspace: her courses, the open one's overview and material, and its plan at the side.
+//!
+//! Everything here is done with the pointer: each button is one of the core's `/course` commands
+//! (or, for a new course, the dialog's one message). The core describes the workspace (`Workspace`);
+//! this module only draws it and reports what was pressed.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
+use std::rc::Rc;
+
+use gtk::prelude::*;
+use gtk::{gdk, glib};
+use gtk4 as gtk;
+use serde::Deserialize;
+
+use crate::page_view::{self, plain_button};
+use crate::pages::Kind;
+use crate::protocol::PageAction;
+
+pub const SIDEBAR: i32 = 248;
+pub const PLAN: i32 = 312;
+pub const COLUMN: i32 = 700;
+/// Files of a course listed before "Show all".
+pub const FILES_SHOWN: usize = 6;
+
+pub const CSS: &str = "
+.abel-teach { font-family: 'Adwaita Sans', Inter, sans-serif; }
+.abel-teach-side { padding: 6px 14px 10px 2px; box-shadow: inset -1px 0 0 rgba(255,255,255,0.05); }
+.abel-teach-plan { padding: 6px 2px 10px 14px; box-shadow: inset 1px 0 0 rgba(255,255,255,0.05); }
+.abel-teach-main { padding: 6px 26px 18px 26px; }
+.abel-teach button.abel-teach-picker { background: none; border: none; box-shadow: none; border-radius: 10px; padding: 8px 10px; transition: background-color 150ms ease; }
+.abel-teach button.abel-teach-picker:hover { background-color: rgba(255,255,255,0.05); }
+.abel-outer label.abel-teach-name { color: #eceff4; font-size: 14px; font-weight: 600; }
+.abel-outer label.abel-teach-dim { color: #7d8594; font-size: 12px; }
+.abel-outer label.abel-teach-small { color: #6f7786; font-size: 11.5px; }
+.abel-outer label.abel-teach-title { color: #f2f5f9; font-size: 23px; font-weight: 650; }
+.abel-outer label.abel-teach-head { color: #eceff4; font-size: 14.5px; font-weight: 600; margin-top: 18px; }
+.abel-outer label.abel-teach-text { color: #c5cad4; font-size: 13.5px; }
+.abel-outer label.abel-teach-count { color: #eceff4; font-size: 15px; font-weight: 600; }
+.abel-outer label.abel-teach-said { color: @abel_accent; font-size: 12.5px; }
+.abel-outer label.abel-teach-said.warn { color: #e9b866; }
+.abel-teach-tag { background-color: rgba(255,255,255,0.05); border-radius: 7px; padding: 2px 9px; }
+.abel-outer .abel-teach-tag label, .abel-outer label.abel-teach-tag { color: #aab1be; font-size: 11.5px; }
+.abel-teach-tag.amber { background-color: alpha(#e6b450, 0.12); }
+.abel-outer label.abel-teach-tag.amber { color: #e6b450; }
+.abel-teach-ring { color: @abel_accent; }
+.abel-teach-row { padding: 9px 0; box-shadow: inset 0 1px 0 rgba(255,255,255,0.045); }
+.abel-teach-row.first { box-shadow: none; }
+.abel-teach-card { background-color: rgba(255,255,255,0.03); border-radius: 14px; padding: 16px 18px; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.06); }
+.abel-teach-card.accent { background-color: alpha(@abel_accent, 0.05); box-shadow: inset 0 0 0 1px alpha(@abel_accent, 0.22); }
+.abel-teach button.abel-teach-step { background: none; border: none; box-shadow: none; border-radius: 8px; padding: 5px 8px; min-height: 0; transition: background-color 140ms ease; }
+.abel-teach button.abel-teach-step:hover { background-color: rgba(255,255,255,0.045); }
+.abel-teach button.abel-teach-step.sel { background-color: rgba(255,255,255,0.085); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.10); }
+.abel-teach button.abel-teach-step.sub { margin-left: 16px; }
+.abel-outer .abel-teach button.abel-teach-step label { color: #c5cad4; font-size: 12.5px; }
+.abel-outer .abel-teach button.abel-teach-step.sel label { color: #f2f5f9; }
+.abel-teach button.abel-teach-step image { color: #7d8594; -gtk-icon-size: 12px; }
+.abel-teach-dot { min-width: 8px; min-height: 8px; border-radius: 99px; background-color: rgba(255,255,255,0.16); margin: 0 2px; }
+.abel-teach-dot.known, .abel-teach-dot.checked { background-color: @abel_accent; }
+.abel-teach-dot.assumed { background-color: alpha(@abel_accent, 0.45); }
+.abel-teach-dot.partly, .abel-teach-dot.repair { background-color: #e6b450; }
+.abel-teach-dot.current { background-color: #f2f5f9; box-shadow: 0 0 0 3px alpha(@abel_accent, 0.35); }
+.abel-teach-detail { padding: 12px 4px 0 4px; box-shadow: inset 0 1px 0 rgba(255,255,255,0.06); }
+.abel-teach button.abel-teach-course { background-image: none; background-color: rgba(255,255,255,0.03); border: none; border-radius: 13px; padding: 14px 16px; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.06); transition: background-color 150ms ease, box-shadow 150ms ease; }
+.abel-teach button.abel-teach-course:hover { background-color: rgba(255,255,255,0.055); box-shadow: inset 0 0 0 1px alpha(@abel_accent, 0.35); }
+.abel-teach textview, .abel-dialog textview { border-radius: 10px; padding: 8px 10px; }
+.abel-teach textview text, .abel-dialog textview text { background: none; color: #eceff4; }
+.abel-dialog { background-color: #0d1014; border-radius: 18px; padding: 22px 24px 18px 24px; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.08), 0 24px 60px -20px rgba(0,0,0,0.9); font-family: 'Adwaita Sans', Inter, sans-serif; }
+.abel-outer label.abel-dialog-title, label.abel-dialog-title { color: #f2f5f9; font-size: 18px; font-weight: 650; }
+label.abel-dialog-label { color: #dfe3ea; font-size: 13px; font-weight: 500; margin-top: 12px; }
+label.abel-dialog-note { color: #6f7786; font-size: 12px; }
+.abel-drop { border-radius: 12px; padding: 16px; background-color: rgba(255,255,255,0.025); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.09); transition: background-color 150ms ease, box-shadow 150ms ease; }
+.abel-drop.over { background-color: alpha(@abel_accent, 0.08); box-shadow: inset 0 0 0 1px alpha(@abel_accent, 0.55); }
+.abel-drop image { color: #7d8594; -gtk-icon-size: 20px; }
+";
+
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Workspace {
+    #[serde(default)]
+    pub courses: Vec<CourseLine>,
+    #[serde(default)]
+    pub open: Option<Course>,
+    #[serde(default)]
+    pub said: String,
+    #[serde(default)]
+    pub problem: String,
+}
+
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct CourseLine {
+    pub id: u64,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub goal: String,
+    #[serde(default)]
+    pub steps: u64,
+    #[serde(default)]
+    pub files: u64,
+}
+
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Course {
+    pub id: u64,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub goal: String,
+    #[serde(default)]
+    pub language: String,
+    #[serde(default)]
+    pub predict: bool,
+    #[serde(default)]
+    pub local_only: bool,
+    #[serde(default)]
+    pub files_count: u64,
+    #[serde(default)]
+    pub chars: u64,
+    /// Planned in two levels: units first, a unit's own steps when it is reached.
+    #[serde(default)]
+    pub large: bool,
+    #[serde(default)]
+    pub files: Vec<FileLine>,
+    /// What `done` and `total` count: "units" or "steps", the same thing the plan lists.
+    #[serde(default)]
+    pub counted: String,
+    #[serde(default)]
+    pub total: u64,
+    #[serde(default)]
+    pub done: u64,
+    #[serde(default)]
+    pub units: Vec<StepLine>,
+    /// A plan is being made now.
+    #[serde(default)]
+    pub working: bool,
+    #[serde(default)]
+    pub draft: Option<Draft>,
+    #[serde(default)]
+    pub teacher: String,
+}
+
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct FileLine {
+    pub id: u64,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub note: String,
+    #[serde(default)]
+    pub local_only: bool,
+}
+
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Place {
+    #[serde(default)]
+    pub file: String,
+    #[serde(default)]
+    pub heading: String,
+}
+
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct StepLine {
+    #[serde(default)]
+    pub key: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub why: String,
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub needs: Vec<String>,
+    #[serde(default)]
+    pub places: Vec<Place>,
+    #[serde(default)]
+    pub steps: Vec<StepLine>,
+}
+
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Draft {
+    #[serde(default)]
+    pub unit: String,
+    #[serde(default)]
+    pub unit_title: String,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default)]
+    pub steps: Vec<StepLine>,
+}
+
+/// What the user has open in the workspace: kept here, not by the core.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct View {
+    /// The plan step whose details are shown.
+    pub selected: Option<String>,
+    pub plan_folded: bool,
+    /// Units whose own steps are listed.
+    pub unfolded: HashSet<String>,
+    pub all_files: bool,
+}
+
+pub enum Act {
+    /// One of the core's commands, as its button.
+    Run(String),
+    /// The new-course dialog.
+    New,
+    /// The file window, to add material to the open course.
+    Add { folder: bool },
+    Select(Option<String>),
+    Unit(String),
+    FoldPlan,
+    AllFiles,
+}
+
+pub type Tell = Rc<dyn Fn(Act)>;
+
+// --- rules --------------------------------------------------------------------------------------------
+
+/// A path as one word of a command line, or None for one no command line can carry.
+pub fn quoted(path: &str) -> Option<String> {
+    if path.is_empty() || path.chars().count() > 900 || path.chars().any(char::is_control) {
+        return None;
+    }
+    Some(format!("'{}'", path.replace('\'', "'\\''")))
+}
+
+/// "10 of 38 units checked": the same thing the plan lists, and it says which.
+pub fn progress(course: &Course) -> String {
+    let what = if course.counted.is_empty() { "steps" } else { &course.counted };
+    if course.total == 0 {
+        return "No plan yet".to_string();
+    }
+    format!("{} of {} {what} checked", course.done, course.total)
+}
+
+pub fn share(course: &Course) -> f64 {
+    if course.total == 0 { 0.0 } else { (course.done as f64 / course.total as f64).clamp(0.0, 1.0) }
+}
+
+/// The one filled button of the overview: what moves the course on from where it stands.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Next {
+    Accept,
+    MakePlan,
+    /// Lessons: the plan is there. (Nothing filled until they are built.)
+    Learn,
+    /// A plan is being made: nothing to press.
+    Wait,
+}
+
+pub fn next(course: &Course) -> Next {
+    if course.working {
+        Next::Wait
+    } else if course.draft.is_some() {
+        Next::Accept
+    } else if course.units.is_empty() {
+        Next::MakePlan
+    } else {
+        Next::Learn
+    }
+}
+
+/// The colour of a step's dot, by its state as the core names it; None for one still to teach.
+pub fn dot_of(state: &str) -> Option<&'static str> {
+    match state {
+        "known" | "checked" => Some("known"),
+        "assumed" => Some("assumed"),
+        "teaching" => Some("current"),
+        "to repair" => Some("repair"),
+        _ => None,
+    }
+}
+
+/// A step of the plan by its key, among the units and their own steps.
+pub fn found<'a>(course: &'a Course, key: &str) -> Option<&'a StepLine> {
+    course.units.iter().find_map(|unit| if unit.key == key { Some(unit) } else { unit.steps.iter().find(|step| step.key == key) })
+}
+
+pub fn is_unit(course: &Course, key: &str) -> bool {
+    course.units.iter().any(|unit| unit.key == key)
+}
+
+/// The goal as one line of a command.
+pub fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(1900).collect()
+}
+
+pub fn size_words(files: u64, chars: u64) -> String {
+    let size = if chars >= 1_000_000 { format!("{:.1} million characters", chars as f64 / 1e6) } else if chars >= 1000 { format!("{} thousand characters", chars / 1000) } else { format!("{chars} characters") };
+    format!("{files} file{}, {size}", if files == 1 { "" } else { "s" })
+}
+
+// --- drawing ------------------------------------------------------------------------------------------
+
+fn label(text: &str, class: &str, chars: i32) -> gtk::Label {
+    let label = gtk::Label::new(Some(text));
+    label.add_css_class(class);
+    label.set_xalign(0.0);
+    label.set_wrap(true);
+    label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+    label.set_max_width_chars(chars);
+    label
+}
+
+fn tag(text: &str, amber: bool) -> gtk::Label {
+    let tag = gtk::Label::new(Some(text));
+    tag.add_css_class("abel-teach-tag");
+    if amber {
+        tag.add_css_class("amber");
+    }
+    tag.set_valign(gtk::Align::Center);
+    tag
+}
+
+fn run(words: &str, kind: Kind, icon: Option<&str>, line: String, tell: &Tell) -> gtk::Button {
+    let button = plain_button(words, kind, icon);
+    let tell = tell.clone();
+    button.connect_clicked(move |_| tell(Act::Run(line.clone())));
+    button
+}
+
+/// A button that takes something away and is asked once more in place ("Sure?").
+fn sure(words: &str, line: &str, tell: &Tell) -> gtk::Button {
+    sure_as(words, line, "", tell)
+}
+
+/// The same asked-once-more button, drawn as another kind (a plan made again takes nothing away at once).
+fn sure_as(words: &str, line: &str, kind: &str, tell: &Tell) -> gtk::Button {
+    let action = PageAction { label: words.to_string(), run: line.to_string(), sure: true, kind: kind.to_string(), ..Default::default() };
+    let tell = tell.clone();
+    let through: page_view::Tell = Rc::new(move |act| {
+        if let page_view::Act::Run(line) = act {
+            tell(Act::Run(line));
+        }
+    });
+    page_view::button(&action, &through)
+}
+
+pub fn segment(options: &[(&str, &str)], chosen: &str, pick: impl Fn(&str) + 'static) -> gtk::Box {
+    let group = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+    group.add_css_class("abel-seg");
+    group.set_valign(gtk::Align::Center);
+    group.set_halign(gtk::Align::Start);
+    let pick = Rc::new(pick);
+    for (value, words) in options {
+        let one = gtk::Button::with_label(words);
+        one.set_focus_on_click(false);
+        if *value == chosen {
+            one.add_css_class("on");
+        }
+        let (pick, value) = (pick.clone(), value.to_string());
+        one.connect_clicked(move |one| {
+            let mut sibling = one.parent().and_then(|group| group.first_child());
+            while let Some(other) = sibling {
+                other.remove_css_class("on");
+                sibling = other.next_sibling();
+            }
+            one.add_css_class("on");
+            pick(&value);
+        });
+        group.append(&one);
+    }
+    group
+}
+
+fn ring(share: f64, size: i32) -> gtk::DrawingArea {
+    let area = gtk::DrawingArea::new();
+    area.add_css_class("abel-teach-ring");
+    area.set_content_width(size);
+    area.set_content_height(size);
+    area.set_valign(gtk::Align::Center);
+    area.set_draw_func(move |area, cr, width, height| {
+        let (middle, radius) = ((width as f64 / 2.0, height as f64 / 2.0), width.min(height) as f64 / 2.0 - 4.0);
+        let colour = area.color();
+        cr.set_line_width(5.0);
+        cr.set_line_cap(gtk::cairo::LineCap::Round);
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.08);
+        cr.arc(middle.0, middle.1, radius, 0.0, std::f64::consts::TAU);
+        let _ = cr.stroke();
+        if share > 0.0 {
+            let start = -std::f64::consts::FRAC_PI_2;
+            cr.set_source_rgba(colour.red() as f64, colour.green() as f64, colour.blue() as f64, 1.0);
+            cr.arc(middle.0, middle.1, radius, start, start + std::f64::consts::TAU * share);
+            let _ = cr.stroke();
+        }
+    });
+    area
+}
+
+fn scrolled(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
+    let scroller = gtk::ScrolledWindow::new();
+    scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    scroller.set_vexpand(true);
+    scroller.set_child(Some(child));
+    scroller
+}
+
+/// Nothing yet: what a course is in one line, and the one thing to press.
+fn empty(tell: &Tell) -> gtk::Widget {
+    let card = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    card.add_css_class("abel-teach-card");
+    card.set_halign(gtk::Align::Center);
+    card.set_valign(gtk::Align::Center);
+    card.set_vexpand(true);
+    card.set_size_request(440, -1);
+    let title = label("Learn something with her", "abel-teach-title", 30);
+    title.set_xalign(0.5);
+    title.set_halign(gtk::Align::Center);
+    let line = label("A course is a goal and your own material: she plans the steps from them and teaches them one at a time.", "abel-teach-text", 48);
+    line.set_xalign(0.5);
+    line.set_justify(gtk::Justification::Center);
+    line.set_halign(gtk::Align::Center);
+    let create = plain_button("Create your first course", Kind::Primary, Some("list-add-symbolic"));
+    create.add_css_class("lg");
+    create.set_halign(gtk::Align::Center);
+    create.set_margin_top(8);
+    let tell = tell.clone();
+    create.connect_clicked(move |_| tell(Act::New));
+    card.append(&title);
+    card.append(&line);
+    card.append(&create);
+    card.upcast()
+}
+
+/// Courses, none of them open.
+fn list(ws: &Workspace, said: &str, tell: &Tell) -> gtk::Widget {
+    let column = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    column.add_css_class("abel-teach-main");
+    column.set_halign(gtk::Align::Center);
+    column.set_size_request(COLUMN, -1);
+    let head = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    let title = label("Your courses", "abel-teach-title", 30);
+    title.set_hexpand(true);
+    head.append(&title);
+    let new = plain_button("New course", Kind::Primary, Some("list-add-symbolic"));
+    let again = tell.clone();
+    new.connect_clicked(move |_| again(Act::New));
+    head.append(&new);
+    column.append(&head);
+    says(&column, ws, said);
+    for course in &ws.courses {
+        let row = gtk::Button::new();
+        row.add_css_class("abel-teach-course");
+        row.set_focus_on_click(false);
+        let words = gtk::Box::new(gtk::Orientation::Vertical, 3);
+        words.append(&label(&course.title, "abel-teach-name", 60));
+        if !course.goal.is_empty() {
+            words.append(&label(&course.goal, "abel-teach-text", 80));
+        }
+        let plan = if course.steps == 0 { "no plan yet".to_string() } else { format!("{} steps planned", course.steps) };
+        words.append(&label(&format!("{plan}, {} file{}", course.files, if course.files == 1 { "" } else { "s" }), "abel-teach-dim", 60));
+        row.set_child(Some(&words));
+        let (tell, id) = (tell.clone(), course.id);
+        row.connect_clicked(move |_| tell(Act::Run(format!("/course open {id}"))));
+        column.append(&row);
+    }
+    scrolled(&column).upcast()
+}
+
+fn says(into: &gtk::Box, ws: &Workspace, said: &str) {
+    for (text, warn) in [(ws.problem.as_str(), true), (if ws.problem.is_empty() && said.is_empty() { ws.said.as_str() } else { "" }, false), (said, false)] {
+        if !text.is_empty() {
+            let line = label(text, "abel-teach-said", 90);
+            if warn {
+                line.add_css_class("warn");
+            }
+            into.append(&line);
+        }
+    }
+}
+
+fn sidebar(ws: &Workspace, course: &Course, tell: &Tell) -> gtk::Box {
+    let side = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    side.add_css_class("abel-teach-side");
+    side.set_size_request(SIDEBAR, -1);
+    side.set_hexpand(false);
+    // The course: its name opens its overview.
+    let picker = gtk::Button::new();
+    picker.add_css_class("abel-teach-picker");
+    picker.set_focus_on_click(false);
+    picker.set_tooltip_text(Some("Open its overview"));
+    let words = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    let name = label(&course.title, "abel-teach-name", 24);
+    name.set_wrap(false);
+    name.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    words.append(&name);
+    words.append(&label(&progress(course), "abel-teach-dim", 28));
+    picker.set_child(Some(&words));
+    let overview = tell.clone();
+    picker.connect_clicked(move |_| overview(Act::Select(None)));
+    side.append(&picker);
+    let lesson = plain_button("New lesson", Kind::Secondary, Some("list-add-symbolic"));
+    let practice = plain_button("Practice", Kind::Secondary, None);
+    for button in [&lesson, &practice] {
+        button.set_sensitive(false);
+        button.set_tooltip_text(Some("Lessons and practice are the next part to be built."));
+    }
+    let start = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    start.set_homogeneous(true);
+    start.append(&lesson);
+    start.append(&practice);
+    side.append(&start);
+    let sessions = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    sessions.set_vexpand(true);
+    sessions.set_margin_top(10);
+    sessions.set_margin_start(10);
+    sessions.append(&label("Lessons", "abel-teach-dim", 24));
+    sessions.append(&label("None yet. Each lesson and practice session is listed here.", "abel-teach-small", 30));
+    side.append(&sessions);
+    if ws.courses.len() > 1 {
+        let all = run("All courses", Kind::Quiet, Some("go-previous-symbolic"), "/course close".to_string(), tell);
+        all.set_halign(gtk::Align::Start);
+        side.append(&all);
+    }
+    let new = plain_button("New course", Kind::Quiet, Some("list-add-symbolic"));
+    new.set_halign(gtk::Align::Start);
+    let again = tell.clone();
+    new.connect_clicked(move |_| again(Act::New));
+    side.append(&new);
+    side
+}
+
+fn step_lines(into: &gtk::Box, steps: &[StepLine], numbered: bool) {
+    for (at, step) in steps.iter().enumerate() {
+        let row = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        row.add_css_class("abel-teach-row");
+        if at == 0 {
+            row.add_css_class("first");
+        }
+        let title = if numbered { format!("{}. {}", at + 1, step.title) } else { step.title.clone() };
+        row.append(&label(&title, "abel-teach-text", 84));
+        if !step.why.is_empty() {
+            row.append(&label(&step.why, "abel-teach-dim", 92));
+        }
+        into.append(&row);
+    }
+}
+
+fn overview(ws: &Workspace, course: &Course, view: &View, said: &str, tell: &Tell) -> gtk::ScrolledWindow {
+    let column = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    column.add_css_class("abel-teach-main");
+    column.set_hexpand(true);
+    says(&column, ws, said);
+    let head = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let title = label(&course.title, "abel-teach-title", 40);
+    head.append(&title);
+    head.append(&tag(if course.language == "pt" { "Português" } else { "English" }, false));
+    if course.local_only {
+        let local = tag("stays on this machine", true);
+        local.set_tooltip_text(Some("Some of its material is in a local-only folder: nothing of this course goes to a brain elsewhere."));
+        head.append(&local);
+    }
+    column.append(&head);
+    // Where it stands, and what it is for.
+    let stands = gtk::Box::new(gtk::Orientation::Horizontal, 16);
+    stands.set_margin_top(8);
+    stands.append(&ring(share(course), 62));
+    let words = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    words.set_hexpand(true);
+    words.set_valign(gtk::Align::Center);
+    words.append(&label(&progress(course), "abel-teach-count", 60));
+    let goal = gtk::Stack::new();
+    goal.set_vhomogeneous(false);
+    goal.set_hhomogeneous(false);
+    let shown = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let text = label(if course.goal.is_empty() { "No goal yet: say what you want to be able to do at the end." } else { &course.goal }, "abel-teach-text", 70);
+    text.set_hexpand(true);
+    shown.append(&text);
+    let edit = plain_button("Edit goal", Kind::Quiet, None);
+    edit.set_valign(gtk::Align::Start);
+    shown.append(&edit);
+    let editing = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    let typed = gtk::TextView::new();
+    typed.set_wrap_mode(gtk::WrapMode::WordChar);
+    typed.buffer().set_text(&course.goal);
+    typed.set_size_request(-1, 64);
+    editing.append(&typed);
+    let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    buttons.set_halign(gtk::Align::End);
+    let cancel = plain_button("Cancel", Kind::Quiet, None);
+    let save = plain_button("Save goal", Kind::Secondary, None);
+    buttons.append(&cancel);
+    buttons.append(&save);
+    editing.append(&buttons);
+    goal.add_named(&shown, Some("shown"));
+    goal.add_named(&editing, Some("editing"));
+    let (stack, field) = (goal.clone(), typed.clone());
+    edit.connect_clicked(move |_| {
+        stack.set_visible_child_name("editing");
+        field.grab_focus();
+    });
+    let stack = goal.clone();
+    cancel.connect_clicked(move |_| stack.set_visible_child_name("shown"));
+    let (again, field) = (tell.clone(), typed.clone());
+    save.connect_clicked(move |_| {
+        let buffer = field.buffer();
+        let text = one_line(buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).as_str());
+        if !text.is_empty() {
+            again(Act::Run(format!("/course goal {text}")));
+        }
+    });
+    words.append(&goal);
+    stands.append(&words);
+    column.append(&stands);
+
+    // What moves it on.
+    let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    actions.set_margin_top(12);
+    let stage = next(course);
+    match stage {
+        Next::Wait => {
+            let spin = gtk::Spinner::new();
+            spin.start();
+            actions.append(&spin);
+            actions.append(&label("She is working on the plan. With a lot of material it takes a minute or two.", "abel-teach-text", 80));
+        }
+        Next::MakePlan => actions.append(&run("Make the plan", Kind::Primary, None, "/course plan".to_string(), tell)),
+        Next::Accept | Next::Learn => {}
+    }
+    if stage != Next::Wait {
+        for (words, folder) in [("Add files", false), ("Add folder", true)] {
+            let add = plain_button(words, Kind::Secondary, Some(if folder { "folder-symbolic" } else { "list-add-symbolic" }));
+            let tell = tell.clone();
+            add.connect_clicked(move |_| tell(Act::Add { folder }));
+            actions.append(&add);
+        }
+        if stage == Next::Learn {
+            let again = sure_as("Make a new plan", "/course plan", "quiet", tell);
+            again.set_tooltip_text(Some("She plans the course again from its goal and material; you accept it or keep this one."));
+            actions.append(&again);
+        }
+    }
+    column.append(&actions);
+
+    // A plan she proposes: kept only when accepted.
+    if let Some(draft) = &course.draft {
+        let card = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        card.add_css_class("abel-teach-card");
+        card.add_css_class("accent");
+        card.set_margin_top(14);
+        let top = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let name = if draft.unit.is_empty() { "The plan she proposes".to_string() } else { format!("Steps she proposes for: {}", draft.unit_title) };
+        let name = label(&name, "abel-teach-name", 60);
+        name.set_hexpand(true);
+        top.append(&name);
+        top.append(&sure("Discard", "/course discard", tell));
+        top.append(&run("Accept the plan", Kind::Primary, Some("object-select-symbolic"), "/course accept".to_string(), tell));
+        card.append(&top);
+        card.append(&label(&format!("{} steps, {}", draft.steps.len(), draft.notes), "abel-teach-dim", 90));
+        let steps = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        steps.set_margin_top(6);
+        step_lines(&steps, &draft.steps, true);
+        card.append(&steps);
+        column.append(&card);
+    }
+
+    // Material.
+    column.append(&label("Material", "abel-teach-head", 40));
+    if course.files.is_empty() {
+        column.append(&label("None yet. With material she teaches from your own notes and names the place; without it, from what she knows.", "abel-teach-dim", 90));
+    } else {
+        column.append(&label(&size_words(course.files_count, course.chars), "abel-teach-dim", 60));
+        let shown = if view.all_files { course.files.len() } else { FILES_SHOWN.min(course.files.len()) };
+        for (at, file) in course.files.iter().take(shown).enumerate() {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+            row.add_css_class("abel-teach-row");
+            if at == 0 {
+                row.add_css_class("first");
+            }
+            let icon = gtk::Image::from_icon_name("text-x-generic-symbolic");
+            icon.add_css_class("abel-teach-small");
+            row.append(&icon);
+            let words = gtk::Box::new(gtk::Orientation::Vertical, 1);
+            words.set_hexpand(true);
+            let name = label(&file.name, "abel-teach-text", 70);
+            name.set_wrap(false);
+            name.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+            words.append(&name);
+            words.append(&label(&file.note, "abel-teach-small", 70));
+            row.append(&words);
+            let out = sure("", &format!("/course remove {}", file.id), tell);
+            out.set_tooltip_text(Some("Take it out of the course (your file stays where it is)"));
+            row.append(&out);
+            column.append(&row);
+        }
+        if (course.files_count as usize) > shown {
+            let more = plain_button(&format!("Show all {}", course.files_count), Kind::Quiet, None);
+            more.set_halign(gtk::Align::Start);
+            let tell = tell.clone();
+            more.connect_clicked(move |_| tell(Act::AllFiles));
+            column.append(&more);
+        }
+    }
+
+    // How it is taught.
+    column.append(&label("How it is taught", "abel-teach-head", 40));
+    let setting = |name: &str, note: &str, control: &gtk::Widget, first: bool| {
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        row.add_css_class("abel-teach-row");
+        if first {
+            row.add_css_class("first");
+        }
+        let words = gtk::Box::new(gtk::Orientation::Vertical, 1);
+        words.set_hexpand(true);
+        words.append(&label(name, "abel-teach-text", 50));
+        words.append(&label(note, "abel-teach-small", 70));
+        row.append(&words);
+        control.set_valign(gtk::Align::Center);
+        row.append(control);
+        column.append(&row);
+    };
+    let speak = tell.clone();
+    let language = segment(&[("en", "English"), ("pt", "Português")], &course.language, move |value| speak(Act::Run(format!("/course language {value}"))));
+    setting("Language", "Plan, lessons and checks; technical terms stay as your material writes them", language.upcast_ref(), true);
+    let predict = gtk::Switch::new();
+    predict.set_active(course.predict);
+    let guess = tell.clone();
+    predict.connect_active_notify(move |switch| guess(Act::Run(format!("/course predict {}", if switch.is_active() { "on" } else { "off" }))));
+    setting("Begin each step with a prediction", "She asks what you expect before she explains", predict.upcast_ref(), false);
+    setting("Teacher", "The brain that plans and teaches this course", gtk::Label::builder().label("local brain").css_classes(["abel-teach-dim"]).build().upcast_ref(), false);
+    let delete = run("Delete this course", Kind::Danger, Some("user-trash-symbolic"), format!("/course delete {}", course.id), tell);
+    delete.set_halign(gtk::Align::Start);
+    delete.set_margin_top(10);
+    delete.set_tooltip_text(Some("Asks first. Your own files stay where they are."));
+    column.append(&delete);
+    scrolled(&column)
+}
+
+fn plan_row(step: &StepLine, sub: bool, open: Option<bool>, view: &View, tell: &Tell) -> gtk::Button {
+    let row = gtk::Button::new();
+    row.add_css_class("abel-teach-step");
+    row.set_focus_on_click(false);
+    if sub {
+        row.add_css_class("sub");
+    }
+    let chosen = view.selected.as_deref() == Some(step.key.as_str());
+    if chosen {
+        row.add_css_class("sel"); // a grey row with an arrow: not the bright dot of the step being taught
+    }
+    let face = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let dot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    dot.add_css_class("abel-teach-dot");
+    if let Some(class) = dot_of(&step.state) {
+        dot.add_css_class(class);
+    }
+    dot.set_valign(gtk::Align::Center);
+    face.append(&dot);
+    let title = gtk::Label::new(Some(&step.title));
+    title.set_xalign(0.0);
+    title.set_hexpand(true);
+    title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    title.set_tooltip_text(Some(&step.title));
+    face.append(&title);
+    if let Some(open) = open {
+        face.append(&gtk::Image::from_icon_name(if open { "pan-down-symbolic" } else { "pan-end-symbolic" }));
+    } else if chosen {
+        face.append(&gtk::Image::from_icon_name("go-next-symbolic"));
+    }
+    row.set_child(Some(&face));
+    let (tell, key, unit) = (tell.clone(), step.key.clone(), open.is_some());
+    row.connect_clicked(move |_| {
+        if unit {
+            tell(Act::Unit(key.clone()));
+        } else {
+            tell(Act::Select(Some(key.clone())));
+        }
+    });
+    row
+}
+
+fn plan(course: &Course, view: &View, tell: &Tell) -> gtk::Box {
+    let side = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    side.add_css_class("abel-teach-plan");
+    side.set_hexpand(false); // its width is its own: the lesson has the rest
+    let fold = plain_button("", Kind::Quiet, Some(if view.plan_folded { "pan-start-symbolic" } else { "pan-end-symbolic" }));
+    fold.set_tooltip_text(Some(if view.plan_folded { "Show the plan" } else { "Fold the plan away" }));
+    let folding = tell.clone();
+    fold.connect_clicked(move |_| folding(Act::FoldPlan));
+    if view.plan_folded {
+        side.append(&fold);
+        return side;
+    }
+    side.set_size_request(PLAN, -1);
+    let head = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    head.append(&label("Plan", "abel-teach-name", 10));
+    let count = label(&progress(course), "abel-teach-dim", 30);
+    count.set_hexpand(true);
+    head.append(&count);
+    let legend = gtk::Label::new(Some("?"));
+    legend.add_css_class("abel-badge");
+    legend.add_css_class("help");
+    legend.set_valign(gtk::Align::Center);
+    legend.set_tooltip_text(Some("Filled dot: checked or known. Pale dot: taken as known. Amber: to repair. Grey: still to teach. Ringed: the step being taught."));
+    head.append(&legend);
+    head.append(&fold);
+    side.append(&head);
+    if course.units.is_empty() {
+        side.append(&label(if course.working { "She is working on it." } else { "No plan yet. It is made from the goal and the material." }, "abel-teach-small", 36));
+        return side;
+    }
+    let rows = gtk::Box::new(gtk::Orientation::Vertical, 1);
+    for unit in &course.units {
+        let open = view.unfolded.contains(&unit.key);
+        rows.append(&plan_row(unit, false, if unit.steps.is_empty() { None } else { Some(open) }, view, tell));
+        if open {
+            for step in &unit.steps {
+                rows.append(&plan_row(step, true, None, view, tell));
+            }
+        }
+    }
+    side.append(&scrolled(&rows));
+    // The chosen step: what it is, what it needs, where it is in the material.
+    if let Some(step) = view.selected.as_deref().and_then(|key| found(course, key)) {
+        let detail = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        detail.add_css_class("abel-teach-detail");
+        detail.append(&label(&step.title, "abel-teach-name", 36));
+        if !step.why.is_empty() {
+            detail.append(&label(&step.why, "abel-teach-dim", 42));
+        }
+        if !step.needs.is_empty() {
+            detail.append(&label(&format!("Needs: {}", step.needs.join("; ")), "abel-teach-small", 44));
+        }
+        for place in step.places.iter().take(6) {
+            let chip = label(&if place.heading.is_empty() { place.file.clone() } else { format!("{}  ›  {}", place.file, place.heading) }, "abel-teach-tag", 40);
+            chip.set_wrap(false);
+            chip.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+            chip.set_halign(gtk::Align::Start);
+            chip.set_tooltip_text(Some(&format!("{}: {}", place.file, place.heading)));
+            detail.append(&chip);
+        }
+        if is_unit(course, &step.key) && course.large && !course.working {
+            let words = if step.steps.is_empty() { "Plan its steps" } else { "Plan its steps again" };
+            let own = run(words, if step.steps.is_empty() { Kind::Secondary } else { Kind::Quiet }, None, format!("/course unit {}", step.key), tell);
+            own.set_halign(gtk::Align::Start);
+            own.set_margin_top(4);
+            detail.append(&own);
+        }
+        side.append(&detail);
+    }
+    side
+}
+
+/// The whole workspace as it stands. `said` is the answer to the last button pressed here.
+pub fn build(ws: &Workspace, view: &View, said: &str, tell: &Tell) -> gtk::Widget {
+    let root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    root.add_css_class("abel-teach");
+    root.add_css_class("abel-page"); // the window's buttons, fields, switches and segments
+    root.set_vexpand(true);
+    root.set_hexpand(true);
+    if ws.courses.is_empty() {
+        let middle = empty(tell);
+        middle.set_hexpand(true);
+        root.append(&middle);
+        return root.upcast();
+    }
+    let Some(course) = &ws.open else {
+        let all = list(ws, said, tell);
+        all.set_hexpand(true);
+        root.append(&all);
+        return root.upcast();
+    };
+    root.append(&sidebar(ws, course, tell));
+    root.append(&overview(ws, course, view, said, tell));
+    root.append(&plan(course, view, tell));
+    root.upcast()
+}
+
+// --- the new-course dialog ----------------------------------------------------------------------------
+
+pub enum Asked {
+    Cancel,
+    Pick { folder: bool },
+    Create { title: String, goal: String, language: String, paths: Vec<String>, plan: bool },
+}
+
+/// A course made with the pointer: its title, its goal, its language and its material, no syntax.
+pub struct Dialog {
+    pub root: gtk::Box,
+    title: gtk::Entry,
+    goal: gtk::TextView,
+    language: Rc<RefCell<String>>,
+    languages: gtk::Box,
+    paths: Rc<RefCell<Vec<String>>>,
+    listed: gtk::Box,
+    plan: gtk::Switch,
+    create: gtk::Button,
+    busy: Cell<bool>,
+}
+
+impl Dialog {
+    pub fn new(asked: impl Fn(Asked) + 'static) -> Rc<Dialog> {
+        let asked: Rc<dyn Fn(Asked)> = Rc::new(asked);
+        let root = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        root.add_css_class("abel-dialog");
+        root.add_css_class("abel-page");
+        root.set_halign(gtk::Align::Center);
+        root.set_valign(gtk::Align::Center);
+        root.set_vexpand(true);
+        root.set_size_request(520, -1);
+        root.set_visible(false);
+        let named = |text: &str, class: &str| {
+            let label = gtk::Label::new(Some(text));
+            label.add_css_class(class);
+            label.set_xalign(0.0);
+            label.set_wrap(true);
+            label
+        };
+        root.append(&named("New course", "abel-dialog-title"));
+        root.append(&named("Title", "abel-dialog-label"));
+        let title = gtk::Entry::new();
+        title.set_placeholder_text(Some("For example: Linear algebra"));
+        title.set_max_length(120);
+        root.append(&title);
+        root.append(&named("Goal", "abel-dialog-label"));
+        root.append(&named("What you want to be able to do at the end. The plan is made towards it.", "abel-dialog-note"));
+        let goal = gtk::TextView::new();
+        goal.set_wrap_mode(gtk::WrapMode::WordChar);
+        goal.set_size_request(-1, 72);
+        goal.set_accepts_tab(false);
+        root.append(&goal);
+        root.append(&named("Language", "abel-dialog-label"));
+        let language = Rc::new(RefCell::new("en".to_string()));
+        let chosen = language.clone();
+        let languages = segment(&[("en", "English"), ("pt", "Português")], "en", move |value| {
+            chosen.replace(value.to_string());
+        });
+        root.append(&languages);
+        root.append(&named("Material", "abel-dialog-label"));
+        root.append(&named("Your notes, slides and PDFs. Optional: without any she teaches from what she knows.", "abel-dialog-note"));
+        let drop = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        drop.add_css_class("abel-drop");
+        drop.set_margin_top(4);
+        let hint = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        hint.set_halign(gtk::Align::Center);
+        hint.append(&gtk::Image::from_icon_name("folder-symbolic"));
+        hint.append(&named("Drop files or folders here", "abel-dialog-note"));
+        drop.append(&hint);
+        let adding = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        adding.set_halign(gtk::Align::Center);
+        for (words, folder) in [("Add files", false), ("Add folder", true)] {
+            let add = plain_button(words, Kind::Secondary, None);
+            let asked = asked.clone();
+            add.connect_clicked(move |_| asked(Asked::Pick { folder }));
+            adding.append(&add);
+        }
+        drop.append(&adding);
+        let listed = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        drop.append(&listed);
+        root.append(&drop);
+        let begin = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        begin.set_margin_top(12);
+        let plan = gtk::Switch::new();
+        plan.set_active(true);
+        plan.set_valign(gtk::Align::Center);
+        begin.append(&plan);
+        begin.append(&named("Make the plan right away (it takes a minute or two)", "abel-dialog-note"));
+        root.append(&begin);
+        let foot = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        foot.set_halign(gtk::Align::End);
+        foot.set_margin_top(14);
+        let cancel = plain_button("Cancel", Kind::Quiet, None);
+        let create = plain_button("Create course", Kind::Primary, None);
+        create.set_sensitive(false);
+        foot.append(&cancel);
+        foot.append(&create);
+        root.append(&foot);
+
+        let dialog = Rc::new(Dialog { root, title, goal, language, languages, paths: Rc::new(RefCell::new(Vec::new())), listed, plan, create, busy: Cell::new(false) });
+        let weak = Rc::downgrade(&dialog);
+        dialog.title.connect_changed(move |title| {
+            if let Some(dialog) = weak.upgrade() {
+                dialog.create.set_sensitive(!title.text().trim().is_empty());
+            }
+        });
+        let leave = asked.clone();
+        cancel.connect_clicked(move |_| leave(Asked::Cancel));
+        let (weak, make) = (Rc::downgrade(&dialog), asked.clone());
+        dialog.create.connect_clicked(move |_| {
+            if let Some(dialog) = weak.upgrade() {
+                if let Some(course) = dialog.filled() {
+                    make(course);
+                }
+            }
+        });
+        // Dropped from the file manager: the same as chosen in the file window.
+        let target = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
+        let weak = Rc::downgrade(&dialog);
+        target.connect_drop(move |_, value, _, _| {
+            let (Some(dialog), Ok(files)) = (weak.upgrade(), value.get::<gdk::FileList>()) else { return false };
+            dialog.add(files.files().iter().filter_map(|file| file.path().and_then(|path| path.to_str().map(str::to_string))).collect());
+            true
+        });
+        let over = drop.downgrade();
+        target.connect_enter(move |_, _, _| {
+            if let Some(drop) = over.upgrade() {
+                drop.add_css_class("over");
+            }
+            gdk::DragAction::COPY
+        });
+        let over = drop.downgrade();
+        target.connect_leave(move |_| {
+            if let Some(drop) = over.upgrade() {
+                drop.remove_css_class("over");
+            }
+        });
+        drop.add_controller(target);
+        dialog
+    }
+
+    fn filled(&self) -> Option<Asked> {
+        let title = self.title.text().trim().to_string();
+        if title.is_empty() || self.busy.get() {
+            return None;
+        }
+        let buffer = self.goal.buffer();
+        let goal = one_line(buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).as_str());
+        Some(Asked::Create { title, goal, language: self.language.borrow().clone(), paths: self.paths.borrow().clone(), plan: self.plan.is_active() })
+    }
+
+    /// Opened afresh: nothing of the last course left in it.
+    pub fn open(&self) {
+        self.title.set_text("");
+        self.goal.buffer().set_text("");
+        self.language.replace("en".to_string());
+        let mut at = 0;
+        let mut one = self.languages.first_child();
+        while let Some(button) = one {
+            if at == 0 { button.add_css_class("on") } else { button.remove_css_class("on") }
+            at += 1;
+            one = button.next_sibling();
+        }
+        self.paths.borrow_mut().clear();
+        self.plan.set_active(true);
+        self.list();
+        self.root.set_visible(true);
+        self.title.grab_focus();
+    }
+
+    pub fn close(&self) {
+        self.root.set_visible(false);
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.root.is_visible()
+    }
+
+    /// Places chosen in the file window or dropped: each once, at most forty.
+    pub fn add(&self, more: Vec<String>) {
+        {
+            let mut paths = self.paths.borrow_mut();
+            for path in more {
+                if paths.len() < 40 && !paths.contains(&path) && path.chars().count() < 1000 && !path.chars().any(char::is_control) {
+                    paths.push(path);
+                }
+            }
+        }
+        self.list();
+    }
+
+    fn list(&self) {
+        while let Some(row) = self.listed.first_child() {
+            self.listed.remove(&row);
+        }
+        let paths = self.paths.borrow().clone();
+        for path in paths {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            let name = gtk::Label::new(Some(&path));
+            name.add_css_class("abel-dialog-note");
+            name.set_xalign(0.0);
+            name.set_hexpand(true);
+            name.set_ellipsize(gtk::pango::EllipsizeMode::Start);
+            row.append(&name);
+            let out = plain_button("", Kind::Danger, Some("window-close-symbolic"));
+            out.set_tooltip_text(Some("Leave it out"));
+            let (held, listed) = (self.paths.clone(), row.downgrade());
+            out.connect_clicked(move |_| {
+                held.borrow_mut().retain(|kept| *kept != path);
+                if let Some(row) = listed.upgrade() {
+                    row.set_visible(false);
+                }
+            });
+            row.append(&out);
+            self.listed.append(&row);
+        }
+    }
+}
+
+/// Run something once the widget tree has settled (a file window closing, a rebuild).
+pub fn soon(work: impl FnOnce() + 'static) {
+    glib::idle_add_local_once(work);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn course(json: &str) -> Course {
+        serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn a_path_is_one_word_of_a_command_or_not_sent() {
+        assert_eq!(quoted("/srv/My notes/Algebra").as_deref(), Some("'/srv/My notes/Algebra'"));
+        assert_eq!(quoted("/tmp/it's here").as_deref(), Some("'/tmp/it'\\''s here'"));
+        assert_eq!((quoted(""), quoted("/tmp/a\nb"), quoted(&"x".repeat(901))), (None, None, None));
+    }
+
+    #[test]
+    fn the_count_says_what_it_counts_and_matches_the_plan() {
+        let large = course(r#"{"id": 1, "counted": "units", "total": 38, "done": 10}"#);
+        assert_eq!((progress(&large).as_str(), (share(&large) * 100.0).round() as i32), ("10 of 38 units checked", 26));
+        assert_eq!(progress(&course(r#"{"id": 1, "counted": "steps", "total": 9, "done": 0}"#)), "0 of 9 steps checked");
+        let none = course(r#"{"id": 1}"#);
+        assert_eq!((progress(&none).as_str(), share(&none)), ("No plan yet", 0.0));
+    }
+
+    #[test]
+    fn one_thing_moves_a_course_on() {
+        let step = r#"{"key": "osi", "title": "OSI", "steps": [{"key": "osi.layers", "title": "Layers"}]}"#;
+        assert_eq!(next(&course(r#"{"id": 1}"#)), Next::MakePlan);
+        assert_eq!(next(&course(r#"{"id": 1, "working": true, "draft": {"steps": []}}"#)), Next::Wait);
+        assert_eq!(next(&course(r#"{"id": 1, "draft": {"steps": []}}"#)), Next::Accept);
+        let planned = course(&format!(r#"{{"id": 1, "units": [{step}]}}"#));
+        assert_eq!(next(&planned), Next::Learn);
+        assert_eq!(found(&planned, "osi.layers").map(|step| step.title.as_str()), Some("Layers"));
+        assert_eq!((dot_of("checked"), dot_of("teaching"), dot_of("to repair"), dot_of("not reached"), dot_of("x y")), (Some("known"), Some("current"), Some("repair"), None, None));
+        assert!(is_unit(&planned, "osi") && !is_unit(&planned, "osi.layers") && found(&planned, "nope").is_none());
+    }
+
+    #[test]
+    fn the_workspace_of_the_core_is_read_and_unknown_parts_do_not_break_it() {
+        let ws: Workspace = serde_json::from_str(
+            r#"{"type": "teach", "courses": [{"id": 3, "title": "Algorithms", "goal": "", "steps": 0, "files": 1, "new": true}], "said": "1 file added.",
+                "open": {"id": 3, "title": "Algorithms", "language": "pt", "predict": true, "files_count": 1, "chars": 1500000, "counted": "steps",
+                         "files": [{"id": 9, "name": "week1.md", "kind": "markdown", "note": "Markdown, 2 sections", "local_only": false}], "draft": null}}"#,
+        )
+        .unwrap();
+        let open = ws.open.unwrap();
+        assert_eq!((ws.courses[0].id, open.language.as_str(), open.files[0].id, open.draft), (3, "pt", 9, None));
+        assert_eq!(size_words(open.files_count, open.chars), "1 file, 1.5 million characters");
+        assert_eq!(one_line("  Pass the\n exam \t soon "), "Pass the exam soon");
+    }
+}
