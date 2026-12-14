@@ -82,6 +82,12 @@ pub fn frame(pixels: &mut [u8], n: usize, t: f32, colour: (f32, f32, f32), pulse
             let (ax, ay) = (x / r.max(1e-4), y / r.max(1e-4));
             let edge = 0.74 + 0.17 * (fbm(ax * 1.3 + 4.0, ay * 1.3 + 4.0, t * 0.35) - 0.5) * 2.0 + 0.05 * pulse;
             let body = ((edge - r) / 0.46).clamp(0.0, 1.0);
+            let at = (py * n + px) * 4;
+            if body <= 0.0 {
+                // Outside her: nothing is there, so the mist is not worked out (a third of the picture).
+                pixels[at..at + 4].fill(0);
+                continue;
+            }
             // The mist inside: slow billows, finer wisps over them, a brighter heart.
             let mist = fbm(x * 2.2 + t * 0.12, y * 2.2 - t * 0.09, t * 0.5);
             let wisps = fbm(x * 5.0 - t * 0.2, y * 5.0 + t * 0.15, t * 0.8 + 50.0);
@@ -90,7 +96,6 @@ pub fn frame(pixels: &mut [u8], n: usize, t: f32, colour: (f32, f32, f32), pulse
             let light = (density * (0.78 + 0.6 * heart) * (1.0 + 0.55 * pulse + glow)).clamp(0.0, 1.0);
             let alpha = (density * 1.3).clamp(0.0, 1.0);
             let white = heart * 0.35 * light;
-            let at = (py * n + px) * 4;
             let channel = |c: f32| ((c * light + white).min(1.0) * alpha * 255.0) as u8;
             pixels[at] = channel(colour.2);
             pixels[at + 1] = channel(colour.1);
@@ -111,8 +116,9 @@ pub fn faded(pulse: f32, seconds: f32) -> f32 {
     (pulse - PULSE_FADE * seconds).max(0.0)
 }
 
-pub struct Orb {
-    area: gtk::DrawingArea,
+/// The mist itself: what she looks like at this moment. Every orb that is her shows the same one, so
+/// it is worked out once however many of them are on screen (the overlay's, the window's).
+struct Mist {
     wanted: Cell<Colour>,
     colour: Cell<(f32, f32, f32)>,
     mood: Cell<Mood>,
@@ -121,9 +127,32 @@ pub struct Orb {
     time: Cell<f32>,
     last: Cell<Option<Instant>>,
     pixels: RefCell<Vec<u8>>,
-    clock: RefCell<Option<glib::SourceId>>,
     /// Less motion was asked for: the mist drifts slowly and she does not brighten in pulses.
     still: Cell<bool>,
+}
+
+impl Mist {
+    /// The picture for now. Worked out again only when the one there is older than most of a frame:
+    /// a second orb drawn a moment later shows the same picture.
+    fn picture(&self, now: Instant) -> Vec<u8> {
+        let before = self.last.get();
+        if before.is_none_or(|before| now.duration_since(before) >= FRAME * 9 / 10) {
+            let passed = before.map_or(0.0, |before| now.duration_since(before).as_secs_f32().min(0.2));
+            self.last.set(Some(now));
+            let (pace, glow) = self.mood.get().pace_and_glow();
+            self.time.set(self.time.get() + passed * if self.still.get() { STILL_PACE } else { pace });
+            self.colour.set(towards(self.colour.get(), self.wanted.get().rgb(), passed));
+            self.pulse.set(faded(self.pulse.get(), passed));
+            frame(&mut self.pixels.borrow_mut(), GRID, self.time.get(), self.colour.get(), self.pulse.get(), glow);
+        }
+        self.pixels.borrow().clone()
+    }
+}
+
+pub struct Orb {
+    area: gtk::DrawingArea,
+    mist: Rc<Mist>,
+    clock: RefCell<Option<glib::SourceId>>,
 }
 
 /// How much slower the mist drifts when less motion is asked for.
@@ -152,12 +181,7 @@ impl Orbs {
 
 impl Orb {
     pub fn new(size: i32) -> Rc<Orb> {
-        let area = gtk::DrawingArea::new();
-        area.set_content_width(size);
-        area.set_content_height(size);
-        area.set_can_target(false); // she takes no clicks
-        let orb = Rc::new(Orb {
-            area,
+        let mist = Rc::new(Mist {
             wanted: Cell::new(Colour::default()),
             colour: Cell::new(Colour::default().rgb()),
             mood: Cell::new(Mood::default()),
@@ -165,8 +189,25 @@ impl Orb {
             time: Cell::new(0.0),
             last: Cell::new(None),
             pixels: RefCell::new(vec![0u8; GRID * GRID * 4]),
-            clock: RefCell::new(None),
             still: Cell::new(false),
+        });
+        Orb::of(mist, size)
+    }
+
+    /// One more of her, of another size: it shows the same mist as this one, at no cost of its own.
+    pub fn another(&self, size: i32) -> Rc<Orb> {
+        Orb::of(self.mist.clone(), size)
+    }
+
+    fn of(mist: Rc<Mist>, size: i32) -> Rc<Orb> {
+        let area = gtk::DrawingArea::new();
+        area.set_content_width(size);
+        area.set_content_height(size);
+        area.set_can_target(false); // she takes no clicks
+        let orb = Rc::new(Orb {
+            area,
+            mist,
+            clock: RefCell::new(None),
         });
         let weak = Rc::downgrade(&orb);
         orb.area.set_draw_func(move |_, cr, width, _| {
@@ -178,7 +219,6 @@ impl Orb {
         let weak = Rc::downgrade(&orb);
         orb.area.connect_map(move |_| {
             let Some(orb) = weak.upgrade() else { return };
-            orb.last.set(None);
             let ticking = Rc::downgrade(&orb);
             let clock = glib::timeout_add_local(FRAME, move || match ticking.upgrade() {
                 Some(orb) => {
@@ -205,45 +245,38 @@ impl Orb {
     }
 
     pub fn set_colour(&self, colour: Colour) {
-        self.wanted.set(colour);
+        self.mist.wanted.set(colour);
     }
 
     pub fn set_mood(&self, mood: Mood) {
-        self.mood.set(mood);
+        self.mist.mood.set(mood);
     }
 
     /// A word was just spoken: she brightens for a moment.
     pub fn pulse(&self) {
-        if !self.still.get() {
-            self.pulse.set(1.0);
+        if !self.mist.still.get() {
+            self.mist.pulse.set(1.0);
         }
     }
 
     /// Less motion: a slow mist, no pulses (her colour and her mood's glow still say what she does).
     pub fn set_still(&self, still: bool) {
-        self.still.set(still);
+        self.mist.still.set(still);
         if still {
-            self.pulse.set(0.0);
+            self.mist.pulse.set(0.0);
         }
     }
 
     /// Something small happened (a key was typed): she brightens a little, never less than she already does.
     pub fn nudge(&self) {
-        if self.still.get() {
+        if self.mist.still.get() {
             return;
         }
-        self.pulse.set(self.pulse.get().max(0.3));
+        self.mist.pulse.set(self.mist.pulse.get().max(0.3));
     }
 
     fn draw(&self, cr: &cairo::Context, width: i32) {
-        let now = Instant::now();
-        let passed = self.last.replace(Some(now)).map_or(0.0, |before| now.duration_since(before).as_secs_f32().min(0.2));
-        let (pace, glow) = self.mood.get().pace_and_glow();
-        self.time.set(self.time.get() + passed * if self.still.get() { STILL_PACE } else { pace });
-        self.colour.set(towards(self.colour.get(), self.wanted.get().rgb(), passed));
-        self.pulse.set(faded(self.pulse.get(), passed));
-        frame(&mut self.pixels.borrow_mut(), GRID, self.time.get(), self.colour.get(), self.pulse.get(), glow);
-        let data = self.pixels.borrow().clone();
+        let data = self.mist.picture(Instant::now());
         if let Ok(surface) = cairo::ImageSurface::create_for_data(data, cairo::Format::ARgb32, GRID as i32, GRID as i32, GRID as i32 * 4) {
             let scale = f64::from(width) / GRID as f64;
             cr.scale(scale, scale);

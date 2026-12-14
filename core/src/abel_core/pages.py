@@ -427,7 +427,8 @@ def _voice(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     online = (Row("ElevenLabs", f"{chosen} · key: {state}", (Action("Set key", f"/brain key {speech.KEY_NAME}"),)),
               Row("This month", f"{used} of {values.get('eleven_monthly_chars', 20000)} characters sent", tone="dim"),
               Row("What is sent", "only answers you asked for by voice, as plain words, at most 600 characters each; never one from your local-only notes", tone="dim"))  # fmt: skip
-    rows = {"Listening": tuple(Row(phrase, tone="dim") for phrase in _PHRASES), "Online voice": online}
+    rows = {"Listening": tuple(Row(phrase, tone="dim") for phrase in _PHRASES), "Online voice": online,
+            "How she talks": (Row("Hear it", "one sentence, with what is set above", (Action("Test", "/voice test"),)),)}
     placed = {name for _, _, _, names in _VOICE_TILES for name in names}
     blocks = []
     for title, layout, help_, names in _VOICE_TILES:
@@ -1045,7 +1046,7 @@ def _about(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     services = (Row("Core", "running", mark="green"), Row("Voice", "running" if voice else "not running", mark="green" if voice else "off"),
                 Row("Local model", model, mark="green" if model == "a model is loaded" else "off"))  # fmt: skip
     keys = (Row("Show or hide her", keys=("abel show",)), Row("Open the chat", keys=("abel chat",)), Row("Talk to her", keys=("abel listen",)),
-            Row("Small and full size", keys=("Ctrl", "M")), Row("Sections", keys=("Ctrl", "1 … 5")), Row("Next page", keys=("Ctrl", "Tab")),
+            Row("Small and full size", keys=("Ctrl", "M")), Row("Find a page or a setting", keys=("Ctrl", "K")), Row("Sections", keys=("Ctrl", "1 … 5")), Row("Next page", keys=("Ctrl", "Tab")),
             Row("Text size", keys=("Ctrl", "+", "-", "0")), Row("Close", keys=("Esc",)))  # fmt: skip
     blocks = [_text(f"ABEL {version}, protocol {PROTOCOL}. A desktop companion with a local brain and cloud brains you choose."),
               Block("rows", "Services", rows=services, layout="minor", help="What is running right now."),

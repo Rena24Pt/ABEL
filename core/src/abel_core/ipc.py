@@ -801,6 +801,14 @@ class IpcServer:
             self.agent.reset()
             link.send({"type": "reset_done"})
             return
+        if line == "/voice test":
+            # Her voice as it is set, on a sentence of ours. With the online voice chosen it is that one
+            # (counted against the month like an answer); otherwise what the voice service is set to.
+            words = "This is how I sound."
+            said = None if self.voice_path is None else (self._speak_online(words, True) or self._ask_voice({"type": "speak", "text": words, "force": True}))
+            heard = isinstance(said, dict) and said.get("ok") is not False
+            link.send({"type": "command_result", "text": "That is how I sound." if heard else "The voice service is not answering, so there is nothing to hear."})
+            return
         if line == "/attach" or line.startswith("/attach "):
             self._attach_command(link, line[len("/attach"):].strip())
             return

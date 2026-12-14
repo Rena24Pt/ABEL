@@ -241,3 +241,24 @@ def test_a_refusal_keeps_the_service_s_own_word_for_the_log_and_nothing_longer()
         with pytest.raises(speech.SpeechError) as told:
             speech.fetch("k" * 20, "A" * 20, "eleven_flash_v2_5", "hello", send=refuse(body))
         assert told.value.reason == ""
+
+
+def test_the_voice_can_be_tried_by_command_with_what_is_set(tmp_path, monkeypatch) -> None:
+    server, agent, her, sent, asked = served(tmp_path, monkeypatch, ONLINE)
+    try:
+        her.send({"type": "command", "text": "/voice test"})
+        assert her.until("command_result")["text"] == "That is how I sound."
+        assert [s["text"] for s in sent] == ["This is how I sound."] and [a["type"] for a in asked] == ["play"]  # the online voice, as it is chosen
+        assert speech.Usage(tmp_path / "speech-usage.json").used() == len("This is how I sound.")
+    finally:
+        server.close()
+
+
+def test_the_voice_test_uses_the_local_voice_when_that_is_set(tmp_path, monkeypatch) -> None:
+    server, agent, her, sent, asked = served(tmp_path, monkeypatch, 'sound = "blips"\n')
+    try:
+        her.send({"type": "command", "text": "/voice test"})
+        assert her.until("command_result")["text"] == "That is how I sound."
+        assert sent == [] and asked == [{"type": "speak", "text": "This is how I sound.", "force": True}]
+    finally:
+        server.close()

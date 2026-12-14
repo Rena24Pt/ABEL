@@ -131,11 +131,11 @@ impl Abel {
         chat.set_vitals_folded(remembered.vitals_folded);
         let bubble = bubble::Bubble::new(app);
         // In the full panel she is there too: a second orb, above the conversation.
-        let inside = orb::Orb::new(panel::CROWN_ORB);
+        let inside = orb.another(panel::CROWN_ORB); // the same mist as the overlay's: worked out once
         inside.widget().set_halign(gtk::Align::Center);
         chat.studio().append(inside.widget());
         // And on the pages, small, beside her name.
-        let small = orb::Orb::new(panel::CORNER_ORB);
+        let small = orb.another(panel::CORNER_ORB);
         chat.corner().append(small.widget());
         let inside = Rc::new(orb::Orbs(vec![inside, small]));
         let system_moves = gtk::Settings::default().is_none_or(|settings| settings.is_gtk_enable_animations());

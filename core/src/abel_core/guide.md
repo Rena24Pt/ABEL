@@ -53,6 +53,7 @@ works exactly as before, and a picked command is the same command: same checks, 
 | `/unload` | free the model's memory (for a game, for example). It stays free until you ask her something or use `/load` |
 | `/model`, `/model NAME`, `/model unload` | list the models on the current brain's server, switch, or free the GPU memory |
 | `/hub`, `/hub search TEXT`, `/hub files OWNER/NAME`, `/hub get OWNER/NAME FILE`, `/hub cancel`, `/hub install FILE`, `/hub remove NAME` | find model packs for the local server on Hugging Face, download one and put it on the server, each after your yes (see `/guide hub`) |
+| `/voice test` | hear how she sounds with the voice that is set (in her chat window; the Voice page has a button for it) |
 | `/memory`, `/memory forget N` | what she remembers about you, each fact with its number; remove fact number N (see `/guide memory`) |
 | `/rest`, `/rest on`, `/rest off` | is she resting? Rest now (the model leaves the GPU), or wake her. She rests by herself while a game runs: see `/guide rest` |
 | `/cloud [options] TASK` | send a task straight to a cloud agent (see `/guide cloud`) |

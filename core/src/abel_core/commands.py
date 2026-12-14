@@ -790,6 +790,7 @@ COMMANDS: tuple[tuple[str, str, str], ...] = (
     ("/rest", "/rest [on|off]", "rest (free the GPU for a game) or wake up"),
     ("/direct", "/direct [set KEY VALUE | clear]", "the direct chat (the panel's Direct page): its sampling settings, or forget its conversation"),
     ("/server", "/server [set KEY VALUE]", "the model server's own defaults: temperature, idle unload, memory left free"),
+    ("/voice", "/voice test", "hear how she sounds with the voice that is set"),
     ("/memory", "/memory [add TEXT | forget N]", "what she remembers about you; add or remove a fact"),
     ("/save", "/save [TITLE]", "keep this conversation as a saved chat"),
     ("/chats", "/chats [open N]", "saved chats: continue, rename, move or delete one"),
@@ -840,6 +841,8 @@ def run_text_command(agent: Agent, line: str) -> str:
         _server_command(agent, line, out)
     elif word == "/hub":
         _hub_command(agent, line, out)
+    elif word == "/voice":
+        print("Her voice is heard from her chat window: /voice test there, or `abel say TEXT` here." if line == "/voice test" else "Usage: /voice test", file=out)
     elif word in ("/save", "/chats", "/folder"):
         return chat_commands.run(agent, line)
     else:
