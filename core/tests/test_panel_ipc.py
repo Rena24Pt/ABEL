@@ -409,6 +409,12 @@ def test_the_meter_is_asked_of_the_voice_service_while_the_avatar_shows_it(tmp_p
     try:
         her = Client(tmp_path / "abel.sock")
         her.send({"type": "meter", "on": True})
+        # The voice service opens its line of levels only once the core has asked it to: wait for that,
+        # as it does. (Opened earlier, the line could reach the core before the avatar's request and be
+        # dropped as unasked-for, which made this test fail now and then on a busy machine.)
+        deadline = time.monotonic() + 3
+        while not asked and time.monotonic() < deadline:
+            time.sleep(0.01)
         line = levels_line(tmp_path, "meter")
         line.sendall(b"0.3\n")
         assert her.until("level") == {"type": "level", "source": "meter", "value": 0.3}
