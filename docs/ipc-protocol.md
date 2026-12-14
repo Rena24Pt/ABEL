@@ -260,8 +260,8 @@ While a request runs, the core tells its steps as they happen. Each is one messa
 - The avatar shows them on a live card and, when the answer arrives, folds them under it. It keeps them in
   memory only, for the newest 20 answers. The core keeps nothing: the audit log gets the length of the
   thinking, never the text, and thinking is never sent back to a model.
-- Sent only for a request typed or spoken to the main conversation, and only while `[assistant] show_steps`
-  is on (the default; a switch on the Behaviour page). A brain whose server sends no thinking shows its tool
+- Sent only for a request typed or spoken to the main conversation. Thoughts and tools only while
+  `[assistant] show_steps` is on (the default).
   steps only.
 
 ## Commands and suggestions
