@@ -13,6 +13,8 @@ pub enum Tab {
     Chat,
     Chats,
     Memory,
+    /// What she teaches towards a goal: a course's material and its plan.
+    Courses,
     Brains,
     Models,
     /// What the model server says about itself: state, speed, requests, hardware. Looked at again every few seconds.
@@ -29,7 +31,7 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Tab; 13] = [Tab::Chat, Tab::Chats, Tab::Memory, Tab::Brains, Tab::Models, Tab::Server, Tab::Direct, Tab::Hub, Tab::Voice, Tab::Behaviour, Tab::Privacy, Tab::Log, Tab::About];
+    pub const ALL: [Tab; 14] = [Tab::Chat, Tab::Chats, Tab::Memory, Tab::Courses, Tab::Brains, Tab::Models, Tab::Server, Tab::Direct, Tab::Hub, Tab::Voice, Tab::Behaviour, Tab::Privacy, Tab::Log, Tab::About];
 
     /// The page's name for the core (the chat is not a page: it is the conversation itself).
     pub fn name(self) -> &'static str {
@@ -37,6 +39,7 @@ impl Tab {
             Tab::Chat => "chat",
             Tab::Chats => "chats",
             Tab::Memory => "memory",
+            Tab::Courses => "courses",
             Tab::Brains => "brains",
             Tab::Models => "models",
             Tab::Server => "server",
@@ -56,6 +59,7 @@ impl Tab {
             Tab::Chat => "Chat",
             Tab::Chats => "Saved chats",
             Tab::Memory => "Memory",
+            Tab::Courses => "Courses",
             Tab::Brains => "Brains",
             Tab::Models => "Local models",
             Tab::Server => "Server",
@@ -109,7 +113,7 @@ impl Section {
     pub fn tabs(self) -> &'static [Tab] {
         match self {
             Section::Chat => &[Tab::Chat],
-            Section::Library => &[Tab::Chats, Tab::Memory],
+            Section::Library => &[Tab::Chats, Tab::Memory, Tab::Courses],
             Section::Models => &[Tab::Brains, Tab::Models, Tab::Server, Tab::Direct, Tab::Hub],
             Section::Settings => &[Tab::Voice, Tab::Behaviour, Tab::Privacy],
             Section::Activity => &[Tab::Log, Tab::About],
@@ -567,7 +571,7 @@ mod tests {
     #[test]
     fn every_tab_has_its_own_name() {
         let names: std::collections::HashSet<_> = Tab::ALL.iter().map(|tab| tab.name()).collect();
-        assert_eq!((Tab::ALL.len(), names.len()), (13, 13));
+        assert_eq!((Tab::ALL.len(), names.len()), (14, 14));
         assert_eq!((Tab::Chat.title(), Tab::Chats.title(), Tab::Models.title()), ("Chat", "Saved chats", "Local models"));
         assert!(Tab::Memory.filtered() && !Tab::Log.filtered() && !Tab::Chats.filtered());
     }

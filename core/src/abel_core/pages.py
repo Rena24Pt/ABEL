@@ -24,7 +24,7 @@ from typing import Any
 
 from abel_core import guide, settings
 
-PAGES: tuple[str, ...] = ("chats", "memory", "brains", "models", "server", "direct", "hub", "voice", "behaviour", "privacy", "log", "about")
+PAGES: tuple[str, ...] = ("chats", "memory", "courses", "brains", "models", "server", "direct", "hub", "voice", "behaviour", "privacy", "log", "about")
 MAX_ROWS = 200
 MAX_TEXT = 300
 LOG_ROWS = 150
@@ -613,6 +613,103 @@ def _hub_named(agent: Any, hub: Any) -> tuple[dict[str, str], bool]:
     return named, False
 
 
+_STEP_LIGHT = {"known": "green", "checked": "green", "assumed": "white", "teaching": "blue", "to repair": "amber", "not reached": "off"}
+
+
+def _step_rows(steps: list[Any], titles: dict[str, str], outline: Any, units: bool, button: Any = None) -> tuple[Row, ...]:
+    rows = []
+    for number, step in enumerate(steps, start=1):
+        needs = ", ".join(clean(titles.get(need, need), 40) for need in step.needs)
+        where = "; ".join(clean(f"{place.file}: {place.heading}" if place.heading else place.file, 90) for place in step.places)
+        size = sum(outline.size(place) for place in step.places) if outline is not None else 0
+        note = (f"needs: {needs}" if needs else "needs nothing before it") + (f"   {size:,} characters of material" if units and size else "")
+        more = clean(step.why, 240) + (f"\nTaught in: {where}" if where else "")
+        rows.append(Row(f"{number}. {clean(step.title, 140)}", note, button(step) if button else (), mark=_STEP_LIGHT.get(step.state, "off"),
+                        result="" if step.state == "not reached" else step.state, more=more))  # fmt: skip
+    return tuple(rows)
+
+
+def _courses(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
+    """The courses, or the one that is open: its goal, its material and its plan. Reading only."""
+    from abel_core import course_plans  # noqa: PLC0415
+    from abel_core import courses as store  # noqa: PLC0415
+
+    desk = course_plans.for_agent(agent)
+    blocks: list[Block] = []
+    try:
+        found = desk.courses.all()
+        course = desk.courses.get(desk.opened) if desk.opened is not None else None
+    except store.CourseError as exc:
+        if exc.code != "not_found":
+            return [_text(str(exc), "warn")]
+        desk.opened, course, found = None, None, desk.courses.all()
+    if desk.problem:
+        blocks.append(_text(desk.problem, "warn"))
+    elif desk.said:
+        blocks.append(_text(desk.said))
+    if course is None:
+        blocks.append(Block("rows", "Start a course", entry=Action("New course", "/course new "),
+                            help="Type a title, then | and what you want to be able to do: Kerberos | Explain how a login works without the password crossing the network. "
+                                 "Put --pt before the title for a course in Portuguese."))  # fmt: skip
+        rows = tuple(Row(clean(c.title, 80), clean(c.goal, 160) or "no goal yet", (Action("Open", f"/course open {c.id}"), Action("Delete", f"/course delete {c.id}")),
+                         result=f"{c.steps} steps" if c.steps else "no plan yet") for c in found)  # fmt: skip
+        blocks.append(Block("rows", "Your courses", "" if rows else "None yet. A course has a goal, your own material, and a plan of steps towards the goal.", rows,
+                            help="She plans from your material and teaches from it; lessons and practice come in the next part."))  # fmt: skip
+        return blocks
+    listed = desk.courses.files(course.id)
+    outline = desk.courses.outline(course.id)
+    language = store.LANGUAGES[course.language]
+    other = "pt" if course.language == "en" else "en"
+    blocks.append(Block("rows", clean(course.title, 80), rows=(
+        Row("Goal", clean(course.goal, 400) or "none yet: say what you want to be able to do", ()),
+        Row("Language", f"{language}; technical terms stay as your material writes them", (Action(f"Use {store.LANGUAGES[other]}", f"/course language {other}"),)),
+        Row("Back to the list", actions=(Action("Back", "/course close"),)),
+    ), entry=Action("Change the goal", "/course goal ")))  # fmt: skip
+    rows = tuple(Row(clean(f.name, 120), ("a picture: listed, not used by the local brain" if f.kind == "image" else f"{f.kind}, {f.sections} {'pages' if f.kind == 'pdf' else 'sections'}, {f.chars:,} characters")
+                     + (", local-only" if f.local_only else ""), (Action("Remove", f"/course remove {f.id}", sure=True),)) for f in listed[:60])  # fmt: skip
+    total = f"{len(listed)} files, {course.chars:,} characters" + (f" (the first 60 are listed)" if len(listed) > 60 else "")
+    blocks.append(Block("rows", "Material", "" if rows else "None: this course would be taught from the model's own knowledge. Check important facts, or add your notes.", rows,
+                        entry=Action("Add a file or folder", "/course add "), folded=len(rows) > 8, summary=total if rows else "",
+                        help="PDF, Markdown, text. A path with spaces goes in quotes." + (" Part of it is from a local-only folder: this course stays with the local brain." if course.local_only else "")))  # fmt: skip
+    every = desk.courses.steps(course.id, None)
+    plan = [step for step in every if not step.parent]
+    titles = {step.key: step.title for step in every}
+    large = outline.chars > store.WHOLE
+    if desk.working and desk.working[0] == course.id:
+        blocks.append(Block("rows", "The plan", rows=(Row("Working on it", "with a lot of material this takes a minute or two; you can go on with something else", (Action("Stop", "/course discard"),), mark="blue"),)))
+    draft = desk.draft if desk.draft is not None and desk.draft.course == course.id else None
+    if draft is not None:
+        what = f"Proposed steps of the unit \"{clean(titles.get(draft.parent, draft.parent), 60)}\"" if draft.parent else "Proposed plan"
+        notes = [f"{len(draft.steps)} steps, made in {round(draft.seconds)} s"]
+        if draft.asked_again:
+            notes.append("asked for twice (the first did not pass the rules)")
+        if draft.notes.get("needs_dropped"):
+            notes.append(f"{draft.notes['needs_dropped']} needs left out as already implied")
+        if draft.notes.get("places_dropped"):
+            notes.append(f"{draft.notes['places_dropped']} places left out as not in the material")
+        blocks.append(Block("rows", what, rows=(Row("Keep this plan?", "; ".join(notes), (Action("Accept", "/course accept"), Action("Discard", "/course discard"))),)
+                            + _step_rows(draft.steps, {s.key: s.title for s in draft.steps}, outline, large and not draft.parent),
+                            help="Nothing is kept until you accept. Click a step for why it is there and where it is taught."))  # fmt: skip
+    if plan:
+        def button(step: Any) -> tuple[Action, ...]:
+            has = any(s.parent == step.key for s in every)
+            return (Action("Plan its steps again" if has else "Plan its steps", f"/course unit {step.key}"),) if large and step.places and not desk.working else ()
+
+        blocks.append(Block("rows", "The plan" + (" (units)" if large else ""), rows=_step_rows(plan, titles, outline, large, button),
+                            help=("Your material is large, so the plan is made of units; each unit gets its own steps when you ask. " if large else "")
+                                 + "Click a step for why it is there and where it is taught."))  # fmt: skip
+        for unit in plan:
+            inner = [step for step in every if step.parent == unit.key]
+            if inner:
+                blocks.append(Block("rows", clean(unit.title, 100), rows=_step_rows(inner, titles, outline, False), folded=True, summary=f"{len(inner)} steps"))
+        if not desk.working:
+            blocks.append(Block("rows", "", rows=(Row("A new plan", "replaces this one when you accept it", (Action("Make a new plan", "/course plan"),)),)))
+    elif not desk.working and draft is None:
+        blocks.append(Block("rows", "The plan", rows=(Row("No plan yet", "she proposes the steps from your goal" + (" and the outline of your material" if large else " and your material" if listed else ""),
+                                                          (Action("Make the plan", "/course plan"),)),)))  # fmt: skip
+    return blocks
+
+
 _HUB_LIGHT = {"fits": "green", "tight": "amber", "too_large": "off", "unknown": "off"}
 
 
@@ -1060,5 +1157,5 @@ def _about(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     return blocks
 
 
-_BUILDERS = {"chats": _chats, "memory": _memory, "brains": _brains, "models": _models, "server": _server, "direct": _direct, "hub": _hub, "voice": _voice, "behaviour": _behaviour,
+_BUILDERS = {"chats": _chats, "memory": _memory, "courses": _courses, "brains": _brains, "models": _models, "server": _server, "direct": _direct, "hub": _hub, "voice": _voice, "behaviour": _behaviour,
              "privacy": _privacy, "log": _log, "about": _about}  # fmt: skip

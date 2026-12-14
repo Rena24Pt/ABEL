@@ -717,10 +717,12 @@ class IpcServer:
                 self.agent.audit.log("ipc_connect")
                 self.agent.confirmer = _IpcConfirmer(link, self.confirm_timeout_s, self._watching, self._page, self._quick, self._meter)
                 self._hub_tells(link)
+                self._course_tells(link)
                 self._converse(link)
             finally:
                 self.agent.confirmer = DenyAll()
                 self._hub_tells(None)
+                self._course_tells(None)
                 self._current = None
                 self._avatar = None
                 self._watching(link, False)  # nobody is looking at the readouts any more
@@ -1329,6 +1331,23 @@ class IpcServer:
                 link.send(pages.as_message("hub", pages.build(self.agent, self.files, self._home(), "hub")))
 
         hub.tell = tell
+
+    def _course_tells(self, link: _Link | None) -> None:
+        """A plan that was made beside the conversation shows on the Courses page when it is ready."""
+        from abel_core import course_plans  # noqa: PLC0415
+
+        desk = course_plans.for_agent(self.agent)
+        if link is None:
+            desk.tell = None
+            return
+
+        def tell() -> None:
+            if getattr(self, "_page_shown", "") == "courses":
+                link.send(pages.as_message("courses", pages.build(self.agent, self.files, self._home(), "courses")))
+            else:
+                link.send({"type": "notice", "title": "Courses", "text": "The plan is ready to look at, on the Courses page."})
+
+        desk.tell = tell
 
     def _page(self, link: _Link, message: _PageGet) -> None:
         """One of the panel's pages, as it is now. Nothing is changed by asking."""

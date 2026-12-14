@@ -783,6 +783,7 @@ COMMANDS: tuple[tuple[str, str, str], ...] = (
     ("/clear", "/clear", "wipe the chat and start fresh, with an empty context (the same as /reset)"),
     ("/load", "/load [NAME]", "load a local model; without a name, list them"),
     ("/hub", "/hub [search TEXT | files REPO | get REPO FILE | cancel]", "find and download model packs for the local server; a download asks first"),
+    ("/course", "/course [new TITLE | GOAL | open N | add PATH | plan | accept | delete N]", "your courses: a goal, your material and a plan of steps towards it"),
     ("/unload", "/unload", "free the model's memory"),
     ("/model", "/model [NAME|unload]", "list, switch or unload local models"),
     ("/brain", "/brain [NAME]", "list the brains, or switch the one you talk to"),
@@ -841,6 +842,10 @@ def run_text_command(agent: Agent, line: str) -> str:
         _server_command(agent, line, out)
     elif word == "/hub":
         _hub_command(agent, line, out)
+    elif word == "/course":
+        from abel_core import course_commands  # noqa: PLC0415
+
+        course_commands.run(agent, line, out)
     elif word == "/voice":
         print("Her voice is heard from her chat window: /voice test there, or `abel say TEXT` here." if line == "/voice test" else "Usage: /voice test", file=out)
     elif word in ("/save", "/chats", "/folder"):

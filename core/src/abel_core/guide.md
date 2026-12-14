@@ -53,6 +53,7 @@ works exactly as before, and a picked command is the same command: same checks, 
 | `/unload` | free the model's memory (for a game, for example). It stays free until you ask her something or use `/load` |
 | `/model`, `/model NAME`, `/model unload` | list the models on the current brain's server, switch, or free the GPU memory |
 | `/hub`, `/hub search TEXT`, `/hub files OWNER/NAME`, `/hub get OWNER/NAME FILE`, `/hub cancel`, `/hub install FILE`, `/hub remove NAME` | find model packs for the local server on Hugging Face, download one and put it on the server, each after your yes (see `/guide hub`) |
+| `/course`, `/course new TITLE \| GOAL`, `/course add PATH`, `/course plan`, `/course accept` | your courses: a goal, your own material, and a plan of steps towards the goal (see `/guide courses`) |
 | `/voice test` | hear how she sounds with the voice that is set (in her chat window; the Voice page has a button for it) |
 | `/memory`, `/memory forget N` | what she remembers about you, each fact with its number; remove fact number N (see `/guide memory`) |
 | `/rest`, `/rest on`, `/rest off` | is she resting? Rest now (the model leaves the GPU), or wake her. She rests by herself while a game runs: see `/guide rest` |
@@ -548,6 +549,38 @@ leave less than 20 GB of disk, is refused.
 
 **What the hash does not tell you.** It shows the file arrived whole and is the one the site lists, not that
 whoever uploaded it can be trusted. Repositories by the server's author are marked.
+
+## Courses
+
+A course is something you want to learn towards a goal: your own material, and a plan of steps from the
+basics to the goal. It is the COURSES page in the Library section, and the `/course` command. For now a
+course has its material and its plan; lessons and practice come next.
+
+**Start one.** `/course new TITLE | GOAL`, for example `/course new Kerberos | Explain how a login works
+without the password crossing the network`. Put `--pt` before the title for a course in Portuguese
+(English otherwise): the plan's titles, and later the lessons, are in the course's language, and technical
+terms stay as your material writes them. `/course language en` or `pt` changes it.
+
+**Material.** `/course add PATH` adds a file or every usable file of a folder (a path with spaces goes in
+quotes): PDF, Markdown and plain text; a picture is listed but not used by the local brain. Up to 100
+files and 8 million characters a course. The text is copied into her own store, so a later change to the
+file does not reach the course until you remove and add it again. A private place (your keys, password
+files) is never read. Material from a local-only folder marks the course local-only: it stays with the
+local brain. Without material a course is taught from the model's own knowledge, and the page says so.
+
+**The plan.** `/course plan` has the local brain propose the steps: each with a line on why the goal
+needs it, the steps it needs first, and where in your material it is taught. It is made beside the
+conversation (a minute or two with a lot of material) and then waits on the page: nothing is kept until
+`/course accept`; `/course discard` throws it away. The core checks what the model proposes: a step
+must come after the steps it needs, must name a real place in your material, and a need that another
+need already implies is dropped. Material too large to read at once is planned in two levels: the plan
+is made of units from the outline of your files, and `/course unit STEP` (the "Plan its steps" button)
+plans one unit's own steps from its text.
+
+**Also.** `/course` lists them; `/course open N`, `/course close`; `/course goal TEXT`;
+`/course remove N` takes a file out; `/course delete N` deletes a course after a yes (your own files
+stay where they are). The log records that a course was made or planned, with counts, never its goal,
+titles or text.
 
 ## Rest
 
