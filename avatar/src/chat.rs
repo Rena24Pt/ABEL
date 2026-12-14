@@ -663,6 +663,7 @@ impl Chat {
         panel.add_css_class("abel-panel");
         let tabs = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         tabs.add_css_class("abel-tabs");
+        tabs.set_halign(gtk::Align::Center);
         tabs.set_visible(false);
         for tab in Tab::ALL {
             let button = gtk::Button::with_label(tab.title());
@@ -1332,7 +1333,8 @@ impl Chat {
         });
         self.watch_server();
         let at = self.page.vadjustment().value(); // the place the user had scrolled to is kept
-        let chars = chars_for(self.text_width()) - 8;
+        let column = pages::one_column(self.tab.get());
+        let chars = if column { chars_for(page_view::COLUMN + 44) } else { chars_for(self.text_width()) - 8 };
         let (tab, opened) = (self.tab.get().name(), self.opened.borrow());
         let open = |title: &str| opened.contains(&format!("{tab}/{title}"));
         // What the user had typed into other fields and not applied stays when the same page is drawn again.
@@ -1345,7 +1347,7 @@ impl Chat {
         };
         let chosen = pages::chosen_card(self.card_chosen.borrow().get(page).map(String::as_str), blocks);
         crate::meter::forget(); // the page is drawn anew: a meter on it says so itself
-        let built = page_view::build(blocks, &chosen, &own, &self.page_said.borrow(), self.saved.borrow().is_some(), self.side_open.get(), chars, &open, &tell);
+        let built = page_view::build(blocks, &chosen, &own, &self.page_said.borrow(), self.saved.borrow().is_some(), self.side_open.get(), column, chars, &open, &tell);
         // The server page is looked at again every few seconds: when it has the shape it had, only
         // its texts and pictures change, so nothing flashes.
         if page == "server" && self.page_drawn.borrow().0 == page {
@@ -1356,6 +1358,12 @@ impl Chat {
             }
         }
         self.show_side(if self.side_open.get() { page_view::side(blocks, &tell) } else { None });
+        if column {
+            // One column to read down, in the middle of what the drawer leaves.
+            let side = ((self.panel_width() - 2 * panel::FULL_PAD - page_view::COLUMN) / 2).max(0);
+            built.set_margin_start(side);
+            built.set_margin_end(side);
+        }
         page_view::retype(&built, &drafts);
         self.page.set_child(Some(&built));
         self.page_drawn.replace((page.to_string(), pages::shown_values(blocks)));

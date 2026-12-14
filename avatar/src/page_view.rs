@@ -38,115 +38,119 @@ pub enum Act {
 pub type Tell = Rc<dyn Fn(Act)>;
 
 pub const CSS: &str = "
-.abel-tabs { padding: 0 0 6px 0; }
-.abel-tabs button { background: none; border: none; box-shadow: none; border-radius: 8px; color: #8d92a3; font-size: 12px; padding: 3px 11px; min-height: 0; }
-.abel-tabs button:hover { color: #e8e9ee; }
-.abel-tabs button.shown { color: #e8e9ee; background-color: #1b1e26; }
-.abel-page { padding: 6px 4px 10px 2px; animation: abel-in 160ms ease-out; }
-.abel-outer label.abel-page-title { color: @abel_accent; font-size: 10px; font-weight: bold; letter-spacing: 1px; margin-top: 12px; }
-.abel-outer label.abel-page-text { color: #b9bcc8; font-size: 12px; }
-.abel-outer label.abel-page-text.warn, .abel-page-row.warn label.abel-row-text { color: #ffb347; }
-.abel-outer label.abel-page-text.dim, .abel-page-row.dim label.abel-row-text { color: #8d92a3; }
-.abel-page-row { padding: 4px 8px; border-bottom: 1px solid #1b1e26; }
-.abel-outer label.abel-row-text { color: #e8e9ee; font-size: 12px; }
-.abel-outer label.abel-row-note { color: #8d92a3; font-size: 11px; }
-.abel-page button.act, .abel-side button.act, .abel-page button.pick { background-image: none; background-color: #15171d; color: #d6d8e0; border: 1px solid #262a35; border-radius: 8px; padding: 2px 10px; min-height: 0; font-size: 11px; box-shadow: none; }
-.abel-page button.act:hover, .abel-page button.pick:hover { background-color: #1f222b; }
-.abel-page button.sure { border-color: #ffb347; color: #ffb347; }
-.abel-page button.pick.on { border-color: @abel_accent; color: @abel_accent; }
-.abel-page entry, .abel-side entry, .abel-page textview, .abel-panel entry.abel-filter { background-color: #15171d; color: #e8e9ee; border: 1px solid #262a35; border-radius: 8px; padding: 2px 8px; min-height: 0; font-size: 12px; }
-.abel-page textview text { background: none; color: #e8e9ee; }
-.abel-page entry.bad { border-color: #ffb347; }
-.abel-page dropdown > button { background-image: none; background-color: #15171d; color: #d6d8e0; border: 1px solid #262a35; border-radius: 8px; padding: 1px 8px; min-height: 0; font-size: 11px; box-shadow: none; }
+.abel-tabs { padding: 2px 0 10px 0; }
+.abel-tabs button { background: none; border: none; box-shadow: none; border-radius: 0; color: #5d6574; font-size: 12.5px; padding: 2px 0; margin: 0 11px; min-height: 0; transition: color 140ms ease; }
+.abel-outer .abel-tabs button label { color: inherit; }
+.abel-tabs button:hover { color: #b4bac6; }
+.abel-tabs button.shown { color: #eceff4; }
+.abel-page { padding: 14px 44px 26px 44px; animation: abel-in 160ms ease-out; }
+.abel-page.column { padding: 14px 0 26px 0; }
+.abel-outer label.abel-page-title { color: #eceff4; font-size: 15px; font-weight: 600; margin-top: 12px; }
+.abel-outer label.abel-page-text { color: #b4bac6; font-size: 13px; }
+.abel-outer label.abel-page-text.warn, .abel-page-row.warn label.abel-row-text { color: #e9b866; }
+.abel-outer label.abel-page-text.dim, .abel-page-row.dim label.abel-row-text { color: #7d8594; }
+.abel-page-row { padding: 9px 0; box-shadow: inset 0 1px 0 rgba(255,255,255,0.045); }
+.abel-outer label.abel-row-text { color: #dfe3ea; font-size: 13.5px; }
+.abel-outer label.abel-row-note { color: #6f7786; font-size: 12px; }
+.abel-page button.act, .abel-side button.act, .abel-page button.pick { background-image: none; background-color: rgba(255,255,255,0.045); color: #b4bac6; border: none; border-radius: 9px; padding: 3px 12px; min-height: 0; font-size: 12px; box-shadow: none; transition: background-color 140ms ease, color 140ms ease; }
+.abel-outer .abel-page button.act label, .abel-outer .abel-side button.act label, .abel-outer .abel-page button.pick label, .abel-outer .abel-page button.abel-fchip label, .abel-outer .abel-seg button label, .abel-outer .abel-chip button label, .abel-outer .abel-page dropdown > button label { color: inherit; }
+.abel-page button.act:hover, .abel-side button.act:hover, .abel-page button.pick:hover { background-color: rgba(255,255,255,0.085); color: #eceff4; }
+.abel-page button.sure { color: #e9b866; background-color: alpha(#e9b866, 0.1); }
+.abel-page button.pick.on { color: @abel_accent; background-color: alpha(@abel_accent, 0.13); }
+.abel-page entry, .abel-side entry, .abel-page textview, .abel-panel entry.abel-filter { background-color: rgba(255,255,255,0.04); color: #eceff4; border: none; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.05); border-radius: 9px; padding: 3px 10px; min-height: 0; font-size: 13px; outline: none; }
+.abel-page entry:focus-within, .abel-side entry:focus-within { box-shadow: inset 0 0 0 1px alpha(@abel_accent, 0.5), 0 0 14px -6px @abel_accent; }
+.abel-page textview text { background: none; color: #eceff4; }
+.abel-page entry.bad { box-shadow: inset 0 0 0 1px alpha(#e9b866, 0.7); }
+.abel-page dropdown > button { background-image: none; background-color: rgba(255,255,255,0.045); color: #b4bac6; border: none; border-radius: 9px; padding: 2px 10px; min-height: 0; font-size: 12px; box-shadow: none; }
 .abel-fold { padding: 0; }
-.abel-tile { background-image: linear-gradient(160deg, #191c24, #15171d 60%); border: 1px solid #262a35; border-radius: 16px; padding: 14px 18px 14px 18px; transition: border-color 200ms; }
-.abel-tile:hover { border-color: alpha(@abel_accent, 0.38); }
-.abel-outer label.abel-tile-title { color: #e8e9ee; font-size: 14px; font-weight: bold; }
-.abel-outer label.abel-tile-help { color: #8d92a3; font-size: 12px; margin-bottom: 6px; }
-.abel-tile .abel-page-row { padding: 6px 0; border-bottom: none; border-top: 1px solid #1e222b; }
-.abel-field { padding: 7px 0; border-top: 1px solid #1e222b; }
-.abel-tile > box > .abel-field:first-child, .abel-tile > box > .abel-page-row:first-child { border-top: none; }
-.abel-outer label.abel-badge { font-size: 9px; letter-spacing: 1px; border: 1px solid #262a35; border-radius: 999px; padding: 0 7px; color: #8d92a3; }
-.abel-outer label.abel-badge.amber { color: #ffb347; border-color: alpha(#ffb347, 0.45); }
-.abel-outer label.abel-badge.accent { color: @abel_accent; border-color: alpha(@abel_accent, 0.4); }
-.abel-seg { background-color: #0c0d11; border: 1px solid #262a35; border-radius: 10px; padding: 3px; }
-.abel-seg button { background: none; border: none; box-shadow: none; border-radius: 7px; color: #8d92a3; font-size: 12px; padding: 3px 12px; min-height: 0; transition: background-color 150ms, color 150ms; }
-.abel-seg button:hover { color: #e8e9ee; }
-.abel-seg button.on { background-color: alpha(@abel_accent, 0.14); color: @abel_accent; box-shadow: inset 0 0 0 1px alpha(@abel_accent, 0.38); }
-.abel-page button.abel-pick { background-image: none; background-color: #111318; border: 1px solid #262a35; border-radius: 12px; padding: 10px 12px; box-shadow: none; transition: border-color 180ms, background-color 180ms; }
-.abel-page button.abel-pick:hover { border-color: alpha(@abel_accent, 0.38); }
-.abel-page button.abel-pick.on { border-color: @abel_accent; background-color: alpha(@abel_accent, 0.14); box-shadow: 0 0 18px -8px @abel_accent; }
-.abel-outer label.abel-pick-title { color: #e8e9ee; font-size: 13px; font-weight: bold; }
-.abel-outer label.abel-row-note.out { color: #ffb347; }
-.abel-page switch, .abel-side switch { background-color: #2a2e3a; border: none; border-radius: 999px; min-width: 38px; min-height: 20px; transition: background-color 180ms; }
-.abel-page switch:checked, .abel-side switch:checked { background-color: alpha(@abel_accent, 0.4); }
+.abel-tile { background: none; border: none; padding: 0; }
+.abel-outer label.abel-tile-title { color: #eceff4; font-size: 15px; font-weight: 600; margin-bottom: 2px; }
+.abel-outer label.abel-tile-help { color: #6f7786; font-size: 12.5px; margin-bottom: 6px; }
+.abel-tile .abel-page-row { padding: 9px 0; }
+.abel-field { padding: 11px 0; box-shadow: inset 0 1px 0 rgba(255,255,255,0.045); }
+.abel-tile > box > .abel-field:first-child, .abel-tile > box > .abel-page-row:first-child { box-shadow: none; }
+.abel-outer label.abel-badge { font-size: 11px; color: #5d6574; }
+.abel-outer label.abel-badge.amber { color: #c79d57; }
+.abel-outer label.abel-badge.accent { color: @abel_accent; }
+.abel-outer label.abel-badge.help { font-size: 10px; font-weight: 600; color: #5d6574; border-radius: 999px; min-width: 15px; min-height: 15px; padding: 0; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.12); transition: color 140ms ease, box-shadow 140ms ease; }
+.abel-outer label.abel-badge.help:hover { color: @abel_accent; box-shadow: inset 0 0 0 1px alpha(@abel_accent, 0.45); }
+.abel-seg { background-color: rgba(255,255,255,0.035); border: none; border-radius: 10px; padding: 3px; }
+.abel-seg button { background: none; border: none; box-shadow: none; border-radius: 7px; color: #7d8594; font-size: 12.5px; padding: 3px 12px; min-height: 0; transition: background-color 150ms, color 150ms; }
+.abel-seg button:hover { color: #eceff4; }
+.abel-seg button.on { background-color: alpha(@abel_accent, 0.15); color: @abel_accent; }
+.abel-page button.abel-pick { background-image: none; background-color: rgba(255,255,255,0.03); border: none; border-radius: 12px; padding: 10px 13px; box-shadow: none; transition: box-shadow 180ms, background-color 180ms; }
+.abel-page button.abel-pick:hover { background-color: rgba(255,255,255,0.055); }
+.abel-page button.abel-pick.on { background-color: alpha(@abel_accent, 0.1); box-shadow: inset 0 0 0 1px alpha(@abel_accent, 0.45), 0 0 22px -10px @abel_accent; }
+.abel-outer label.abel-pick-title { color: #eceff4; font-size: 13.5px; font-weight: 600; }
+.abel-outer label.abel-row-note.out { color: #c79d57; }
+.abel-page switch, .abel-side switch { background-color: rgba(255,255,255,0.1); border: none; border-radius: 999px; min-width: 36px; min-height: 20px; transition: background-color 180ms; }
+.abel-page switch:checked, .abel-side switch:checked { background-color: alpha(@abel_accent, 0.42); box-shadow: 0 0 14px -5px @abel_accent; }
 .abel-page switch image, .abel-side switch image { color: transparent; }
-.abel-page switch slider, .abel-side switch slider { background-color: #9aa0b2; border: none; box-shadow: none; border-radius: 999px; min-width: 16px; min-height: 16px; margin: 2px; }
-.abel-page switch:checked slider, .abel-side switch:checked slider { background-color: @abel_accent; }
+.abel-page switch slider, .abel-side switch slider { background-color: #8b93a3; border: none; box-shadow: none; border-radius: 999px; min-width: 16px; min-height: 16px; margin: 2px; }
+.abel-page switch:checked slider, .abel-side switch:checked slider { background-color: #f2f5f9; }
 .abel-page scale, .abel-side scale { padding: 6px 0; min-height: 0; }
-.abel-page scale trough, .abel-side scale trough { background-color: #262a35; border: none; border-radius: 2px; min-height: 4px; }
-.abel-page scale highlight, .abel-side scale highlight { background-color: @abel_accent; border: none; border-radius: 2px; min-width: 4px; min-height: 4px; }
-.abel-page scale slider, .abel-side scale slider { background-color: #e8e9ee; border: 2px solid @abel_accent; box-shadow: none; border-radius: 999px; min-width: 10px; min-height: 10px; margin: -5px; }
-.abel-outer label.abel-slider-value { color: #e8e9ee; font-family: monospace; font-size: 12px; }
+.abel-page scale trough, .abel-side scale trough { background-color: rgba(255,255,255,0.09); border: none; border-radius: 2px; min-height: 3px; }
+.abel-page scale highlight, .abel-side scale highlight { background-color: @abel_accent; border: none; border-radius: 2px; min-width: 3px; min-height: 3px; }
+.abel-page scale slider, .abel-side scale slider { background-color: #f2f5f9; border: none; box-shadow: 0 0 0 3px alpha(@abel_accent, 0.28); border-radius: 999px; min-width: 11px; min-height: 11px; margin: -4px; }
+.abel-outer label.abel-slider-value { color: #b4bac6; font-family: 'JetBrainsMono Nerd Font', 'JetBrains Mono', 'Adwaita Mono', monospace; font-size: 12px; }
 .abel-page scale.abel-meter-mark { padding: 11px 0; }
 .abel-page scale.abel-meter-mark trough, .abel-page scale.abel-meter-mark highlight { background: none; }
-.abel-page scale.abel-meter-mark slider { background-color: #e8e9ee; border: 1px solid #0f1117; border-radius: 3px; min-width: 4px; min-height: 20px; margin: -9px -3px; }
+.abel-page scale.abel-meter-mark slider { background-color: #f2f5f9; border: none; box-shadow: none; border-radius: 3px; min-width: 4px; min-height: 20px; margin: -9px -3px; }
 .abel-meter-level { color: @abel_accent; }
-.abel-outer label.abel-badge.help { border-radius: 9px; padding: 0 6px; color: #aeb3c2; }
-.abel-outer label.abel-badge.help:hover { color: @abel_accent; border-color: alpha(@abel_accent, 0.5); }
-.abel-saved { background-color: alpha(@abel_accent, 0.08); border: 1px solid alpha(@abel_accent, 0.3); border-radius: 10px; padding: 4px 10px; }
-.abel-brow { background-color: #15171d; border: 1px solid #262a35; border-radius: 10px; padding: 7px 14px; transition: border-color 150ms, background-color 150ms; }
-.abel-brow:hover { background-color: #181b22; }
-.abel-brow.green.chosen { border-color: #4df28c; }
-.abel-brow.blue.chosen { border-color: #4d9eff; }
-.abel-brow.red.chosen { border-color: #ff4d57; }
-.abel-brow.plain.chosen { border-color: #8d92a3; }
-.abel-outer label.abel-inuse { font-size: 9px; letter-spacing: 1px; font-weight: bold; }
+.abel-saved { background-color: alpha(@abel_accent, 0.08); border: none; border-radius: 10px; padding: 4px 12px; }
+.abel-brow { background-color: transparent; border: none; border-radius: 11px; padding: 9px 12px; margin: 0 -12px; transition: background-color 150ms; }
+.abel-brow:hover { background-color: rgba(255,255,255,0.035); }
+.abel-brow.chosen { background-color: rgba(255,255,255,0.05); }
+.abel-brow.green.chosen { box-shadow: inset 2px 0 0 #4df28c; }
+.abel-brow.blue.chosen { box-shadow: inset 2px 0 0 #4d9eff; }
+.abel-brow.red.chosen { box-shadow: inset 2px 0 0 #ff4d57; }
+.abel-brow.plain.chosen { box-shadow: inset 2px 0 0 #7d8594; }
+.abel-outer label.abel-inuse { font-size: 11px; }
 .abel-outer .abel-brow.green label.abel-inuse { color: #4df28c; }
 .abel-outer .abel-brow.blue label.abel-inuse { color: #4d9eff; }
 .abel-outer .abel-brow.red label.abel-inuse { color: #ff4d57; }
-.abel-outer label.abel-card-title { color: #e8e9ee; font-size: 13px; font-weight: bold; }
-.abel-outer label.abel-card-sub { color: #8d92a3; font-family: monospace; font-size: 12px; }
-.abel-outer label.abel-day { color: #8d92a3; font-size: 10px; font-weight: bold; letter-spacing: 1px; margin-top: 6px; }
-.abel-stat { background-color: #15171d; border: 1px solid #262a35; border-radius: 14px; padding: 11px 14px; }
-.abel-outer label.abel-stat-label { color: #8d92a3; font-size: 10px; letter-spacing: 1px; }
-.abel-outer label.abel-stat-figure { color: #e8e9ee; font-size: 21px; font-weight: bold; }
+.abel-outer label.abel-card-title { color: #eceff4; font-size: 13.5px; font-weight: 600; }
+.abel-outer label.abel-card-sub { color: #7d8594; font-family: 'JetBrainsMono Nerd Font', 'JetBrains Mono', 'Adwaita Mono', monospace; font-size: 12px; }
+.abel-outer label.abel-day { color: #7d8594; font-size: 12px; font-weight: 600; margin-top: 10px; margin-bottom: 2px; }
+.abel-stat { background-color: rgba(255,255,255,0.028); border: none; border-radius: 14px; padding: 13px 16px; }
+.abel-outer label.abel-stat-label { color: #7d8594; font-size: 12px; }
+.abel-outer label.abel-stat-figure { color: #eceff4; font-size: 22px; font-weight: 600; }
 .abel-page progressbar.abel-meter { margin-top: 6px; }
-.abel-page progressbar.abel-meter trough { background-color: #262a35; border: none; border-radius: 2px; min-height: 3px; }
+.abel-page progressbar.abel-meter trough { background-color: rgba(255,255,255,0.09); border: none; border-radius: 2px; min-height: 3px; }
 .abel-page progressbar.abel-meter progress { background-color: @abel_accent; border: none; border-radius: 2px; min-height: 3px; }
-.abel-page button.abel-fchip, .abel-studio button.abel-fchip { background-image: none; background-color: transparent; color: #8d92a3; border: 1px solid #262a35; border-radius: 999px; padding: 2px 12px; min-height: 0; font-size: 12px; box-shadow: none; }
-.abel-page button.abel-fchip:hover { color: @abel_accent; border-color: alpha(@abel_accent, 0.38); }
-.abel-page button.abel-fchip.on { color: @abel_accent; border-color: alpha(@abel_accent, 0.38); background-color: alpha(@abel_accent, 0.14); }
-.abel-timeline .abel-page-row { padding: 5px 10px; border-bottom: none; border-radius: 9px; }
-.abel-timeline .abel-page-row:hover { background-color: #15171d; }
-.abel-outer label.abel-row-when { color: #6c7182; font-family: monospace; font-size: 11px; }
-.abel-outer label.abel-row-result { color: #8d92a3; font-size: 11px; }
-.abel-outer .abel-page-row.warn label.abel-row-result { color: #ffb347; }
-.abel-outer label.abel-row-more { color: #8d92a3; font-family: monospace; font-size: 11px; padding: 2px 0 2px 0; }
+.abel-page button.abel-fchip, .abel-studio button.abel-fchip { background-image: none; background-color: rgba(255,255,255,0.04); color: #7d8594; border: none; border-radius: 999px; padding: 3px 13px; min-height: 0; font-size: 12.5px; box-shadow: none; transition: background-color 140ms ease, color 140ms ease; }
+.abel-page button.abel-fchip:hover { color: #eceff4; }
+.abel-page button.abel-fchip.on { color: @abel_accent; background-color: alpha(@abel_accent, 0.14); }
+.abel-timeline .abel-page-row { padding: 6px 10px; margin: 0 -10px; box-shadow: none; border-radius: 9px; }
+.abel-timeline .abel-page-row:hover { background-color: rgba(255,255,255,0.035); }
+.abel-outer label.abel-row-when { color: #5d6574; font-family: 'JetBrainsMono Nerd Font', 'JetBrains Mono', 'Adwaita Mono', monospace; font-size: 11.5px; }
+.abel-outer label.abel-row-result { color: #7d8594; font-size: 12px; }
+.abel-outer .abel-page-row.warn label.abel-row-result { color: #e9b866; }
+.abel-outer label.abel-row-more { color: #7d8594; font-family: 'JetBrainsMono Nerd Font', 'JetBrains Mono', 'Adwaita Mono', monospace; font-size: 11.5px; padding: 2px 0 2px 0; }
 .abel-outer label.abel-mark { font-size: 9px; }
 .abel-outer label.abel-mark.green { color: #4df28c; }
 .abel-outer label.abel-mark.blue { color: #4d9eff; }
 .abel-outer label.abel-mark.violet { color: #b48cff; }
-.abel-outer label.abel-mark.white { color: #e8e9ee; }
-.abel-outer label.abel-mark.amber { color: #ffb347; }
-.abel-outer label.abel-mark.off { color: #4a4f5e; }
-.abel-outer label.abel-key { color: #e8e9ee; font-family: monospace; font-size: 11px; background-color: #0c0d11; border: 1px solid #262a35; border-bottom-width: 2px; border-radius: 6px; padding: 0 7px; }
-.abel-headline { padding: 2px 2px 8px 2px; border-bottom: 1px solid #262a35; }
-.abel-outer label.abel-bar-title { color: #e8e9ee; font-family: monospace; font-size: 12px; }
-.abel-outer label.abel-pill { color: #8d92a3; font-family: monospace; font-size: 11px; border: 1px solid #262a35; border-radius: 999px; padding: 0 9px; }
-.abel-page button.act.on { border-color: alpha(@abel_accent, 0.38); color: @abel_accent; background-color: alpha(@abel_accent, 0.14); }
-.abel-side { padding: 0 0 8px 0; }
-.abel-side .abel-field { padding: 9px 0; }
+.abel-outer label.abel-mark.white { color: #eceff4; }
+.abel-outer label.abel-mark.amber { color: #e9b866; }
+.abel-outer label.abel-mark.off { color: #4d5462; }
+.abel-outer .abel-page label.abel-key { color: #b4bac6; font-family: 'JetBrainsMono Nerd Font', 'JetBrains Mono', 'Adwaita Mono', monospace; font-size: 11px; background-color: rgba(255,255,255,0.06); border: none; border-radius: 6px; padding: 1px 7px; }
+.abel-headline { padding: 2px 0 12px 0; box-shadow: inset 0 -1px 0 rgba(255,255,255,0.045); }
+.abel-outer label.abel-bar-title { color: #eceff4; font-size: 14px; font-weight: 600; }
+.abel-outer label.abel-pill { color: #7d8594; font-size: 12px; background-color: rgba(255,255,255,0.04); border: none; border-radius: 999px; padding: 1px 10px; }
+.abel-page button.act.on { color: @abel_accent; background-color: alpha(@abel_accent, 0.14); }
+.abel-side { padding: 4px 4px 8px 4px; }
+.abel-side .abel-field { padding: 10px 0; }
 .abel-chips { padding: 0; }
 .abel-chips flowboxchild { padding: 0; min-width: 0; }
-.abel-chip { border: 1px solid #262a35; border-radius: 999px; padding: 0 2px 0 10px; }
-.abel-chip label { color: #e8e9ee; font-size: 12px; }
-.abel-chip button { background: none; border: none; box-shadow: none; color: #8d92a3; padding: 0 6px; min-height: 0; min-width: 0; }
-.abel-chip button:hover { color: #ff8a80; }
-.abel-page entry.abel-chip-add { border-style: dashed; border-radius: 999px; min-height: 22px; font-size: 12px; padding: 0 10px; }
-.abel-fold > title { color: #8d92a3; }
-.abel-outer label.abel-fold-title { color: @abel_accent; font-size: 11px; font-weight: bold; letter-spacing: 1px; }
-.abel-outer label.abel-page-said { color: @abel_accent; font-size: 12px; padding: 3px 8px; }
+.abel-chip { background-color: rgba(255,255,255,0.05); border: none; border-radius: 999px; padding: 1px 2px 1px 11px; }
+.abel-chip label { color: #dfe3ea; font-size: 12.5px; }
+.abel-chip button { background: none; border: none; box-shadow: none; color: #5d6574; padding: 0 6px; min-height: 0; min-width: 0; }
+.abel-chip button:hover { color: #e9b866; }
+.abel-page entry.abel-chip-add { border-radius: 999px; min-height: 22px; font-size: 12.5px; padding: 0 11px; }
+.abel-fold > title { color: #7d8594; }
+.abel-outer label.abel-fold-title { color: #eceff4; font-size: 15px; font-weight: 600; }
+.abel-outer label.abel-page-said { color: @abel_accent; font-size: 12.5px; padding: 3px 0; }
 ";
 
 fn label(text: &str, class: &str, chars: i32) -> gtk::Label {
@@ -303,7 +307,7 @@ fn badge(text: &str, class: &str, tip: &str) -> gtk::Label {
 
 /// One setting: its name, what it is now, and the control that fits it (`pages::control_of`).
 /// A control only reports the new value; whether it may be set is the core's decision.
-fn field(field: &Field, chars: i32, narrow: bool, tell: &Tell) -> gtk::Box {
+fn field(field: &Field, group: &str, chars: i32, narrow: bool, tell: &Tell) -> gtk::Box {
     let whole = gtk::Box::new(gtk::Orientation::Vertical, 6);
     whole.add_css_class("abel-field");
     let head = gtk::Box::new(gtk::Orientation::Horizontal, 12);
@@ -311,23 +315,27 @@ fn field(field: &Field, chars: i32, narrow: bool, tell: &Tell) -> gtk::Box {
     words.set_hexpand(true);
     words.set_valign(gtk::Align::Center);
     let name = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    name.append(&label(&field.label, "abel-row-text", chars / 2));
+    if !field.label.trim().eq_ignore_ascii_case(group.trim()) {
+        name.append(&label(&field.label, "abel-row-text", chars / 2)); // a setting named like its group does not say the name twice
+    }
     for one in &field.badges {
         match one.as_str() {
-            "asks_first" => name.append(&badge("ASKS FIRST", "amber", &field.asks)),
-            "restart" => name.append(&badge("NEEDS A RESTART", "", "Takes effect when the voice service restarts.")),
+            "asks_first" => name.append(&badge("asks first", "amber", &field.asks)),
+            "restart" => name.append(&badge("after a restart", "", "Takes effect when the voice service restarts.")),
             _ => {}
         }
     }
     if field.unset {
-        name.append(&badge("DEFAULT", "", "Nothing is set here: the default holds. Change it to set a value of your own."));
+        name.append(&badge("default", "", "Nothing is set here: the default holds. Change it to set a value of your own."));
     }
-    if !field.explain.is_empty() {
-        name.append(&badge("?", "help", &field.explain));
+    // One short line under the name; whatever is longer waits behind the "?".
+    let (line, more) = pages::short_help(&field.help, &field.explain, pages::HELP_LINE);
+    if !more.is_empty() {
+        name.append(&badge("?", "help", &more));
     }
     words.append(&name);
-    if !field.help.is_empty() {
-        words.append(&label(&field.help, "abel-row-note", chars / 2));
+    if !line.is_empty() {
+        words.append(&label(&line, "abel-row-note", chars * 6 / 10));
     }
     head.append(&words);
     whole.append(&head);
@@ -579,6 +587,9 @@ const SLIDER_STILL_MS: u64 = 400;
 
 const FIELD: &str = "field:";
 
+/// How wide a page of settings is: one column to read down.
+pub const COLUMN: i32 = 720;
+
 /// Every setting field on a page that takes typed text, with what stands in it now.
 fn text_fields(root: &gtk::Widget, found: &mut Vec<(String, gtk::Widget)>) {
     if let Some(id) = root.widget_name().strip_prefix(FIELD) {
@@ -655,7 +666,7 @@ fn contents(block: &Block, chars: i32, tell: &Tell) -> gtk::Box {
         page.append(&text);
     }
     for one in &block.fields {
-        page.append(&field(one, chars, false, tell));
+        page.append(&field(one, &block.title, chars, false, tell));
     }
     if block.look == "chips" {
         let all: Vec<PageAction> = block.rows.iter().flat_map(|row| row.actions.clone()).collect();
@@ -692,6 +703,24 @@ fn contents(block: &Block, chars: i32, tell: &Tell) -> gtk::Box {
     page
 }
 
+/// A group's heading: its title, and its help as one short line, or behind a "?" when it is longer.
+fn heading(into: &gtk::Box, title: &str, help: &str, chars: i32) {
+    let (line, more) = pages::short_help(help, "", 2 * pages::HELP_LINE);
+    if !title.is_empty() {
+        let head = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        head.append(&label(title, "abel-tile-title", chars));
+        if !more.is_empty() {
+            head.append(&badge("?", "help", &more));
+        }
+        into.append(&head);
+    } else if !more.is_empty() {
+        into.append(&label(&more, "abel-tile-help", chars)); // no title to hang a "?" on: said in full
+    }
+    if !line.is_empty() {
+        into.append(&label(&line, "abel-tile-help", chars));
+    }
+}
+
 /// One block as a tile: its title, a line of help, and what is in it (closed to one line when
 /// the block comes folded).
 fn tile(block: &Block, chars: i32, open: &dyn Fn(&str) -> bool, tell: &Tell) -> gtk::Widget {
@@ -704,7 +733,7 @@ fn tile(block: &Block, chars: i32, open: &dyn Fn(&str) -> bool, tell: &Tell) -> 
             // A day of events: a heading and its lines, on the page itself.
             let day = gtk::Box::new(gtk::Orientation::Vertical, 2);
             day.add_css_class("abel-timeline");
-            day.append(&label(&block.title.to_uppercase(), "abel-day", chars));
+            day.append(&label(&block.title, "abel-day", chars));
             for one in &block.rows {
                 day.append(&row(one, chars, tell));
             }
@@ -753,12 +782,7 @@ fn tile(block: &Block, chars: i32, open: &dyn Fn(&str) -> bool, tell: &Tell) -> 
         tile.append(&fold);
         return tile.upcast();
     }
-    if !block.title.is_empty() {
-        tile.append(&label(&block.title, "abel-tile-title", chars));
-    }
-    if !block.help.is_empty() {
-        tile.append(&label(&block.help, "abel-tile-help", chars));
-    }
+    heading(&tile, &block.title, &block.help, chars);
     tile.append(&inside);
     tile.upcast()
 }
@@ -804,7 +828,8 @@ pub fn carried(old: &gtk::Widget, new: &gtk::Widget) -> bool {
 /// whose own blocks are shown, `own` are rows the avatar adds itself (her behaviour), `said` the
 /// last thing that happened on this page (a command's answer).
 #[allow(clippy::too_many_arguments)]
-pub fn build(blocks: &[Block], chosen: &str, own: &[Row], said: &str, undo: bool, side_open: bool, chars: i32, open: &dyn Fn(&str) -> bool, tell: &Tell) -> gtk::Box {
+#[allow(clippy::too_many_arguments)]
+pub fn build(blocks: &[Block], chosen: &str, own: &[Row], said: &str, undo: bool, side_open: bool, column: bool, chars: i32, open: &dyn Fn(&str) -> bool, tell: &Tell) -> gtk::Box {
     let whole = gtk::Box::new(gtk::Orientation::Vertical, 8);
     whole.add_css_class("abel-page");
     if !said.is_empty() {
@@ -830,9 +855,12 @@ pub fn build(blocks: &[Block], chosen: &str, own: &[Row], said: &str, undo: bool
     let layouts: Vec<&str> = shown.iter().map(|block| block.layout.as_str()).collect();
     let grid = gtk::Grid::new();
     grid.set_column_homogeneous(true);
-    grid.set_column_spacing(14);
-    grid.set_row_spacing(14);
-    for (line, row) in pages::tile_rows(&layouts).into_iter().enumerate() {
+    grid.set_column_spacing(44);
+    grid.set_row_spacing(30);
+    if column {
+        whole.add_css_class("column"); // its side margins are set by the window, which knows its width
+    }
+    for (line, row) in pages::tile_rows(&layouts, column).into_iter().enumerate() {
         let mut column = 0;
         for (at, span) in row {
             let room = (chars * i32::from(span) / 12 - 6).max(24);
@@ -912,7 +940,7 @@ pub fn side(blocks: &[Block], tell: &Tell) -> Option<gtk::Box> {
             whole.append(&label(&block.help, "abel-tile-help", 36));
         }
         for one in &block.fields {
-            whole.append(&field(one, 72, true, tell));
+            whole.append(&field(one, "", 72, true, tell));
         }
     }
     Some(whole)
@@ -926,12 +954,7 @@ fn cards(block: &Block, chosen: &str, chars: i32, tell: &Tell) -> gtk::Widget {
     if block.look == "stats" && !block.title.is_empty() {
         whole.add_css_class("abel-tile"); // figures with a title are a tile; bare ones are tiles each
     }
-    if !block.title.is_empty() {
-        whole.append(&label(&block.title, "abel-tile-title", chars));
-    }
-    if !block.help.is_empty() {
-        whole.append(&label(&block.help, "abel-tile-help", chars));
-    }
+    heading(&whole, &block.title, &block.help, chars);
     if block.look == "stats" {
         let line = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         line.set_homogeneous(true);
@@ -940,7 +963,7 @@ fn cards(block: &Block, chosen: &str, chars: i32, tell: &Tell) -> gtk::Widget {
             if block.title.is_empty() {
                 one.add_css_class("abel-stat");
             }
-            one.append(&label(&card.title.to_uppercase(), "abel-stat-label", 30));
+            one.append(&label(&card.title, "abel-stat-label", 30));
             let figure = gtk::Box::new(gtk::Orientation::Horizontal, 8);
             let big = gtk::Label::new(Some(&card.sub));
             big.add_css_class("abel-stat-figure");
@@ -965,7 +988,7 @@ fn cards(block: &Block, chosen: &str, chars: i32, tell: &Tell) -> gtk::Widget {
     }
     for (group, of) in pages::card_groups(&block.cards) {
         if !group.is_empty() {
-            whole.append(&label(&group.to_uppercase(), "abel-day", chars));
+            whole.append(&label(&group, "abel-day", chars));
         }
         for at in of {
             let card = &block.cards[at];
@@ -989,10 +1012,10 @@ fn cards(block: &Block, chosen: &str, chars: i32, tell: &Tell) -> gtk::Widget {
                 label.set_ellipsize(gtk::pango::EllipsizeMode::End);
                 label
             };
-            one.append(&fixed(if card.current { "IN USE" } else { "" }, "abel-inuse", 7));
+            one.append(&fixed(if card.current { "in use" } else { "" }, "abel-inuse", 7));
             one.append(&fixed(&card.title, "abel-card-title", 16));
             one.append(&fixed(&card.sub, "abel-card-sub", 28));
-            let facts = gtk::Label::new(Some(&card.badges.join(" · ")));
+            let facts = gtk::Label::new(Some(&card.badges.join("   ")));
             facts.add_css_class("abel-row-note");
             facts.set_xalign(0.0);
             facts.set_hexpand(true);

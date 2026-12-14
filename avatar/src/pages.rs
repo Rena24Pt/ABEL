@@ -328,10 +328,36 @@ pub fn chips_with(field: &Field, item: &str) -> Option<Value> {
     list_with(&chips_of(field), item).map(|items| list_value(&items))
 }
 
+/// A setting says at most one short line under its name; anything longer waits behind its "?".
+pub const HELP_LINE: usize = 58;
+
+/// What stands under a name, and what the "?" beside it says: the help's first sentence when it
+/// is short (without its full stop), and the rest of the help together with the longer explanation.
+pub fn short_help(help: &str, explain: &str, limit: usize) -> (String, String) {
+    let help = help.trim();
+    let (first, rest) = match help.find(". ") {
+        Some(at) => (&help[..at], help[at + 2..].trim()),
+        None => (help.strip_suffix('.').unwrap_or(help), ""),
+    };
+    let fits = !first.is_empty() && first.chars().count() <= limit;
+    let (line, kept) = if fits { (first.to_string(), rest) } else { (String::new(), help) };
+    let more: Vec<&str> = [kept, explain.trim()].into_iter().filter(|part| !part.is_empty()).collect();
+    (line, more.join("\n\n"))
+}
+
+/// Is this page one column to read down, in the middle? Pages of settings and lists are; pages of
+/// figures and long lines (the server, the log, the direct chat's top line) take the window's width.
+pub fn one_column(tab: Tab) -> bool {
+    !matches!(tab, Tab::Chat | Tab::Server | Tab::Log | Tab::Direct)
+}
+
 /// Blocks as rows of tiles on twelve columns: each block's index and how many columns it takes.
 /// "wide" is a row of its own; a "major" (7) and a "minor" (5) share one; what is left alone in
 /// a row takes all of it, and tiles that do not fill their row share it evenly.
-pub fn tile_rows(layouts: &[&str]) -> Vec<Vec<(usize, u8)>> {
+pub fn tile_rows(layouts: &[&str], one_column: bool) -> Vec<Vec<(usize, u8)>> {
+    if one_column {
+        return (0..layouts.len()).map(|at| vec![(at, 12)]).collect();
+    }
     let span = |layout: &str| match layout {
         "major" => 7u8,
         "minor" => 5,
@@ -664,13 +690,13 @@ mod tests {
 
     #[test]
     fn tiles_fill_rows_of_twelve() {
-        assert_eq!(tile_rows(&["major", "minor", "major", "minor", "wide"]), vec![vec![(0, 7), (1, 5)], vec![(2, 7), (3, 5)], vec![(4, 12)]]);
-        assert_eq!(tile_rows(&["minor", "wide"]), vec![vec![(0, 12)], vec![(1, 12)]]);
-        assert_eq!(tile_rows(&["hologram"]), vec![vec![(0, 12)]]);
-        assert_eq!(tile_rows(&["minor", "major"]), vec![vec![(0, 5), (1, 7)]]);
-        assert_eq!(tile_rows(&["major", "major"]), vec![vec![(0, 12)], vec![(1, 12)]]);
-        assert_eq!(tile_rows(&["minor", "minor", "minor"]), vec![vec![(0, 6), (1, 6)], vec![(2, 12)]]);
-        assert!(tile_rows(&[]).is_empty());
+        assert_eq!(tile_rows(&["major", "minor", "major", "minor", "wide"], false), vec![vec![(0, 7), (1, 5)], vec![(2, 7), (3, 5)], vec![(4, 12)]]);
+        assert_eq!(tile_rows(&["minor", "wide"], false), vec![vec![(0, 12)], vec![(1, 12)]]);
+        assert_eq!(tile_rows(&["hologram"], false), vec![vec![(0, 12)]]);
+        assert_eq!(tile_rows(&["minor", "major"], false), vec![vec![(0, 5), (1, 7)]]);
+        assert_eq!(tile_rows(&["major", "major"], false), vec![vec![(0, 12)], vec![(1, 12)]]);
+        assert_eq!(tile_rows(&["minor", "minor", "minor"], false), vec![vec![(0, 6), (1, 6)], vec![(2, 12)]]);
+        assert!(tile_rows(&[], false).is_empty());
     }
 
     #[test]
@@ -787,5 +813,26 @@ mod tests {
         assert_eq!(chip_lines(&[5, 5, 5], 20), vec![vec![0, 1], vec![2]]);
         assert_eq!(chip_lines(&[50], 10), vec![vec![0]]); // one that is too long still gets its line
         assert!(chip_lines(&[], 10).is_empty());
+    }
+
+    #[test]
+    fn a_setting_says_one_short_line_and_keeps_the_rest_for_the_question_mark() {
+        assert_eq!(short_help("In hertz: 150 (low) to 800 (high).", "", 58), ("In hertz: 150 (low) to 800 (high)".to_string(), String::new()));
+        assert_eq!(short_help("Short one. And a second sentence that says more.", "Why it matters.", 58),
+                   ("Short one".to_string(), "And a second sentence that says more.\n\nWhy it matters.".to_string()));
+        let long = "On: the microphone is listened to all the time, on this PC only, for her three phrases. Off: only the key.";
+        assert_eq!(short_help(long, "", 58), (String::new(), long.to_string()));
+        assert_eq!(short_help(long, "More.", 58), (String::new(), format!("{long}\n\nMore.")));
+        assert_eq!(short_help("", "Only this.", 58), (String::new(), "Only this.".to_string()));
+        assert_eq!(short_help("  ", " ", 58), (String::new(), String::new()));
+        assert_eq!(short_help("Größe über alles.", "", 5), (String::new(), "Größe über alles.".to_string())); // counted in characters, cut nowhere
+    }
+
+    #[test]
+    fn pages_of_settings_are_one_column() {
+        assert!(one_column(Tab::Voice) && one_column(Tab::Privacy) && one_column(Tab::Brains) && one_column(Tab::Memory) && one_column(Tab::About));
+        assert!(!one_column(Tab::Server) && !one_column(Tab::Log) && !one_column(Tab::Direct) && !one_column(Tab::Chat));
+        assert_eq!(tile_rows(&["major", "minor", "wide"], true), vec![vec![(0, 12)], vec![(1, 12)], vec![(2, 12)]]);
+        assert!(tile_rows(&[], true).is_empty());
     }
 }
