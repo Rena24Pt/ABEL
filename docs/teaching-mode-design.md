@@ -63,8 +63,8 @@ Three things make it more than a prompt:
 |---|---|
 | Goal | One or two sentences, the owner's words. |
 | Material | Files the owner added: PDF, Markdown, plain text, images. Optional. |
-| Plan | Up to 40 steps. Each has a title, one line on why it is needed, and the steps it needs first. |
-| Step state | not reached, measuring, teaching, checked (with the date), to repair. |
+| Plan | Up to 40 steps. Each has a title, one line on why it is needed, the steps it needs first, and where in the material it is taught (required when there is material). |
+| Step state | not reached, known (measured), assumed (not asked; below a known step), teaching, checked (with the date), to repair. |
 | Records | Propositions, chains, confusions; each belongs to a step. Up to 400 per course, 300 characters each. |
 | Sessions | Saved chats of the course: lessons and practice sessions. |
 | Teacher | The brain that teaches it. The local one unless the owner chooses another; or another brain for the plan only. |
@@ -76,13 +76,31 @@ summary of older turns and deletion work as they do today.
 
 ## How a course starts
 
+The first probe (2026-12-14) showed that the local model plans well and judges answers well, but does not steer
+its own questioning: it stopped after one to three questions and guessed about what it had not asked. So the
+plan comes first, and the core steers the measuring.
+
 1. `/course new` asks for a title and the goal. Material can be added now or later.
-2. **Measuring.** She asks short questions that work backwards from the goal: can the owner already do the
-   goal itself, then what it rests on, then what that rests on, until the answers are solid. Free answers,
-   typed or spoken; "I don't know" is an answer. At most 12 questions.
-3. **The plan.** From what she found she proposes the steps from where the owner stands to the goal. It is
-   shown as a card and on the page; the owner says yes, or says what to change.
-4. The first lesson starts at the first step whose needed steps are all checked.
+2. **The plan.** From the goal and the material's outline she proposes the steps to the goal, each with where
+   in the material it is taught (required: a step without a place in the material is refused, unless the
+   course has no material). It is shown as a card and on the page; the owner says yes, or says what to change.
+3. **Measuring, steered by the core.** The core walks the plan from the goal backwards. For each step it has
+   her ask one question that only someone who understands the step can answer (never yes/no, no teaching, no
+   hints), and she judges the answer. Then fixed rules decide:
+   - **Answered well:** the step is known. The steps it needs are assumed known, after one **spot-check**: a
+     question on the nearest of them not yet asked. If the spot-check fails, the assumption is dropped and
+     measuring goes on down that branch, step by step.
+   - **Not answered well** ("partly" counts as not): the step is to be taught, and each step it needs is
+     measured in turn.
+   - A step is only ever marked by an answer. A step nobody asked about is "assumed" (below a known step whose
+     spot-check passed), shown as such on the page, and the owner can mark it either way.
+   "I don't know" is an answer. The owner can stop the measuring at any time: what was not asked is then taught.
+4. The first lesson starts at the first step to be taught whose needed steps are all known or assumed.
+
+**A large body of material is planned in two levels.** Forty steps cannot each be one lesson when the notes
+run to hundreds of pages. The course's plan is then made of units, from the outline (files and headings);
+when a unit is reached, its own steps are planned from its text. (See the probe's second run for how the
+plan held on real notes.)
 
 ## A lesson
 
