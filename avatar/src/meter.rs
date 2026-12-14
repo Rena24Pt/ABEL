@@ -182,6 +182,7 @@ pub fn build(field: &Field, highest: f64, set: Rc<dyn Fn(Value)>) -> gtk::Box {
     let (take, leave) = (gtk::Button::new(), gtk::Button::with_label("Keep mine"));
     for button in [&take, &leave] {
         button.add_css_class("act");
+        button.add_css_class(if std::ptr::eq(button, &leave) { "quiet" } else { "secondary" });
         button.set_focus_on_click(false);
         button.set_valign(gtk::Align::Start);
         button.set_visible(false);

@@ -361,6 +361,64 @@ pub fn one_column(tab: Tab) -> bool {
     !matches!(tab, Tab::Chat | Tab::Server | Tab::Log | Tab::Direct)
 }
 
+/// The kinds of button, everywhere in the window. One primary per view at most.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    /// Filled with the brain's colour: the one thing this view is for.
+    Primary,
+    /// A quiet surface with an edge: an ordinary action.
+    Secondary,
+    /// Words only: going back, undoing, showing more.
+    Quiet,
+    /// Takes something away: quiet, red under the pointer, and asked once more.
+    Danger,
+}
+
+impl Kind {
+    pub fn class(self) -> &'static str {
+        match self {
+            Kind::Primary => "primary",
+            Kind::Secondary => "secondary",
+            Kind::Quiet => "quiet",
+            Kind::Danger => "danger",
+        }
+    }
+}
+
+/// Words that only move about or take a step back: never more than quiet.
+const QUIET: [&str; 14] = ["back", "undo", "reset", "close", "previous", "next", "show all", "web page", "open its page", "copy", "stop", "cancel", "keep mine", "default"];
+
+/// How an action is drawn: what the core says, else by what it does.
+pub fn kind_of(action: &Action) -> Kind {
+    match action.kind.as_str() {
+        "primary" => Kind::Primary,
+        "quiet" => Kind::Quiet,
+        "danger" => Kind::Danger,
+        "secondary" => Kind::Secondary,
+        _ if action.sure => Kind::Danger,
+        _ if QUIET.contains(&action.label.trim().to_lowercase().as_str()) => Kind::Quiet,
+        _ => Kind::Secondary,
+    }
+}
+
+/// The picture a button carries before its words, by the system's symbolic names.
+pub fn icon_of(action: &Action) -> Option<&'static str> {
+    let label = action.label.trim().to_lowercase();
+    match kind_of(action) {
+        Kind::Danger => Some("user-trash-symbolic"),
+        _ if label == "undo" => Some("edit-undo-symbolic"),
+        _ if label == "back" => Some("go-previous-symbolic"),
+        _ if label.starts_with("add ") || label.starts_with("new ") => Some("list-add-symbolic"),
+        _ => None,
+    }
+}
+
+/// Whether a typed field is sent when it is left (and on Enter), with no button beside it: every one
+/// but a change that asks first, whose question must not come up from a click elsewhere.
+pub fn saves_itself(field: &Field) -> bool {
+    !field.badges.iter().any(|badge| badge == "asks_first")
+}
+
 /// Blocks as rows of tiles on twelve columns: each block's index and how many columns it takes.
 /// "wide" is a row of its own; a "major" (7) and a "minor" (5) share one; what is left alone in
 /// a row takes all of it, and tiles that do not fill their row share it evenly.
@@ -566,6 +624,19 @@ mod tests {
         };
         assert_eq!(besides_the_download(&page("1 GB of 20 GB")), besides_the_download(&page("2 GB of 20 GB")));
         assert_ne!(besides_the_download(&page("1 GB")), besides_the_download(&page("1 GB")[..1]));
+    }
+
+    #[test]
+    fn a_button_is_one_of_four_kinds() {
+        let act = |label: &str, sure: bool, kind: &str| Action { label: label.to_string(), sure, kind: kind.to_string(), ..Default::default() };
+        assert_eq!((kind_of(&act("Load qwen4", false, "")), kind_of(&act("Forget", true, "")), kind_of(&act(" Undo ", false, "")), kind_of(&act("Back", false, ""))),
+                   (Kind::Secondary, Kind::Danger, Kind::Quiet, Kind::Quiet));
+        assert_eq!((kind_of(&act("Back", false, "primary")), kind_of(&act("Forget", true, "secondary")), kind_of(&act("x", false, "nonsense"))), (Kind::Primary, Kind::Secondary, Kind::Secondary));
+        assert_eq!((icon_of(&act("Forget", true, "")), icon_of(&act("Add a fact", false, "")), icon_of(&act("Load", false, "")), icon_of(&act("Undo", false, ""))),
+                   (Some("user-trash-symbolic"), Some("list-add-symbolic"), None, Some("edit-undo-symbolic")));
+        assert_eq!((Kind::Primary.class(), Kind::Danger.class()), ("primary", "danger"));
+        let field = |badges: &[&str]| Field { badges: badges.iter().map(|b| b.to_string()).collect(), ..Default::default() };
+        assert!(saves_itself(&field(&[])) && saves_itself(&field(&["restart"])) && !saves_itself(&field(&["asks_first"])));
     }
 
     #[test]

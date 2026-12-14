@@ -54,13 +54,32 @@ pub const CSS: &str = "
 .abel-page-row { padding: 9px 0; box-shadow: inset 0 1px 0 rgba(255,255,255,0.045); }
 .abel-outer label.abel-row-text { color: #dfe3ea; font-size: 13.5px; }
 .abel-outer label.abel-row-note { color: #6f7786; font-size: 12px; }
-.abel-page button.act, .abel-side button.act, .abel-page button.pick { background-image: none; background-color: rgba(255,255,255,0.045); color: #b4bac6; border: none; border-radius: 9px; padding: 3px 12px; min-height: 0; font-size: 12px; box-shadow: none; transition: background-color 140ms ease, color 140ms ease; }
+.abel-page button.act, .abel-side button.act { background-image: none; background-color: rgba(255,255,255,0.045); color: #eceff4; border: none; border-radius: 9px; padding: 0 13px; min-height: 28px; font-size: 12.5px; font-weight: 500; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.10); outline: none; transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease; }
+.abel-page button.act:active, .abel-side button.act:active { background-color: rgba(255,255,255,0.03); }
+.abel-page button.act:focus-visible, .abel-side button.act:focus-visible { box-shadow: inset 0 0 0 1px alpha(@abel_accent, 0.7), 0 0 0 3px alpha(@abel_accent, 0.18); }
+.abel-page button.act:disabled, .abel-side button.act:disabled { opacity: 0.38; }
+.abel-page button.act image, .abel-side button.act image { -gtk-icon-size: 14px; margin-right: 6px; }
+.abel-page button.act.only image { margin-right: 0; }
+.abel-page button.act.primary, .abel-side button.act.primary { background-color: @abel_accent; color: #04120b; font-weight: 600; box-shadow: 0 0 18px -8px @abel_accent; }
+.abel-page button.act.primary:hover, .abel-side button.act.primary:hover { background-color: shade(@abel_accent, 1.14); color: #04120b; box-shadow: 0 0 22px -5px @abel_accent; }
+.abel-page button.act.primary:active, .abel-side button.act.primary:active { background-color: shade(@abel_accent, 0.84); box-shadow: none; }
+.abel-page button.act.quiet, .abel-side button.act.quiet { background-color: transparent; color: #b4bac6; box-shadow: none; padding: 0 9px; }
+.abel-page button.act.quiet:hover, .abel-side button.act.quiet:hover { background-color: rgba(255,255,255,0.06); color: #eceff4; }
+.abel-page button.act.danger, .abel-side button.act.danger { background-color: transparent; color: #7d8594; box-shadow: none; padding: 0 9px; }
+.abel-page button.act.danger:hover, .abel-side button.act.danger:hover { background-color: alpha(#ff6b6b, 0.13); color: #ff6b6b; }
+.abel-page button.act.danger.sure, .abel-side button.act.danger.sure { background-color: alpha(#ff6b6b, 0.18); color: #ff6b6b; box-shadow: inset 0 0 0 1px alpha(#ff6b6b, 0.45); }
+.abel-page button.pick { background-image: none; background-color: rgba(255,255,255,0.045); color: #b4bac6; border: none; border-radius: 9px; padding: 3px 12px; min-height: 0; font-size: 12px; box-shadow: none; transition: background-color 140ms ease, color 140ms ease; }
+.abel-outer image.abel-asks { color: #c79d57; -gtk-icon-size: 13px; opacity: 0.9; }
+.abel-page entry image, .abel-panel entry.abel-filter image { color: #7d8594; -gtk-icon-size: 14px; margin-right: 6px; }
+.abel-page entry image:hover { color: @abel_accent; }
+.abel-saved image { color: @abel_accent; -gtk-icon-size: 13px; }
 .abel-outer .abel-page button.act label, .abel-outer .abel-side button.act label, .abel-outer .abel-page button.pick label, .abel-outer .abel-page button.abel-fchip label, .abel-outer .abel-seg button label, .abel-outer .abel-chip button label, .abel-outer .abel-page dropdown > button label { color: inherit; }
-.abel-page button.act:hover, .abel-side button.act:hover, .abel-page button.pick:hover { background-color: rgba(255,255,255,0.085); color: #eceff4; }
+.abel-page button.act:hover, .abel-side button.act:hover { background-color: rgba(255,255,255,0.075); color: #eceff4; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.18); }
+.abel-page button.pick:hover { background-color: rgba(255,255,255,0.085); color: #eceff4; }
 .abel-page button.sure { color: #e9b866; background-color: alpha(#e9b866, 0.1); }
 .abel-page button.pick.on { color: @abel_accent; background-color: alpha(@abel_accent, 0.13); }
-.abel-page entry, .abel-side entry, .abel-page textview, .abel-panel entry.abel-filter { background-color: rgba(255,255,255,0.04); color: #eceff4; border: none; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.05); border-radius: 9px; padding: 3px 10px; min-height: 0; font-size: 13px; outline: none; }
-.abel-page entry:focus-within, .abel-side entry:focus-within { box-shadow: inset 0 0 0 1px alpha(@abel_accent, 0.5), 0 0 14px -6px @abel_accent; }
+.abel-page entry, .abel-side entry, .abel-page textview, .abel-panel entry.abel-filter { background-color: rgba(255,255,255,0.04); color: #eceff4; border: none; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.05); border-radius: 9px; padding: 0 10px; min-height: 30px; font-size: 13px; outline: none; transition: box-shadow 160ms ease; }
+.abel-page entry:focus-within, .abel-side entry:focus-within, .abel-panel entry.abel-filter:focus-within { box-shadow: inset 0 0 0 1px alpha(@abel_accent, 0.5), 0 0 14px -6px @abel_accent; }
 .abel-page textview text { background: none; color: #eceff4; }
 .abel-page entry.bad { box-shadow: inset 0 0 0 1px alpha(#e9b866, 0.7); }
 .abel-page dropdown > button { background-image: none; background-color: rgba(255,255,255,0.045); color: #b4bac6; border: none; border-radius: 9px; padding: 2px 10px; min-height: 0; font-size: 12px; box-shadow: none; }
@@ -145,10 +164,11 @@ pub const CSS: &str = "
 .abel-side .abel-field { padding: 10px 0; }
 .abel-chips { padding: 0; }
 .abel-chips flowboxchild { padding: 0; min-width: 0; }
-.abel-chip { background-color: rgba(255,255,255,0.05); border: none; border-radius: 999px; padding: 1px 2px 1px 11px; }
+.abel-chip { background-color: rgba(255,255,255,0.05); border: none; border-radius: 8px; padding: 2px 2px 2px 10px; }
 .abel-chip label { color: #dfe3ea; font-size: 12.5px; }
 .abel-chip button { background: none; border: none; box-shadow: none; color: #5d6574; padding: 0 6px; min-height: 0; min-width: 0; }
-.abel-chip button:hover { color: #e9b866; }
+.abel-chip button { border-radius: 5px; transition: background-color 140ms ease, color 140ms ease; }
+.abel-chip button:hover { color: #ff6b6b; background-color: alpha(#ff6b6b, 0.16); }
 .abel-page entry.abel-chip-add { border-radius: 999px; min-height: 22px; font-size: 12.5px; padding: 0 11px; }
 .abel-fold > title { color: #7d8594; }
 .abel-outer label.abel-fold-title { color: #eceff4; font-size: 15px; font-weight: 600; }
@@ -165,10 +185,35 @@ fn label(text: &str, class: &str, chars: i32) -> gtk::Label {
     label
 }
 
-fn button(action: &PageAction, tell: &Tell) -> gtk::Button {
-    let button = gtk::Button::with_label(&action.label);
+/// A button's face: a picture (when it has one) and its words.
+fn dress(button: &gtk::Button, words: &str, icon: Option<&str>) {
+    let face = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    face.set_halign(gtk::Align::Center);
+    if let Some(icon) = icon {
+        face.append(&gtk::Image::from_icon_name(icon));
+    }
+    if words.is_empty() {
+        button.add_css_class("only");
+    } else {
+        button.remove_css_class("only");
+        face.append(&gtk::Label::new(Some(words)));
+    }
+    button.set_child(Some(&face));
+}
+
+/// One of the window's buttons: its kind as a class (`pages::Kind`), its picture, its words.
+pub fn plain_button(words: &str, kind: pages::Kind, icon: Option<&str>) -> gtk::Button {
+    let button = gtk::Button::new();
     button.add_css_class("act");
+    button.add_css_class(kind.class());
     button.set_focus_on_click(false);
+    button.set_valign(gtk::Align::Center);
+    dress(&button, words, icon);
+    button
+}
+
+fn button(action: &PageAction, tell: &Tell) -> gtk::Button {
+    let button = plain_button(&action.label, pages::kind_of(action), pages::icon_of(action));
     button.set_valign(gtk::Align::Center);
     let (action, tell) = (action.clone(), tell.clone());
     button.connect_clicked(move |button| {
@@ -179,12 +224,12 @@ fn button(action: &PageAction, tell: &Tell) -> gtk::Button {
         if action.sure && !button.has_css_class("sure") {
             // Asked once more, in place; left alone for three seconds it is as it was.
             button.add_css_class("sure");
-            button.set_label("Sure?");
-            let (weak, was) = (button.downgrade(), action.label.clone());
+            dress(button, "Sure?", None);
+            let (weak, was) = (button.downgrade(), action.clone());
             glib::timeout_add_local_once(Duration::from_secs(3), move || {
                 if let Some(button) = weak.upgrade() {
                     button.remove_css_class("sure");
-                    button.set_label(&was);
+                    dress(&button, &was.label, pages::icon_of(&was));
                 }
             });
             return;
@@ -323,7 +368,14 @@ fn field(field: &Field, group: &str, chars: i32, narrow: bool, tell: &Tell) -> g
     }
     for one in &field.badges {
         match one.as_str() {
-            "asks_first" => name.append(&badge("asks first", "amber", &field.asks)),
+            "asks_first" => {
+                // A small shield, not words on every row: what it means is said under the pointer.
+                let shield = gtk::Image::from_icon_name("security-medium-symbolic");
+                shield.add_css_class("abel-asks");
+                shield.set_valign(gtk::Align::Center);
+                shield.set_tooltip_text(Some(if field.asks.is_empty() { "A change here asks first." } else { &field.asks }));
+                name.append(&shield);
+            }
             "restart" => name.append(&badge("after a restart", "", "Takes effect when the voice service restarts.")),
             _ => {}
         }
@@ -555,38 +607,48 @@ fn field(field: &Field, group: &str, chars: i32, narrow: bool, tell: &Tell) -> g
             });
             let on_enter = apply_it.clone();
             entry.connect_activate(move |entry| on_enter(entry));
-            // Free text is not applied while it is typed: Enter, or this button.
-            let apply = gtk::Button::with_label("Apply");
-            apply.add_css_class("act");
-            apply.set_focus_on_click(false);
-            apply.set_valign(gtk::Align::Center);
-            let from = entry.downgrade();
-            apply.connect_clicked(move |_| {
-                if let Some(entry) = from.upgrade() {
-                    apply_it(&entry);
-                }
-            });
-            place.append(&entry);
-            place.append(&apply);
-            if field.choose == "folder" || field.choose == "file" {
-                // A place on this machine: chosen in the file window, no path to type.
-                let choose = gtk::Button::with_label("Choose…");
-                choose.add_css_class("act");
-                choose.set_focus_on_click(false);
-                choose.set_valign(gtk::Align::Center);
+            let place_of = field.choose == "folder" || field.choose == "file";
+            if place_of {
+                // One control for a place on this machine: its folder picture opens the file window, or the path is typed.
+                entry.set_icon_from_icon_name(gtk::EntryIconPosition::Primary, Some("folder-symbolic"));
+                entry.set_icon_tooltip_text(gtk::EntryIconPosition::Primary, Some("Choose it in the file window"));
                 let (tell, id, folder) = (tell.clone(), field.id.clone(), field.choose == "folder");
-                choose.connect_clicked(move |_| tell(Act::Pick { field: id.clone(), folder }));
-                place.append(&choose);
+                entry.connect_icon_press(move |_, _| tell(Act::Pick { field: id.clone(), folder }));
+            }
+            place.append(&entry);
+            if pages::saves_itself(field) {
+                // Sent on Enter, and when the field is left with something new in it: no button beside it.
+                // (Looked at a moment later: a field that went away with its page is not sent.)
+                let (was, focus) = (Rc::new(std::cell::RefCell::new(now.clone())), gtk::EventControllerFocus::new());
+                let (from, apply) = (entry.downgrade(), apply_it.clone());
+                focus.connect_leave(move |_| {
+                    let (from, apply, was) = (from.clone(), apply.clone(), was.clone());
+                    glib::idle_add_local_once(move || {
+                        let Some(entry) = from.upgrade() else { return };
+                        if entry.is_mapped() && entry.text().as_str() != was.borrow().as_str() {
+                            was.replace(entry.text().to_string());
+                            apply(&entry);
+                        }
+                    });
+                });
+                entry.add_controller(focus);
+            } else if !place_of {
+                // A change that asks first is sent only on purpose: Enter, or this button.
+                let ask = plain_button("Ask to change", pages::Kind::Secondary, None);
+                let from = entry.downgrade();
+                ask.connect_clicked(move |_| {
+                    if let Some(entry) = from.upgrade() {
+                        apply_it(&entry);
+                    }
+                });
+                place.append(&ask);
             }
         }
         Control::Secret => place.append(&label(&now, "abel-row-note", 30)), // a key's state, or a kind not known here: shown, not changed
     }
     if field.resets && !field.unset {
         // Handed back: the default holds again. An ordinary change, sent like any other.
-        let reset = gtk::Button::with_label("Reset");
-        reset.add_css_class("act");
-        reset.set_focus_on_click(false);
-        reset.set_valign(gtk::Align::Center);
+        let reset = plain_button("Reset", pages::Kind::Quiet, None);
         reset.set_tooltip_text(Some("Back to the default"));
         let (tell, id) = (tell.clone(), field.id.clone());
         reset.connect_clicked(move |_| tell(Act::Set { field: id.clone(), value: Value::String("default".to_string()) }));
@@ -697,8 +759,7 @@ fn contents(block: &Block, chars: i32, tell: &Tell) -> gtk::Box {
         let input = gtk::Entry::new();
         input.set_hexpand(true);
         input.set_placeholder_text(Some(&entry.label));
-        let add = gtk::Button::with_label(&entry.label);
-        add.add_css_class("act");
+        let add = plain_button(&entry.label, pages::kind_of(&entry), pages::icon_of(&entry));
         let send = {
             let (tell, input) = (tell.clone(), input.clone());
             move || {
@@ -853,9 +914,8 @@ pub fn build(blocks: &[Block], chosen: &str, own: &[Row], said: &str, undo: bool
         line.append(&words);
         if undo {
             line.add_css_class("abel-saved");
-            let back = gtk::Button::with_label("Undo");
-            back.add_css_class("act");
-            back.set_focus_on_click(false);
+            line.prepend(&gtk::Image::from_icon_name("object-select-symbolic"));
+            let back = plain_button("Undo", pages::Kind::Quiet, Some("edit-undo-symbolic"));
             let tell = tell.clone();
             back.connect_clicked(move |_| tell(Act::Undo));
             line.append(&back);
@@ -915,8 +975,7 @@ fn bar(block: &Block, all: &[Block], side_open: bool, tell: &Tell) -> gtk::Widge
         line.append(&pill);
     }
     for side in all.iter().filter(|one| one.look == "side") {
-        let open = gtk::Button::with_label(&side.title);
-        open.add_css_class("act");
+        let open = plain_button(&side.title, pages::Kind::Secondary, None);
         if side_open {
             open.add_css_class("on");
         }
@@ -944,8 +1003,7 @@ pub fn side(blocks: &[Block], tell: &Tell) -> Option<gtk::Box> {
         let title = label(&block.title, "abel-tile-title", 20);
         title.set_hexpand(true);
         head.append(&title);
-        let close = gtk::Button::with_label("Close");
-        close.add_css_class("act");
+        let close = plain_button("Close", pages::Kind::Quiet, None);
         close.set_focus_on_click(false);
         let told = tell.clone();
         close.connect_clicked(move |_| told(Act::Side));

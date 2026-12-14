@@ -766,6 +766,7 @@ impl Chat {
         panel.append(&tabs);
         let filter = gtk::Entry::new();
         filter.add_css_class("abel-filter");
+        filter.set_icon_from_icon_name(gtk::EntryIconPosition::Primary, Some("system-search-symbolic"));
         filter.set_visible(false);
         let page = gtk::ScrolledWindow::new();
         page.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
@@ -1520,6 +1521,12 @@ impl Chat {
             let side = ((self.panel_width() - 2 * panel::FULL_PAD - page_view::COLUMN) / 2).max(0);
             built.set_margin_start(side);
             built.set_margin_end(side);
+            // The filter stands over that column, not across the window.
+            self.filter.set_margin_start(side);
+            self.filter.set_margin_end(side);
+        } else {
+            self.filter.set_margin_start(0);
+            self.filter.set_margin_end(0);
         }
         page_view::retype(&built, &drafts);
         self.page.set_child(Some(&built));

@@ -328,6 +328,9 @@ pub struct PageAction {
     /// The one of several that holds now.
     #[serde(default)]
     pub on: bool,
+    /// How it is drawn when the core says so: "primary", "quiet" or "danger"; otherwise `pages::kind_of` decides.
+    #[serde(default)]
+    pub kind: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Default)]
