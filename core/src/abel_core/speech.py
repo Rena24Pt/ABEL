@@ -43,9 +43,10 @@ Send = Callable[[str, dict[str, str], bytes, float], tuple[int, bytes]]
 
 
 class SpeechError(Exception):
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, reason: str = "") -> None:
         super().__init__(message)
         self.code = code
+        self.reason = reason  # the service's own short word for it, when it gave one (for the log)
 
 
 def spoken_text(text: str) -> str:
@@ -98,7 +99,20 @@ def _send(url: str, headers: dict[str, str], body: bytes, timeout: float) -> tup
         with opener.open(request, timeout=timeout) as response:
             return response.status, response.read(MAX_SOUND_BYTES + 1)
     except urllib.error.HTTPError as exc:
-        return exc.code, b""
+        try:
+            return exc.code, exc.read(4096)  # a refusal says why, in a few words
+        except OSError:
+            return exc.code, b""
+
+
+def _reason(body: bytes) -> str:
+    """The service's short word for a refusal ("quota_exceeded", …), if its answer has one. Never its sentence."""
+    try:
+        detail = json.loads(body).get("detail")
+    except (ValueError, AttributeError):
+        return ""
+    word = (detail.get("status") or detail.get("code")) if isinstance(detail, dict) else None
+    return word if isinstance(word, str) and re.fullmatch(r"[a-z0-9_]{1,60}", word) else ""
 
 
 def fetch(key: str, voice: str, model: str, text: str, *, send: Send = _send, timeout: float = TIMEOUT_S) -> bytes:
@@ -112,9 +126,9 @@ def fetch(key: str, voice: str, model: str, text: str, *, send: Send = _send, ti
     except (OSError, ValueError):
         raise SpeechError("unreachable", "The online voice could not be reached.") from None
     if status != 200:
-        code, what = {401: ("bad_key", "its key was not accepted"), 402: ("no_quota", "its quota is used up"), 403: ("bad_key", "its key may not do this"),
+        code, what = {401: ("bad_key", "its key was not accepted"), 402: ("payment", "the service asks for payment: this voice is not in your plan (on a free plan, voices from its library cannot be used with a key), or the plan's quota is used up"), 403: ("bad_key", "its key may not do this"),
                       422: ("refused", "it refused the text or the voice"), 429: ("busy", "it is busy")}.get(status, ("failed", f"it answered {status}"))  # fmt: skip
-        raise SpeechError(code, f"The online voice did not work: {what}.")
+        raise SpeechError(code, f"The online voice did not work: {what}.", _reason(sound))
     if len(sound) < 480 or len(sound) > MAX_SOUND_BYTES or len(sound) % 2:
         raise SpeechError("failed", "The online voice sent back something that is not speech.")
     return sound

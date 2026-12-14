@@ -1106,7 +1106,7 @@ class IpcServer:
             path = speech.save(sound, self.voice_path.parent / "abel-speech")
             reply = self._ask_voice({"type": "play", "file": str(path), "chars": len(words)})
         except speech.SpeechError as exc:
-            self.agent.audit.log("voice_run", chars=0, ok=False, error_code=exc.code)
+            self.agent.audit.log("voice_run", chars=0, ok=False, error_code=exc.code, reason=exc.reason)
             self._voice_trouble(exc.code, str(exc))
             return None
         except Exception:  # noqa: BLE001  (no key after all, no room for the file: the local voice says it)

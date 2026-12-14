@@ -59,7 +59,7 @@ def test_the_request_is_what_the_service_expects_and_carries_nothing_else() -> N
     assert seen["body"] == {"text": "Hello, sir.", "model_id": "eleven_flash_v2_5"} and seen["timeout"] <= 10
 
 
-@pytest.mark.parametrize(("status", "body", "code"), [(401, b"{}", "bad_key"), (402, b"", "no_quota"), (429, b"", "busy"), (422, b"{}", "refused"),
+@pytest.mark.parametrize(("status", "body", "code"), [(401, b"{}", "bad_key"), (402, b"", "payment"), (429, b"", "busy"), (422, b"{}", "refused"),
                                                       (500, b"", "failed"), (200, b"", "failed"), (200, b"\x00" * 3, "failed")])  # fmt: skip
 def test_a_failure_is_told_by_kind_and_never_with_the_key(status, body, code) -> None:
     with pytest.raises(speech.SpeechError) as error:
@@ -228,3 +228,16 @@ def test_without_a_key_or_past_the_months_limit_nothing_is_fetched(tmp_path, mon
 
 def test_her_name_is_said_as_a_word_not_spelled_out() -> None:
     assert speech.spoken_text("ABEL here. **ABEL's** log is in order.") == "Abel here. Abel's log is in order."
+
+
+def test_a_refusal_keeps_the_service_s_own_word_for_the_log_and_nothing_longer() -> None:
+    def refuse(body: bytes):
+        return lambda *args: (402, body)
+
+    with pytest.raises(speech.SpeechError) as told:
+        speech.fetch("k" * 20, "A" * 20, "eleven_flash_v2_5", "hello", send=refuse(b'{"detail": {"status": "payment_required", "message": "a long sentence"}}'))
+    assert told.value.code == "payment" and told.value.reason == "payment_required" and "not in your plan" in str(told.value)
+    for body in (b"", b"not json", b'{"detail": "text"}', b'{"detail": {"status": "Has Spaces And More"}}', b"[1]"):
+        with pytest.raises(speech.SpeechError) as told:
+            speech.fetch("k" * 20, "A" * 20, "eleven_flash_v2_5", "hello", send=refuse(body))
+        assert told.value.reason == ""
