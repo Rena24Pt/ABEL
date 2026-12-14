@@ -10,7 +10,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from abel_core import course_plans, material
+from abel_core import course_files, course_plans, material
 from abel_core import courses as store
 from abel_core.courses import CourseError, Step
 from abel_core.material import MaterialError
@@ -65,8 +65,17 @@ def workspace(agent: Any) -> dict[str, Any]:
             notes.append(f"{draft.notes['needs_dropped']} needs left out as already implied")
         if draft.notes.get("places_dropped"):
             notes.append(f"{draft.notes['places_dropped']} places left out as not in the material")
+        if draft.source == "import":
+            notes[0] = "read from a file"
+            if draft.units:
+                notes.append(f"{len(draft.units)} unit{'' if len(draft.units) == 1 else 's'} with steps of their own")
+        # Against the plan there is: what accepting it would change, and what would be lost with it.
+        diff = None
+        if every:
+            found = course_files.difference(every, None if draft.parent else draft.steps, {draft.parent: draft.steps} if draft.parent else draft.units)
+            diff = {name: [clean(title, 100) for title in found[name]] for name in ("added", "removed", "changed", "lost")} | {"same": found["same"]}
         proposed = {"unit": draft.parent, "unit_title": clean(titles.get(draft.parent, ""), 100), "notes": ", ".join(notes),
-                    "steps": [_step(step, own, outline) for step in draft.steps]}  # fmt: skip
+                    "source": draft.source, "diff": diff, "steps": [_step(step, own, outline) for step in draft.steps]}  # fmt: skip
     out["open"] = {
         "id": course.id, "title": clean(course.title, 80), "goal": clean(course.goal, 400), "language": course.language,
         "language_name": store.LANGUAGES[course.language], "predict": course.predict, "local_only": course.local_only,
@@ -81,9 +90,29 @@ def workspace(agent: Any) -> dict[str, Any]:
         "stage": desk.stage if desk.working and desk.working[0] == course.id else "",
         "elapsed": int(time.monotonic() - desk.since) if desk.working else 0,
         "failed": {"unit": desk.failed[1], "why": clean(desk.problem, 300)} if desk.failed and desk.failed[0] == course.id and not desk.working else None,
+        "progress": progress(agent) if desk.working and desk.working[0] == course.id else None,
         "draft": proposed, "teacher": "local",
     }  # fmt: skip
     return out
+
+
+def progress(agent: Any) -> dict[str, Any] | None:
+    """The plan being written, as far as it has arrived: shown only, and gone when it is done."""
+    desk = course_plans.for_agent(agent)
+    if desk.working is None:
+        return None
+    course, unit = desk.working
+    titles, chars = desk.progress
+    what, unit_title = "steps", ""
+    try:
+        if unit:
+            unit_title = next((step.title for step in desk.courses.steps(course, None) if step.key == unit), "")
+        elif desk.courses.get(course).chars > store.WHOLE:  # told a few times a second: the cheap figure
+            what = "units"
+    except CourseError:
+        pass
+    return {"type": "teach_progress", "course": course, "stage": desk.stage, "elapsed": int(time.monotonic() - desk.since), "what": what,
+            "unit_title": clean(unit_title, 100), "titles": [clean(title, 100) for title in titles[: store.MAX_STEPS]], "chars": chars}  # fmt: skip
 
 
 def create(agent: Any, title: str, goal: str, language: str, paths: list[str], plan: bool) -> None:

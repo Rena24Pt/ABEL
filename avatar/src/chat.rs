@@ -1943,8 +1943,53 @@ impl Chat {
                 view.plan_folded = !view.plan_folded;
             }
             crate::teach::Act::AllFiles => self.teach_view.borrow_mut().all_files = true,
+            crate::teach::Act::Export => return self.pick_plan(true),
+            crate::teach::Act::Import => return self.pick_plan(false),
         }
         self.draw_teach();
+    }
+
+    /// The file window for a plan: a folder to write the open course's plan into, or a plan file to read.
+    /// What is chosen goes to the core as the command a typed path would use; the core asks before it writes.
+    fn pick_plan(&self, export: bool) {
+        let dialog = gtk::FileDialog::builder().title(if export { "Choose a folder for the plan's files" } else { "Choose a plan file (JSON)" }).modal(false).build();
+        dialog.set_initial_folder(Some(&gio::File::for_path(glib::home_dir())));
+        self.window.set_keyboard_mode(KeyboardMode::OnDemand);
+        self.window.set_visible(false);
+        let weak = self.me.borrow().clone();
+        let done = move |answer: Result<gio::File, glib::Error>| {
+            let Some(chat) = weak.upgrade() else { return };
+            if chat.panel_size.get() != panel::Size::Closed {
+                chat.window.present();
+            }
+            match answer {
+                Ok(file) => {
+                    let line = file.path().and_then(|path| path.to_str().and_then(crate::teach::quoted));
+                    if let Some(line) = line {
+                        chat.page_said.replace(String::new());
+                        chat.from_page.set(true);
+                        chat.typed(&format!("/course {} {line}", if export { "export" } else { "import" }));
+                        chat.from_page.set(false);
+                    }
+                }
+                Err(why) if !why.matches(gtk::DialogError::Dismissed) && !why.matches(gtk::DialogError::Cancelled) => {
+                    chat.page_said.replace("The file window could not be opened.".to_string());
+                    chat.draw_teach();
+                }
+                Err(_) => {}
+            }
+        };
+        if export {
+            dialog.select_folder(gtk::Window::NONE, gio::Cancellable::NONE, done);
+        } else {
+            let json = gtk::FileFilter::new();
+            json.set_name(Some("Plan files (JSON)"));
+            json.add_suffix("json");
+            let filters = gio::ListStore::new::<gtk::FileFilter>();
+            filters.append(&json);
+            dialog.set_filters(Some(&filters));
+            dialog.open(gtk::Window::NONE, gio::Cancellable::NONE, done);
+        }
     }
 
     /// The file window for a course's material: for the dialog (the places are listed in it), or for the
@@ -3638,6 +3683,19 @@ impl Chat {
             FromCore::Teach(ws) => {
                 self.teach.replace(Some(ws));
                 self.draw_teach();
+            }
+            FromCore::TeachProgress(now) => {
+                // Kept with what is known of the course (a redraw shows it too), and shown in place.
+                if let Some(course) = self.teach.borrow_mut().as_mut().and_then(|ws| ws.open.as_mut()).filter(|course| course.id == now.course) {
+                    course.stage = now.stage.clone();
+                    course.elapsed = now.elapsed;
+                    course.progress = Some(now.clone());
+                } else {
+                    return;
+                }
+                if self.tab.get() == Tab::Courses {
+                    crate::teach::progress(&now);
+                }
             }
             FromCore::TeachReady { text } => {
                 // With the workspace on screen it already shows the plan; otherwise she says so.

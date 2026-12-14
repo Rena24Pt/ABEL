@@ -211,6 +211,19 @@ empty one when the session ends. The Courses page is a page like the others. Ver
 - Avatar: `Tab::Courses`, the line under the top bar.
 - `eval/`: cases for a teacher (below).
 
+## Seeing a plan form, and plans as files (2026-12-14)
+
+- While a plan is written, the titles that have arrived are read out of the unfinished answer
+  (`course_plans.Watch`) and shown greyed in the plan column with a count; before the first title, how much
+  has arrived. Shown only, a few times a second at most.
+- Export: the owner's own action, after a card. Two files into a folder they choose, never over an existing
+  file: Markdown to read, JSON with the exact plan (`docs/course-plan-format.md`). Allowed for a local-only
+  course, and the card says the files name places in those notes.
+- Import: a JSON file is treated exactly like a plan the model proposed (`course_files.imported` calls
+  `courses.checked` level by level), may bring units' own steps, and becomes a proposal shown with its
+  difference to the plan there is (added, removed, changed, and removed steps with something on record).
+  Only accepting keeps it; a step whose id stays keeps its state.
+
 ## Long work (2026-12-14)
 
 A plan, and later a lesson or a measuring turn over long material, is asked for as long work

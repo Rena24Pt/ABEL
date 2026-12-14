@@ -60,6 +60,9 @@ pub const CSS: &str = "
 .abel-teach-dot.known, .abel-teach-dot.checked { background-color: @abel_accent; }
 .abel-teach-dot.assumed { background-color: alpha(@abel_accent, 0.45); }
 .abel-teach-dot.partly, .abel-teach-dot.repair { background-color: #e6b450; }
+.abel-teach-dot.proposed { background-color: transparent; box-shadow: inset 0 0 0 1.5px rgba(255,255,255,0.28); }
+.abel-teach-proposed { padding: 5px 8px; }
+.abel-outer .abel-teach-proposed label { color: #7d8594; font-size: 12.5px; }
 .abel-teach-dot.current { background-color: #f2f5f9; box-shadow: 0 0 0 3px alpha(@abel_accent, 0.35); }
 .abel-teach-detail { padding: 12px 4px 0 4px; box-shadow: inset 0 1px 0 rgba(255,255,255,0.06); }
 .abel-teach button.abel-teach-course { background-image: none; background-color: rgba(255,255,255,0.03); border: none; border-radius: 13px; padding: 14px 16px; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.06); transition: background-color 150ms ease, box-shadow 150ms ease; }
@@ -142,10 +145,51 @@ pub struct Course {
     /// The plan that last could not be made, to try again.
     #[serde(default)]
     pub failed: Option<Failed>,
+    /// What has arrived of the plan being made.
+    #[serde(default)]
+    pub progress: Option<Progress>,
     #[serde(default)]
     pub draft: Option<Draft>,
     #[serde(default)]
     pub teacher: String,
+}
+
+/// A plan as it is written: the titles that have arrived so far, in order.
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Progress {
+    #[serde(default)]
+    pub course: u64,
+    #[serde(default)]
+    pub stage: String,
+    #[serde(default)]
+    pub elapsed: u64,
+    /// What the titles are: "units" or "steps".
+    #[serde(default)]
+    pub what: String,
+    /// The unit whose steps are planned, by its title; empty for the course's own plan.
+    #[serde(default)]
+    pub unit_title: String,
+    #[serde(default)]
+    pub titles: Vec<String>,
+    /// Characters received so far, thinking included: that it is alive before the first title.
+    #[serde(default)]
+    pub chars: u64,
+}
+
+/// What accepting a proposed plan would change in the plan there is.
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Diff {
+    #[serde(default)]
+    pub added: Vec<String>,
+    #[serde(default)]
+    pub removed: Vec<String>,
+    #[serde(default)]
+    pub changed: Vec<String>,
+    /// Removed steps that have something on record (checked, known, to repair): lost with them.
+    #[serde(default)]
+    pub lost: Vec<String>,
+    #[serde(default)]
+    pub same: u64,
 }
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
@@ -204,6 +248,11 @@ pub struct Draft {
     pub notes: String,
     #[serde(default)]
     pub steps: Vec<StepLine>,
+    /// "import" for a plan read from a file; otherwise she made it.
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub diff: Option<Diff>,
 }
 
 /// What the user has open in the workspace: kept here, not by the core.
@@ -228,6 +277,9 @@ pub enum Act {
     Unit(String),
     FoldPlan,
     AllFiles,
+    /// The file window: a folder to write the plan into, or a plan file to read.
+    Export,
+    Import,
 }
 
 pub type Tell = Rc<dyn Fn(Act)>;
@@ -243,7 +295,7 @@ pub fn quoted(path: &str) -> Option<String> {
 }
 
 /// "10 of 38 units checked": the same thing the plan lists, and it says which.
-pub fn progress(course: &Course) -> String {
+pub fn progress_of(course: &Course) -> String {
     let what = if course.counted.is_empty() { "steps" } else { &course.counted };
     if course.total == 0 {
         return "No plan yet".to_string();
@@ -296,6 +348,41 @@ pub fn status(stage: &str, seconds: u64) -> String {
     format!("{what} {time}")
 }
 
+/// How far the plan being written is: "12 units so far", or that it is still thinking.
+pub fn so_far(progress: &Progress) -> String {
+    let what = if progress.what.is_empty() { "steps" } else { &progress.what };
+    match progress.titles.len() {
+        0 if progress.stage == "loading" => String::new(),
+        0 if progress.chars == 0 => "nothing written yet".to_string(),
+        0 => format!("thinking, {} characters so far", grouped(progress.chars)),
+        1 => format!("1 {} so far", what.trim_end_matches('s')),
+        many => format!("{many} {what} so far"),
+    }
+}
+
+pub fn grouped(number: u64) -> String {
+    let digits = number.to_string();
+    let mut out = String::new();
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+/// What a proposed plan would change, in one line.
+pub fn diff_line(diff: &Diff) -> String {
+    let part = |count: usize, word: &str| (count > 0).then(|| format!("{count} {word}"));
+    let parts: Vec<String> = [part(diff.added.len(), "added"), part(diff.removed.len(), "removed"), part(diff.changed.len(), "changed")].into_iter().flatten().collect();
+    match (parts.is_empty(), diff.same) {
+        (true, _) => "The same as the plan there is.".to_string(),
+        (false, 0) => parts.join(", "),
+        (false, same) => format!("{}, {same} unchanged", parts.join(", ")),
+    }
+}
+
 /// The command that tries a failed plan again.
 pub fn again_line(failed: &Failed) -> String {
     if failed.unit.is_empty() { "/course plan".to_string() } else { format!("/course unit {}", failed.unit) }
@@ -321,6 +408,75 @@ pub fn size_words(files: u64, chars: u64) -> String {
 }
 
 // --- drawing ------------------------------------------------------------------------------------------
+
+/// The parts of the workspace that move while a plan is written: updated in place (`progress`), so
+/// that nothing is drawn anew twice a second.
+struct Live {
+    status: glib::WeakRef<gtk::Label>,
+    count: glib::WeakRef<gtk::Label>,
+    rows: glib::WeakRef<gtk::Box>,
+    stage: String,
+    from: u64,
+    since: std::time::Instant,
+    shown: Vec<String>,
+}
+
+thread_local! {
+    static LIVE: RefCell<Option<Live>> = const { RefCell::new(None) };
+}
+
+fn proposed_row(title: &str) -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    row.add_css_class("abel-teach-proposed");
+    let dot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    dot.add_css_class("abel-teach-dot");
+    dot.add_css_class("proposed");
+    dot.set_valign(gtk::Align::Center);
+    row.append(&dot);
+    let name = gtk::Label::new(Some(title));
+    name.set_xalign(0.0);
+    name.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    name.set_tooltip_text(Some(title));
+    row.append(&name);
+    row
+}
+
+/// What arrived of the plan being written: the titles appear one by one, the count and the time follow.
+pub fn progress(now: &Progress) {
+    LIVE.with_borrow_mut(|live| {
+        let Some(live) = live.as_mut() else { return };
+        live.stage = now.stage.clone();
+        live.from = now.elapsed;
+        live.since = std::time::Instant::now();
+        if let Some(status) = live.status.upgrade() {
+            status.set_text(&status_of(&live.stage, live.from));
+        }
+        if let Some(count) = live.count.upgrade() {
+            count.set_text(&so_far(now));
+        }
+        let Some(rows) = live.rows.upgrade() else { return };
+        if !now.titles.starts_with(&live.shown) {
+            // She began again (a plan the rules refused): what was listed is not the plan any more.
+            while let Some(row) = rows.first_child() {
+                rows.remove(&row);
+            }
+            live.shown.clear();
+        }
+        for title in &now.titles[live.shown.len()..] {
+            rows.append(&proposed_row(title));
+        }
+        live.shown = now.titles.clone();
+        // The newest is in view.
+        if let Some(scroller) = rows.ancestor(gtk::ScrolledWindow::static_type()).and_downcast::<gtk::ScrolledWindow>() {
+            let adjustment = scroller.vadjustment();
+            glib::idle_add_local_once(move || adjustment.set_value(adjustment.upper()));
+        }
+    });
+}
+
+fn status_of(stage: &str, seconds: u64) -> String {
+    status(stage, seconds)
+}
 
 fn label(text: &str, class: &str, chars: i32) -> gtk::Label {
     let label = gtk::Label::new(Some(text));
@@ -520,7 +676,7 @@ fn sidebar(ws: &Workspace, course: &Course, tell: &Tell) -> gtk::Box {
     name.set_wrap(false);
     name.set_ellipsize(gtk::pango::EllipsizeMode::End);
     words.append(&name);
-    words.append(&label(&progress(course), "abel-teach-dim", 28));
+    words.append(&label(&progress_of(course), "abel-teach-dim", 28));
     picker.set_child(Some(&words));
     let overview = tell.clone();
     picker.connect_clicked(move |_| overview(Act::Select(None)));
@@ -594,7 +750,7 @@ fn overview(ws: &Workspace, course: &Course, view: &View, said: &str, tell: &Tel
     let words = gtk::Box::new(gtk::Orientation::Vertical, 4);
     words.set_hexpand(true);
     words.set_valign(gtk::Align::Center);
-    words.append(&label(&progress(course), "abel-teach-count", 60));
+    words.append(&label(&progress_of(course), "abel-teach-count", 60));
     let goal = gtk::Stack::new();
     goal.set_vhomogeneous(false);
     goal.set_hhomogeneous(false);
@@ -668,10 +824,18 @@ fn overview(ws: &Workspace, course: &Course, view: &View, said: &str, tell: &Tel
             // One status, with its time counted here by the second (the core says when the stage moves on).
             let line = label(&status(&course.stage, course.elapsed), "abel-teach-text", 60);
             line.set_tooltip_text(Some("With a lot of material a plan takes a minute or two. It is given up on only if the model goes silent."));
-            let (weak, stage, since, from) = (line.downgrade(), course.stage.clone(), std::time::Instant::now(), course.elapsed);
+            LIVE.with_borrow_mut(|live| {
+                *live = Some(Live { status: line.downgrade(), count: glib::WeakRef::new(), rows: glib::WeakRef::new(), stage: course.stage.clone(), from: course.elapsed,
+                                    since: std::time::Instant::now(), shown: Vec::new() });
+            });
+            let weak = line.downgrade();
             glib::timeout_add_seconds_local(1, move || match weak.upgrade() {
-                Some(line) if line.is_mapped() || line.parent().is_some() => {
-                    line.set_text(&status(&stage, from + since.elapsed().as_secs()));
+                Some(line) if line.parent().is_some() => {
+                    LIVE.with_borrow(|live| {
+                        if let Some(live) = live.as_ref().filter(|live| live.status.upgrade().as_ref() == Some(&line)) {
+                            line.set_text(&status(&live.stage, live.from + live.since.elapsed().as_secs()));
+                        }
+                    });
                     glib::ControlFlow::Continue
                 }
                 _ => glib::ControlFlow::Break,
@@ -693,7 +857,17 @@ fn overview(ws: &Workspace, course: &Course, view: &View, said: &str, tell: &Tel
             let again = sure_as("Make a new plan", "/course plan", "quiet", tell);
             again.set_tooltip_text(Some("She plans the course again from its goal and material; you accept it or keep this one."));
             actions.append(&again);
+            let out = plain_button("Export the plan", Kind::Quiet, Some("document-save-symbolic"));
+            out.set_tooltip_text(Some("Write it as a readable Markdown file and an exact JSON file, into a folder you choose: to read, or to have reviewed elsewhere."));
+            let telling = tell.clone();
+            out.connect_clicked(move |_| telling(Act::Export));
+            actions.append(&out);
         }
+        let read = plain_button("Import a plan", Kind::Quiet, Some("document-open-symbolic"));
+        read.set_tooltip_text(Some("Read a plan from a JSON file (an exported one, edited). It is checked like a plan of hers and shown for you to accept or discard."));
+        let telling = tell.clone();
+        read.connect_clicked(move |_| telling(Act::Import));
+        actions.append(&read);
     }
     column.append(&actions);
 
@@ -704,7 +878,11 @@ fn overview(ws: &Workspace, course: &Course, view: &View, said: &str, tell: &Tel
         card.add_css_class("accent");
         card.set_margin_top(14);
         let top = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        let name = if draft.unit.is_empty() { "The plan she proposes".to_string() } else { format!("Steps she proposes for: {}", draft.unit_title) };
+        let name = match (draft.source == "import", draft.unit.is_empty()) {
+            (true, _) => "The plan from the file".to_string(),
+            (false, true) => "The plan she proposes".to_string(),
+            (false, false) => format!("Steps she proposes for: {}", draft.unit_title),
+        };
         let name = label(&name, "abel-teach-name", 60);
         name.set_hexpand(true);
         top.append(&name);
@@ -712,6 +890,23 @@ fn overview(ws: &Workspace, course: &Course, view: &View, said: &str, tell: &Tel
         top.append(&run("Accept the plan", Kind::Primary, Some("object-select-symbolic"), "/course accept".to_string(), tell));
         card.append(&top);
         card.append(&label(&format!("{} steps, {}", draft.steps.len(), draft.notes), "abel-teach-dim", 90));
+        if let Some(diff) = &draft.diff {
+            // Against the plan there is: what accepting it changes, and what would be lost with it.
+            card.append(&label(&diff_line(diff), "abel-teach-text", 90));
+            for (name, titles, warn) in [("Added", &diff.added, false), ("Changed", &diff.changed, false), ("Removed", &diff.removed, false), ("Removed with what is on record for them", &diff.lost, true)] {
+                if titles.is_empty() {
+                    continue;
+                }
+                let shown: Vec<&str> = titles.iter().take(12).map(String::as_str).collect();
+                let more = if titles.len() > shown.len() { format!(" and {} more", titles.len() - shown.len()) } else { String::new() };
+                let line = label(&format!("{name}: {}{more}", shown.join("; ")), "abel-teach-dim", 96);
+                if warn {
+                    line.add_css_class("abel-teach-said");
+                    line.add_css_class("warn");
+                }
+                card.append(&line);
+            }
+        }
         let steps = gtk::Box::new(gtk::Orientation::Vertical, 0);
         steps.set_margin_top(6);
         step_lines(&steps, &draft.steps, true);
@@ -848,7 +1043,31 @@ fn plan(course: &Course, view: &View, tell: &Tell) -> gtk::Box {
     side.set_size_request(PLAN, -1);
     let head = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     head.append(&label("Plan", "abel-teach-name", 10));
-    let count = label(&progress(course), "abel-teach-dim", 30);
+    if course.working {
+        // The plan as it is written: its titles appear one by one, greyed, and the count follows.
+        let now = course.progress.clone().unwrap_or_default();
+        let count = label(&so_far(&now), "abel-teach-dim", 30);
+        count.set_hexpand(true);
+        head.append(&count);
+        head.append(&fold);
+        side.append(&head);
+        let what = if now.unit_title.is_empty() { "Proposed as she writes it; nothing is kept until you accept.".to_string() } else { format!("Proposed steps for: {}", now.unit_title) };
+        side.append(&label(&what, "abel-teach-small", 40));
+        let rows = gtk::Box::new(gtk::Orientation::Vertical, 1);
+        for title in &now.titles {
+            rows.append(&proposed_row(title));
+        }
+        LIVE.with_borrow_mut(|live| {
+            if let Some(live) = live.as_mut() {
+                live.count = count.downgrade();
+                live.rows = rows.downgrade();
+                live.shown = now.titles.clone();
+            }
+        });
+        side.append(&scrolled(&rows));
+        return side;
+    }
+    let count = label(&progress_of(course), "abel-teach-dim", 30);
     count.set_hexpand(true);
     head.append(&count);
     let legend = gtk::Label::new(Some("?"));
@@ -1173,10 +1392,10 @@ mod tests {
     #[test]
     fn the_count_says_what_it_counts_and_matches_the_plan() {
         let large = course(r#"{"id": 1, "counted": "units", "total": 38, "done": 10}"#);
-        assert_eq!((progress(&large).as_str(), (share(&large) * 100.0).round() as i32), ("10 of 38 units checked", 26));
-        assert_eq!(progress(&course(r#"{"id": 1, "counted": "steps", "total": 9, "done": 0}"#)), "0 of 9 steps checked");
+        assert_eq!((progress_of(&large).as_str(), (share(&large) * 100.0).round() as i32), ("10 of 38 units checked", 26));
+        assert_eq!(progress_of(&course(r#"{"id": 1, "counted": "steps", "total": 9, "done": 0}"#)), "0 of 9 steps checked");
         let none = course(r#"{"id": 1}"#);
-        assert_eq!((progress(&none).as_str(), share(&none)), ("No plan yet", 0.0));
+        assert_eq!((progress_of(&none).as_str(), share(&none)), ("No plan yet", 0.0));
     }
 
     #[test]
@@ -1186,6 +1405,18 @@ mod tests {
         assert_eq!(again_line(failed.failed.as_ref().unwrap()), "/course plan");
         assert_eq!(again_line(&Failed { unit: "cloud".into(), why: String::new() }), "/course unit cloud");
         assert_eq!(next(&course(r#"{"id": 1, "working": true, "stage": "loading", "elapsed": 3}"#)), Next::Wait);
+    }
+
+    #[test]
+    fn the_plan_being_written_says_how_far_it_is() {
+        let now = |stage: &str, what: &str, titles: &[&str], chars: u64| Progress { stage: stage.into(), what: what.into(), titles: titles.iter().map(|t| t.to_string()).collect(), chars, ..Default::default() };
+        assert_eq!(so_far(&now("planning", "units", &["a", "b", "c"], 9000)), "3 units so far");
+        assert_eq!(so_far(&now("planning", "units", &["a"], 900)), "1 unit so far");
+        assert_eq!(so_far(&now("planning", "steps", &[], 3400)), "thinking, 3,400 characters so far");
+        assert_eq!((so_far(&now("planning", "steps", &[], 0)).as_str(), so_far(&now("loading", "units", &[], 0)).as_str()), ("nothing written yet", ""));
+        assert_eq!((grouped(0), grouped(999), grouped(1000), grouped(1234567)), ("0".to_string(), "999".to_string(), "1,000".to_string(), "1,234,567".to_string()));
+        let diff = Diff { added: vec!["A".into()], removed: vec!["B".into(), "C".into()], changed: vec![], lost: vec!["B".into()], same: 30 };
+        assert_eq!((diff_line(&diff).as_str(), diff_line(&Diff::default()).as_str()), ("1 added, 2 removed, 30 unchanged", "The same as the plan there is."));
     }
 
     #[test]

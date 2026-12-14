@@ -6,14 +6,16 @@ import shlex
 import uuid
 from typing import Any, TextIO
 
-from abel_core import course_plans, material
+from pathlib import Path
+
+from abel_core import course_files, course_plans, material
 from abel_core import courses as store
 from abel_core.courses import CourseError
 from abel_core.material import MaterialError
 from abel_core.text import sanitize
 
 USAGE = ("Usage: /course | new [--pt] TITLE | GOAL | open N | close | goal TEXT | language en|pt | predict on|off | add PATH | remove N | "
-         "plan | unit STEP | accept | discard | delete N")  # fmt: skip
+         "plan | unit STEP | accept | discard | export FOLDER | import FILE | delete N")  # fmt: skip
 
 
 def size_text(chars: int) -> str:
@@ -24,6 +26,36 @@ def _number(text: str) -> int:
     if not text.isdigit() or len(text) > 9:
         raise CourseError("not_found", "Give its number as listed.")
     return int(text)
+
+
+def _export(agent: Any, desk: Any, course: Any, folder: Path, out: TextIO) -> None:
+    """Write the plan's two files into a folder of the owner's choosing, after a card that says what they hold."""
+    from abel_core.permissions import PathDenied  # noqa: PLC0415
+    from abel_core.tools.base import ConfirmRequest, PermissionLevel  # noqa: PLC0415
+
+    steps = desk.courses.steps(course.id, None)
+    if not steps:
+        raise CourseError("not_found", "This course has no plan to export yet.")
+    try:
+        agent.policy.check_read(folder)
+    except PathDenied as exc:
+        if exc.code == "denied_path":  # outside the allowed folders is the owner's own choice; a private place is not
+            raise CourseError("denied", "That folder is a private place: nothing is written there.") from None
+    if not folder.is_dir() or folder.is_symlink():
+        raise CourseError("not_found", "That is not a folder.")
+    pair = course_files.names(folder, course)
+    holds = f"{len(steps)} steps: titles, reasons, and the names of the files and headings they are taught from"
+    details = [("Course", course.title), ("Into", str(folder)), ("Files", f"{pair[0].name} (to read) and {pair[1].name} (the exact plan)"), ("They hold", holds)]
+    if course.local_only:
+        details.append(("Mind", "this course's material is local-only: the files name places in those notes. What you do with the files is your decision"))
+    request = ConfirmRequest(uuid.uuid4().hex[:12], "course_export", PermissionLevel.CHANGE, f"Write the plan of \"{course.title}\" to that folder?", tuple(details))
+    if agent.confirmer.confirm(request) is not True:
+        print("Nothing was written.", file=out)
+        return
+    course_files.export(course, steps, pair)
+    agent.audit.log("course_export", course=course.id, steps=len(steps), local_only=course.local_only)
+    desk.said = f"Written: {pair[0].name} and {pair[1].name}."
+    print(desk.said, file=out)
 
 
 def run(agent: Any, line: str, out: TextIO) -> None:
@@ -113,6 +145,29 @@ def run(agent: Any, line: str, out: TextIO) -> None:
             print(desk.said, file=out)
         elif verb == "discard" and not rest:
             print("The proposed plan is thrown away." if desk.drop() else "There is no proposed plan.", file=out)
+        elif verb in ("export", "import") and rest:
+            course = desk.current()
+            try:
+                places = shlex.split(rest)
+            except ValueError:
+                places = []
+            if len(places) != 1:
+                raise CourseError("bad_text", "Give one place; put it in quotes if it has spaces.")
+            place = Path(places[0]).expanduser()
+            if verb == "export":
+                _export(agent, desk, course, place, out)
+            else:
+                if desk.working:
+                    raise CourseError("exists", "A plan is being made: wait for it, or discard it first.")
+                try:
+                    steps, units, notes = course_files.imported(course_files.read(agent.policy, str(place)), courses.outline(course.id))
+                except CourseError as exc:
+                    log("course_import", course=course.id, outcome=exc.code)
+                    raise
+                desk.draft = course_plans.Draft(course.id, "", steps, 0.0, False, notes, units, "import")
+                desk.failed = None
+                log("course_import", course=course.id, outcome="ok", steps=len(steps), units=len(units))
+                print(f"The plan from the file passed the checks: {len(steps)} steps. Nothing is kept until you accept it (/course accept, or discard).", file=out)
         elif verb == "delete" and rest:
             course = courses.get(_number(rest))
             from abel_core.tools.base import ConfirmRequest, PermissionLevel  # noqa: PLC0415

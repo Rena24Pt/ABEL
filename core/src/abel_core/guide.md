@@ -582,7 +582,17 @@ plans one unit's own steps from its text.
 stay where they are). The log records that a course was made or planned, with counts, never its goal,
 titles or text.
 
-A plan is long work: with a lot of material it takes a minute or two. It is given up on only when the model
+**Export and import.** "Export the plan" on a course writes its plan into a folder you choose (`/course export
+FOLDER`): a Markdown file to read and a JSON file with the exact plan, after a card that says what they hold.
+The files name files and headings of your material, so for a course made from private notes the card says so;
+what you do with them is your decision. "Import a plan" (`/course import FILE`) reads such a JSON file back, for
+example after someone else reviewed and edited it. It is checked exactly like a plan of hers (real files and
+headings only, needs only to earlier steps, the same limits) and shown as a proposal with what it would change;
+nothing is kept until you accept it. A step keeps what is on record for it when its id stays the same. The
+format is described in `docs/course-plan-format.md`.
+
+A plan is long work: with a lot of material it takes a minute or two. While it is written, its units or steps
+appear one by one in the plan column, greyed, with a count. It is given up on only when the model
 has been silent for two minutes, or is still writing after ten (`ABEL_LLM_SILENCE_S` and `ABEL_LLM_LONG_CAP_S`
 in the core's environment change these, in seconds). If the model is not in memory it is loaded first, and
 that wait does not count. A plan that fails says why and offers "Try again".

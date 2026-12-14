@@ -277,6 +277,8 @@ pub enum FromCore {
     /// Something one of the user's scripts (or a reminder) wants said: shown, never answered.
     /// The teaching workspace as it stands (see teach.rs).
     Teach(crate::teach::Workspace),
+    /// What has arrived of a plan being written: shown in place, never a redraw.
+    TeachProgress(crate::teach::Progress),
     /// A plan she was asked for is ready: said when the workspace is not what is on screen.
     TeachReady {
         text: String,
@@ -873,6 +875,8 @@ mod tests {
         let new = ToCore::TeachNew { title: "Algorithms".into(), goal: String::new(), language: "pt".into(), paths: vec!["/tmp/a b".into()], plan: true };
         assert_eq!(new.line(), "{\"type\":\"teach_new\",\"title\":\"Algorithms\",\"goal\":\"\",\"language\":\"pt\",\"paths\":[\"/tmp/a b\"],\"plan\":true}\n");
         assert!(matches!(parse(r#"{"type": "teach", "courses": [{"id": 2, "title": "A"}], "open": null, "said": "", "problem": ""}"#), Some(FromCore::Teach(ref ws)) if ws.courses[0].id == 2 && ws.open.is_none()));
+        let Some(FromCore::TeachProgress(now)) = parse(r#"{"type": "teach_progress", "course": 3, "stage": "planning", "elapsed": 48, "what": "units", "titles": ["Keys", "Tickets"], "chars": 900}"#) else { panic!("not read") };
+        assert_eq!((now.course, now.elapsed, now.what.as_str(), now.titles.len(), now.chars), (3, 48, "units", 2, 900));
         assert_eq!(parse(r#"{"type": "teach_ready", "text": "The plan is ready to look at."}"#), Some(FromCore::TeachReady { text: "The plan is ready to look at.".into() }));
     }
 

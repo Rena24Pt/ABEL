@@ -1372,8 +1372,15 @@ class IpcServer:
 
         desk = course_plans.for_agent(self.agent)
         if link is None:
-            desk.tell = desk.changed = None
+            desk.tell = desk.changed = desk.live = None
             return
+
+        def live() -> None:
+            from abel_core import course_view  # noqa: PLC0415
+
+            now = course_view.progress(self.agent)  # titles as they arrive: shown only, never logged
+            if now is not None:
+                link.send(now)
 
         def changed() -> None:
             from abel_core import course_view  # noqa: PLC0415
@@ -1389,6 +1396,7 @@ class IpcServer:
             link.send({"type": "teach_ready", "text": "The plan is ready to look at." if desk.draft is not None else "The plan could not be made. The Teach section says why."})
 
         desk.changed = changed
+        desk.live = live
         desk.tell = tell
 
     def _page(self, link: _Link, message: _PageGet) -> None:

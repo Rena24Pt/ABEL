@@ -8,6 +8,7 @@ until the owner accepts it. Only the local brain plans for now.
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 from dataclasses import dataclass, field
@@ -51,6 +52,53 @@ class Draft:
     seconds: float
     asked_again: bool
     notes: dict[str, int]
+    units: dict[str, list[Step]] = field(default_factory=dict)  # a plan from a file may bring units' own steps
+    source: str = "model"  # or "import"
+
+
+TITLE = re.compile(r'"title"\s*:\s*"((?:[^"\\]|\\.)*)"')
+WATCH_EVERY_S = 0.4
+
+
+class Watch:
+    """A plan as it is written: the titles that have arrived so far, read out of the unfinished
+    answer. Told on at most a few times a second; what it tells is shown only, never kept."""
+
+    def __init__(self, tell: Callable[[list[str], int], None]) -> None:
+        self.tell, self.text, self.chars, self.titles, self._told = tell, "", 0, [], 0.0
+
+    def piece(self, size: int) -> None:
+        self.chars += size
+        self._maybe()
+
+    def arguments(self, piece: str) -> None:
+        if len(self.text) < 400_000:
+            self.text += piece
+        self._maybe()
+
+    def again(self) -> None:
+        """The plan is being made anew: what was read of the last one is not it."""
+        self.text, self.titles = "", []
+        self._maybe(now=True)
+
+    def _maybe(self, now: bool = False) -> None:
+        if not now and time.monotonic() - self._told < WATCH_EVERY_S:
+            return
+        self._told = time.monotonic()
+        titles = []
+        for found in TITLE.findall(self.text)[: store.MAX_STEPS]:
+            try:
+                title = json.loads(f'"{found}"')
+            except ValueError:
+                continue
+            title = " ".join(str(title).split())[:140]
+            if title:
+                titles.append(title)
+        self.titles = titles
+        try:
+            self.tell(titles, self.chars)
+        except Exception:  # showing it is a courtesy: the plan goes on
+            pass
 
 
 @dataclass
@@ -63,6 +111,8 @@ class Desk:
     since: float = 0.0  # when the stage it is in began
     stage: str = ""  # "loading" (the model is being brought into memory) or "planning"; "" when idle
     failed: tuple[int, str] | None = None  # the planning that last went wrong, to be tried again
+    progress: tuple[list[str], int] = field(default_factory=lambda: ([], 0))  # titles so far, characters received
+    live: Callable[[], None] | None = None  # set by the socket server: more of the plan has arrived
     changed: Callable[[], None] | None = None  # set by the socket server: the stage moved on
     draft: Draft | None = None
     problem: str = ""
@@ -93,6 +143,8 @@ class Desk:
         if draft is None:
             raise CourseError("not_found", "There is no proposed plan to accept.")
         self.courses.keep_plan(draft.course, draft.steps, draft.parent)
+        for unit, own in draft.units.items():
+            self.courses.keep_plan(draft.course, own, unit)
         self.draft = None
         return draft
 
@@ -107,6 +159,14 @@ class Desk:
         began = time.monotonic()
         self.working, self.since, self.draft, self.problem, self.said, self.failed = (course.id, unit.key if unit else ""), began, None, "", "", None
         self.stage = "loading" if load is not None else "planning"
+        self.progress = ([], 0)
+
+        def arrived(titles: list[str], chars: int) -> None:
+            if run != self._run:
+                return
+            self.progress = (titles, chars)
+            if self.live is not None:
+                self.live()
 
         def moved(stage: str) -> None:
             if run != self._run:
@@ -124,7 +184,7 @@ class Desk:
                 if load is not None:
                     load()
                     moved("planning")
-                draft = propose(llm, self.courses, course, unit)
+                draft = propose(llm, self.courses, course, unit, Watch(arrived))
             except CourseError as exc:
                 problem, outcome = str(exc), exc.code
             except Exception as exc:  # the model server: said plainly, never a crash of the session
@@ -175,10 +235,14 @@ def loader(agent: Any) -> Callable[[], None] | None:
     return load
 
 
-def _ask(llm: Any, messages: list[dict[str, Any]]) -> Any:
+def _ask(llm: Any, messages: list[dict[str, Any]], watch: Watch | None = None) -> Any:
     """A plan takes a minute or more: asked as long work (streamed, see ``LocalLLM.chat_long``)."""
     long = getattr(llm, "chat_long", None)
-    return long(messages, tools=[store.PLAN_TOOL]) if long is not None else llm.chat(messages, tools=[store.PLAN_TOOL])
+    if long is None:
+        return llm.chat(messages, tools=[store.PLAN_TOOL])
+    if watch is None:
+        return long(messages, tools=[store.PLAN_TOOL])
+    return long(messages, tools=[store.PLAN_TOOL], on_piece=watch.piece, on_arguments=watch.arguments)
 
 
 def _rules(course: Course, has_material: bool, shape: str) -> str:
@@ -196,7 +260,7 @@ def _proposal(reply: Any) -> Any:
     raise CourseError("bad_plan", "No plan came back.")
 
 
-def propose(llm: Any, courses: Courses, course: Course, unit: Step | None = None) -> Draft:
+def propose(llm: Any, courses: Courses, course: Course, unit: Step | None = None, watch: Watch | None = None) -> Draft:
     """Ask for the plan and check it; one more try, with the reason, when the rules refuse it or it is one long chain."""
     started = time.monotonic()
     outline = courses.outline(course.id)
@@ -221,7 +285,7 @@ def propose(llm: Any, courses: Courses, course: Course, unit: Step | None = None
     again = False
     for attempt in (1, 2):
         try:
-            steps, notes = store.checked(_proposal(_ask(llm, messages)), outline, within)
+            steps, notes = store.checked(_proposal(_ask(llm, messages, watch)), outline, within)
             if not store.mostly_a_chain(steps) or attempt == 2:
                 return Draft(course.id, unit.key if unit else "", steps, time.monotonic() - started, again, notes)
             reason = AGAIN_CHAIN
@@ -230,6 +294,8 @@ def propose(llm: Any, courses: Courses, course: Course, unit: Step | None = None
                 raise
             reason = f"That plan was refused: {exc} Make it again with course_plan."
         again = True
+        if watch is not None:
+            watch.again()
         messages = [*messages[:2], {"role": "user", "content": reason}]
     raise CourseError("bad_plan", "No plan came back.")  # not reached
 

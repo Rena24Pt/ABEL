@@ -349,11 +349,13 @@ class LocalLLM:
         )
 
     def chat_long(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None,
-                  on_piece: Callable[[int], None] | None = None, silence_s: float | None = None, cap_s: float | None = None) -> ChatReply:  # fmt: skip
+                  on_piece: Callable[[int], None] | None = None, silence_s: float | None = None, cap_s: float | None = None,
+                  on_arguments: Callable[[str], None] | None = None) -> ChatReply:  # fmt: skip
         """One turn of long work. Always streamed, so that how long it takes in all does not matter:
         it is given up on when nothing has arrived for ``silence_s``, or when it is still going after
         ``cap_s``. ``on_piece`` is told the size of each piece (thinking, text or a tool call's
-        arguments) as it arrives: that it is alive, never what it says."""
+        arguments) as it arrives: that it is alive, never what it says. ``on_arguments`` is handed
+        each piece of a tool call's arguments, for a caller that shows its own work as it forms."""
         quiet, cap = long_limits()
         quiet, cap = silence_s or quiet, cap_s or cap
         model = self._model()
@@ -368,7 +370,7 @@ class LocalLLM:
             try:
                 # The client's timeout counts between two arrivals, not the whole answer.
                 return self._streamed(model, messages, extra, lambda _piece: None, client=self._client.with_options(timeout=quiet),
-                                      deadline=time.monotonic() + cap, on_piece=on_piece)  # fmt: skip
+                                      deadline=time.monotonic() + cap, on_piece=on_piece, on_arguments=on_arguments)  # fmt: skip
             except openai.APIStatusError as exc:
                 if exc.status_code not in _NO_STREAM_STATUSES:
                     raise
@@ -391,7 +393,7 @@ class LocalLLM:
 
     def _streamed(self, model: str, messages: list[dict[str, Any]], extra: dict[str, Any], on_thought: Callable[[str], None],
                   on_text: Callable[[str], None] | None = None, client: Any = None, deadline: float | None = None,
-                  on_piece: Callable[[int], None] | None = None) -> ChatReply:  # fmt: skip
+                  on_piece: Callable[[int], None] | None = None, on_arguments: Callable[[str], None] | None = None) -> ChatReply:  # fmt: skip
         """The same request as a stream: pieces are put together again, and the thinking is told as it comes."""
         stream = (client or self._client).chat.completions.create(model=model, messages=messages, stream=True,
                                                                   stream_options={"include_usage": True}, **extra)  # fmt: skip
@@ -435,6 +437,8 @@ class LocalLLM:
                         call["arguments"] += function.arguments or ""
                         if on_piece is not None and function.arguments:
                             on_piece(len(function.arguments))
+                        if on_arguments is not None and function.arguments:
+                            on_arguments(function.arguments)
         if not any_choice:
             raise LLMUnavailableError("The model returned an empty reply.")
         return ChatReply(

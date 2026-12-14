@@ -400,6 +400,22 @@ planned in two levels, else `steps`): the same things `units` lists. A unit's ow
 `draft` is a plan she proposes (`unit`, `unit_title`, `notes`, `steps`), kept only when `/course accept` is
 sent. `teach_ready` is for when the workspace is not on screen: the avatar shows it as a notice then.
 
+While a plan is written, the core sends what has arrived of it, a few times a second at most:
+
+```json
+{"type": "teach_progress", "course": 1, "stage": "planning", "elapsed": 48, "what": "units", "unit_title": "",
+ "titles": ["Keys", "Tickets"], "chars": 9120}
+```
+
+`titles` are the titles read so far out of the unfinished answer, in order (a shorter or different list means
+she began again); `what` says what they are (`units` or `steps`), `unit_title` the unit whose steps are being
+planned, `chars` how much has arrived, thinking included. The avatar adds them to what is on screen in place.
+The same object is `open.progress` in `teach` while a plan is at work. It is shown only: never logged.
+
+A proposed plan (`open.draft`) also carries `source` (`model` or `import`) and, when the course already has a
+plan, `diff`: `added`, `removed`, `changed` (step titles, 40 at most each), `lost` (removed steps that have
+something on record) and `same` (a count).
+
 ## Notices
 
 A second socket, `$XDG_RUNTIME_DIR/abel-notify.sock` (mode 600, same owner check), takes short messages from
