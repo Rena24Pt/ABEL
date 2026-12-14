@@ -603,10 +603,29 @@ fn field(field: &Field, group: &str, chars: i32, narrow: bool, tell: &Tell) -> g
             entry.set_hexpand(narrow);
             entry.set_valign(gtk::Align::Center);
             let apply_it = Rc::new(move |entry: &gtk::Entry| {
+                entry.remove_css_class(UNSENT);
                 if typed(entry.text().as_str()) { entry.remove_css_class("bad") } else { entry.add_css_class("bad") }
             });
             let on_enter = apply_it.clone();
             entry.connect_activate(move |entry| on_enter(entry));
+            // What is typed and not sent is marked on the field itself, so that leaving the page can send it
+            // (`settle`). A change that asks first is never sent that way: it says "Not saved" and keeps the text.
+            let asks = !pages::saves_itself(field);
+            let mark = gtk::Label::new(Some("Not saved"));
+            mark.add_css_class("abel-badge");
+            mark.add_css_class("amber");
+            mark.set_tooltip_text(Some("A change here asks first: press Enter, or the button, to ask."));
+            mark.set_visible(false);
+            if asks {
+                entry.add_css_class(ASKS);
+                place.append(&mark);
+            }
+            let shown = now.clone();
+            entry.connect_changed(move |entry| {
+                let unsent = entry.text().as_str() != shown;
+                if unsent { entry.add_css_class(UNSENT) } else { entry.remove_css_class(UNSENT) }
+                mark.set_visible(asks && unsent);
+            });
             let place_of = field.choose == "folder" || field.choose == "file";
             if place_of {
                 // One control for a place on this machine: its folder picture opens the file window, or the path is typed.
@@ -691,6 +710,31 @@ pub fn typed(root: &impl IsA<gtk::Widget>) -> Vec<(String, String)> {
         let buffer = widget.downcast_ref::<gtk::TextView>()?.buffer();
         Some((id, buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).to_string()))
     }).collect()
+}
+
+/// A field whose text was typed and not sent yet; and one whose change asks first.
+const UNSENT: &str = "unsent";
+const ASKS: &str = "asks";
+
+/// Before a page goes away (another page, a smaller or closed window): every typed field that saves
+/// itself is sent, exactly as when it is left. A field that asks first is not: its text is returned,
+/// to be put back with its "Not saved" mark when the page is shown again.
+pub fn settle(root: &impl IsA<gtk::Widget>) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    text_fields(root.as_ref(), &mut found);
+    let mut kept = Vec::new();
+    for (id, widget) in found {
+        let Some(entry) = widget.downcast_ref::<gtk::Entry>() else { continue };
+        if !entry.has_css_class(UNSENT) {
+            continue;
+        }
+        if entry.has_css_class(ASKS) {
+            kept.push((id, entry.text().to_string()));
+        } else {
+            entry.emit_activate();
+        }
+    }
+    kept
 }
 
 /// Put texts back into a page's typed fields (what was half typed when the page was drawn again).

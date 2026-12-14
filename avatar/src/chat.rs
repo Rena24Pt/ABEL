@@ -342,6 +342,8 @@ pub struct Chat {
     folds: RefCell<std::collections::VecDeque<glib::WeakRef<gtk::Expander>>>,
     /// The page that is drawn and what its fields showed when it was: to keep what is half typed.
     page_drawn: RefCell<(String, std::collections::HashMap<String, String>)>,
+    /// Per page: what was typed into fields that ask first and not sent, when the page was left.
+    unsaved: RefCell<std::collections::HashMap<String, Vec<(String, String)>>>,
     /// A line is being sent by a page's button, not typed (see `pages::kept_off_chat`).
     from_page: Cell<bool>,
     /// Commands sent from a page whose answers are still to come: they stay out of the chat
@@ -891,6 +893,7 @@ impl Chat {
             saying: RefCell::new(String::new()),
             folds: RefCell::new(std::collections::VecDeque::new()),
             page_drawn: RefCell::new((String::new(), std::collections::HashMap::new())),
+            unsaved: RefCell::new(std::collections::HashMap::new()),
             hub_rest: RefCell::new(String::new()),
             off_chat: RefCell::new(std::collections::VecDeque::new()),
             from_page: Cell::new(false),
@@ -1382,6 +1385,9 @@ impl Chat {
     pub fn show_tab(&self, tab: Tab) {
         self.end_key_entry();
         let tab = if self.panel_size.get() == panel::Size::Full { tab } else { Tab::Chat };
+        if self.tab.get() != tab {
+            self.settle_page(); // nothing half typed is lost with the page that goes
+        }
         let changed = self.tab.replace(tab) != tab;
         // The section in the top bar, and under it the pages of that section when it has several.
         let section = pages::Section::of(tab);
@@ -1495,7 +1501,8 @@ impl Chat {
             let drawn = self.page_drawn.borrow();
             match self.page.child() {
                 Some(old) if drawn.0 == page => pages::kept_drafts(&drawn.1, page_view::typed(&old)),
-                _ => Vec::new(),
+                _ => self.unsaved.borrow_mut().remove(page).unwrap_or_default(), // left with a change that asks first, unsent
+
             }
         };
         let chosen = pages::chosen_card(self.card_chosen.borrow().get(page).map(String::as_str), blocks);
@@ -1672,7 +1679,25 @@ impl Chat {
         }
     }
 
+    /// The page that is up is about to go: its typed fields are sent (or, where a change asks first, kept).
+    fn settle_page(&self) {
+        let Some(old) = self.page.child() else { return };
+        let page = self.page_drawn.borrow().0.clone();
+        if page.is_empty() || self.tab.get().name() != page {
+            return;
+        }
+        let kept = page_view::settle(&old);
+        if kept.is_empty() {
+            self.unsaved.borrow_mut().remove(&page);
+        } else {
+            self.unsaved.borrow_mut().insert(page.clone(), kept);
+        }
+        // What was sent is no draft any more: the page as drawn is forgotten, so nothing is typed back over the answer.
+        self.page_drawn.replace((String::new(), std::collections::HashMap::new()));
+    }
+
     fn leave_full(&self) {
+        self.settle_page();
         self.drop_palette();
         self.show_tab(Tab::Chat);
         self.show_side(None);
@@ -1999,6 +2024,7 @@ impl Chat {
 
     /// Hide the box. An unanswered question from the core is answered with no.
     pub fn close(&self) {
+        self.settle_page();
         self.drop_palette();
         self.end_key_entry();
         self.drop_picker();
