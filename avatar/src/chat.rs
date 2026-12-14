@@ -339,6 +339,9 @@ pub struct Chat {
     folds: RefCell<std::collections::VecDeque<glib::WeakRef<gtk::Expander>>>,
     /// The page that is drawn and what its fields showed when it was: to keep what is half typed.
     page_drawn: RefCell<(String, std::collections::HashMap<String, String>)>,
+    /// Commands sent from the hub's page whose answers are still to come: they stay out of the chat
+    /// (true: the answer's first line is said on the page).
+    off_chat: RefCell<std::collections::VecDeque<bool>>,
     /// The hub page as it was last drawn, without its first block (see `draw_page`).
     hub_rest: RefCell<String>,
     /// The folded blocks the user opened (page/title), so that a redraw leaves them open.
@@ -880,6 +883,7 @@ impl Chat {
             folds: RefCell::new(std::collections::VecDeque::new()),
             page_drawn: RefCell::new((String::new(), std::collections::HashMap::new())),
             hub_rest: RefCell::new(String::new()),
+            off_chat: RefCell::new(std::collections::VecDeque::new()),
             opened: RefCell::new(std::collections::HashSet::new()),
             card_chosen: RefCell::new(std::collections::HashMap::new()),
             changes: RefCell::new(std::collections::VecDeque::new()),
@@ -2741,7 +2745,15 @@ impl Chat {
                     self.tell_body(Body::Greeting);
                 }
                 self.asked_bubble.replace(None);
-                if let ToCore::UserMessage { text, .. } | ToCore::Command { text, .. } = &message {
+                // The hub's own commands, used on its page, belong to the page: its lists are not a conversation.
+                let quiet = matches!(&message, ToCore::Command { text, .. } if pages::kept_off_chat(self.tab.get(), text));
+                if quiet {
+                    self.off_chat.borrow_mut().push_back(pages::said_on_page(text));
+                } else {
+                    self.off_chat.borrow_mut().clear(); // an answer that never came must not swallow this one
+                }
+                if quiet {
+                } else if let ToCore::UserMessage { text, .. } | ToCore::Command { text, .. } = &message {
                     let bubble = self.text_label(text, "abel-user");
                     bubble.set_halign(gtk::Align::End);
                     self.add(&bubble);
@@ -3135,8 +3147,17 @@ impl Chat {
                 // The command ran (it had nothing to choose after all): choices still open belong to
                 // a step that is over.
                 self.drop_picker();
-                self.page_said.replace(text.lines().next().unwrap_or("").chars().take(200).collect());
-                self.add(&self.text_label(&text, "abel-command"));
+                let first: String = text.lines().next().unwrap_or("").chars().take(200).collect();
+                match self.off_chat.borrow_mut().pop_front() {
+                    // Asked on the hub's page: the page shows the outcome, the chat is left alone.
+                    Some(said) => {
+                        self.page_said.replace(if said { first } else { String::new() });
+                    }
+                    None => {
+                        self.page_said.replace(first);
+                        self.add(&self.text_label(&text, "abel-command"));
+                    }
+                }
                 self.refresh_page();
             }
             FromCore::Menu(menu) => self.take_menu(menu),
@@ -3435,6 +3456,7 @@ impl Chat {
         self.end_steps(false);
         self.fold.take();
         self.page_asked.set(None);
+        self.off_chat.borrow_mut().clear();
         self.end_direct_live(); // nothing more of that answer will come
         self.quick_ok.set(false);
         self.show_quick(Vec::new());
