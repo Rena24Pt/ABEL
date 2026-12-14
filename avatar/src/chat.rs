@@ -3192,7 +3192,8 @@ impl Chat {
                 // a step that is over.
                 self.drop_picker();
                 let first: String = text.lines().next().unwrap_or("").chars().take(200).collect();
-                match self.off_chat.borrow_mut().pop_front() {
+                let waited = self.off_chat.borrow_mut().pop_front(); // taken first: nothing is borrowed while the log is added to
+                match waited {
                     // Asked on the hub's page: the page shows the outcome, the chat is left alone.
                     Some(said) => {
                         self.page_said.replace(if said { first } else { String::new() });
@@ -3280,7 +3281,12 @@ impl Chat {
             }
             FromCore::Error { message, code, field } => {
                 self.drop_picker();
-                self.add(&self.text_label(&message, "abel-error"));
+                // A refusal is also an answer: a command sent from a page that waited for one has it now
+                // (the page says it), so the next answer is not taken for this one's.
+                let waited = if pages::answers_a_command(&code, field.is_some()) { self.off_chat.borrow_mut().pop_front() } else { None };
+                if waited.is_none() {
+                    self.add(&self.text_label(&message, "abel-error"));
+                }
                 self.page_said.replace(message.chars().take(200).collect());
                 self.change_answered(false, field.as_deref(), &code); // the change that waited for this did not go through
                 // The page shows what is really so, and why nothing changed. Not when asking for the
@@ -3444,6 +3450,7 @@ impl Chat {
             }
             FromCore::ResetDone => {
                 self.heard.take();
+                self.off_chat.borrow_mut().clear();
                 while let Some(child) = self.log.first_child() {
                     self.log.remove(&child);
                 }

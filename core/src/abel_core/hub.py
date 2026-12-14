@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -44,7 +45,9 @@ MAX_FILE_BYTES = 80 * 1000**3
 KEEP_FREE_BYTES = 20 * 1000**3
 ASK_TIMEOUT_S = 15
 PIECE = 1024 * 1024
+NET_PIECE = 256 * 1024  # read from the site in pieces of at most this, so that Stop is noticed soon
 TELL_EVERY_S = 0.5
+ASK_WITHIN_S = 30  # a whole answer of the site, however slowly it comes
 PARTIAL = ".partial"
 
 _REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$")
@@ -89,6 +92,8 @@ def allowed(url: str) -> bool:
         return False
     if parts.scheme != "https" or parts.username is not None or parts.password is not None or port not in (None, 443):
         return False
+    if not re.fullmatch(r"[a-z0-9.-]{1,253}", host):
+        return False  # a plain host name only: nothing another reader of the address could take differently
     return host in HOSTS or any(host.endswith(ending) and len(host) > len(ending) for ending in HOST_ENDINGS)
 
 
@@ -100,8 +105,9 @@ class _OnlyTheSite(urllib.request.HTTPRedirectHandler):
 
 
 def opener() -> urllib.request.OpenerDirector:
-    """Follows redirects only within the site, uses no proxy settings from files and keeps no cookies."""
-    return urllib.request.build_opener(_OnlyTheSite)
+    """Follows redirects only within the site, goes through no proxy (not the environment's either)
+    and keeps no cookies."""
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), _OnlyTheSite)
 
 
 # --- what the site says ----------------------------------------------------------------------------
@@ -269,6 +275,7 @@ class Progress:
     speed: float = 0.0  # bytes a second, lately
     state: str = "running"  # "running", "checking", "done", "cancelled" or "failed"
     problem: str = ""
+    code: str = ""  # why it failed, as one word for the log ("wrong_hash", "too_large", …)
 
     @property
     def line(self) -> str:
@@ -315,6 +322,7 @@ class Hub:
     progress: Progress | None = None
     restart_due: bool = False  # the server's config was changed and the server has not been restarted since
     run: Callable[..., Any] = subprocess.run  # starts systemctl and the trash (replaced in tests)
+    log: Callable[..., None] | None = None  # the audit log's writer, for how a download ended
     tell: Callable[[], None] | None = None  # called when the progress changed (not more than once a second)
     _thread: threading.Thread | None = None
     _stop: threading.Event = field(default_factory=threading.Event)
@@ -335,8 +343,15 @@ class Hub:
         """The site's answer as JSON, and the mark that continues the list (see ``next_cursor``)."""
         try:
             with self._open(self.site + path) as answer:
-                data = answer.read(MAX_ANSWER_BYTES + 1)
                 onward = next_cursor(answer.headers.get("Link"))
+                data, until = b"", time.monotonic() + ASK_WITHIN_S
+                while len(data) <= MAX_ANSWER_BYTES:
+                    piece = answer.read1(65536)
+                    if not piece:
+                        break
+                    data += piece
+                    if time.monotonic() > until:
+                        raise HubError("The site answered too slowly.")
         except HubError:
             raise
         except urllib.error.HTTPError as exc:
@@ -358,9 +373,9 @@ class Hub:
         first, each with its packs (so that the list can say what runs here)."""
         from abel_core import outgoing  # noqa: PLC0415
 
-        text = " ".join(text.split())[:MAX_SEARCH_CHARS]
-        if outgoing.find_secrets(text):
+        if outgoing.find_secrets(text):  # the whole text, before it is cut: half a key is still a key
             raise HubError("That looks like a key or a password: it was not sent.")
+        text = " ".join(text.split())[:MAX_SEARCH_CHARS]
         repos, onward = self._list(text, "")
         self.shown, self.query, self.found, self.opened, self.problem = ("search", text), text, repos, None, ""
         self.lists, self.at, self.onward = [repos], 0, onward
@@ -440,7 +455,8 @@ class Hub:
         return self.folder / PARTIAL / (file_name(name) + ".part")
 
     def running(self) -> bool:
-        return self._thread is not None and self._thread.is_alive()
+        # By its state, not only by its thread: the page sent as a download ends already shows it as over.
+        return self._thread is not None and self._thread.is_alive() and self.progress is not None and self.progress.state in ("running", "checking")
 
     def check(self, repo: str, name: str) -> tuple[str, Pack, int]:
         """Everything that can be refused before the owner is asked. Returns the repository, the
@@ -514,12 +530,21 @@ class Hub:
             progress.state, progress.problem = ("cancelled" if stop.is_set() else "failed"), str(exc)
         except Exception:  # noqa: BLE001
             progress.state, progress.problem = "failed", "The download broke off. What arrived is kept: Download goes on from there."
+        if self.log is not None:
+            try:  # how it ended, for the audit log: the hash that did not match is the one worth having
+                self.log("hub_download", repo=repo, file=pack.name, size=pack.size, sha256=pack.sha256, outcome=progress.state, arrived=progress.done, why=progress.code)
+            except Exception:  # noqa: BLE001, S110
+                pass
         self._told()
 
     def _fetch(self, repo: str, pack: Pack, stop: threading.Event, progress: Progress) -> None:
         assert self.folder is not None
         part = self.partial(pack.name)
         part.parent.mkdir(mode=0o700, exist_ok=True)
+        if part.parent.is_symlink() or not part.parent.is_dir():
+            raise HubError("The folder for unfinished downloads is not a plain folder: nothing was written.")
+        if part.is_symlink():
+            part.unlink()  # never written through: a link here is not ours
         digest = hashlib.sha256()
         have = part.stat().st_size if part.is_file() else 0
         if have > pack.size:
@@ -550,17 +575,19 @@ class Hub:
                 elif not have and answer.status != 200:
                     raise HubError("The site sent something else than the file.")
                 told, since, counted = time.monotonic(), time.monotonic(), have
-                with part.open("ab" if have else "wb") as out:
+                flags = os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | (os.O_APPEND if have else os.O_TRUNC)
+                with os.fdopen(os.open(part, flags, 0o600), "ab" if have else "wb") as out:
                     while True:
                         if stop.is_set():
                             raise HubError("Stopped. What arrived is kept.")
-                        piece = answer.read(PIECE)
+                        piece = answer.read1(NET_PIECE)
                         if not piece:
                             break
                         have += len(piece)
                         if have > pack.size:
                             out.close()
                             part.unlink(missing_ok=True)
+                            progress.code = "too_large"
                             raise HubError("The file is larger than the site said: nothing was kept.")
                         out.write(piece)
                         digest.update(piece)
@@ -574,17 +601,31 @@ class Hub:
             raise HubError("The download broke off. What arrived is kept: Download goes on from there.")
         if digest.hexdigest() != pack.sha256:
             part.unlink(missing_ok=True)
+            progress.code = "wrong_hash"
             raise HubError("The file is not the one the site lists (its SHA-256 differs): nothing was kept.")
         final = self.folder / pack.name
-        if final.exists():
-            raise HubError(f"{pack.name} is already in the models folder.")
         part.chmod(0o644)
-        part.replace(final)
+        try:
+            os.link(part, final)  # refuses a name that is taken, where a move would write over it
+        except FileExistsError:
+            progress.code = "name_taken"
+            raise HubError(f"A file named {pack.name} appeared in the models folder meanwhile. The checked download is kept under Unfinished: move that file away and download again, or discard it.") from None
+        part.unlink()
         progress.state, progress.problem = "done", f"{pack.name} is in the models folder."
+
+
+_machine: Machine | None = None  # looked at once: it does not change while the core runs
 
 
 def this_machine() -> Machine:
     """This machine's memory and its first graphics card's, in megabytes; what cannot be read is left out."""
+    global _machine  # noqa: PLW0603
+    if _machine is None or not _machine.vram_mb or not _machine.ram_mb:
+        _machine = _look()
+    return _machine
+
+
+def _look() -> Machine:
     from abel_core.tools import system  # noqa: PLC0415
 
     ram = vram = None
@@ -605,10 +646,13 @@ def this_machine() -> Machine:
 def for_agent(agent: Any) -> Hub:
     """The one hub of this session (kept on the agent, like the direct chat)."""
     hub = getattr(agent, "_hub", None)
+    audit = getattr(agent, "audit", None)
     folder = getattr(getattr(agent, "policy", None), "models_folder", None)
     if hub is None:
         hub = Hub(Path(folder) if folder else None, machine=this_machine)
         agent._hub = hub
     elif not hub.running():
         hub.folder = Path(folder) if folder else None
+    if audit is not None:
+        hub.log = audit.log
     return hub

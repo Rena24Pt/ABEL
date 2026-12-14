@@ -414,7 +414,10 @@ def _hub_command(agent: Agent, line: str, out: TextIO) -> None:
             log("hub_download", repo=repo, file=pack.name, size=pack.size, sha256=pack.sha256, outcome="started")
             print(f"Downloading {sanitize(pack.name)}.", file=out)
         elif verb == "cancel" and not rest:
-            print("Stopping. What arrived is kept, and Download goes on from there." if hub.cancel() else "No download is running.", file=out)
+            stopped = hub.cancel()
+            if stopped:
+                log("hub_cancel", file=hub.progress.file if hub.progress else "")
+            print("Stopping. What arrived is kept, and Download goes on from there." if stopped else "No download is running.", file=out)
         elif verb == "discard" and len(rest) == 1:
             gone = hub.discard(hubs.file_name(rest[0]))
             log("hub_discard", file=sanitize(rest[0])[:160], ok=gone)
@@ -486,7 +489,11 @@ def _hub_remove(agent: Agent, hub: Any, alias: str, out: TextIO) -> None:
     # Only a pack in the models folder is moved to the trash; a file anywhere else is left where it is.
     ours = (hub.folder is not None and file.name.endswith(hubs.ENDING) and file.is_file() and not file.is_symlink()
             and file.parent.resolve() == hub.folder.resolve())  # fmt: skip
-    details = (("Name on the server", alias), ("File", str(file)), ("The file", "moved to the trash, not deleted" if ours else "left where it is"),
+    # A file that another model of the server still uses stays, whatever folder it is in.
+    shared = any(cfg.model_path(config, str(m.get("model", ""))).resolve() == file.resolve() for m in cfg.models(new))
+    ours = ours and not shared
+    what = "left where it is: another model on the server uses it" if shared else "moved to the trash, not deleted" if ours else "left where it is"
+    details = (("Name on the server", alias), ("File", str(file)), ("The file", what),
                ("Config file", str(config)), ("Backup", "kept beside it, with today's date"), ("Note", "a brain that names this model will find it gone"))  # fmt: skip
     if not _hub_asks(agent, "hub_remove", f"Remove {alias} from the model server?", details):
         agent.audit.log("hub_remove", alias=alias, outcome="declined")

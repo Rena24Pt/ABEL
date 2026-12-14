@@ -144,3 +144,49 @@ def test_the_restart_is_one_fixed_command_on_the_named_unit() -> None:
         cfg.restart("x; reboot", run)
     assert len(ran) == 2  # a name that is no unit never reaches systemctl
     assert cfg.trash(Path("/tmp/x.basalt"), run) and ran[-1][0] == ["gio", "trash", "--", "/tmp/x.basalt"]
+
+
+# --- after the review
+
+
+def test_a_comment_after_an_entry_stays_with_that_entry() -> None:
+    text = '''{
+  "models": [
+    { "model": "a.basalt", "alias": "a" }, // the daily one
+    { "model": "b.basalt", "alias": "b" } // the other
+  ],
+  "port": 1
+}
+'''
+    less, _ = cfg.removed(text, "b")
+    assert "// the daily one" in less and "// the other" not in less and cfg.models(less) == [{"model": "a.basalt", "alias": "a"}]
+    more = cfg.added(text, {"model": "c.basalt", "alias": "c"})
+    assert '"b" }, // the other\n' in more and cfg.removed(more, "c")[0] == text
+    first, _ = cfg.removed(text, "a")
+    assert "// the daily one" not in first and "// the other" in first and [m["alias"] for m in cfg.models(first)] == ["b"]
+
+
+@pytest.mark.parametrize("alias", ["a", "b", "c"])
+def test_a_list_on_one_line_can_be_edited(alias: str) -> None:
+    text = '{"models": [{"model": "a.basalt", "alias": "a"}, {"model": "b.basalt", "alias": "b"}, {"model": "c.basalt", "alias": "c"}], "port": 1}'
+    new, _ = cfg.removed(text, alias)
+    assert [m["alias"] for m in cfg.models(new)] == [x for x in "abc" if x != alias] and cfg.parsed(new)["port"] == 1
+    opened = '{\n  "models": [{ "model": "a.basalt", "alias": "a" },\n    { "model": "b.basalt", "alias": "b" }\n  ]\n}'
+    assert [m["alias"] for m in cfg.models(cfg.removed(opened, "a")[0])] == ["b"]
+
+
+def test_line_ends_stay_as_they_are_and_links_are_not_written_through(tmp_path: Path) -> None:
+    path = tmp_path / "server.json"
+    crlf = TEXT.replace("\n", "\r\n")
+    path.write_bytes(crlf.encode())
+    old = cfg.read(path)
+    assert old == crlf
+    backup = cfg.write(path, old, cfg.added(old, cfg.entry_for(old, "models/N.basalt", "n")))
+    assert backup.read_bytes() == crlf.encode() and path.read_bytes().count(b"\r\n") >= crlf.count("\r\n")
+    assert not list(tmp_path.glob("*.tmp"))
+    victim = tmp_path / "victim"
+    victim.write_text("precious")
+    cfg.backup_name(path).symlink_to(victim)  # a link where the next backup would go
+    now = cfg.read(path)
+    cfg.write(path, now, cfg.removed(now, "n")[0])
+    assert victim.read_text() == "precious"

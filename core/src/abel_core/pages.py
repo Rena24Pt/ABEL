@@ -678,6 +678,7 @@ def _hub(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     if hub.folder is None:
         blocks.append(_text("No models folder is set, so nothing can be downloaded yet. Name it on the Privacy page, under her places: the folder your model server reads its packs from.", "warn", "In your models folder"))
     else:
+        cfg_alias = lambda alias: bool(alias) and not any(ch.isspace() for ch in alias)  # noqa: E731  (a name the command line can carry)
         named, broken = _hub_named(agent, hub)
         if broken:
             blocks.append(_text("The model server's config file cannot be read, so Install and Remove are not offered.", "warn"))
@@ -685,6 +686,8 @@ def _hub(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
         for name, size in hub.installed():
             if broken:
                 have.append(Row(clean(name, 120), hubs.size_text(size)))
+            elif name in named and not cfg_alias(named[name]):
+                have.append(Row(clean(name, 120), clean(f"{hubs.size_text(size)}, on the server as \"{named[name]}\" (a name she cannot type: take it out by hand)", 200), mark="green"))
             elif name in named:
                 have.append(Row(clean(name, 120), clean(f"{hubs.size_text(size)}, on the server as {named[name]}", 160), (Action("Remove", f"/hub remove {named[name]}"),), mark="green"))
             else:

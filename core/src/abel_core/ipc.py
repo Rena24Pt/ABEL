@@ -1317,12 +1317,14 @@ class IpcServer:
             return
 
         def tell() -> None:
-            link.send(pages.as_message("hub", pages.build(self.agent, self.files, self._home(), "hub")))
+            if getattr(self, "_page_shown", "") == "hub":  # only while that page is the one she was last asked for
+                link.send(pages.as_message("hub", pages.build(self.agent, self.files, self._home(), "hub")))
 
         hub.tell = tell
 
     def _page(self, link: _Link, message: _PageGet) -> None:
         """One of the panel's pages, as it is now. Nothing is changed by asking."""
+        self._page_shown = message.page
         try:
             blocks = pages.build(self.agent, self.files, self._home(), message.page, message.filter)
         except KeyError:

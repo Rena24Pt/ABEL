@@ -379,10 +379,19 @@ def test_the_page_shows_results_files_progress_and_the_folder(site: str, models:
 
 
 def test_no_brain_is_offered_anything_of_the_hub() -> None:
-    import abel_core.tools as tools
+    import importlib
+    import pkgutil
 
-    names = {name for name in dir(tools)} | {getattr(getattr(tools, name), "name", "") for name in dir(tools)}
-    assert not any("hub" in str(name).lower() for name in names)
+    import abel_core.tools as tools
+    from abel_core.tools.base import Tool
+
+    found = []
+    for info in pkgutil.iter_modules(tools.__path__):
+        module = importlib.import_module(f"abel_core.tools.{info.name}")
+        assert "hub" not in vars(module) and "hub_config" not in vars(module), info.name  # no tool module even imports it
+        found += [value for value in vars(module).values() if isinstance(value, type) and issubclass(value, Tool) and value is not Tool]
+    assert len(found) >= 25  # the real tools were looked at
+    assert not any("hub" in str(getattr(tool, "name", "")).lower() or "hugging" in (tool.__doc__ or "").lower() for tool in found)
 
 
 def test_a_repository_s_page_opens_in_the_browser_and_the_list_shows_downloads_and_likes(site: str, models: Path, monkeypatch) -> None:
@@ -603,3 +612,70 @@ def test_settings_that_name_a_place_offer_the_file_window() -> None:
 
     assert set(pages.CHOSEN) <= {spec.id for spec in settings._POLICY_SPECS}  # every one is a real setting
     assert pages.CHOSEN["assistant.models_folder"] == "folder" and pages.CHOSEN["assistant.model_config"] == "file"
+
+
+# --- after the review
+
+
+def test_the_real_site_s_check_is_not_switched_off_and_no_proxy_is_used(monkeypatch) -> None:
+    import urllib.request
+
+    monkeypatch.setenv("https_proxy", "http://127.0.0.1:9")
+    with pytest.raises(HubError, match="not the site's"):
+        Hub(None)._open("https://example.org/x")  # refused before anything is sent
+    handlers = [h for h in hub.opener().handlers if isinstance(h, urllib.request.ProxyHandler)]
+    assert all(not h.proxies for h in handlers)
+    for odd in ("https://evil.com%2f.hf.co/x", "https://evil.com\\.huggingface.co/x", "https://a b.hf.co/x", "https://x;y.hf.co/"):
+        assert not hub.allowed(odd), odd
+
+
+def test_a_key_is_caught_before_the_search_text_is_cut(site: str, models: Path) -> None:
+    with pytest.raises(HubError, match="not sent"):
+        Hub(models, site=site).search("word " * 13 + "sk-ant-api03-" + "A" * 40)
+    assert Site.asked == []
+
+
+def test_how_a_download_ended_is_written_down(site: str, models: Path) -> None:
+    events = []
+    the = Hub(models, site=site, log=lambda event, **fields: events.append((event, fields)))
+    run(the, "tiny-MXFP8.basalt")
+    assert events[-1][0] == "hub_download" and events[-1][1]["outcome"] == "failed" and events[-1][1]["why"] == "wrong_hash"
+    run(the)
+    assert events[-1][1]["outcome"] == "done" and events[-1][1]["sha256"] == SHA and not the.running()
+
+
+def test_a_file_that_appears_under_the_name_is_never_written_over(site: str, models: Path, monkeypatch) -> None:
+    the = Hub(models, site=site)
+    repo, pack, _ = the.check("maker/Tiny-Basalt", "tiny-NVFP4.basalt")
+    (models / "tiny-NVFP4.basalt").write_bytes(b"somebody else's")
+    the.start(repo, pack)
+    the.wait()
+    assert the.progress.state == "failed" and "appeared" in the.progress.problem and the.progress.code == "name_taken"
+    assert (models / "tiny-NVFP4.basalt").read_bytes() == b"somebody else's" and the.leftovers() == [("tiny-NVFP4.basalt", len(BODY))]
+
+
+def test_links_in_the_models_folder_are_never_written_through(site: str, models: Path, tmp_path: Path) -> None:
+    victim = tmp_path / "victim"
+    victim.write_bytes(b"precious")
+    (models / ".partial").mkdir()
+    (models / ".partial" / "tiny-NVFP4.basalt.part").symlink_to(victim)
+    the = Hub(models, site=site)
+    assert run(the).state == "done" and victim.read_bytes() == b"precious"
+    (models / "tiny-NVFP4.basalt").unlink()
+    (models / ".partial").rmdir()
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (models / ".partial").symlink_to(elsewhere)
+    done = run(the)
+    assert done.state == "failed" and "not a plain folder" in done.problem and list(elsewhere.iterdir()) == []
+
+
+def test_remove_leaves_a_file_that_another_model_still_uses(server) -> None:
+    from abel_core import commands
+
+    agent, config, folder, ran = server
+    config.write_text(CONFIG.replace("    }\n  ]", '    },\n    { "model": "models/old-NVFP4.basalt", "alias": "old-long", "max-context": 8192 }\n  ]'))
+    agent.confirmer = _Answers("hub_remove")
+    said = commands.run_text_command(agent, "/hub remove old")
+    assert "its file was left where it is" in said and ran == [] and (folder / "old-NVFP4.basalt").exists()
+    assert "another model on the server uses it" in dict(agent.confirmer.requests[0].details)["The file"]

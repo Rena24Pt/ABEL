@@ -527,6 +527,11 @@ pub fn said_on_page(line: &str) -> bool {
     !(words.next() == Some("/hub") && matches!(words.next(), None | Some("search" | "next" | "previous" | "files" | "back")))
 }
 
+/// Is this error the answer to a command (and not to a setting's change, or to asking for a page)?
+pub fn answers_a_command(code: &str, has_field: bool) -> bool {
+    !has_field && !matches!(code, "bad_message" | "unknown_page" | "not_available")
+}
+
 /// The hub's page without the block that shows a running download: while the rest is the same, only
 /// that block's words and bar are changed in place.
 pub fn besides_the_download(blocks: &[Block]) -> String {
@@ -546,6 +551,8 @@ mod tests {
         assert!(!kept_off_chat(Tab::Hub, false, "/hub next") && !kept_off_chat(Tab::Chat, true, "/guide hub") && !kept_off_chat(Tab::Hub, true, "hello"));
         assert!(said_on_page("/hub get a/b c.basalt") && said_on_page("/hub cancel") && said_on_page("/hub install c.basalt") && said_on_page("/direct load qwen4"));
         assert!(!said_on_page("/hub search get") && !said_on_page("/hub next") && !said_on_page("/hub"));
+        assert!(answers_a_command("declined", false) && answers_a_command("waiting_for_confirmation", false));
+        assert!(!answers_a_command("bad_value", true) && !answers_a_command("unknown_page", false));
         let page = |sub: &str| -> Vec<Block> {
             let text = format!(r#"{{"type":"page","page":"hub","blocks":[{{"kind":"cards","cards":[{{"id":"download","title":"Downloading","sub":"{sub}"}}]}},{{"kind":"rows","title":"In your models folder"}}]}}"#);
             match parse(&text) {

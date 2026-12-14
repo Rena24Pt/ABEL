@@ -12,6 +12,7 @@ import datetime
 import json
 import os
 import re
+import secrets
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -153,6 +154,11 @@ def models(text: str) -> list[dict]:
     return list(parsed(text)["models"])
 
 
+def _rest(text: str) -> dict:
+    """Everything in the file but its list of models: an edit of that list must leave it as it was."""
+    return {key: value for key, value in parsed(text).items() if key != "models"}
+
+
 def entry_for(text: str, model: str, alias: str) -> dict:
     """The entry a new pack gets: its file, its name, and the limits of the first model listed."""
     first = models(text)[0] if models(text) else {}
@@ -181,12 +187,17 @@ def added(text: str, entry: dict) -> str:
     block = pad + "{\n" + ",\n".join(lines) + "\n" + pad + "}"
     if spans:
         at = spans[-1][1] + 1
-        new = text[:at] + ",\n" + block + text[at:]
+        eol = plain.find("\n", at)
+        if eol >= 0 and not plain[at:eol].strip():
+            # What follows the last entry on its line (a comment of its own) stays with that entry.
+            new = text[:at] + "," + text[at:eol] + "\n" + block + text[eol:]
+        else:
+            new = text[:at] + ",\n" + block + text[at:]
     else:
         tail = plain.rfind("\n", 0, closes) + 1
         closing_pad = plain[tail:closes] if not plain[tail:closes].strip() else "  "
         new = text[: opens + 1] + "\n" + block + "\n" + closing_pad + text[closes:]
-    if models(new) != [*listed, entry]:
+    if models(new) != [*listed, entry] or _rest(new) != _rest(text):
         raise ConfigError("The entry could not be added safely, so the config file was left alone.")
     return new
 
@@ -200,14 +211,24 @@ def removed(text: str, alias: str) -> tuple[str, dict]:
     plain, _opens, _closes, spans = _list(text)
     n = found[0]
     start, end = spans[n][0], spans[n][1] + 1
-    if n > 0:
-        start = spans[n - 1][1] + 1  # from the end of the entry before: its comma and the space between
-    elif len(spans) > 1:
-        end = spans[1][0]  # the first of several: up to the next entry (the comma goes with it)
-        start = plain.rfind("\n", 0, start) + 1
-        end = plain.rfind("\n", 0, end) + 1
-    new = text[:start] + text[end:]
-    if models(new) != listed[:n] + listed[n + 1 :]:
+    line = plain.rfind("\n", 0, start) + 1  # where the entry's own line begins
+    own_line = not plain[line:start].strip()
+    if n + 1 < len(spans):
+        # Not the last: it goes with the comma after it, and with its own lines when it has them
+        # (a comment on its last line is its own and goes too).
+        nxt = spans[n + 1][0]
+        next_line = plain.rfind("\n", 0, nxt) + 1
+        new = text[:line] + text[next_line:] if own_line and next_line > end else text[:start] + text[nxt:]
+    elif n > 0:
+        # The last of several: the comma before it goes; a comment on the line of the entry before stays there.
+        eol = plain.find("\n", end)
+        if own_line and eol >= 0 and not plain[end:eol].strip():
+            end = eol  # its own comment goes with it
+        comma = plain.index(",", spans[n - 1][1] + 1, start)
+        new = text[:comma] + (text[comma + 1 : line - 1] if own_line and comma < line else "") + text[end:]
+    else:
+        new = text[:start] + text[end:]
+    if models(new) != listed[:n] + listed[n + 1 :] or _rest(new) != _rest(text):
         raise ConfigError("The entry could not be taken out safely, so the config file was left alone.")
     return new, listed[n]
 
@@ -221,17 +242,27 @@ def read(path: Path) -> str:
             raise ConfigError("The model server's config file is not where the settings say.")
         if path.stat().st_size > MAX_CONFIG_BYTES:
             raise ConfigError("The model server's config file is too large to be the right file.")
-        return path.read_text(encoding="utf-8")
+        return path.read_bytes().decode("utf-8")  # as it is on disk: line ends are not changed by reading
     except (OSError, UnicodeDecodeError):
         raise ConfigError("The model server's config file could not be read.") from None
 
 
 def backup_name(path: Path, today: datetime.date | None = None) -> Path:
     day = (today or datetime.date.today()).isoformat()
+    taken = lambda name: os.path.lexists(name)  # noqa: E731  (a dangling link counts: it is never written through)
     first = path.with_name(f"{path.name}.bak-{day}-hub")
-    if not first.exists():
+    if not taken(first):
         return first
-    return next(path.with_name(f"{path.name}.bak-{day}-hub-{n}") for n in range(2, 1000) if not path.with_name(f"{path.name}.bak-{day}-hub-{n}").exists())
+    for n in range(2, 1000):
+        if not taken(other := path.with_name(f"{path.name}.bak-{day}-hub-{n}")):
+            return other
+    raise ConfigError("There are too many backups of the config file from today: clear some away first.")
+
+
+def _create(path: Path, text: str, mode: int) -> None:
+    """A new file with this text. Refuses a name that exists, and never writes through a link."""
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode), "wb") as out:
+        out.write(text.encode("utf-8"))
 
 
 def write(path: Path, old: str, new: str) -> Path:
@@ -241,14 +272,14 @@ def write(path: Path, old: str, new: str) -> Path:
     if read(path) != old:
         raise ConfigError("The config file changed while you were asked, so it was left alone. Try again.")
     backup = backup_name(path)
+    tmp = path.with_name(f"{path.name}.hub-{secrets.token_hex(6)}.tmp")
     try:
-        backup.write_text(old, encoding="utf-8")
-        backup.chmod(path.stat().st_mode & 0o777)
-        tmp = path.with_name(path.name + ".hub-tmp")
-        tmp.write_text(new, encoding="utf-8")
-        tmp.chmod(path.stat().st_mode & 0o777)
+        mode = path.stat().st_mode & 0o777
+        _create(backup, old, mode)
+        _create(tmp, new, mode)
         os.replace(tmp, path)
     except OSError:
+        tmp.unlink(missing_ok=True)
         raise ConfigError("The config file could not be written; it is as it was.") from None
     return backup
 

@@ -101,7 +101,7 @@ def _send(url: str, headers: dict[str, str], body: bytes, timeout: float) -> tup
     except urllib.error.HTTPError as exc:
         try:
             return exc.code, exc.read(4096)  # a refusal says why, in a few words
-        except OSError:
+        except Exception:  # noqa: BLE001  (cut short, or closed: the status is what counts)
             return exc.code, b""
 
 
