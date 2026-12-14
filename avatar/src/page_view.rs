@@ -310,6 +310,7 @@ fn badge(text: &str, class: &str, tip: &str) -> gtk::Label {
 fn field(field: &Field, group: &str, chars: i32, narrow: bool, tell: &Tell) -> gtk::Box {
     let whole = gtk::Box::new(gtk::Orientation::Vertical, 6);
     whole.add_css_class("abel-field");
+    whole.set_widget_name(&format!("{ROW}{}", field.id)); // so the palette can bring it into view
     let head = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     let words = gtk::Box::new(gtk::Orientation::Vertical, 1);
     words.set_hexpand(true);
@@ -586,6 +587,8 @@ fn field(field: &Field, group: &str, chars: i32, narrow: bool, tell: &Tell) -> g
 const SLIDER_STILL_MS: u64 = 400;
 
 const FIELD: &str = "field:";
+/// A setting's whole row is named by this and its id.
+pub const ROW: &str = "row:";
 
 /// How wide a page of settings is: one column to read down.
 pub const COLUMN: i32 = 720;

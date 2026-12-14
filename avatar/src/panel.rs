@@ -55,6 +55,8 @@ pub const COLUMN: i32 = 780;
 pub const FULL_PAD: i32 = 44;
 /// How big her orb is above the conversation.
 pub const CROWN_ORB: i32 = 190;
+/// And beside her name, on the pages.
+pub const CORNER_ORB: i32 = 36;
 
 /// How far the reading column stands in from each side of a panel this wide, beyond the panel's own
 /// padding: it is centred, and never narrower than the panel allows.

@@ -194,9 +194,11 @@ pub fn change(field: &Field, input: &str) -> Option<Value> {
 
 /// The avatar's own row on the behaviour page: which corner she is in (decided here, not in the
 /// core). Its button is her own command, which the chat box already knows.
-pub fn own_behaviour(corner_left: bool) -> Vec<Row> {
+pub fn own_behaviour(corner_left: bool, less_motion: bool) -> Vec<Row> {
     let other = Action { label: if corner_left { "Top right" } else { "Top left" }.to_string(), run: "/corner".to_string(), ..Default::default() };
-    vec![Row { text: "Her corner".to_string(), note: format!("top {} of the screen", if corner_left { "left" } else { "right" }), actions: vec![other], tone: String::new(), ..Default::default() }]
+    let motion = Action { label: if less_motion { "Full motion" } else { "Less motion" }.to_string(), run: "/motion".to_string(), ..Default::default() };
+    let moving = Row { text: "Motion".to_string(), note: if less_motion { "less: no fades, a slow mist, no pulses" } else { "full" }.to_string(), actions: vec![motion], tone: String::new(), ..Default::default() };
+    vec![moving, Row { text: "Her corner".to_string(), note: format!("top {} of the screen", if corner_left { "left" } else { "right" }), actions: vec![other], tone: String::new(), ..Default::default() }]
 }
 
 /// The widget a setting is changed with.
@@ -600,9 +602,11 @@ mod tests {
 
     #[test]
     fn her_own_behaviour_row_offers_the_other_corner() {
-        let right = own_behaviour(false);
+        let right = own_behaviour(false, false)[1..].to_vec();
+        assert_eq!((own_behaviour(false, false)[0].actions[0].label.as_str(), own_behaviour(false, true)[0].actions[0].label.as_str()), ("Less motion", "Full motion"));
+        assert!(own_behaviour(true, true)[0].note.starts_with("less") && own_behaviour(true, true)[0].actions[0].run == "/motion");
         assert_eq!((right[0].note.as_str(), right[0].actions[0].label.as_str(), right[0].actions[0].run.as_str()), ("top right of the screen", "Top left", "/corner"));
-        assert_eq!(own_behaviour(true)[0].actions[0].label, "Top right");
+        assert_eq!(own_behaviour(true, false)[1].actions[0].label, "Top right");
     }
 
     #[test]

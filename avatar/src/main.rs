@@ -25,6 +25,7 @@ mod orb;
 mod overlay;
 mod page_view;
 mod pages;
+mod palette;
 mod panel;
 mod picker;
 mod protocol;
@@ -96,6 +97,8 @@ struct Abel {
     /// The microphone was opened and nothing has been heard yet.
     unheard: Cell<bool>,
     trouble: RefCell<Option<glib::SourceId>>,
+    /// The desktop's own setting allows animations (read once, before ours is laid over it).
+    system_moves: bool,
 }
 
 impl Abel {
@@ -134,6 +137,11 @@ impl Abel {
         let inside = orb::Orb::new(panel::CROWN_ORB);
         inside.widget().set_halign(gtk::Align::Center);
         chat.studio().append(inside.widget());
+        // And on the pages, small, beside her name.
+        let small = orb::Orb::new(panel::CORNER_ORB);
+        chat.corner().append(small.widget());
+        let inside = Rc::new(orb::Orbs(vec![inside, small]));
+        let system_moves = gtk::Settings::default().is_none_or(|settings| settings.is_gtk_enable_animations());
 
         let abel = Rc::new(Abel {
             window, orb, readout, chat, bubble,
@@ -143,7 +151,9 @@ impl Abel {
             pill: listen::Pill::new(app),
             unheard: Cell::new(false),
             trouble: RefCell::new(None),
+            system_moves,
         });
+        abel.apply_motion(&inside);
         abel.chat.set_corner(abel.remembered.borrow().corner_left);
 
         let weak = Rc::downgrade(&abel);
@@ -273,8 +283,27 @@ impl Abel {
     }
 
     /// Something the chat box (which holds the connection to the core) tells her.
-    fn told(self: &Rc<Self>, what: chat::Body, inside: &Rc<orb::Orb>) {
+    /// Less motion or full motion, as remembered: fades and slides off or on, the mist slow or not.
+    fn apply_motion(&self, inside: &orb::Orbs) {
+        let less = self.remembered.borrow().less_motion;
+        if let Some(settings) = gtk::Settings::default() {
+            settings.set_gtk_enable_animations(self.system_moves && !less);
+        }
+        self.orb.set_still(less);
+        inside.set_still(less);
+        self.chat.set_less_motion(less);
+    }
+
+    fn told(self: &Rc<Self>, what: chat::Body, inside: &Rc<orb::Orbs>) {
         match what {
+            chat::Body::Motion => {
+                {
+                    let mut remembered = self.remembered.borrow_mut();
+                    remembered.less_motion = !remembered.less_motion;
+                    state::save(&remembered);
+                }
+                self.apply_motion(inside);
+            }
             chat::Body::Overlay(event) => self.happened(event),
             chat::Body::Hide => self.happened(Event::Hide),
             chat::Body::Corner => {

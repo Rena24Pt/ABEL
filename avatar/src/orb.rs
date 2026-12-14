@@ -122,6 +122,32 @@ pub struct Orb {
     last: Cell<Option<Instant>>,
     pixels: RefCell<Vec<u8>>,
     clock: RefCell<Option<glib::SourceId>>,
+    /// Less motion was asked for: the mist drifts slowly and she does not brighten in pulses.
+    still: Cell<bool>,
+}
+
+/// How much slower the mist drifts when less motion is asked for.
+const STILL_PACE: f32 = 0.3;
+
+/// Several orbs that are all her (above the conversation, beside her name): what one is told, all are.
+pub struct Orbs(pub Vec<Rc<Orb>>);
+
+impl Orbs {
+    pub fn set_colour(&self, colour: Colour) {
+        self.0.iter().for_each(|orb| orb.set_colour(colour));
+    }
+    pub fn set_mood(&self, mood: Mood) {
+        self.0.iter().for_each(|orb| orb.set_mood(mood));
+    }
+    pub fn pulse(&self) {
+        self.0.iter().for_each(|orb| orb.pulse());
+    }
+    pub fn nudge(&self) {
+        self.0.iter().for_each(|orb| orb.nudge());
+    }
+    pub fn set_still(&self, still: bool) {
+        self.0.iter().for_each(|orb| orb.set_still(still));
+    }
 }
 
 impl Orb {
@@ -140,6 +166,7 @@ impl Orb {
             last: Cell::new(None),
             pixels: RefCell::new(vec![0u8; GRID * GRID * 4]),
             clock: RefCell::new(None),
+            still: Cell::new(false),
         });
         let weak = Rc::downgrade(&orb);
         orb.area.set_draw_func(move |_, cr, width, _| {
@@ -187,11 +214,24 @@ impl Orb {
 
     /// A word was just spoken: she brightens for a moment.
     pub fn pulse(&self) {
-        self.pulse.set(1.0);
+        if !self.still.get() {
+            self.pulse.set(1.0);
+        }
+    }
+
+    /// Less motion: a slow mist, no pulses (her colour and her mood's glow still say what she does).
+    pub fn set_still(&self, still: bool) {
+        self.still.set(still);
+        if still {
+            self.pulse.set(0.0);
+        }
     }
 
     /// Something small happened (a key was typed): she brightens a little, never less than she already does.
     pub fn nudge(&self) {
+        if self.still.get() {
+            return;
+        }
         self.pulse.set(self.pulse.get().max(0.3));
     }
 
@@ -199,7 +239,7 @@ impl Orb {
         let now = Instant::now();
         let passed = self.last.replace(Some(now)).map_or(0.0, |before| now.duration_since(before).as_secs_f32().min(0.2));
         let (pace, glow) = self.mood.get().pace_and_glow();
-        self.time.set(self.time.get() + passed * pace);
+        self.time.set(self.time.get() + passed * if self.still.get() { STILL_PACE } else { pace });
         self.colour.set(towards(self.colour.get(), self.wanted.get().rgb(), passed));
         self.pulse.set(faded(self.pulse.get(), passed));
         frame(&mut self.pixels.borrow_mut(), GRID, self.time.get(), self.colour.get(), self.pulse.get(), glow);

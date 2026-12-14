@@ -73,6 +73,16 @@ window.abel-chat { background: none; }
 .abel-outer label.abel-state { color: #b4bac6; font-size: 13px; margin-top: -22px; margin-bottom: 16px; }
 .abel-outer label.abel-state.busy { color: @abel_accent; }
 .abel-outer label.abel-state.trouble { color: #e9b866; }
+.abel-scrim { background-color: rgba(2,3,4,0.72); border-radius: 18px; font-family: Inter, 'Adwaita Sans', sans-serif; }
+.abel-palette { background-color: #10131a; border-radius: 16px; box-shadow: 0 0 0 1px alpha(@abel_accent, 0.25), 0 0 60px -10px alpha(@abel_accent, 0.35), 0 30px 80px rgba(0,0,0,0.8); margin-top: 130px; padding-bottom: 6px; }
+.abel-palette entry { background: none; border: none; box-shadow: inset 0 -1px 0 rgba(255,255,255,0.05); outline: none; border-radius: 0; color: #eceff4; font-size: 16px; padding: 15px 18px; min-height: 0; }
+.abel-palette .abel-place { padding: 8px 18px; }
+.abel-palette .abel-place.on { background-color: alpha(@abel_accent, 0.08); box-shadow: inset 2px 0 0 @abel_accent; }
+.abel-palette label.abel-place-name { color: #b4bac6; font-size: 14px; }
+.abel-palette .abel-place.on label.abel-place-name { color: #eceff4; }
+.abel-palette label.abel-place-where { color: #4d5462; font-size: 12px; }
+.abel-palette label.abel-place-none { color: #5d6574; font-size: 13px; padding: 12px 18px; }
+.abel-field.found { background-color: alpha(@abel_accent, 0.07); box-shadow: inset 2px 0 0 @abel_accent; }
 .abel-studio { box-shadow: inset 1px 0 0 rgba(255,255,255,0.045); padding: 12px 14px 14px 14px; }
 .abel-outer label.abel-readout { color: #7d8594; font-size: 12px; }
 .abel-outer label.abel-readout.value { color: #eceff4; }
@@ -190,6 +200,8 @@ pub enum Body {
     Zoom(i32),
     /// The rings under her were folded to dots, or opened again: to be remembered.
     Vitals(bool),
+    /// Less motion, or full motion again: the other of what it is now.
+    Motion,
     /// What she is doing changed (for her face and her tie).
     Mood(Mood),
     /// The box was opened (true) or closed.
@@ -341,6 +353,9 @@ pub struct Chat {
     page_blocks: RefCell<Vec<protocol::Block>>,
     /// Which corner she is in (for the behaviour page), and whether her overlay wants the readouts.
     corner_left: Cell<bool>,
+    less_motion: Cell<bool>,
+    /// Her place beside her name, on the pages (above the conversation she is large).
+    corner: gtk::Box,
     overlay_watches: Cell<bool>,
     /// The core was asked for the microphone's levels (the Voice page's meter is on screen).
     metering: Cell<bool>,
@@ -390,6 +405,19 @@ pub struct Chat {
     /// The window's colour: (as it is drawn now, the one it is becoming), and which change is under way.
     accent: Cell<((f32, f32, f32), (f32, f32, f32))>,
     accent_turn: Cell<u32>,
+    /// The command palette (Ctrl+K): a veil over the window, the line to type in, the places found.
+    scrim: gtk::Box,
+    seek: gtk::Entry,
+    places: gtk::Box,
+    /// Every place it knows: the pages, and the settings of the pages the core has described.
+    known: RefCell<Vec<crate::palette::Place>>,
+    /// The places listed right now (indexes into `known`), and which one is chosen.
+    listed: RefCell<Vec<usize>>,
+    place_chosen: Cell<usize>,
+    /// The pages whose settings were asked for since the core said hello.
+    places_asked: Cell<bool>,
+    /// A setting to bring into view when its page is drawn (chosen in the palette).
+    sought: RefCell<Option<String>>,
     /// The five rings under her: the context and the machine's load.
     rings: Rc<crate::rings::Rings>,
     /// The brain's name and colour, for the top bar (the model's name is put beside it).
@@ -453,6 +481,7 @@ fn body_command(text: &str) -> Option<Body> {
     match text {
         "/hide" => Some(Body::Hide),
         "/corner" => Some(Body::Corner),
+        "/motion" => Some(Body::Motion),
         _ => None,
     }
 }
@@ -555,7 +584,11 @@ impl Chat {
         let header = gtk::CenterBox::new();
         header.add_css_class("abel-top");
         let (left, right) = (gtk::Box::new(gtk::Orientation::Horizontal, 6), gtk::Box::new(gtk::Orientation::Horizontal, 8));
+        let corner = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        corner.set_valign(gtk::Align::Center);
+        corner.set_visible(false);
         left.append(&grips[0]);
+        left.append(&corner);
         left.append(&name);
         right.append(&tag);
         right.append(&meter);
@@ -747,7 +780,25 @@ impl Chat {
         outer.set_overflow(gtk::Overflow::Hidden); // the round corners cut what is inside
         outer.append(&header);
         outer.append(&beside);
-        window.set_child(Some(&outer));
+        // The command palette lies over everything, only while it is open.
+        let seek = gtk::Entry::new();
+        seek.set_placeholder_text(Some("Go to a page or a setting"));
+        let places = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let palette = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        palette.add_css_class("abel-palette");
+        palette.set_halign(gtk::Align::Center);
+        palette.set_valign(gtk::Align::Start);
+        palette.set_size_request(560, -1);
+        palette.append(&seek);
+        palette.append(&places);
+        let scrim = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        scrim.add_css_class("abel-scrim");
+        scrim.append(&palette);
+        scrim.set_visible(false);
+        let layers = gtk::Overlay::new();
+        layers.set_child(Some(&outer));
+        layers.add_overlay(&scrim);
+        window.set_child(Some(&layers));
 
         let chat = Rc::new(Chat {
             window,
@@ -804,6 +855,8 @@ impl Chat {
             saved_turn: Cell::new(0),
             page_blocks: RefCell::new(Vec::new()),
             corner_left: Cell::new(false),
+            less_motion: Cell::new(false),
+            corner,
             overlay_watches: Cell::new(false),
             metering: Cell::new(false),
             watching_server: Cell::new(false),
@@ -835,6 +888,14 @@ impl Chat {
             send,
             accent: Cell::new((overlay::Colour::default().rgb(), overlay::Colour::default().rgb())),
             accent_turn: Cell::new(0),
+            scrim,
+            seek,
+            places,
+            known: RefCell::new(crate::palette::pages()),
+            listed: RefCell::new(Vec::new()),
+            place_chosen: Cell::new(0),
+            places_asked: Cell::new(false),
+            sought: RefCell::new(None),
             rings,
             brain: RefCell::new((String::new(), overlay::Colour::default())),
             sizer,
@@ -948,6 +1009,23 @@ impl Chat {
         // While a command is typed, offer what it could become: the avatar's own commands at once,
         // the core's when it answers.
         let weak = Rc::downgrade(&chat);
+        chat.seek.connect_changed(move |_| {
+            if let Some(chat) = weak.upgrade() {
+                chat.list_places();
+            }
+        });
+        // A click beside the palette closes it.
+        let aside = gtk::GestureClick::new();
+        let weak = Rc::downgrade(&chat);
+        aside.connect_released(move |click, _, x, y| {
+            let Some(chat) = weak.upgrade() else { return };
+            if chat.scrim.pick(x, y, gtk::PickFlags::DEFAULT).is_some_and(|hit| hit == *chat.scrim.upcast_ref::<gtk::Widget>()) {
+                click.set_state(gtk::EventSequenceState::Claimed);
+                chat.close_palette();
+            }
+        });
+        chat.scrim.add_controller(aside);
+        let weak = Rc::downgrade(&chat);
         chat.entry.connect_changed(move |entry| {
             let Some(chat) = weak.upgrade() else { return };
             chat.slash.set_visible(entry.text().is_empty());
@@ -969,6 +1047,21 @@ impl Chat {
             let Some(chat) = weak.upgrade() else { return glib::Propagation::Proceed };
             chat.used.set(true);
             chat.stay();
+            if modifiers.contains(gdk::ModifierType::CONTROL_MASK) && matches!(key, gdk::Key::k | gdk::Key::K) {
+                if chat.scrim.is_visible() { chat.close_palette() } else { chat.open_palette() }
+                return glib::Propagation::Stop;
+            }
+            if chat.scrim.is_visible() {
+                // The palette has the keyboard: arrows choose, Enter goes, Esc closes it (not the window).
+                match key {
+                    gdk::Key::Escape => chat.close_palette(),
+                    gdk::Key::Down | gdk::Key::Up => chat.choose_place(crate::palette::moved(chat.place_chosen.get(), key == gdk::Key::Down, chat.listed.borrow().len())),
+                    gdk::Key::Return | gdk::Key::KP_Enter => chat.go_place(chat.place_chosen.get()),
+                    gdk::Key::Tab | gdk::Key::ISO_Left_Tab => {}
+                    _ => return if modifiers.contains(gdk::ModifierType::CONTROL_MASK) { glib::Propagation::Stop } else { glib::Propagation::Proceed },
+                }
+                return glib::Propagation::Stop;
+            }
             // Typing in a field of a page: the arrows, Tab and the rest are that field's own.
             let in_page = gtk::prelude::GtkWindowExt::focus(&chat.window).is_some_and(|focused| focused.is_ancestor(&chat.page));
             if in_page && key != gdk::Key::Escape && !modifiers.contains(gdk::ModifierType::CONTROL_MASK) {
@@ -1171,6 +1264,17 @@ impl Chat {
         self.pending.borrow().is_some()
     }
 
+    /// Whether less motion is asked for, for the behaviour page.
+    pub fn set_less_motion(&self, less: bool) {
+        self.less_motion.set(less);
+        self.refresh_page();
+    }
+
+    /// Where her small orb goes: beside her name, on the pages.
+    pub fn corner(&self) -> &gtk::Box {
+        &self.corner
+    }
+
     /// Which corner she is in, for the behaviour page.
     pub fn set_corner(&self, left: bool) {
         self.corner_left.set(left);
@@ -1324,7 +1428,7 @@ impl Chat {
         if !pages::accepts(self.tab.get(), self.panel_size.get() == panel::Size::Full, page) {
             return;
         }
-        let own = if self.tab.get() == Tab::Behaviour { pages::own_behaviour(self.corner_left.get()) } else { Vec::new() };
+        let own = if self.tab.get() == Tab::Behaviour { pages::own_behaviour(self.corner_left.get(), self.less_motion.get()) } else { Vec::new() };
         let weak = self.me.borrow().clone();
         let tell: page_view::Tell = Rc::new(move |act| {
             if let Some(chat) = weak.upgrade() {
@@ -1366,6 +1470,7 @@ impl Chat {
         }
         page_view::retype(&built, &drafts);
         self.page.set_child(Some(&built));
+        self.show_sought(&built);
         self.page_drawn.replace((page.to_string(), pages::shown_values(blocks)));
         if !std::ptr::eq(blocks.as_ptr(), self.page_blocks.borrow().as_ptr()) {
             self.page_blocks.replace(blocks.to_vec());
@@ -1537,6 +1642,131 @@ impl Chat {
         self.crown.set_visible(there);
         self.tag.set_visible(!there);
         self.meter.set_visible(!there); // her first ring says it
+        self.corner.set_visible(!there && self.outer.has_css_class("abel-full")); // on a page she is small, beside her name
+    }
+
+    /// Open the command palette (Ctrl+K): at the full size only, which it brings about itself.
+    fn open_palette(&self) {
+        if self.pending.borrow().is_some() || self.key_for.borrow().is_some() {
+            return; // a question or a key entry is open: that comes first
+        }
+        if self.panel_size.get() != panel::Size::Full {
+            self.request(panel::Request::Switch);
+            if self.panel_size.get() != panel::Size::Full {
+                return; // no room for the full size on this monitor
+            }
+        }
+        if !self.places_asked.replace(true) {
+            // The settings' names come from the pages the core describes: each is asked for once.
+            for tab in crate::palette::WITH_SETTINGS {
+                self.send(&ToCore::PageGet { page: tab.name().to_string(), filter: String::new() });
+            }
+        }
+        self.seek.set_text("");
+        self.scrim.set_visible(true);
+        self.list_places();
+        self.seek.grab_focus();
+    }
+
+    fn close_palette(&self) {
+        if self.scrim.is_visible() {
+            self.scrim.set_visible(false);
+            self.entry.grab_focus();
+        }
+    }
+
+    /// The places that what is typed finds, drawn anew; the first is chosen.
+    fn list_places(&self) {
+        if !self.scrim.is_visible() {
+            return;
+        }
+        let found = crate::palette::found(&self.known.borrow(), self.seek.text().as_str());
+        while let Some(child) = self.places.first_child() {
+            self.places.remove(&child);
+        }
+        let weak = self.me.borrow().clone();
+        for (line, &at) in found.iter().enumerate() {
+            let known = self.known.borrow();
+            let place = &known[at];
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+            row.add_css_class("abel-place");
+            let name = gtk::Label::new(Some(&place.label)); // plain text
+            name.add_css_class("abel-place-name");
+            name.set_xalign(0.0);
+            name.set_hexpand(true);
+            name.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            let place_label = gtk::Label::new(Some(&place.place));
+            place_label.add_css_class("abel-place-where");
+            row.append(&name);
+            row.append(&place_label);
+            let click = gtk::GestureClick::new();
+            let weak = weak.clone();
+            click.connect_released(move |_, _, _, _| {
+                if let Some(chat) = weak.upgrade() {
+                    chat.go_place(line);
+                }
+            });
+            row.add_controller(click);
+            self.places.append(&row);
+        }
+        if found.is_empty() {
+            let none = gtk::Label::new(Some("Nothing by that name"));
+            none.add_css_class("abel-place-none");
+            none.set_xalign(0.0);
+            self.places.append(&none);
+        }
+        self.listed.replace(found);
+        self.choose_place(0);
+    }
+
+    fn choose_place(&self, line: usize) {
+        self.place_chosen.set(line);
+        let (mut row, mut at) = (self.places.first_child(), 0);
+        while let Some(widget) = row {
+            if at == line { widget.add_css_class("on") } else { widget.remove_css_class("on") }
+            row = widget.next_sibling();
+            at += 1;
+        }
+    }
+
+    /// Go to the place on this line of the palette: its page, and its setting brought into view.
+    fn go_place(&self, line: usize) {
+        let place = self.listed.borrow().get(line).and_then(|&at| self.known.borrow().get(at).cloned());
+        self.close_palette();
+        let Some(place) = place else { return };
+        self.sought.replace(place.field);
+        if self.tab.get() == place.tab {
+            self.refresh_page(); // already there: drawn again, so the setting is found
+        } else {
+            self.show_tab(place.tab);
+        }
+    }
+
+    /// The setting chosen in the palette, on the page just drawn: scrolled into view and lit for a moment.
+    fn show_sought(&self, page: &gtk::Box) {
+        let Some(id) = self.sought.take() else { return };
+        let mut all = Vec::new();
+        fn each(widget: &gtk::Widget, name: &str, found: &mut Vec<gtk::Widget>) {
+            if widget.widget_name() == name {
+                found.push(widget.clone());
+            }
+            let mut child = widget.first_child();
+            while let Some(one) = child {
+                each(&one, name, found);
+                child = one.next_sibling();
+            }
+        }
+        each(page.upcast_ref(), &format!("{}{id}", page_view::ROW), &mut all);
+        let Some(row) = all.into_iter().next() else { return };
+        row.add_css_class("found");
+        let (scroller, page, lit) = (self.page.clone(), page.clone(), row.clone());
+        // Where it is on the page is only known once the page has been laid out.
+        glib::timeout_add_local_once(std::time::Duration::from_millis(120), move || {
+            if let Some(point) = row.compute_point(&page, &gtk::graphene::Point::new(0.0, 0.0)) {
+                scroller.vadjustment().set_value((f64::from(point.y()) - 90.0).max(0.0));
+            }
+        });
+        glib::timeout_add_local_once(std::time::Duration::from_millis(2200), move || lit.remove_css_class("found"));
     }
 
     /// The rings under her and the model's name in the top bar, from what is known right now.
@@ -2767,6 +2997,7 @@ impl Chat {
             }
             FromCore::Hello { .. } => {
                 self.quick_ok.set(true);
+                self.places_asked.set(false); // another core may describe other settings
                 self.changes.borrow_mut().clear(); // a new connection owes no answers
                 self.send(&ToCore::QuickGet);
                 // A new connection knows nothing: if something shows the readouts, ask for them again.
@@ -3012,6 +3243,14 @@ impl Chat {
             // question: closing counts as "no", and only the user at the panel may say that.
             FromCore::Page { page, blocks } => {
                 self.page_asked.set(None);
+                if let Some(tab) = crate::palette::WITH_SETTINGS.into_iter().find(|tab| tab.name() == page) {
+                    // What the palette lists of this page: as the page says now.
+                    let mut known = self.known.borrow_mut();
+                    known.retain(|place| place.tab != tab || place.field.is_none());
+                    known.extend(crate::palette::settings(tab, &blocks));
+                    drop(known);
+                    self.list_places();
+                }
                 self.draw_page(&page, &blocks);
             }
             FromCore::DirectPiece { kind, text } => self.direct_piece(&kind, &text),

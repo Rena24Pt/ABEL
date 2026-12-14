@@ -546,9 +546,10 @@ pub fn suggestions_for(entry: &str) -> Option<ToCore> {
 
 /// Commands the avatar carries out itself, because they are about her body, not her brain:
 /// (what is typed, what it does). They never leave the avatar.
-pub const BODY_COMMANDS: [(&str, &str); 2] = [
+pub const BODY_COMMANDS: [(&str, &str); 3] = [
     ("/hide", "put her away; her key, or a notice, brings her back"),
     ("/corner", "move her to the other top corner of the screen"),
+    ("/motion", "less motion (no fades, a slow mist), or full motion again"),
 ];
 
 /// The avatar's own commands that what is typed so far could become.
@@ -928,7 +929,7 @@ mod tests {
     #[test]
     fn the_avatars_own_commands_are_offered_alongside_the_cores() {
         let names = |items: Vec<Suggestion>| items.into_iter().map(|s| s.text).collect::<Vec<_>>();
-        assert_eq!(names(body_suggestions("/")), ["/hide", "/corner"]);
+        assert_eq!(names(body_suggestions("/")), ["/hide", "/corner", "/motion"]);
         assert_eq!(names(body_suggestions("/h")), ["/hide"]);
         assert_eq!(names(body_suggestions("/cor")), ["/corner"]);
         assert!(body_suggestions("/hide now").is_empty() && body_suggestions("hide").is_empty() && body_suggestions("").is_empty());
