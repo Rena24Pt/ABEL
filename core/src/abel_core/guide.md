@@ -513,7 +513,8 @@ The model hub: finding and downloading model packs for the local model server. I
 Models section, and the `/hub` command.
 
 **What it does.** `/hub search TEXT` lists repositories on Hugging Face that hold packs for the server
-(Basalt's `.basalt` files), most downloaded first; with no text, the server author's own. Each line says which
+(Basalt's `.basalt` files), most downloaded first. With no text (the Browse button) it lists all of them,
+eight to a page: Next and Previous (`/hub next`, `/hub previous`) turn the pages. Each line says which
 of its packs run on this machine: "fits", "tight" (it runs, with little memory left for everything else) or
 "too large". That is an estimate from the file's size against your graphics card and memory, not a
 measurement. Each line also has the repository's downloads and likes. `/hub files OWNER/NAME` lists one

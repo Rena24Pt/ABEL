@@ -345,7 +345,7 @@ def _direct_command(agent: Agent, line: str, out: TextIO) -> None:
         print("Usage: /direct [set KEY VALUE | clear | load NAME | unload]", file=out)
 
 
-HUB_USAGE = "Usage: /hub search TEXT | /hub files OWNER/NAME | /hub web OWNER/NAME | /hub get OWNER/NAME FILE | /hub cancel | /hub discard FILE | /hub back"
+HUB_USAGE = "Usage: /hub search [TEXT] | /hub next | /hub previous | /hub files OWNER/NAME | /hub web OWNER/NAME | /hub get OWNER/NAME FILE | /hub cancel | /hub discard FILE | /hub back"
 
 
 def _hub_command(agent: Agent, line: str, out: TextIO) -> None:
@@ -360,14 +360,16 @@ def _hub_command(agent: Agent, line: str, out: TextIO) -> None:
     verb, rest = (words[0] if words else ""), words[1:]
     log = agent.audit.log
     try:
-        if verb == "search" or not verb:
+        if verb in ("search", "next", "previous", "") and (verb in ("search", "") or not rest):
             text = " ".join(rest)
-            found = hub.search(text)
-            log("hub_search", chars=len(text), results=len(found))  # how much was asked, not what
+            found = hub.more() if verb == "next" else hub.less() if verb == "previous" else hub.search(text)
+            log("hub_search", chars=len(hub.query), results=len(found), page=hub.at + 1)  # how much was asked, not what
             machine = hub.machine()
             print(f"{len(found)} repositor{'y' if len(found) == 1 else 'ies'} with model packs:" if found else "Nothing by that name has a model pack.", file=out)
             for repo in found:
                 print(f"  {sanitize(repo.id)}  ({hubs.counts(repo)})  {hubs.best(repo, machine)}", file=out)
+            if found and (hub.at or hub.has_more):
+                print(f"Page {hub.at + 1}." + (" /hub next shows more." if hub.has_more else " That is the last one."), file=out)
         elif verb == "files" and len(rest) == 1:
             repo = hub.open(rest[0])
             machine = hub.machine()

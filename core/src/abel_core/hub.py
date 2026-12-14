@@ -50,6 +50,8 @@ _REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{
 _FILE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,150}\.basalt$")
 _SHA = re.compile(r"^[0-9a-f]{64}$")
 _FREER = re.compile(r"uncensored|abliterat|unbound|unfiltered", re.IGNORECASE)
+_CURSOR = re.compile(r"^[A-Za-z0-9%_=.~+/-]{1,2000}$")
+MAX_PAGES = 40  # of one list: how far "Next" goes
 _PRECISION = re.compile(r"(NVFP4|MXFP8|MXFP4|FP8|FP16|INT8|MX8)", re.IGNORECASE)
 
 
@@ -154,6 +156,21 @@ def read_repos(answer: Any) -> list[Repo]:
     return repos[:RESULTS]
 
 
+def next_cursor(link: str | None) -> str:
+    """From the site's ``Link`` header, the mark that continues a list ("" when it ends here). Only the
+    mark is taken: the next address is built by us, never followed as the site wrote it."""
+    for part in (link or "").split(","):
+        address, _, rest = part.strip().partition(">")
+        if not address.startswith("<") or 'rel="next"' not in rest:
+            continue
+        try:
+            marks = urllib.parse.parse_qs(urllib.parse.urlsplit(address[1:]).query).get("cursor", [])
+        except ValueError:
+            return ""
+        return marks[0] if len(marks) == 1 and _CURSOR.fullmatch(marks[0]) else ""
+    return ""
+
+
 def read_packs(answer: Any) -> list[Pack]:
     """The model packs in a repository's file list: only files with a size and a SHA-256."""
     packs = []
@@ -217,7 +234,12 @@ def best(repo: Repo, machine: Machine) -> str:
     if not repo.packs:
         return "no model pack in it"
     words = {"fits": "fits", "tight": "tight", "too_large": "too large", "unknown": "size unknown"}
-    name = lambda pack: pack.precision or pack.name[: -len(ENDING)][-18:]  # noqa: E731
+    import os  # noqa: PLC0415
+
+    # A pack is named by its precision, or by what tells its file name from the others in the repository.
+    common = os.path.commonprefix([pack.name for pack in repo.packs]) if len(repo.packs) > 1 else ""
+    shared = max(common.rfind(mark) for mark in "-_.") + 1  # back to the start of a word
+    name = lambda pack: pack.precision or pack.name[shared : -len(ENDING)].strip("-_.")[:24] or "pack"  # noqa: E731
     return ", ".join(f"{name(pack)} {pack.size / 1000**3:.0f} GB: {words[fit(pack.size, machine).verdict]}" for pack in repo.packs[:4])
 
 
@@ -283,6 +305,9 @@ class Hub:
     site: str = SITE
     shown: tuple[str, str] = ("", "")  # ("search", text), ("repo", id) or nothing
     query: str = ""  # the text of the newest search
+    lists: list[list[Repo]] = field(default_factory=list)  # the pages of that list fetched so far
+    at: int = 0  # which of them is shown
+    onward: str = ""  # the site's mark for the page after the last one fetched
     found: list[Repo] = field(default_factory=list)
     opened: Repo | None = None
     problem: str = ""
@@ -301,9 +326,14 @@ class Hub:
         return opener().open(request, timeout=ASK_TIMEOUT_S)
 
     def ask(self, path: str) -> Any:
+        return self.ask_on(path)[0]
+
+    def ask_on(self, path: str) -> tuple[Any, str]:
+        """The site's answer as JSON, and the mark that continues the list (see ``next_cursor``)."""
         try:
             with self._open(self.site + path) as answer:
                 data = answer.read(MAX_ANSWER_BYTES + 1)
+                onward = next_cursor(answer.headers.get("Link"))
         except HubError:
             raise
         except urllib.error.HTTPError as exc:
@@ -313,7 +343,7 @@ class Hub:
         if len(data) > MAX_ANSWER_BYTES:
             raise HubError("The site's answer was too long.")
         try:
-            return json.loads(data)
+            return json.loads(data), onward
         except ValueError:
             raise HubError("The site's answer could not be read.") from None
 
@@ -328,12 +358,49 @@ class Hub:
         text = " ".join(text.split())[:MAX_SEARCH_CHARS]
         if outgoing.find_secrets(text):
             raise HubError("That looks like a key or a password: it was not sent.")
+        repos, onward = self._list(text, "")
+        self.shown, self.query, self.found, self.opened, self.problem = ("search", text), text, repos, None, ""
+        self.lists, self.at, self.onward = [repos], 0, onward
+        return repos
+
+    def more(self) -> list[Repo]:
+        """The next page of the list that is shown (kept once fetched, so going back asks nothing)."""
+        if not self.lists:
+            return self.search("")  # nothing listed yet: the first page
+        if self.at + 1 >= len(self.lists):
+            if not self.onward or len(self.lists) >= MAX_PAGES:
+                raise HubError("That is the end of the list.")
+            repos, self.onward = self._list(self.query, self.onward)
+            if not repos:
+                self.onward = ""
+                raise HubError("That is the end of the list.")
+            self.lists.append(repos)
+        self.at += 1
+        return self._turned()
+
+    def less(self) -> list[Repo]:
+        if self.at <= 0:
+            raise HubError("That is the first page.")
+        self.at -= 1
+        return self._turned()
+
+    def _turned(self) -> list[Repo]:
+        self.found, self.opened, self.problem, self.shown = self.lists[self.at], None, "", ("search", self.query)
+        return self.found
+
+    @property
+    def has_more(self) -> bool:
+        return self.at + 1 < len(self.lists) or (bool(self.onward) and len(self.lists) < MAX_PAGES)
+
+    def _list(self, text: str, cursor: str) -> tuple[list[Repo], str]:
+        """One page of repositories with their packs: all of them when no text is given."""
         query = {"filter": TAG, "sort": "downloads", "direction": "-1", "limit": str(RESULTS)}
         if text:
             query["search"] = text
-        else:
-            query["author"] = ENGINE_MAKER
-        repos = read_repos(self.ask("/api/models?" + urllib.parse.urlencode(query)))
+        if cursor:
+            query["cursor"] = cursor
+        answer, onward = self.ask_on("/api/models?" + urllib.parse.urlencode(query))
+        repos = read_repos(answer)
 
         def with_packs(repo: Repo) -> Repo:
             try:
@@ -343,8 +410,7 @@ class Hub:
 
         with ThreadPoolExecutor(max_workers=4) as pool:
             repos = list(pool.map(with_packs, repos))
-        self.shown, self.query, self.found, self.opened, self.problem = ("search", text), text, repos, None, ""
-        return repos
+        return repos, onward
 
     def open(self, repo: str) -> Repo:
         name = repo_name(repo)

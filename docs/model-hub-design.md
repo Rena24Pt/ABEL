@@ -54,8 +54,11 @@ others.
 
 Top to bottom, in the look of the other pages:
 
-- **A search line** ("Search model packs"), sent on Enter, never while typing. Empty: the engine author's
-  repositories and what is installed.
+- **A search line** ("Search model packs"), sent on Enter, never while typing.
+- **Browse** (the owner's wish after the first try): with no search text, every repository with packs, most
+  downloaded first, eight to a page, with Next and Previous. The site's mark for the next page is taken from
+  its `Link` header and checked; the address is built by us. Fetched pages are kept, so going back asks nothing.
+  The page still asks the site nothing by being drawn: Browse is a button.
 - **Results**, one row per repository: name, downloads and likes, a "Web page" button that opens the
   repository's page on the site in the owner's browser (`/hub web REPO`: the address is built from the checked
   name, never taken from the site's answers), a quiet "server's author" note where it applies, a
@@ -110,7 +113,7 @@ uncensored one). That is the existing command, not new behaviour.
 
 ## Commands
 
-`/hub` and `/hub search TEXT`, `/hub files REPO`, `/hub web REPO`, `/hub back`, `/hub get REPO FILE`, `/hub cancel`,
+`/hub` and `/hub search [TEXT]`, `/hub next`, `/hub previous`, `/hub files REPO`, `/hub web REPO`, `/hub back`, `/hub get REPO FILE`, `/hub cancel`,
 `/hub discard FILE` (throw away an unfinished download); in part 2: `/hub install FILE [ALIAS]`,
 `/hub remove ALIAS`. A page button is its command typed, as everywhere.
 

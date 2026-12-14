@@ -27,19 +27,26 @@ class Site(BaseHTTPRequestHandler):
     def log_message(self, *args):  # noqa: ANN002
         pass
 
-    def _json(self, data):
+    def _json(self, data, link=None):
         raw = json.dumps(data).encode()
         self.send_response(200)
+        if link:
+            self.send_header("Link", link)
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
         self.wfile.write(raw)
 
     def do_GET(self):  # noqa: N802
         Site.asked.append((self.path, self.headers.get("Range")))
-        if self.path.startswith("/api/models?"):
+        if self.path.startswith("/api/models?") and "cursor=" in self.path:
+            last = "cursor=TWO" not in self.path
+            self._json([{"id": "third/Last-Basalt" if last else "second/More-Basalt", "downloads": 2, "likes": 0}],
+                       None if last else '<https://example.org/api/models?cursor=THREE>; rel="next"')  # fmt: skip
+        elif self.path.startswith("/api/models?"):
             self._json([{"id": "maker/Tiny-Basalt", "downloads": 12, "likes": 3, "tags": ["basalt"]},
                         {"id": "other/Tiny-uncensored-Basalt", "downloads": 5, "likes": 1, "tags": ["basalt", "uncensored"]},
-                        {"id": "../evil", "downloads": 1}, {"id": "hidden/One", "private": True}, "junk"])  # fmt: skip
+                        {"id": "../evil", "downloads": 1}, {"id": "hidden/One", "private": True}, "junk"],
+                       '<https://huggingface.co/api/models?filter=basalt&cursor=TWO>; rel="next", <https://x/y>; rel="prev"')  # fmt: skip
         elif self.path.endswith("/tree/main"):
             if "nothing" in self.path:
                 self.send_error(404)
@@ -144,6 +151,8 @@ def test_the_fit_is_worked_out_from_sizes() -> None:
 def test_a_repository_says_which_of_its_packs_run_here() -> None:
     repo = Repo("a/b", packs=(Pack("m-NVFP4.basalt", 34_384_266_513, SHA), Pack("m-MXFP8.basalt", 61_871_688_510, SHA)))
     assert hub.best(repo, THIS) == "NVFP4 34 GB: tight, MXFP8 62 GB: too large"
+    odd = Repo("a/b", packs=(Pack("Model-UD-IQ1_S.basalt", 8 * 1024**3, SHA), Pack("Model-UD-IQ2_XS.basalt", 9 * 1024**3, SHA)))
+    assert hub.best(odd, THIS) == "IQ1_S 9 GB: fits, IQ2_XS 10 GB: fits" and hub.best(Repo("a/b", packs=(Pack("one.basalt", 8 * 1024**3, SHA),)), THIS) == "one 9 GB: fits"
     assert hub.best(Repo("a/b"), THIS) == "files not listed" and hub.best(Repo("a/b", packs=()), THIS) == "no model pack in it"
     assert Repo("x/Model-abliterated-Basalt").freer and Repo("x/M", tags=("uncensored",)).freer and not Repo("x/M").freer
     assert Repo("jesdga/M").official and not Repo("jesdga2/M").official
@@ -160,7 +169,7 @@ def test_a_search_lists_repositories_with_their_packs(site: str, models: Path) -
     assert found[0].packs[0].sha256 == SHA and found[0].packs[0].size == len(BODY)
     assert the.shown == ("search", "tiny model") and "search=tiny+model" in Site.asked[0][0] and "filter=basalt" in Site.asked[0][0]
     the.search("")
-    assert "author=jesdga" in Site.asked[-3][0] or any("author=jesdga" in path for path, _ in Site.asked)
+    assert "search=" not in Site.asked[-3][0] and "author=" not in Site.asked[-3][0]  # no text: every pack, most downloaded first
 
 
 def test_a_search_text_that_looks_like_a_key_is_not_sent(site: str, models: Path) -> None:
@@ -318,7 +327,7 @@ def test_the_command_searches_lists_and_downloads_after_a_yes(site: str, models:
     _hub_for(agent, monkeypatch)
     said = commands.run_text_command(agent, "/hub search tiny")
     assert "maker/Tiny-Basalt" in said and "NVFP4 0 GB: fits" in said
-    assert agent.audit.events[-1] == ("hub_search", {"chars": 4, "results": 2})  # how much was asked, not what
+    assert agent.audit.events[-1] == ("hub_search", {"chars": 4, "results": 2, "page": 1})  # how much was asked, not what
     said = commands.run_text_command(agent, "/hub files maker/Tiny-Basalt")
     assert "tiny-NVFP4.basalt" in said and "fits" in said
     said = commands.run_text_command(agent, "/hub get maker/Tiny-Basalt tiny-NVFP4.basalt")
@@ -393,3 +402,44 @@ def test_a_repository_s_page_opens_in_the_browser_and_the_list_shows_downloads_a
     found = next(block for block in pages.build(agent, None, models, "hub") if block.title.startswith("Found for"))
     assert found.rows[0].note.startswith("12 downloads, 3 likes") and found.rows[0].actions[1].run == "/hub web maker/Tiny-Basalt"
     assert hub.counts(Repo("a/b", downloads=1, likes=1)) == "1 download, 1 like"
+
+
+def test_the_list_goes_on_page_by_page_and_back_without_asking_again(site: str, models: Path) -> None:
+    the = Hub(models, site=site)
+    the.search("")
+    assert the.has_more and the.at == 0
+    with pytest.raises(HubError, match="first page"):
+        the.less()
+    assert [repo.id for repo in the.more()] == ["second/More-Basalt"] and "cursor=TWO" in Site.asked[-2][0]
+    # The mark is taken from the site's header, the address is ours: it goes to our site, wherever the header pointed.
+    assert [repo.id for repo in the.more()] == ["third/Last-Basalt"] and "cursor=THREE" in Site.asked[-2][0] and not the.has_more
+    with pytest.raises(HubError, match="end of the list"):
+        the.more()
+    asked = len(Site.asked)
+    assert [repo.id for repo in the.less()] == ["second/More-Basalt"] and the.less()[0].id == "maker/Tiny-Basalt" and the.more() and len(Site.asked) == asked
+    the.search("tiny")
+    assert the.at == 0 and len(the.lists) == 1  # a new search starts its own list
+
+
+def test_only_a_plain_mark_is_taken_from_the_link_header() -> None:
+    assert hub.next_cursor('<https://huggingface.co/api/models?limit=8&cursor=abc%3D%3D>; rel="next"') == "abc=="
+    for bad in (None, "", '<https://huggingface.co/api/models?cursor=abc>; rel="prev"', '<https://x/?cursor=a&cursor=b>; rel="next"',
+                '<https://x/?cursor=a b>; rel="next"', '<https://x/?cursor=' + "a" * 2001 + '>; rel="next"', '<https://x/?other=1>; rel="next"', "garbage"):  # fmt: skip
+        assert hub.next_cursor(bad) == "", bad
+
+
+def test_the_page_offers_browsing_and_turning_pages(site: str, models: Path, monkeypatch) -> None:
+    from abel_core import commands, pages
+
+    agent = _Agent(Hub(models, machine=lambda: THIS, site=site))
+    _hub_for(agent, monkeypatch)
+    start = pages.build(agent, None, models, "hub")
+    assert any(row.actions and row.actions[0].run == "/hub search" for block in start for row in block.rows)
+    assert "Page 1. /hub next shows more." in commands.run_text_command(agent, "/hub")
+    turns = lambda: [action.run for block in pages.build(agent, None, models, "hub") for row in block.rows if row.text.startswith("Page ") for action in row.actions]  # noqa: E731
+    assert turns() == ["/hub next"]
+    commands.run_text_command(agent, "/hub next")
+    assert turns() == ["/hub previous", "/hub next"] and agent.audit.events[-1][1]["page"] == 2
+    commands.run_text_command(agent, "/hub next")
+    assert turns() == ["/hub previous"]
+    assert commands.run_text_command(agent, "/hub next") == "That is the end of the list."

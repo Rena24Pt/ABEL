@@ -631,9 +631,14 @@ def _hub(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
             who = "server's author" if repo.official else ("uncensored" if repo.freer else "")
             rows.append(Row(clean(repo.id, 120), clean(f"{hubs.counts(repo)}   {hubs.best(repo, machine)}", 200),
                             (Action("Files", f"/hub files {repo.id}"), Action("Web page", f"/hub web {repo.id}")), mark=light, result=who))  # fmt: skip
-        title = f"Found for \"{clean(hub.shown[1], 60)}\"" if hub.shown[1] else "By the model server's author"
+        title = f"Found for \"{clean(hub.shown[1], 60)}\"" if hub.shown[1] else "All model packs, most downloaded first"
         blocks.append(Block("rows", title, "" if rows else "Nothing by that name has a model pack.", tuple(rows),
                             help="Green: a pack fits this machine. Amber: it runs, with little memory left. An estimate from sizes."))  # fmt: skip
+        turns = ((Action("Previous", "/hub previous"),) if hub.at > 0 else ()) + ((Action("Next", "/hub next"),) if hub.has_more else ())
+        if turns:
+            blocks.append(Block("rows", "", rows=(Row(f"Page {hub.at + 1}", "" if hub.has_more else "the last one", turns),)))
+    elif not hub.shown[0]:
+        blocks.append(Block("rows", "", rows=(Row("Browse all model packs", "most downloaded first, eight to a page", (Action("Browse", "/hub search"),)),)))
     left = tuple(Row(clean(name, 120), f"{hubs.size_text(size)} arrived", (Action("Discard", f"/hub discard {name}", sure=True),)) for name, size in hub.leftovers()
                  if going is None or going.state not in ("running", "checking") or going.file != name)  # fmt: skip
     if left:
