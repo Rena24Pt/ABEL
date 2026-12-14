@@ -137,6 +137,7 @@ MAX_REASONING_CHARS = 64_000  # kept of one reply's thinking
 
 class LocalLLM:
     streams = True  # ``chat`` takes ``on_thought`` and tells it the thinking as it is written
+    says = True  # … and ``on_text``, for what it writes as its answer
 
     def __init__(self, config: LLMConfig | None = None) -> None:
         self.config = config or LLMConfig.from_env()
@@ -260,9 +261,10 @@ class LocalLLM:
         return reply.content.strip()
 
     def chat(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None,
-             on_thought: Callable[[str], None] | None = None) -> ChatReply:  # fmt: skip
+             on_thought: Callable[[str], None] | None = None, on_text: Callable[[str], None] | None = None) -> ChatReply:  # fmt: skip
         """One turn. With ``on_thought`` the reply is streamed and each piece of the model's thinking
-        is handed to it as it arrives; the reply returned is the same either way."""
+        is handed to it as it arrives (and each piece of what it writes to ``on_text``, when given);
+        the reply returned is the same either way."""
         model = self._model()
         extra: dict[str, Any] = {}
         if tools:
@@ -274,7 +276,7 @@ class LocalLLM:
         try:
             if on_thought is not None and not self._no_stream:
                 try:
-                    reply = self._streamed(model, messages, extra, on_thought)
+                    reply = self._streamed(model, messages, extra, on_thought, on_text)
                     self._has_streamed = True
                     return reply
                 except openai.APIStatusError as exc:
@@ -317,7 +319,8 @@ class LocalLLM:
             completion_tokens=usage.completion_tokens if usage else None,
         )
 
-    def _streamed(self, model: str, messages: list[dict[str, Any]], extra: dict[str, Any], on_thought: Callable[[str], None]) -> ChatReply:
+    def _streamed(self, model: str, messages: list[dict[str, Any]], extra: dict[str, Any], on_thought: Callable[[str], None],
+                  on_text: Callable[[str], None] | None = None) -> ChatReply:  # fmt: skip
         """The same request as a stream: pieces are put together again, and the thinking is told as it comes."""
         stream = self._client.chat.completions.create(model=model, messages=messages, stream=True,
                                                       stream_options={"include_usage": True}, **extra)  # fmt: skip
@@ -343,6 +346,8 @@ class LocalLLM:
                     on_thought(piece)
                 if isinstance(delta.content, str) and delta.content:
                     content.append(delta.content)
+                    if on_text is not None:
+                        on_text(delta.content)
                 for part in delta.tool_calls or []:
                     call = calls.setdefault(part.index if isinstance(part.index, int) else len(calls), {"id": "", "name": "", "arguments": ""})
                     call["id"] = part.id or call["id"]

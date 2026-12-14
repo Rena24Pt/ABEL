@@ -358,7 +358,7 @@ class Agent:
     def handle(self, user_text: str) -> AgentReply:
         request_id = new_request_id()
         self._model_seconds, self._tokens_out = 0.0, None
-        self._thoughts = Thoughts(request_id, self.on_step) if self.on_step is not None else None
+        self._thoughts = Thoughts(request_id, self.on_step, thinking=getattr(self.policy, "show_steps", True)) if self.on_step is not None else None
         try:
             reply = self._handle(request_id, user_text)
             return replace(reply, seconds=round(self._model_seconds, 2), tokens_out=self._tokens_out)
@@ -799,10 +799,17 @@ class Agent:
         watching = self._thoughts
         if watching is not None and getattr(self.llm, "streams", False):
             before = watching.chars
-            reply = self.llm.chat(messages, tools=tools, on_thought=watching.add)
+            if getattr(self.llm, "says", False):
+                reply = self.llm.chat(messages, tools=tools, on_thought=watching.add, on_text=watching.say)
+            else:
+                reply = self.llm.chat(messages, tools=tools, on_thought=watching.add)
             if watching.chars == before and reply.reasoning:
                 watching.add(reply.reasoning)  # a server that did not stream: its thinking came with the answer
             watching.flush()
+            if reply.tool_calls:
+                watching.unsay()  # a sentence before a tool call is not the answer
+            else:
+                watching.flush_said()
         else:
             reply = self.llm.chat(messages, tools=tools)
         self._model_seconds += time.monotonic() - start

@@ -205,3 +205,78 @@ def test_a_server_that_cannot_stream_is_asked_the_plain_way_from_then_on(streami
     assert [bool(body.get("stream")) for body in streaming.seen] == [True, False]
     llm.chat([{"role": "user", "content": "hi"}], on_thought=pieces.append)
     assert [bool(body.get("stream")) for body in streaming.seen] == [True, False, False]
+
+
+# --- the answer as it is written -------------------------------------------------------------------------
+
+
+class SayingLLM(FakeLLM):
+    """A stand-in that streams what it writes too, word by word."""
+
+    streams = True
+    says = True
+
+    def chat(self, messages, tools=None, on_thought=None, on_text=None) -> ChatReply:
+        reply = super().chat(messages, tools)
+        if on_thought is not None and reply.reasoning:
+            on_thought(reply.reasoning)
+        if on_text is not None and reply.content:
+            for word in reply.content.split(" "):
+                on_text(word + " ")
+        return reply
+
+
+def test_the_answer_is_told_as_it_is_written_and_taken_back_before_a_tool(tmp_path: Path) -> None:
+    import dataclasses
+
+    first = dataclasses.replace(calls(("list_dir", {"folder": "~/notes"})), content="I will look.", reasoning="Notes.")
+    llm = SayingLLM(first, text("There is one note: todo.md."))
+    agent, log = agent_for(tmp_path, llm)
+    told: list[dict] = []
+    agent.on_step = told.append
+    reply = agent.handle("What notes do I have?")
+    kinds = [(s["kind"], s.get("reset", False)) for s in told]
+    # The sentence before the tool call was shown and then taken away; the tool; then the real answer.
+    assert kinds[0] == ("thought", False) and ("answer", True) in kinds and kinds.index(("answer", True)) < kinds.index(("tool", False))
+    after = "".join(s["text"] for s in told[kinds.index(("tool", False)):] if s["kind"] == "answer")
+    assert after.strip() == reply.text == "There is one note: todo.md."
+    assert "one note" not in "".join(line for line in log.read_text().splitlines() if '"step"' in line)  # nothing of it is logged as a step
+
+
+def test_with_the_steps_switched_off_only_the_answer_is_told(tmp_path: Path) -> None:
+    import dataclasses
+
+    first = dataclasses.replace(calls(("list_dir", {"folder": "~/notes"})), reasoning="Notes.")
+    agent, _ = agent_for(tmp_path, SayingLLM(first, dataclasses.replace(text("One note."), reasoning="One.")))
+    agent.policy = dataclasses.replace(Policy.default(tmp_path / "home"), show_steps=False)
+    told: list[dict] = []
+    agent.on_step = told.append
+    assert agent.handle("What notes do I have?").text == "One note."
+    assert {s["kind"] for s in told} == {"answer"} and "".join(s["text"] for s in told).strip() == "One note."
+
+
+def test_what_is_said_is_gathered_cut_at_its_limit_and_thoughts_come_first() -> None:
+    now = [0.0]
+    told: list[dict] = []
+    thoughts = steps.Thoughts("r1", told.append, clock=lambda: now[0])
+    thoughts.add("Hm.")
+    now[0] = 1.0
+    thoughts.say("Hel")
+    thoughts.say("lo")
+    assert [(s["kind"], s["text"]) for s in told] == [("thought", "Hm."), ("answer", "Hel")]  # the first piece at once, the next waits
+    thoughts.flush_said()
+    assert told[-1] == {"request_id": "r1", "kind": "answer", "text": "lo"}
+    thoughts.say("x" * (steps.MAX_ANSWER_CHARS + 50))
+    thoughts.flush_said()
+    assert sum(len(s["text"]) for s in told if s["kind"] == "answer") == steps.MAX_ANSWER_CHARS
+    thoughts.unsay()
+    assert told[-1] == {"request_id": "r1", "kind": "answer", "text": "", "reset": True}
+    thoughts.unsay()
+    assert told[-1]["reset"] is True and sum(1 for s in told if s.get("reset")) == 1  # nothing shown: nothing to take back
+
+
+def test_a_streamed_reply_hands_on_what_is_written(streaming) -> None:
+    said: list[str] = []
+    reply = client(streaming).chat([{"role": "user", "content": "hi"}], tools=[{"type": "function", "function": {"name": "read_file", "parameters": {}}}],
+                                   on_thought=lambda piece: None, on_text=said.append)  # fmt: skip
+    assert "".join(said) == reply.content == "I will look."

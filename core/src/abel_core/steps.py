@@ -21,6 +21,7 @@ from typing import Any
 from abel_core.text import sanitize
 
 MAX_THOUGHT_CHARS = 8000  # of thinking shown per request; the rest is cut with a note
+MAX_ANSWER_CHARS = 12000  # of an answer shown while it is written; the whole answer comes at the end anyway
 SEND_EVERY_S = 0.12  # pieces of thinking are gathered for this long before they are sent on
 MAX_VALUE_CHARS = 80
 MAX_ABOUT_CHARS = 200
@@ -95,8 +96,13 @@ class Thoughts:
     """Gathers the pieces of thinking of one request and hands them on in small batches, up to the
     limit. ``tell`` gets each step; whatever it raises is its own trouble, never the request's."""
 
-    def __init__(self, request_id: str, tell: Callable[[dict[str, Any]], None], clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(self, request_id: str, tell: Callable[[dict[str, Any]], None], clock: Callable[[], float] = time.monotonic,
+                 thinking: bool = True) -> None:  # fmt: skip
         self._request, self._tell, self._clock = request_id, tell, clock
+        self._thinking = thinking  # False: thoughts and tools are counted, not told (the owner switched them off)
+        self._saying: list[str] = []
+        self._said = 0  # characters of the answer told in this turn of the model
+        self._said_at = 0.0
         self._waiting: list[str] = []
         self._sent_at = 0.0
         self.chars = 0  # of thinking seen in this request, shown or not
@@ -107,7 +113,7 @@ class Thoughts:
         if not isinstance(piece, str) or not piece:
             return
         self.chars += len(piece)
-        if self._cut:
+        if self._cut or not self._thinking:
             return
         self._waiting.append(piece)
         if self._clock() - self._sent_at >= SEND_EVERY_S:
@@ -127,8 +133,38 @@ class Thoughts:
             step["cut"] = self._cut = True
         self.step(step)
 
+    def say(self, piece: str) -> None:
+        """A piece of what the model writes as its answer, as it comes. Shown only: the answer that
+        counts is the whole one at the end."""
+        if not isinstance(piece, str) or not piece:
+            return
+        self.flush()  # what she thought before it comes first
+        self._saying.append(piece)
+        if self._clock() - self._said_at >= SEND_EVERY_S:
+            self.flush_said()
+
+    def flush_said(self) -> None:
+        if not self._saying:
+            return
+        text, self._saying = "".join(self._saying), []
+        text = text[: max(0, MAX_ANSWER_CHARS - self._said)]
+        self._said_at = self._clock()
+        if text:
+            self._said += len(text)
+            self.step({"kind": "answer", "text": sanitize(text)})
+
+    def unsay(self) -> None:
+        """What was written in this turn was not the answer after all (the model went on to call a
+        tool): whoever shows it takes it away again."""
+        self._saying = []
+        if self._said:
+            self._said = 0
+            self.step({"kind": "answer", "text": "", "reset": True})
+
     def tool(self, name: str, arguments: str, ok: bool, seconds: float) -> None:
         self.flush()
+        if not self._thinking:
+            return
         self.step({"kind": "tool", "tool": sanitize(name)[:60], "ok": bool(ok), "ms": max(0, int(seconds * 1000)), "about": shown(name, arguments)})
 
     def step(self, step: dict[str, Any]) -> None:

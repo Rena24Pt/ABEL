@@ -1594,10 +1594,10 @@ class IpcServer:
             link.send(self._attached_message())
         try:
             self._spoken_now = spoken  # for this request only: the model is told that the words were heard, not typed
-            # How she gets there is told as it happens, unless the owner switched that off: a piece of
-            # thinking, a tool that ran (see steps.py). Nothing of it is kept on this side.
-            if getattr(self.agent.policy, "show_steps", True):
-                self.agent.on_step = lambda step: link.send({"type": "step", **step})
+            # What happens is told as it happens (see steps.py): her answer as it is written, and, unless
+            # the owner switched that off, how she gets there (a piece of thinking, a tool that ran).
+            # Nothing of it is kept on this side.
+            self.agent.on_step = lambda step: link.send({"type": "step", **step})
             try:
                 reply = self.agent.handle(text)
             finally:

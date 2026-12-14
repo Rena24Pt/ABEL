@@ -24,7 +24,7 @@ On the screen she is a quiet orb in a corner that appears when called and never 
 
 </details>
 
-The screenshots show a test instance with made-up figures and a scripted answer, not a real conversation.
+The screenshots show a test instance with made-up figures and a scripted answer, not a real conversation. The Hub page shows a real search of the public site.
 
 The rules it is built to are in [`docs/PRINCIPLES.md`](docs/PRINCIPLES.md); every decision and its reason in
 [`docs/DECISIONS.md`](docs/DECISIONS.md).

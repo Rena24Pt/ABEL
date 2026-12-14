@@ -150,6 +150,9 @@ pub enum FromCore {
         about: String,
         #[serde(default)]
         cut: bool,
+        /// With kind "answer": what was shown of the answer so far is taken away again.
+        #[serde(default)]
+        reset: bool,
     },
     /// How loud the microphone is (0 to 1 along a meter): while a request is listened to (`source`
     /// "talk": what is not speech comes as 0; `over` when the microphone has closed), and while the
@@ -772,6 +775,10 @@ mod tests {
         assert!(matches!(thought, Some(FromCore::Step { ref kind, ref text, cut: true, .. }) if kind == "thought" && text == "Let me look."));
         let tool = parse(r#"{"type":"step","request_id":"r1","kind":"tool","tool":"read_file","ok":true,"ms":250,"about":"path: ~/a"}"#);
         assert!(matches!(tool, Some(FromCore::Step { ref tool, ok: true, ms: 250, ref about, cut: false, .. }) if tool == "read_file" && about == "path: ~/a"));
+        let said = parse(r#"{"type":"step","request_id":"r","kind":"answer","text":"Hello"}"#);
+        assert!(matches!(said, Some(FromCore::Step { ref kind, ref text, reset: false, .. }) if kind == "answer" && text == "Hello"));
+        let back = parse(r#"{"type":"step","request_id":"r","kind":"answer","text":"","reset":true}"#);
+        assert!(matches!(back, Some(FromCore::Step { reset: true, .. })));
     }
 
     #[test]

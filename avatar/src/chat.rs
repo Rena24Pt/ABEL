@@ -335,7 +335,9 @@ pub struct Chat {
     trail: RefCell<Option<(String, crate::steps::Trail)>>,
     /// The fold made from a finished trail, waiting for its answer card.
     fold: RefCell<Option<gtk::Expander>>,
-    live: RefCell<Option<(gtk::Box, gtk::Label, gtk::Label)>>,
+    live: RefCell<Option<(gtk::Box, gtk::Label, gtk::Label, gtk::Box)>>,
+    /// Her answer as far as it is written (shown on the live card until the whole one arrives).
+    saying: RefCell<String>,
     /// The folds under the newest answers; an older answer loses its own.
     folds: RefCell<std::collections::VecDeque<glib::WeakRef<gtk::Expander>>>,
     /// The page that is drawn and what its fields showed when it was: to keep what is half typed.
@@ -463,6 +465,8 @@ fn chars_for(width: i32) -> i32 {
 /// How much of a model's thinking the direct chat shows above its answer, in characters.
 /// The most a live card keeps of one kind of text (the core stops sooner).
 const DIRECT_LIVE_BYTES: usize = 200_000;
+/// As much of her answer is shown while it is written (the whole one replaces it).
+const SAID_LIVE_BYTES: usize = 48_000;
 
 /// How wide the name of a detail is on a question's card, when its value sits beside it.
 const DETAIL_NAME_WIDTH: i32 = 96;
@@ -883,6 +887,7 @@ impl Chat {
             trail: RefCell::new(None),
             fold: RefCell::new(None),
             live: RefCell::new(None),
+            saying: RefCell::new(String::new()),
             folds: RefCell::new(std::collections::VecDeque::new()),
             page_drawn: RefCell::new((String::new(), std::collections::HashMap::new())),
             hub_rest: RefCell::new(String::new()),
@@ -2206,26 +2211,35 @@ impl Chat {
     }
 
     /// A step of the request she works on: kept in its trail and shown on the live card.
-    fn step(&self, request: &str, kind: &str, text: &str, tool: &str, ok: bool, ms: u64, about: &str, cut: bool) {
+    #[allow(clippy::too_many_arguments)]
+    fn step(&self, request: &str, kind: &str, text: &str, tool: &str, ok: bool, ms: u64, about: &str, cut: bool, reset: bool) {
         let now = glib::monotonic_time() as f64 / 1_000_000.0;
         {
             let mut trail = self.trail.borrow_mut();
             if trail.as_ref().is_none_or(|(of, _)| of != request) {
                 *trail = Some((request.to_string(), crate::steps::Trail::default())); // another request: a new trail
+                self.saying.borrow_mut().clear();
             }
             let Some((_, steps)) = trail.as_mut() else { return };
             match kind {
                 "thought" => steps.thought(text, cut, now),
                 "tool" => steps.tool(tool, about, ok, ms, now),
+                // Her answer as it is written: shown, not a step (the whole answer comes at the end).
+                "answer" => {
+                    let said = crate::steps::said_with(&self.saying.borrow(), text, reset, SAID_LIVE_BYTES);
+                    self.saying.replace(said);
+                }
                 _ => return, // a kind this build does not know
             }
         }
         let trail = self.trail.borrow();
         let Some((_, steps)) = trail.as_ref() else { return };
-        if steps.is_empty() {
+        let said = self.saying.borrow().trim_start().to_string();
+        if steps.is_empty() && said.is_empty() && self.live.borrow().is_none() {
             return;
         }
         let (heading, newest) = steps.live(now);
+        let (heading, newest) = if said.is_empty() { (heading, newest) } else { ("Answering…".to_string(), String::new()) };
         if self.live.borrow().is_none() {
             let card = gtk::Box::new(gtk::Orientation::Vertical, 4);
             card.add_css_class("abel-live");
@@ -2234,15 +2248,30 @@ impl Chat {
             head.set_xalign(0.0);
             let body = self.text_label("", "abel-live-text");
             body.set_selectable(false);
+            let answer = gtk::Box::new(gtk::Orientation::Vertical, 0); // holds her answer so far, drawn as the finished one will be
+            answer.set_visible(false);
             card.append(&head);
             card.append(&body);
+            card.append(&answer);
             self.add(&card);
-            self.live.replace(Some((card, head, body)));
+            self.live.replace(Some((card, head, body, answer)));
         }
-        if let Some((_, head, body)) = self.live.borrow().as_ref() {
+        if let Some((_, head, body, answer)) = self.live.borrow().as_ref() {
             head.set_text(&heading);
             body.set_text(&newest); // plain text: nothing in her thinking is read as markup
             body.set_visible(!newest.is_empty());
+            // Drawn again only when it grew (a step of thinking also comes through here).
+            let drawn = said.len().to_string();
+            if answer.widget_name() != drawn.as_str() {
+                answer.set_widget_name(&drawn);
+                while let Some(old) = answer.first_child() {
+                    answer.remove(&old);
+                }
+                if !said.is_empty() {
+                    answer.append(&self.answer_card(&said));
+                }
+                answer.set_visible(!said.is_empty());
+            }
         }
         if self.follow.get() {
             self.scroll_down();
@@ -2252,9 +2281,10 @@ impl Chat {
     /// The live card goes: the answer is there, or she stopped. With `keep` the steps become the
     /// fold that the next answer card takes (`with_foot`).
     fn end_steps(&self, keep: bool) {
-        if let Some((card, _, _)) = self.live.take() {
+        if let Some((card, _, _, _)) = self.live.take() {
             self.log.remove(&card);
         }
+        self.saying.borrow_mut().clear();
         let Some((_, steps)) = self.trail.take() else { return };
         if !keep || steps.is_empty() {
             return;
@@ -3149,7 +3179,7 @@ impl Chat {
                 "meter" if self.metering.get() => crate::meter::level(value),
                 _ => {}
             },
-            FromCore::Step { request_id, kind, text, tool, ok, ms, about, cut } => self.step(&request_id, &kind, &text, &tool, ok, ms, &about, cut),
+            FromCore::Step { request_id, kind, text, tool, ok, ms, about, cut, reset } => self.step(&request_id, &kind, &text, &tool, ok, ms, &about, cut, reset),
             FromCore::State { value } => {
                 if !matches!(value.as_str(), "thinking" | "confirm_request" | "speaking" | "listening") {
                     // She stopped without an answer (an error, a reset): the live card goes with nothing kept.

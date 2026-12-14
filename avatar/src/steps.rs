@@ -117,6 +117,19 @@ pub fn tail(text: &str) -> String {
     format!("… {}", end[from..].trim())
 }
 
+/// What is shown of an answer while it is written: `said` so far and one more piece, or nothing
+/// again when the core takes it back (it was a sentence before a tool call). Never more than `limit` bytes.
+pub fn said_with(said: &str, piece: &str, reset: bool, limit: usize) -> String {
+    if reset {
+        return String::new();
+    }
+    let mut all = said.to_string();
+    if all.len() + piece.len() <= limit {
+        all.push_str(piece);
+    }
+    all
+}
+
 /// A stretch of time in a few characters: "0.4 s", "4 s", "1 min 5 s".
 pub fn span(seconds: f64) -> String {
     let seconds = if seconds.is_finite() { seconds.max(0.0) } else { 0.0 };
@@ -213,5 +226,14 @@ mod tests {
         assert_eq!(failed, ("git_push   repo: ~/p   1 s   did not work".to_string(), String::new(), false));
         assert_eq!(worded(&Step::Tool { tool: "list_apps".into(), about: String::new(), ok: true, ms: 30 }).0, "list_apps   30 ms");
         assert_eq!(worded(&Step::Thought { text: "x".into(), seconds: 0.0 }).0, "Thought");
+    }
+
+    #[test]
+    fn an_answer_grows_piece_by_piece_and_can_be_taken_back() {
+        let said = said_with("", "Hel", false, 100);
+        let said = said_with(&said, "lo.", false, 100);
+        assert_eq!(said, "Hello.");
+        assert_eq!(said_with(&said, " More", false, 8), "Hello."); // past the limit: left as it is
+        assert_eq!(said_with(&said, "", true, 100), "");
     }
 }

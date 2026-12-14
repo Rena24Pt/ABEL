@@ -252,6 +252,11 @@ While a request runs, the core tells its steps as they happen. Each is one messa
 - `tool`: a tool call that just ran, whether it worked and how long it took. `about` holds only the arguments
   a table in the core allows for that tool (`steps.SHOWN`): places and switches, never free text (a note's
   text, a commit message, a search text, a link, a cloud task).
+- `answer`: a piece of what the model is writing as its answer, to append to the pieces before it
+  (`{"kind": "answer", "text": "All calm, "}`), up to 12,000 characters. With `"reset": true` what was shown so
+  far is taken away again: the model wrote a sentence and then called a tool, so that was not the answer.
+  Shown only: the answer that counts is the whole one in `assistant_message`, which replaces it. These pieces
+  are sent whether or not `show_steps` is on; thoughts and tools only while it is.
 - The avatar shows them on a live card and, when the answer arrives, folds them under it. It keeps them in
   memory only, for the newest 20 answers. The core keeps nothing: the audit log gets the length of the
   thinking, never the text, and thinking is never sent back to a model.
