@@ -18,7 +18,7 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use crate::protocol;
 
 /// The bubble's width in pixels.
-pub const WIDTH: i32 = 320;
+pub const WIDTH: i32 = 344;
 /// How much of a text it shows; the rest is in the chat.
 pub const TEXT_CHARS: usize = 320;
 const TAIL: (f64, f64) = (18.0, 10.0);
@@ -123,14 +123,15 @@ pub struct Bubble {
 
 pub const CSS: &str = "
 window.abel-bubble { background: none; }
-.abel-bubble-box { background-color: #111114; border: 1px solid #3a3a42; border-left: 2px solid @abel_accent; border-radius: 6px; padding: 8px 12px 9px 12px; }
-.abel-bubble-you { color: #8f8f98; font-family: monospace; font-size: 11px; }
-.abel-bubble-heading { color: @abel_accent; font-family: monospace; font-size: 10px; letter-spacing: 1px; }
-.abel-bubble-text { color: #ececec; font-size: 13px; }
-.abel-bubble-details { color: #b9b9c2; font-family: monospace; font-size: 10px; }
-.abel-bubble-buttons button { background: #1b1b21; color: #ececec; border: 1px solid #3a3a42; border-radius: 4px; padding: 1px 14px; min-height: 0; font-size: 12px; box-shadow: none; }
-.abel-bubble-buttons button.yes { border-color: @abel_accent; color: @abel_accent; }
-.abel-bubble-buttons button:hover { background: #26262e; }
+.abel-bubble-box { background-color: #0d1016; background-image: radial-gradient(ellipse 90% 70% at 50% 0%, alpha(@abel_accent, 0.13), transparent 75%); box-shadow: inset 0 0 0 1px alpha(@abel_accent, 0.26); border-radius: 15px; padding: 12px 16px 13px 16px; font-family: Inter, 'Adwaita Sans', sans-serif; }
+.abel-bubble-you { color: #7d8594; font-size: 12px; }
+.abel-bubble-heading { color: @abel_accent; font-size: 12px; font-weight: 600; }
+.abel-bubble-text { color: #eceff4; font-size: 13.5px; }
+.abel-bubble-details { color: #b4bac6; font-family: 'JetBrainsMono Nerd Font', 'JetBrains Mono', monospace; font-size: 10.5px; }
+.abel-bubble-buttons button { background: rgba(255,255,255,0.06); color: #eceff4; border: none; border-radius: 999px; padding: 4px 18px; min-height: 0; font-size: 12.5px; font-weight: 500; box-shadow: none; text-shadow: none; }
+.abel-bubble-buttons button.yes { background: @abel_accent; color: #06120c; }
+.abel-bubble-buttons button.yes:hover { background: shade(@abel_accent, 1.12); }
+.abel-bubble-buttons button:hover { background: rgba(255,255,255,0.11); }
 ";
 
 impl Bubble {
@@ -154,7 +155,7 @@ impl Bubble {
             label
         };
         let (you, heading, text) = (label("abel-bubble-you"), label("abel-bubble-heading"), label("abel-bubble-text"));
-        let inside = gtk::Box::new(gtk::Orientation::Vertical, 3);
+        let inside = gtk::Box::new(gtk::Orientation::Vertical, 4);
         inside.add_css_class("abel-bubble-box");
         inside.set_size_request(WIDTH, -1);
         inside.append(&you);
@@ -188,11 +189,8 @@ impl Bubble {
                 cr.move_to(x - half, base);
                 cr.line_to(x, point);
                 cr.line_to(x + half, base);
-                cr.set_source_rgb(0.067, 0.067, 0.078);
-                let _ = cr.fill_preserve();
-                cr.set_source_rgb(0.227, 0.227, 0.259);
-                cr.set_line_width(1.0);
-                let _ = cr.stroke();
+                cr.set_source_rgba(0.051, 0.063, 0.086, 0.0); // no point any more: the card floats under her, the gap is kept
+                let _ = cr.fill();
             });
             area
         };
@@ -297,7 +295,7 @@ impl Bubble {
             label.set_text(text.as_deref().unwrap_or(""));
         };
         set(&self.you, say.you.map(|you| format!("> you: {}", shown_text(&you))));
-        set(&self.heading, say.heading.map(|heading| heading.to_uppercase()));
+        set(&self.heading, say.heading);
         let Some(text) = say.text.map(|text| shown_text(&text)) else {
             set(&self.text, None);
             self.window.present();

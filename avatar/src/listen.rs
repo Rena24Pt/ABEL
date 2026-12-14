@@ -1,6 +1,6 @@
 //! The listening pill: a small bar at the bottom middle of the screen while the microphone is open
-//! for a request (the talk key, or "Abel, listen"). It says LISTENING and its bars follow the
-//! user's voice, so that they can see she hears them; then THINKING until her answer starts.
+//! for a request (the talk key, or "Abel, listen"). It says Listening and its bars follow the
+//! user's voice, so that they can see she hears them; then Thinking until her answer starts.
 //!
 //! When the voice service makes out the words while the user speaks, they form beside the bars and
 //! the pill grows with them; when the user has stopped, what was really heard takes their place.
@@ -44,8 +44,8 @@ pub enum Phase {
 impl Phase {
     pub fn word(self) -> &'static str {
         match self {
-            Phase::Listening => "LISTENING",
-            Phase::Thinking => "THINKING",
+            Phase::Listening => "Listening",
+            Phase::Thinking => "Thinking",
         }
     }
 }
@@ -125,9 +125,9 @@ pub fn thinking(seconds: f64) -> [f32; BARS] {
 
 const CSS: &str = "
 window.abel-listen { background: none; }
-.abel-listen-pill { background: rgba(13, 15, 21, 0.93); border: 1px solid rgba(255, 255, 255, 0.10); border-radius: 26px; padding: 11px 22px 11px 20px; }
-.abel-listen-word { color: #d5dbe8; font-size: 12px; font-weight: 700; letter-spacing: 2px; }
-.abel-listen-words { color: #eef0f5; font-size: 13px; margin-left: 4px; }
+.abel-listen-pill { background-color: rgba(9, 11, 15, 0.95); background-image: radial-gradient(ellipse 80% 120% at 0% 50%, alpha(@abel_accent, 0.14), transparent 70%); box-shadow: inset 0 0 0 1px alpha(@abel_accent, 0.22); border-radius: 26px; padding: 11px 22px 11px 20px; font-family: Inter, 'Adwaita Sans', sans-serif; }
+.abel-listen-word { color: #b4bac6; font-size: 13px; font-weight: 600; }
+.abel-listen-words { color: #eceff4; font-size: 13.5px; margin-left: 4px; }
 ";
 
 /// How many characters of the words the pill shows before it cuts their start off.
@@ -233,7 +233,7 @@ impl Pill {
         pill.add_css_class("abel-listen-pill");
         let word = gtk::Label::new(Some(phase.word()));
         word.add_css_class("abel-listen-word");
-        word.set_width_chars(10); // the longer word's width: the pill does not jump when it changes
+        word.set_width_chars(8); // the longer word's width: the pill does not jump when it changes
         word.set_xalign(0.0);
         let area = gtk::DrawingArea::new();
         area.set_content_width((BARS as f64 * BAR.0 + (BARS as f64 - 1.0) * BAR.1) as i32);

@@ -52,6 +52,69 @@ pub fn sweep(share: Option<f64>) -> f64 {
     }
 }
 
+/// The rings under her on the desktop: four, small, each with its name. They take no clicks.
+pub struct Dots {
+    pub root: gtk::Box,
+    areas: Vec<gtk::DrawingArea>,
+    shown: Rc<Cell<[(Option<f64>, bool); 4]>>,
+    accent: Rc<Cell<(f32, f32, f32)>>,
+}
+
+impl Dots {
+    pub fn new(names: [&str; 4]) -> Dots {
+        let shown = Rc::new(Cell::new([(None, false); 4]));
+        let accent = Rc::new(Cell::new((0.36f32, 0.86f32, 0.6f32)));
+        let root = gtk::Box::new(gtk::Orientation::Horizontal, 11);
+        root.add_css_class("abel-dots");
+        root.set_halign(gtk::Align::Center);
+        root.set_can_target(false);
+        let mut areas = Vec::new();
+        for (index, name) in names.into_iter().enumerate() {
+            let area = gtk::DrawingArea::new();
+            area.set_content_width(16);
+            area.set_content_height(16);
+            area.set_halign(gtk::Align::Center);
+            let (values, colour) = (shown.clone(), accent.clone());
+            area.set_draw_func(move |_, cr, width, height| {
+                let (share, warn) = values.get()[index];
+                let (cx, cy, radius) = (f64::from(width) / 2.0, f64::from(height) / 2.0, f64::from(width.min(height)) / 2.0 - 2.0);
+                cr.set_line_width(2.2);
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.13);
+                cr.arc(cx, cy, radius, 0.0, 2.0 * PI);
+                let _ = cr.stroke();
+                let turn = sweep(share);
+                if turn <= 0.0 {
+                    return;
+                }
+                let (r, g, b) = if warn { AMBER } else { let (r, g, b) = colour.get(); (f64::from(r), f64::from(g), f64::from(b)) };
+                cr.set_line_cap(gtk::cairo::LineCap::Round);
+                cr.set_source_rgba(r, g, b, 0.95);
+                cr.arc(cx, cy, radius, -PI / 2.0, -PI / 2.0 + turn);
+                let _ = cr.stroke();
+            });
+            let label = gtk::Label::new(Some(name));
+            let one = gtk::Box::new(gtk::Orientation::Vertical, 2);
+            one.append(&area);
+            one.append(&label);
+            root.append(&one);
+            areas.push(area);
+        }
+        Dots { root, areas, shown, accent }
+    }
+
+    pub fn show(&self, values: [(Option<f64>, bool); 4]) {
+        if self.shown.replace(values) != values {
+            self.areas.iter().for_each(|area| area.queue_draw());
+        }
+    }
+
+    pub fn set_accent(&self, rgb: (f32, f32, f32)) {
+        if self.accent.replace(rgb) != rgb {
+            self.areas.iter().for_each(|area| area.queue_draw());
+        }
+    }
+}
+
 impl Rings {
     /// `on_fold` is told each time the user folds or unfolds them.
     pub fn new(on_fold: impl Fn(bool) + 'static) -> Rc<Rings> {

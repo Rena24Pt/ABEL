@@ -1,4 +1,4 @@
-//! ABEL's overlay, as plain rules: when she is on the screen, what her readout says, which colour
+//! ABEL's overlay, as plain rules: when she is on the screen, what the rings under her say, which colour
 //! she is. The window itself (main.rs) and her orb (orb.rs) only draw what these say.
 //!
 //! She is hidden until called. She appears for three things: the user's key, a notice, and a
@@ -89,19 +89,19 @@ pub struct Load {
     pub vram_mb: Option<(u64, u64)>,
 }
 
-/// The compact readout under her: two short lines, with only what is known.
-pub fn readout(load: Load) -> Vec<String> {
-    let gigabytes = |(used, total): (u64, u64)| format!("{:.1}/{:.0}G", used as f64 / 1024.0, total as f64 / 1024.0);
-    let line = |parts: Vec<Option<String>>| parts.into_iter().flatten().collect::<Vec<_>>().join("  ");
-    let first = line(vec![load.cpu_percent.map(|p| format!("CPU {p}%")), load.ram_mb.filter(|(_, total)| *total > 0).map(|m| format!("RAM {}", gigabytes(m)))]);
-    let second = line(vec![load.gpu_percent.map(|p| format!("GPU {p}%")), load.vram_mb.filter(|(_, total)| *total > 0).map(|m| format!("VRAM {}", gigabytes(m)))]);
-    [first, second].into_iter().filter(|text| !text.is_empty()).collect()
+/// The four small rings under her: what they are called, and how full each is (none: not known).
+/// The last is true when the video memory is nearly full, which is the one that stops a model.
+pub fn gauges(load: Load) -> [(&'static str, Option<f64>, bool); 4] {
+    let percent = |value: Option<u64>| value.map(|p| p.min(100) as f64 / 100.0);
+    let part = |pair: Option<(u64, u64)>| pair.filter(|(_, total)| *total > 0).map(|(used, total)| (used as f64 / total as f64).min(1.0));
+    let vram = part(load.vram_mb);
+    [("CPU", percent(load.cpu_percent), false), ("RAM", part(load.ram_mb), false), ("GPU", percent(load.gpu_percent), false), ("VRAM", vram, vram.is_some_and(|share| share >= 0.92))]
 }
 
 /// How far from the screen's edges she is, and how big.
 pub const EDGE: i32 = 10;
 pub const ORB: i32 = 190;
-/// The room her two-line readout takes under the orb.
+/// The room the small rings take under the orb.
 pub const READOUT: i32 = 38;
 
 #[cfg(test)]
@@ -148,13 +148,16 @@ mod tests {
     }
 
     #[test]
-    fn the_readout_is_two_short_lines_of_what_is_known() {
-        let all = Load { cpu_percent: Some(7), ram_mb: Some((9318, 31900)), gpu_percent: Some(41), vram_mb: Some((12800, 16300)) };
-        assert_eq!(readout(all), ["CPU 7%  RAM 9.1/31G", "GPU 41%  VRAM 12.5/16G"]);
-        assert_eq!(readout(Load { cpu_percent: Some(100), ..Load::default() }), ["CPU 100%"]);
-        assert_eq!(readout(Load { vram_mb: Some((1200, 16300)), ram_mb: Some((1, 0)), ..Load::default() }), ["VRAM 1.2/16G"]);
-        assert_eq!(readout(Load::default()), Vec::<String>::new());
-        assert!(readout(all).iter().all(|line| line.chars().count() <= 24)); // it fits under her
+    fn the_rings_under_her_say_how_full_each_is() {
+        let all = Load { cpu_percent: Some(7), ram_mb: Some((9318, 31956)), gpu_percent: Some(41), vram_mb: Some((12800, 16303)) };
+        let rings = gauges(all);
+        assert_eq!(rings.map(|ring| ring.0), ["CPU", "RAM", "GPU", "VRAM"]);
+        assert_eq!((rings[0].1, rings[2].1), (Some(0.07), Some(0.41)));
+        assert!((rings[1].1.unwrap() - 0.2916).abs() < 0.001 && (rings[3].1.unwrap() - 0.785).abs() < 0.001);
+        assert!(rings.iter().all(|ring| !ring.2));
+        let full = gauges(Load { vram_mb: Some((15900, 16303)), ram_mb: Some((1, 0)), ..Load::default() });
+        assert_eq!((full[0].1, full[1].1, full[2].1), (None, None, None)); // unknown stays unknown: an empty ring
+        assert!(full[3].2 && gauges(Load { vram_mb: Some((20000, 16303)), ..Load::default() })[3].1 == Some(1.0));
     }
 
     #[test]

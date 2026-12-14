@@ -4,7 +4,7 @@
 //! away with the key. The rules for that are in overlay.rs. What is on the screen then:
 //!
 //! - **the orb** (orb.rs), coloured by the brain that answers, pulsing with each spoken word;
-//! - **a readout** under it: processor, memory, graphics load and video memory, two short lines;
+//! - **four small rings** under it: processor, memory, graphics load and video memory;
 //! - **a card** (bubble.rs) for a notice, for what she heard and answered, and for a yes-or-no;
 //! - **the chat box** (chat.rs), only when asked for (`abel chat`, or the full panel).
 //!
@@ -53,7 +53,8 @@ const TROUBLE_FOR: Duration = Duration::from_secs(6);
 
 const CSS: &str = "
 window.abel-overlay { background: none; }
-.abel-readout { color: #e6e6ea; font-family: monospace; font-size: 10px; background-color: rgba(10, 10, 14, 0.62); border-radius: 5px; padding: 2px 7px; }
+.abel-dots { background-color: rgba(7, 9, 12, 0.80); border-radius: 15px; padding: 5px 13px 4px 13px; }
+.abel-dots label { color: #8b93a2; font-family: Inter, 'Adwaita Sans', sans-serif; font-size: 8px; font-weight: 500; }
 ";
 
 struct Options {
@@ -86,7 +87,7 @@ fn arguments(args: Vec<String>) -> Result<Options, String> {
 struct Abel {
     window: gtk::ApplicationWindow,
     orb: Rc<orb::Orb>,
-    readout: gtk::Label,
+    readout: rings::Dots,
     chat: Rc<chat::Chat>,
     bubble: Rc<bubble::Bubble>,
     shown: Cell<Shown>,
@@ -117,15 +118,11 @@ impl Abel {
         window.set_exclusive_zone(-1);
 
         let orb = orb::Orb::new(overlay::ORB);
-        let readout = gtk::Label::new(None);
-        readout.add_css_class("abel-readout");
-        readout.set_halign(gtk::Align::Center);
-        readout.set_justify(gtk::Justification::Center);
-        readout.set_visible(false);
-        readout.set_can_target(false);
+        let readout = rings::Dots::new(overlay::gauges(overlay::Load::default()).map(|ring| ring.0));
+        readout.root.set_visible(false);
         let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
         column.append(orb.widget());
-        column.append(&readout);
+        column.append(&readout.root);
         window.set_child(Some(&column));
 
         let remembered = state::load();
@@ -218,7 +215,7 @@ impl Abel {
                 self.chat.close(); // put away with her (a question still open stays: closing it would be a "no")
             }
             self.chat.watch_for_overlay(false);
-            self.readout.set_visible(false);
+            self.readout.root.set_visible(false);
         }
         if event == Event::Chat {
             self.place_chat();
@@ -328,6 +325,7 @@ impl Abel {
             chat::Body::Colour(colour) => {
                 self.pill.set_colour(colour);
                 self.orb.set_colour(colour);
+                self.readout.set_accent(colour.rgb());
                 inside.set_colour(colour);
             }
             chat::Body::Word => {
@@ -336,9 +334,9 @@ impl Abel {
             }
             chat::Body::Typing => inside.nudge(),
             chat::Body::Load(load) => {
-                let lines = overlay::readout(load);
-                self.readout.set_text(&lines.join("\n"));
-                self.readout.set_visible(!lines.is_empty() && self.shown.get().visible);
+                let rings = overlay::gauges(load);
+                self.readout.show(rings.map(|ring| (ring.1, ring.2)));
+                self.readout.root.set_visible(rings.iter().any(|ring| ring.1.is_some()) && self.shown.get().visible);
             }
             chat::Body::Notice => self.happened(Event::Notice),
             chat::Body::Bubble => {
