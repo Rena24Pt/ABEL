@@ -104,8 +104,11 @@ Since version 6. The full panel's pages are described by the core and drawn by t
 
 - `{"type": "page_get", "page": NAME, "filter": TEXT}` (the filter is optional, at most 100 characters) is
   answered with `{"type": "page", "page": NAME, "blocks": [...]}`. The pages are `chats`, `memory`, `brains`, `server` (the model server's own figures; the avatar asks for it again every three seconds while it is shown),
-  `models`, `voice`, `behaviour`, `privacy`, `log` and `about`; any other name answers `error` with code
+  `models`, `direct`, `hub`, `voice`, `behaviour`, `privacy`, `log` and `about`; any other name answers `error` with code
   `unknown_page`. It is accepted on this socket only, and also while a confirmation is open.
+- **The `hub` page may arrive unasked.** While a download of a model pack runs, the core sends this page about
+  once a second, so that the progress moves. Building it asks the site nothing: searching and opening a
+  repository are commands (`/hub search`, `/hub files`), and a download starts only after a confirmation.
 - **Asking for a page changes nothing.** A block is `text`, `rows` or `fields`, with a `title`, a `text`, a
   `tone` (`""`, `"warn"`, `"dim"`), and:
   - `rows`: each a `text`, a `note`, a `tone` and `actions`. An action is `{label, run, sure}`: `run` is a

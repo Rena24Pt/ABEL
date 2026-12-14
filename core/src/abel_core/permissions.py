@@ -157,6 +157,7 @@ class Policy:
     local_only_paths: tuple[Path, ...] = ()  # readable here, never proposed to a cloud brain
     system_map: Path | None = None  # folder of documents about this machine, for the system_map tool only
     notes_file: Path | None = None  # the one file add_note appends to
+    models_folder: Path | None = None  # where the model hub puts a downloaded model pack (see hub.py); no tool writes there
     editable_paths: tuple[Path, ...] = ()  # folders where the note-editing tools may write (after asking)
     address: str | None = None  # how ABEL addresses the user ("Creator" when not set)
     tunnel: str | None = None  # the name of the one VPN connection she may switch (see tools/tunnel.py)
@@ -358,9 +359,9 @@ def _parse_config(
     assistant = data.get("assistant", {})
     if not all(isinstance(section, dict) for section in (deny, local_only, assistant)):
         raise fail("[deny], [local_only] and [assistant] must be tables")
-    unknown = set(assistant) - {"system_map", "notes_file", "editable", "address", "tunnel", "show_steps"}
+    unknown = set(assistant) - {"system_map", "notes_file", "models_folder", "editable", "address", "tunnel", "show_steps"}
     if unknown:
-        raise fail(f"unknown key(s) {sorted(unknown)} in [assistant]; use 'system_map', 'notes_file', 'editable', 'address', 'tunnel' and 'show_steps'")
+        raise fail(f"unknown key(s) {sorted(unknown)} in [assistant]; use 'system_map', 'notes_file', 'models_folder', 'editable', 'address', 'tunnel' and 'show_steps'")
     if "show_steps" in assistant and not isinstance(assistant["show_steps"], bool):
         raise fail("assistant.show_steps must be true or false")
 
@@ -369,7 +370,7 @@ def _parse_config(
             raise fail(f"assistant.{key} must be a path starting with '/' or '~/'")
         return home / value[2:] if value.startswith("~/") else Path(value)
 
-    places: dict = {key: place(key, assistant[key]) for key in ("system_map", "notes_file") if key in assistant}
+    places: dict = {key: place(key, assistant[key]) for key in ("system_map", "notes_file", "models_folder") if key in assistant}
     if "address" in assistant:
         from abel_core.persona import check_address  # here: persona.py has no need of this module
 

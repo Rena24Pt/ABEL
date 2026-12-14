@@ -716,9 +716,11 @@ class IpcServer:
                 self._brain_told = None  # a new avatar knows nothing yet
                 self.agent.audit.log("ipc_connect")
                 self.agent.confirmer = _IpcConfirmer(link, self.confirm_timeout_s, self._watching, self._page, self._quick, self._meter)
+                self._hub_tells(link)
                 self._converse(link)
             finally:
                 self.agent.confirmer = DenyAll()
+                self._hub_tells(None)
                 self._current = None
                 self._avatar = None
                 self._watching(link, False)  # nobody is looking at the readouts any more
@@ -1304,6 +1306,21 @@ class IpcServer:
                    "model": reply.model, "tokens_out": reply.tokens_out, "thinking": reply.thinking})  # fmt: skip
         link.send({"type": "state", "value": self._at_ease()})
 
+    def _hub_tells(self, link: _Link | None) -> None:
+        """While an avatar is connected, a running download sends it the hub page as it changes (about
+        once a second; the avatar draws it only while that page is the one shown)."""
+        from abel_core import hub as hubs  # noqa: PLC0415
+
+        hub = hubs.for_agent(self.agent)
+        if link is None:
+            hub.tell = None
+            return
+
+        def tell() -> None:
+            link.send(pages.as_message("hub", pages.build(self.agent, self.files, self._home(), "hub")))
+
+        hub.tell = tell
+
     def _page(self, link: _Link, message: _PageGet) -> None:
         """One of the panel's pages, as it is now. Nothing is changed by asking."""
         try:
@@ -1422,6 +1439,8 @@ class IpcServer:
         old, new = self.agent, self.rebuild()
         # The same conversation, the same folder, the same rest state: only the settings are new.
         new.history, new._local_only_seen, new.confirmer, new.about = old.history, old._local_only_seen, old.confirmer, self._about
+        if getattr(old, "_hub", None) is not None:
+            new._hub = old._hub  # a running download belongs to the session, not to one build of the agent
         if old.context is not None and new.context is not None:
             new.context.cwd, new.context._visited = old.context.cwd, old.context._visited
         new.rest = old.rest  # the object the game watcher and the avatar's state follow

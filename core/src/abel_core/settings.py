@@ -172,6 +172,7 @@ WIDENS: dict[str, Rule] = {
     "assistant.show_steps": NEVER,  # what the owner sees on their own screen: nothing is loosened
     "assistant.editable": ADDED,
     "assistant.notes_file": SET,
+    "assistant.models_folder": SET,
     "assistant.tunnel": SET,
     "deny.paths": REMOVED,
     "deny.names": REMOVED,
@@ -212,6 +213,7 @@ def rule_for(field: str) -> Rule:
 _LETS = {
     "assistant.editable": "She may write notes in that folder (after asking each time).",
     "assistant.notes_file": "Quick notes are added to that file.",
+    "assistant.models_folder": "Model packs you download on the Hub page are put into that folder (each download still asks).",
     "assistant.tunnel": "She may turn that VPN tunnel on and off when you ask (asking each time), and say whether it is on.",
     "deny.paths": "She, and any brain you share a parent folder with, can read what was private until now.",
     "deny.names": "Files with such names are no longer hidden from her or from cloud brains.",
@@ -283,6 +285,7 @@ _POLICY_SPECS: tuple[_Spec, ...] = (
     _Spec("assistant.show_steps", "assistant", "Show how she got there", "switch", "policy", "assistant", "show_steps",
           "Her thinking and each tool step, live while she works and folded under the answer. Kept only in the chat window.", default=True),
     _Spec("assistant.notes_file", "assistant", "Notes file", "text", "policy", "assistant", "notes_file", "The one file quick notes are added to."),
+    _Spec("assistant.models_folder", "assistant", "Models folder", "text", "policy", "assistant", "models_folder", "The folder your model server reads its packs from. Not set: the Hub page cannot download."),
     _Spec("assistant.editable", "assistant", "Folders she may write notes in", "folders", "policy", "assistant", "editable", "Only .md and .txt files, and only after a yes."),
     _Spec("assistant.system_map", "assistant", "Documents about this machine", "text", "policy", "assistant", "system_map", "A folder of notes about this PC that she may consult."),
     _Spec("assistant.tunnel", "assistant", "VPN tunnel she may switch", "text", "policy", "assistant", "tunnel", "The name of your WireGuard connection in NetworkManager. Not set: she cannot touch the network."),

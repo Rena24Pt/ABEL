@@ -443,6 +443,10 @@ nothing on the system.
   safe by what it lacks: it has no tools, and it talks only to a model server on this machine. The same page
   group shows the model's sampling defaults (with Basalt, kept by ABEL and sent with each of her requests),
   the installed models with Load and Unload, and the Server page with the engine's own figures.
+- **Model hub** (the owner's own commands, never a tool): search Hugging Face for model packs for the local
+  server, see per pack whether it fits this machine, and download one after a confirmation that shows the
+  repository, size and SHA-256. One site only, no login, resumable, and a file is kept only when its hash is
+  the one the site lists. Design: [`docs/model-hub-design.md`](docs/model-hub-design.md).
 
 Run it by hand: `cd avatar && cargo run --release -- --show`. Tests: `cargo test`.
 

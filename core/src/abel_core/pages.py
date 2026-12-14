@@ -24,7 +24,7 @@ from typing import Any
 
 from abel_core import guide, settings
 
-PAGES: tuple[str, ...] = ("chats", "memory", "brains", "models", "server", "direct", "voice", "behaviour", "privacy", "log", "about")
+PAGES: tuple[str, ...] = ("chats", "memory", "brains", "models", "server", "direct", "hub", "voice", "behaviour", "privacy", "log", "about")
 MAX_ROWS = 200
 MAX_TEXT = 300
 LOG_ROWS = 150
@@ -587,6 +587,66 @@ _DIRECT_EXPLAINED = {
 }  # fmt: skip
 
 
+_HUB_LIGHT = {"fits": "green", "tight": "amber", "too_large": "off", "unknown": "off"}
+
+
+def _hub(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
+    """The model hub as it stands: nothing is asked of the site by drawing the page (searching and
+    opening a repository are commands)."""
+    from abel_core import hub as hubs  # noqa: PLC0415
+
+    hub = hubs.for_agent(agent)
+    machine = hub.machine()
+    blocks: list[Block] = []
+    if hub.problem:
+        blocks.append(_text(hub.problem, "warn"))
+    going = hub.progress
+    if going is not None and going.state in ("running", "checking"):
+        card = Card("download", f"Downloading {clean(going.file, 80)}", clean(going.line, 120), stat=("", going.percent), actions=(Action("Cancel", "/hub cancel", sure=True),))
+        blocks.append(Block("cards", "", cards=(card,), look="stats"))
+    elif going is not None:
+        blocks.append(_text(f"{going.file}: {going.problem or going.state}", "" if going.state == "done" else "warn"))
+    blocks.append(Block("rows", "Find a model pack", entry=Action("Search", "/hub search "),
+                        help="Packs for your model server on Hugging Face. The search text is sent there when you press Enter."))  # fmt: skip
+    if hub.shown[0] == "repo" and hub.opened is not None:
+        repo = hub.opened
+        rows = []
+        for pack in repo.packs or ():
+            verdict = hubs.fit(pack.size, machine)
+            here = (hub.folder / pack.name).exists() if hub.folder is not None else False
+            actions = () if here or hub.running() else (Action("Download", f"/hub get {repo.id} {pack.name}"),)
+            rows.append(Row(clean(pack.name, 120), clean(f"{hubs.size_text(pack.size)}, {verdict.line}", 200), actions, tone="dim" if verdict.verdict == "too_large" else "",
+                            mark=_HUB_LIGHT[verdict.verdict], result="installed" if here else ""))  # fmt: skip
+        by = "by the model server's author" if repo.official else "by a third party"
+        freer = ", answers without the usual refusals" if repo.freer else ""
+        blocks.append(Block("rows", clean(repo.id, 120), "" if rows else "This repository has no model pack.", tuple(rows),
+                            help=clean(f"{by}{freer}; {hubs.counts(repo)}. Whether it runs here is an estimate from its size.", 200)))  # fmt: skip
+        blocks.append(Block("rows", "", rows=(Row("More about it", "its page on Hugging Face, in your browser", (Action("Open its page", f"/hub web {repo.id}"),)),
+                                              Row("Back to the list", actions=(Action("Back", "/hub back"),)))))  # fmt: skip
+    elif hub.shown[0] == "search":
+        rows = []
+        for repo in hub.found:
+            verdicts = [hubs.fit(pack.size, machine).verdict for pack in repo.packs or ()]
+            light = "green" if "fits" in verdicts else "amber" if "tight" in verdicts else "off"
+            who = "server's author" if repo.official else ("uncensored" if repo.freer else "")
+            rows.append(Row(clean(repo.id, 120), clean(f"{hubs.counts(repo)}   {hubs.best(repo, machine)}", 200),
+                            (Action("Files", f"/hub files {repo.id}"), Action("Web page", f"/hub web {repo.id}")), mark=light, result=who))  # fmt: skip
+        title = f"Found for \"{clean(hub.shown[1], 60)}\"" if hub.shown[1] else "By the model server's author"
+        blocks.append(Block("rows", title, "" if rows else "Nothing by that name has a model pack.", tuple(rows),
+                            help="Green: a pack fits this machine. Amber: it runs, with little memory left. An estimate from sizes."))  # fmt: skip
+    left = tuple(Row(clean(name, 120), f"{hubs.size_text(size)} arrived", (Action("Discard", f"/hub discard {name}", sure=True),)) for name, size in hub.leftovers()
+                 if going is None or going.state not in ("running", "checking") or going.file != name)  # fmt: skip
+    if left:
+        blocks.append(Block("rows", "Unfinished", rows=left, help="Download the same file again and it goes on from here."))
+    if hub.folder is None:
+        blocks.append(_text("No models folder is set, so nothing can be downloaded yet. Name it on the Privacy page, under her places: the folder your model server reads its packs from.", "warn", "In your models folder"))
+    else:
+        have = tuple(Row(clean(name, 120), hubs.size_text(size)) for name, size in hub.installed())
+        blocks.append(Block("rows", "In your models folder", "" if have else "No model pack yet.", have,
+                            help="A new pack still has to be named in the server's config file, and the server restarted, before it can be loaded."))  # fmt: skip
+    return blocks
+
+
 def _direct(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     from abel_core import direct  # noqa: PLC0415
 
@@ -934,5 +994,5 @@ def _about(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     return blocks
 
 
-_BUILDERS = {"chats": _chats, "memory": _memory, "brains": _brains, "models": _models, "server": _server, "direct": _direct, "voice": _voice, "behaviour": _behaviour,
+_BUILDERS = {"chats": _chats, "memory": _memory, "brains": _brains, "models": _models, "server": _server, "direct": _direct, "hub": _hub, "voice": _voice, "behaviour": _behaviour,
              "privacy": _privacy, "log": _log, "about": _about}  # fmt: skip

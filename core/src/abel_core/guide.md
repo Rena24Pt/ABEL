@@ -52,6 +52,7 @@ works exactly as before, and a picked command is the same command: same checks, 
 | `/load`, `/load NAME` | list the local models, or load one. ABEL never picks a model herself: with none loaded, a question brings back the one you used last |
 | `/unload` | free the model's memory (for a game, for example). It stays free until you ask her something or use `/load` |
 | `/model`, `/model NAME`, `/model unload` | list the models on the current brain's server, switch, or free the GPU memory |
+| `/hub`, `/hub search TEXT`, `/hub files OWNER/NAME`, `/hub get OWNER/NAME FILE`, `/hub cancel` | find model packs for the local server on Hugging Face and download one after your yes (see `/guide hub`) |
 | `/memory`, `/memory forget N` | what she remembers about you, each fact with its number; remove fact number N (see `/guide memory`) |
 | `/rest`, `/rest on`, `/rest off` | is she resting? Rest now (the model leaves the GPU), or wake her. She rests by herself while a game runs: see `/guide rest` |
 | `/cloud [options] TASK` | send a task straight to a cloud agent (see `/guide cloud`) |
@@ -505,6 +506,39 @@ says those with the local voice. The same happens when the key is missing or ref
 not answer within a few seconds, and when the month's characters (a setting, 20,000 unless you change it) are
 used up: she tells you once and carries on with the local voice. The VOICE page shows how much of the month
 is used. ElevenLabs keeps the text it is sent unless you are on a plan with its zero-retention mode.
+
+## Hub
+
+The model hub: finding and downloading model packs for the local model server. It is the HUB page in the
+Models section, and the `/hub` command.
+
+**What it does.** `/hub search TEXT` lists repositories on Hugging Face that hold packs for the server
+(Basalt's `.basalt` files), most downloaded first; with no text, the server author's own. Each line says which
+of its packs run on this machine: "fits", "tight" (it runs, with little memory left for everything else) or
+"too large". That is an estimate from the file's size against your graphics card and memory, not a
+measurement. Each line also has the repository's downloads and likes. `/hub files OWNER/NAME` lists one
+repository's packs with sizes, and `/hub web OWNER/NAME` (the "Web page" button) opens its page on Hugging Face
+in your browser.
+
+**Downloading.** `/hub get OWNER/NAME FILE` (the Download button) always asks first and shows the repository
+and who it is by, the file, its size and published SHA-256, where it goes and how much disk is left after.
+One download runs at a time; the page shows how far it is, and `/hub cancel` stops it. What arrived is kept,
+and Download goes on from there; `/hub discard FILE` throws it away. A file is only put into the models folder
+when its SHA-256 is the one the site lists.
+
+**What you need to set.** The models folder, on the Privacy page under her places: the folder your model
+server reads its packs from. Without it she searches but cannot download.
+
+**What it never does.** These are your commands, not tools: no brain can search or download. Requests go only
+to huggingface.co and its own file hosts, without a login, so only public repositories work. The search text
+and the repository names leave the machine; nothing else does. A file larger than 80 GB, or one that would
+leave less than 20 GB of disk, is refused.
+
+**What the hash does not tell you.** It shows the file arrived whole and is the one the site lists, not that
+whoever uploaded it can be trusted. Repositories by the server's author are marked.
+
+A downloaded pack still has to be named in the server's config file and the server restarted before it can
+be loaded.
 
 ## Rest
 

@@ -56,6 +56,8 @@ Commands:
   /rest    is she resting (she does by herself while a game runs)? /rest on rests now,
            /rest off wakes her
   /load    load a local model: /load NAME; without a name it lists them
+  /hub     find model packs for the local server on Hugging Face: /hub search TEXT,
+           /hub files OWNER/NAME; /hub get OWNER/NAME FILE downloads one after your yes
   /unload  free the model's memory; your next question (or /load) loads a model again
   /model   list the local models; /model NAME switches; /model unload frees the memory
   /quit    leave (Ctrl-D works too)
@@ -343,6 +345,83 @@ def _direct_command(agent: Agent, line: str, out: TextIO) -> None:
         print("Usage: /direct [set KEY VALUE | clear | load NAME | unload]", file=out)
 
 
+HUB_USAGE = "Usage: /hub search TEXT | /hub files OWNER/NAME | /hub web OWNER/NAME | /hub get OWNER/NAME FILE | /hub cancel | /hub discard FILE | /hub back"
+
+
+def _hub_command(agent: Agent, line: str, out: TextIO) -> None:
+    """The model hub: the owner's own search and download of model packs (never a tool)."""
+    import uuid  # noqa: PLC0415
+
+    from abel_core import hub as hubs  # noqa: PLC0415
+    from abel_core.tools.base import ConfirmRequest, PermissionLevel  # noqa: PLC0415
+
+    hub = hubs.for_agent(agent)
+    words = line.split()[1:]
+    verb, rest = (words[0] if words else ""), words[1:]
+    log = agent.audit.log
+    try:
+        if verb == "search" or not verb:
+            text = " ".join(rest)
+            found = hub.search(text)
+            log("hub_search", chars=len(text), results=len(found))  # how much was asked, not what
+            machine = hub.machine()
+            print(f"{len(found)} repositor{'y' if len(found) == 1 else 'ies'} with model packs:" if found else "Nothing by that name has a model pack.", file=out)
+            for repo in found:
+                print(f"  {sanitize(repo.id)}  ({hubs.counts(repo)})  {hubs.best(repo, machine)}", file=out)
+        elif verb == "files" and len(rest) == 1:
+            repo = hub.open(rest[0])
+            machine = hub.machine()
+            print(f"{sanitize(repo.id)}:" if repo.packs else f"{sanitize(repo.id)} has no model pack.", file=out)
+            for pack in repo.packs or ():
+                print(f"  {sanitize(pack.name)}  {hubs.size_text(pack.size)}  {hubs.fit(pack.size, machine).line}", file=out)
+        elif verb == "web" and len(rest) == 1:
+            # The owner's own click: the repository's page on the one site, in their browser. The
+            # address is built here from a checked name, never taken from the site's answers.
+            from abel_core.tools import opening  # noqa: PLC0415
+            from abel_core.tools.base import ToolError  # noqa: PLC0415
+
+            address = hubs.page_of(rest[0])
+            try:
+                opening.Opener(agent.policy).open(address)
+            except ToolError as exc:
+                raise hubs.HubError(str(exc)) from None
+            log("hub_web", repo=hubs.repo_name(rest[0]))
+            print(f"Opened {address} in your browser.", file=out)
+        elif verb == "back" and not rest:
+            hub.back()
+            print("Back to the list.", file=out)
+        elif verb == "get" and len(rest) == 2:
+            repo, pack, already = hub.check(rest[0], rest[1])
+            import shutil  # noqa: PLC0415
+
+            free = shutil.disk_usage(hub.folder).free
+            verdict = hubs.fit(pack.size, hub.machine())
+            details = (("Repository", repo), ("By", repo.split("/", 1)[0] + (" (the model server's author)" if repo.startswith(hubs.ENGINE_MAKER + "/") else " (a third party)")),
+                       ("File", pack.name), ("Size", hubs.size_text(pack.size) + (f", {hubs.size_text(already)} already here" if already else "")),
+                       ("SHA-256", pack.sha256), ("On this machine", verdict.line), ("Into", str(hub.folder)),
+                       ("Disk", f"{hubs.size_text(free)} free now, {hubs.size_text(free - (pack.size - already))} after"),
+                       ("From", "huggingface.co, which sees this machine's address"))  # fmt: skip
+            request = ConfirmRequest(uuid.uuid4().hex[:12], "hub_download", PermissionLevel.CHANGE, f"Download {pack.name} ({hubs.size_text(pack.size)}) from the internet?", details)
+            if agent.confirmer.confirm(request) is not True:
+                log("hub_download", repo=repo, file=pack.name, size=pack.size, outcome="declined")
+                print("Nothing was downloaded.", file=out)
+                return
+            hub.start(repo, pack)
+            log("hub_download", repo=repo, file=pack.name, size=pack.size, sha256=pack.sha256, outcome="started")
+            print(f"Downloading {sanitize(pack.name)}. The Hub page shows how far it is; /hub cancel stops it.", file=out)
+        elif verb == "cancel" and not rest:
+            print("Stopping. What arrived is kept, and Download goes on from there." if hub.cancel() else "No download is running.", file=out)
+        elif verb == "discard" and len(rest) == 1:
+            gone = hub.discard(hubs.file_name(rest[0]))
+            log("hub_discard", file=sanitize(rest[0])[:160], ok=gone)
+            print("The unfinished download is thrown away." if gone else "There is no unfinished download by that name (or one is running).", file=out)
+        else:
+            print(HUB_USAGE, file=out)
+    except hubs.HubError as exc:
+        hub.problem = sanitize(str(exc))[:300]
+        print(hub.problem, file=out)
+
+
 def _server_command(agent: Agent, line: str, out: TextIO) -> None:
     """``/server`` lists the model server's own defaults; ``/server set KEY VALUE`` changes one."""
     from abel_core import direct  # noqa: PLC0415
@@ -571,6 +650,7 @@ COMMANDS: tuple[tuple[str, str, str], ...] = (
     ("/attach", "/attach [PATH | clear]", "give her an image file to look at with your next message (or paste one into the chat)"),
     ("/clear", "/clear", "wipe the chat and start fresh, with an empty context (the same as /reset)"),
     ("/load", "/load [NAME]", "load a local model; without a name, list them"),
+    ("/hub", "/hub [search TEXT | files REPO | get REPO FILE | cancel]", "find and download model packs for the local server; a download asks first"),
     ("/unload", "/unload", "free the model's memory"),
     ("/model", "/model [NAME|unload]", "list, switch or unload local models"),
     ("/brain", "/brain [NAME]", "list the brains, or switch the one you talk to"),
@@ -626,6 +706,8 @@ def run_text_command(agent: Agent, line: str) -> str:
         _direct_command(agent, line, out)
     elif word == "/server":
         _server_command(agent, line, out)
+    elif word == "/hub":
+        _hub_command(agent, line, out)
     elif word in ("/save", "/chats", "/folder"):
         return chat_commands.run(agent, line)
     else:

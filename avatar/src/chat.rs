@@ -339,6 +339,8 @@ pub struct Chat {
     folds: RefCell<std::collections::VecDeque<glib::WeakRef<gtk::Expander>>>,
     /// The page that is drawn and what its fields showed when it was: to keep what is half typed.
     page_drawn: RefCell<(String, std::collections::HashMap<String, String>)>,
+    /// The hub page as it was last drawn, without its first block (see `draw_page`).
+    hub_rest: RefCell<String>,
     /// The folded blocks the user opened (page/title), so that a redraw leaves them open.
     opened: RefCell<std::collections::HashSet<String>>,
     /// The card chosen on each page (by page name), and the blocks of the page that is up: choosing
@@ -877,6 +879,7 @@ impl Chat {
             live: RefCell::new(None),
             folds: RefCell::new(std::collections::VecDeque::new()),
             page_drawn: RefCell::new((String::new(), std::collections::HashMap::new())),
+            hub_rest: RefCell::new(String::new()),
             opened: RefCell::new(std::collections::HashSet::new()),
             card_chosen: RefCell::new(std::collections::HashMap::new()),
             changes: RefCell::new(std::collections::VecDeque::new()),
@@ -1486,7 +1489,12 @@ impl Chat {
         let built = page_view::build(blocks, &chosen, &own, &self.page_said.borrow(), self.saved.borrow().is_some(), self.side_open.get(), column, chars, &open, &tell);
         // The server page is looked at again every few seconds: when it has the shape it had, only
         // its texts and pictures change, so nothing flashes.
-        if page == "server" && self.page_drawn.borrow().0 == page {
+        // The hub's page arrives about once a second while a download runs. Only its first block (how
+        // far the download is) may change in place: its buttons carry commands, and a list that
+        // changed under the same shape would leave the old ones behind.
+        let rest = if page == "hub" { format!("{:?}", blocks.iter().skip(1).collect::<Vec<_>>()) } else { String::new() };
+        let same_rest = page != "hub" || self.hub_rest.replace(rest.clone()) == rest;
+        if (page == "server" || page == "hub") && same_rest && self.page_drawn.borrow().0 == page {
             if let Some(old) = self.page.child() {
                 if page_view::carried(&old, built.upcast_ref()) {
                     return;

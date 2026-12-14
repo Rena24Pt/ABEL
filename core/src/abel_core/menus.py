@@ -59,10 +59,10 @@ class Menu:
     note: str = ""
 
 
-def _menu(title: str, items: list[Item], note: str = "", last: Item | list[Item] | None = None, more: str = "type the name instead") -> Menu | None:
-    """A menu of at most MAX_ITEMS rows; ``last`` is a fixed row (or rows) always kept. No rows: no menu."""
+def _menu(title: str, items: list[Item], note: str = "", last: Item | list[Item] | None = None, more: str = "type the name instead", limit: int = MAX_ITEMS) -> Menu | None:
+    """A menu of at most ``limit`` (MAX_ITEMS) rows; ``last`` is a fixed row (or rows) always kept. No rows: no menu."""
     fixed = [] if last is None else last if isinstance(last, list) else [last]
-    room = MAX_ITEMS - len(fixed)
+    room = limit - len(fixed)
     left_out = max(0, len(items) - room)
     rows = items[:room] + fixed
     if not rows:
@@ -196,7 +196,7 @@ def _rest(agent: Agent, word: str) -> Menu | None:
 def _guide(agent: Agent, word: str) -> Menu | None:
     rows = [Item("overview", "the short guide", run="/guide")]
     rows += [Item(name, guide.summary(section), run=f"/guide {name}") for name, section in guide.topics().items()]
-    return _menu("GUIDE", rows)
+    return _menu("GUIDE", rows, limit=24)  # every topic: the guide has more of them than another menu has rows
 
 
 _MODE_ROWS = {
