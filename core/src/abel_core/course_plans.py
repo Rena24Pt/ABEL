@@ -148,6 +148,8 @@ class Desk:
         if draft is None:
             raise CourseError("not_found", "There is no proposed plan to accept.")
         self.courses.keep_plan(draft.course, draft.steps, draft.parent)
+        if not draft.parent:  # what the plan is, is said once: units when it has or will get steps of their own
+            self.courses.set_units(draft.course, bool(draft.units) or self.courses.get(draft.course).chars > store.WHOLE)
         for unit, own in draft.units.items():
             self.courses.keep_plan(draft.course, own, unit)
         self.draft = None
@@ -199,8 +201,11 @@ class Desk:
             self.working, self.draft, self.problem, self.stage = None, draft, problem, ""
             self.failed = None if draft is not None else (course.id, unit.key if unit else "")
             if self.log is not None:
-                self.log("course_plan", course=course.id, unit=bool(unit), outcome=outcome, steps=len(draft.steps) if draft else 0,
-                         seconds=round(time.monotonic() - began, 1), asked_again=bool(draft and draft.asked_again))  # fmt: skip
+                try:
+                    self.log("course_plan", course=course.id, unit=bool(unit), outcome=outcome, steps=len(draft.steps) if draft else 0,
+                             seconds=round(time.monotonic() - began, 1), asked_again=bool(draft and draft.asked_again))  # fmt: skip
+                except Exception:  # a log that cannot be written must not keep the page from hearing of it
+                    pass
             if self.tell is not None:
                 try:
                     self.tell()

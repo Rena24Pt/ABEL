@@ -35,13 +35,19 @@ MAX_COVERS = 400  # the topics a step covers, shown under its title
 MAX_WHY = 240
 LANGUAGES = {"en": "English", "pt": "Portuguese"}
 STATES = ("not reached", "to teach", "known", "assumed", "teaching", "checked", "to repair", "skipped")  # "to teach": found out by measuring, or said by the owner
+def has_units(course: "Course") -> bool:
+    """Whether the course's own steps are units. Kept with the plan; for a plan from before that,
+    told by the size of the material as it was then."""
+    return course.units if course.units is not None else course.chars > WHOLE
+
+
 DONE = ("known", "assumed", "checked", "skipped")  # nothing more is taught of such a step
 SESSION_KINDS = ("measure", "lesson", "practice")
 RECORD_KINDS = ("proposition", "chain", "confusion", "owner")
 MAX_RECORDS = 400  # in one course
 MAX_RECORD = 300
 MAX_SESSIONS = 200  # of one course
-MAX_TURNS = 400  # of one session
+MAX_TURNS = 4000  # of one session: far more than a long one has, so that all of it can be read
 MAX_TURN = 8000
 WHOLE = 60_000  # material up to this many characters is given to the planner whole; above it, its outline
 OUTLINE_CHARS = 110_000
@@ -157,6 +163,7 @@ class Turn:
     who: str  # abel, you, note (a line the core wrote: a verdict, a change)
     kind: str
     text: str
+    id: int = 0  # grows with every turn of the store: a place in a session that stays true when old turns go
 
 
 @dataclass(frozen=True)
@@ -192,6 +199,7 @@ class Course:
     files: int = 0
     chars: int = 0
     steps: int = 0
+    units: bool | None = None  # whether its plan's own steps are units; None for a plan from before this was kept
 
 
 @dataclass
@@ -400,6 +408,8 @@ class Courses:
             for column in ("covers", "stamp"):  # a store from before steps had topics, or a day they were checked
                 if column not in have:
                     db.execute(f"ALTER TABLE steps ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+            if "units" not in [row[1] for row in db.execute("PRAGMA table_info(courses)")]:
+                db.execute("ALTER TABLE courses ADD COLUMN units INTEGER")
             return db
         except (OSError, sqlite3.Error):
             raise CourseError("io_error", "The file of courses could not be opened.") from None
@@ -420,11 +430,11 @@ class Courses:
 
     _LIST = ("SELECT c.id, c.title, c.goal, c.language, c.predict, c.local_only, c.created, c.updated, "
              "(SELECT COUNT(*) FROM files f WHERE f.course = c.id), (SELECT COALESCE(SUM(f.chars), 0) FROM files f WHERE f.course = c.id), "
-             "(SELECT COUNT(*) FROM steps s WHERE s.course = c.id AND s.parent = '') FROM courses c")  # fmt: skip
+             "(SELECT COUNT(*) FROM steps s WHERE s.course = c.id AND s.parent = ''), c.units FROM courses c")  # fmt: skip
 
     @staticmethod
     def _course(row: tuple) -> Course:
-        return Course(row[0], row[1], row[2], row[3], bool(row[4]), bool(row[5]), row[6], row[7], row[8], row[9], row[10])
+        return Course(row[0], row[1], row[2], row[3], bool(row[4]), bool(row[5]), row[6], row[7], row[8], row[9], row[10], None if row[11] is None else bool(row[11]))
 
     def all(self) -> list[Course]:
         return self._read(lambda db: [self._course(row) for row in db.execute(self._LIST + " ORDER BY c.updated DESC, c.id DESC")], [])
@@ -451,6 +461,11 @@ class Courses:
             return db.execute("INSERT INTO courses (title, goal, language, created, updated) VALUES (?, ?, ?, ?, ?)", (title, goal, language, now, now)).lastrowid
 
         return self.get(self._do(work))
+
+    def set_units(self, course: int, units: bool) -> None:
+        """Whether the plan's own steps are units, each taught through steps of its own. Said when a
+        plan is kept, so that material added or removed later does not change what the plan is."""
+        self._do(lambda db: db.execute("UPDATE courses SET units = ? WHERE id = ?", (int(units), course)))
 
     def change(self, course: int, goal: Any = None, language: str | None = None, predict: bool | None = None) -> Course:
         self.get(course)
@@ -534,8 +549,8 @@ class Courses:
             for step, places in db.execute("SELECT id, places FROM steps WHERE course = ?", (course,)).fetchall():
                 kept = [place for place in json.loads(places) if place[0] != row[0]]
                 db.execute("UPDATE steps SET places = ? WHERE id = ?", (json.dumps(kept), step))
-            left = db.execute("SELECT COALESCE(MAX(local_only), 0) FROM files WHERE course = ?", (course,)).fetchone()[0]
-            db.execute("UPDATE courses SET local_only = ?, updated = ? WHERE id = ?", (int(left), _now(), course))
+            # Local-only stays: the plan, the records and the sessions made from that file are still here.
+            db.execute("UPDATE courses SET updated = ? WHERE id = ?", (_now(), course))
             return row[0]
 
         return self._do(work)
@@ -632,7 +647,7 @@ class Courses:
         return [_session(row) for row in rows]
 
     def save_session(self, number: int, state: dict[str, Any], status: str, ended: bool = False, title: str | None = None) -> None:
-        self._do(lambda db: db.execute("UPDATE sessions SET state = ?, status = ?, ended = ?, title = COALESCE(?, title), updated = ? WHERE id = ?",
+        self._do(lambda db: db.execute("UPDATE sessions SET state = ?, status = ?, ended = MAX(ended, ?), title = COALESCE(?, title), updated = ? WHERE id = ?",
                                        (json.dumps(state), _line(status, 120), int(ended), None if title is None else _line(title, MAX_STEP_TITLE + 40), _now(), number)))  # fmt: skip
 
     def delete_session(self, number: int) -> None:
@@ -657,8 +672,16 @@ class Courses:
         self._do(work)
 
     def turns(self, session: int) -> list[Turn]:
-        rows = self._read(lambda db: db.execute("SELECT who, kind, text FROM turns WHERE session = ? ORDER BY id", (session,)).fetchall(), [])
+        rows = self._read(lambda db: db.execute("SELECT who, kind, text, id FROM turns WHERE session = ? ORDER BY id", (session,)).fetchall(), [])
         return [Turn(*row) for row in rows]
+
+    def last_turn(self, session: int) -> int:
+        """The id of the session's newest turn (0 when it has none): what comes after it is newer."""
+        return self._read(lambda db: db.execute("SELECT COALESCE(MAX(id), 0) FROM turns WHERE session = ?", (session,)).fetchone()[0], 0)
+
+    def unrepaired(self, course: int, ids: list[int]) -> None:
+        """Confusions a check had marked repaired are open again (the owner said the check was wrong)."""
+        self._do(lambda db: [db.execute("UPDATE records SET repaired = 0 WHERE course = ? AND id = ? AND kind = 'confusion'", (course, int(one))) for one in ids])
 
     def add_record(self, course: int, step: str, kind: str, text: str) -> bool:
         """A statement kept about a step. False when it is empty, already there, or the course is full of them."""

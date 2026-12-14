@@ -620,3 +620,148 @@ def test_the_eval_holds_every_question_to_the_plain_rule() -> None:
     text = teaching_eval.report(asked)
     assert "FAIL" in text and "of 12 questions are short and plain." in text
     assert "Português" in teaching.store.LANGUAGES.values() or "pt" in teaching.store.LANGUAGES
+
+
+# --- what an independent review found ----------------------------------------------------------------------
+
+
+def test_the_new_course_dialog_starts_a_plan_also_when_the_model_must_be_loaded_first(store: Courses, policy: Policy) -> None:  # noqa: F811
+    from abel_core import course_plans, course_view
+
+    loaded = []
+
+    class Models:
+        can_load = True
+
+        def switch(self, name: str) -> None:
+            loaded.append(name)
+
+    class Unloaded(Scripted):
+        def is_loaded(self) -> bool:
+            return bool(loaded)
+
+        def _model(self) -> str:
+            return "the-model"
+
+        def chat_long(self, messages, tools=None, **_):  # noqa: ANN001, ANN003
+            raise RuntimeError("no plan in this test")
+
+    agent = Agent(policy, Unloaded())
+    agent.models = Models()
+    agent.audit = type("Audit", (), {"log": lambda self, *a, **k: None, "path": None})()
+    agent._courses = course_plans.Desk(store)
+    course_view.create(agent, "Kerberos", "Explain a login", "en", [], plan=True)
+    agent._courses.wait()
+    assert loaded == ["the-model"] and agent._courses.problem and "could not be read" not in agent._courses.problem  # it got as far as the model
+
+
+def test_measuring_never_overwrites_what_a_lesson_found(store: Courses, policy: Policy) -> None:  # noqa: F811
+    course = course_of(store, states={"keys": "to repair", "tickets": "checked"})
+    store.add_record(course.id, "keys", "confusion", "Thinks the client makes the key.")
+    teacher, agent, _ = teacher_of(store, policy, Scripted(notes=[{"outcome": "well"}]))
+    session = teacher.start(agent, course, "measure")
+    teacher.wait()
+    teacher.answer(agent, session, "All three exchanges, in order.")
+    teacher.wait()
+    assert store.session(session).ended  # nothing below it is open to be asked: the rest is a lesson's business
+    assert states(store, course.id) == {"keys": "to repair", "tickets": "checked", "exchanges": "known"}
+    assert store.records(course.id)[0].repaired is False
+
+
+def test_a_step_keeps_its_own_conversation_when_old_turns_have_gone(store: Courses, policy: Policy, monkeypatch) -> None:  # noqa: F811
+    monkeypatch.setattr(teaching.store, "MAX_TURNS", 12)
+    course = course_of(store, predict=False)
+    model = Scripted()
+    teacher, agent, _ = teacher_of(store, policy, model)
+    session = teacher.start(agent, course, "lesson")
+    teacher.wait()
+    for at in range(30):  # a long session: the oldest turns are gone
+        store.add_turn(session, "you", "question", f"old line {at}")
+    assert len(store.turns(session)) == 12
+    teacher.act(agent, session, "go")
+    teacher.wait()
+    teacher.answer(agent, session, "My answer to the check.")
+    teacher.wait()
+    judged = model.asked[-1][0]
+    assert [m["content"] for m in judged if m["role"] == "user"][-2] == "My answer to the check."  # the judge sees the question and the answer
+    assert any(m["role"] == "assistant" for m in judged)
+
+
+def test_a_session_stopped_while_she_writes_stays_stopped_and_frees_her(store: Courses, policy: Policy) -> None:  # noqa: F811
+    import threading
+
+    course = course_of(store, predict=False)
+    asked, go_on = threading.Event(), threading.Event()
+
+    class Slow(Scripted):
+        def chat_long(self, messages, tools=None, on_text=None, **_):  # noqa: ANN001, ANN003
+            asked.set()
+            go_on.wait(5)
+            return ChatReply(content="A late explanation.")
+
+    teacher, agent, _ = teacher_of(store, policy, Slow())
+    session = teacher.start(agent, course, "lesson")
+    assert asked.wait(5)
+    teacher.stop(session)
+    go_on.set()
+    teacher.wait()
+    got = store.session(session)
+    assert got.ended and teacher.working is None and "A late explanation." not in [turn.text for turn in store.turns(session)]
+    store.save_session(session, dict(got.state), "A late save")  # whatever is saved after: ended stays ended
+    assert store.session(session).ended
+    again = teacher.start(agent, course, "lesson")  # and she is free for the next one
+    go_on.set()
+    teacher.wait()
+    assert again != session
+
+
+def test_what_a_plan_is_does_not_change_with_the_material(store: Courses, policy: Policy) -> None:  # noqa: F811
+    from abel_core import course_plans, material
+
+    course = course_of(store, predict=False)
+    desk = course_plans.Desk(store)
+    desk.draft = course_plans.Draft(course.id, "", list(PLAN), 1.0, {}, False)
+    desk.accept()
+    assert store.get(course.id).units is False
+    store.add(course.id, [material.Read("big.md", "markdown", tuple(material.by_headings("# Big\n" + "word " * 20_000)), False)])
+    grown = store.get(course.id)
+    assert grown.chars > teaching.store.WHOLE and not teaching._units(grown)  # still plain steps: lessons go on
+    teacher, agent, _ = teacher_of(store, policy, Scripted())
+    teacher.start(agent, grown, "lesson")
+    teacher.wait()
+    assert states(store, course.id)["keys"] == "teaching"
+    old = store.new("From before", "x", "en")  # a plan from before this was kept: told by the size, as it was
+    assert store.get(old.id).units is None and not teaching._units(store.get(old.id))
+
+
+def test_the_owners_word_is_kept_and_takes_back_what_a_wrong_judgement_wrote(store: Courses, policy: Policy) -> None:  # noqa: F811
+    from abel_core import commands, course_plans
+
+    course = course_of(store, predict=False)
+    store.add_record(course.id, "keys", "confusion", "An old confusion.")
+    model = Scripted(notes=[{"outcome": "understood", "say": "Yes.", "records": ["The KDC shares a key with each party."]}])
+    teacher, agent, _ = teacher_of(store, policy, model)
+    session = teacher.start(agent, course, "lesson")
+    teacher.wait()
+    teacher.act(agent, session, "go")
+    teacher.wait()
+    teacher.answer(agent, session, "an answer")
+    teacher.wait()
+    assert [(r.kind, r.repaired) for r in store.records(course.id)] == [("confusion", True), ("proposition", False)]
+    teacher.act(agent, session, "wrong")
+    assert [(r.kind, r.repaired) for r in store.records(course.id)] == [("confusion", False), ("owner", False)] and states(store, course.id)["keys"] == "to repair"
+    agent.audit = type("Audit", (), {"log": lambda self, *a, **k: None, "path": None})()
+    agent._courses = course_plans.Desk(store)
+    agent._courses.opened = course.id
+    commands.run_text_command(agent, "/course mark tickets known")
+    assert [(r.step, r.kind, r.text) for r in store.records(course.id)][-1] == ("tickets", "owner", "You marked this step as known.")
+
+
+def test_a_course_stays_local_only_when_its_local_only_file_is_taken_out(store: Courses) -> None:  # noqa: F811
+    from abel_core import material
+
+    course = store.new("Private", "x", "en")
+    store.add(course.id, [material.Read("vault.md", "markdown", tuple(material.by_headings("# A\ntext")), True)])
+    assert store.get(course.id).local_only
+    store.remove(course.id, store.files(course.id)[0].id)
+    assert store.get(course.id).local_only  # what was made from it is still here

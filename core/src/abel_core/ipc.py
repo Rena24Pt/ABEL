@@ -1544,6 +1544,8 @@ class IpcServer:
         new.history, new._local_only_seen, new.confirmer, new.about = old.history, old._local_only_seen, old.confirmer, self._about
         if getattr(old, "_hub", None) is not None:
             new._hub = old._hub  # a running download belongs to the session, not to one build of the agent
+        if getattr(old, "_courses", None) is not None:
+            new._courses = old._courses  # so do the open course, a proposed plan, and a lesson at work
         if old.context is not None and new.context is not None:
             new.context.cwd, new.context._visited = old.context.cwd, old.context._visited
         new.rest = old.rest  # the object the game watcher and the avatar's state follow

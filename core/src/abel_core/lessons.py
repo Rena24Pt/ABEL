@@ -9,7 +9,7 @@ from typing import Any
 
 from abel_core.courses import DONE, Record, Step
 
-MAX_TRIES = 2  # "partly" this often on one step, then it counts as a confusion
+MAX_TRIES = 2  # a "partly" is explained another way and checked again this often; the next one counts as a confusion
 MAX_HINTS = 3
 
 
@@ -108,8 +108,11 @@ def _below(key: str, by_key: dict[str, Step]) -> list[str]:
 FOUND = (*DONE, "to teach")  # states that already say whether the step is known: measuring does not ask again
 
 
+HELD = ("teaching", "to repair")  # a lesson has these in hand: measuring neither asks about them nor changes them
+
+
 def _to_ask(step: Step, m: Measure) -> bool:
-    return not m.decided(step.key) and step.state not in FOUND
+    return not m.decided(step.key) and step.state not in FOUND and step.state not in HELD
 
 
 def measure_left(steps: list[Step], m: Measure) -> int:
@@ -149,11 +152,13 @@ def measure_apply(steps: list[Step], m: Measure, key: str, well: bool) -> None:
     m.verdict[key] = "known" if well else "teach"
     if key in m.assumed:
         m.assumed.remove(key)
-    open_needs = sorted((need for need in by_key[key].needs if need in by_key and not m.decided(need)), key=order.get)
+    open_needs = sorted((need for need in by_key[key].needs if need in by_key and _to_ask(by_key[need], m)), key=order.get)
     if well and spot_for is not None:
         # The spot-check passed: all that the known step needs is taken as known, unasked.
         for need in _below(spot_for, by_key):
-            if not m.decided(need):
+            # Only a step nothing is known about: one that was checked, is being taught or waits
+            # for a repair keeps what a lesson found.
+            if not m.decided(need) and by_key[need].state == "not reached":
                 m.assumed.append(need)
         return
     if well:
@@ -163,7 +168,7 @@ def measure_apply(steps: list[Step], m: Measure, key: str, well: bool) -> None:
         return
     # Not answered well: down this branch, step by step (the nearest first). After a failed
     # spot-check the known step's other needs are asked too, since nothing may be assumed of them.
-    others = [need for need in (by_key[spot_for].needs if spot_for else ()) if need in by_key and need != key and not m.decided(need)]
+    others = [need for need in (by_key[spot_for].needs if spot_for else ()) if need in by_key and need != key and _to_ask(by_key[need], m)]
     for need in sorted(set(others) | set(open_needs), key=order.get):
         if need in m.stack:
             m.stack.remove(need)

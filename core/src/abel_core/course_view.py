@@ -58,7 +58,7 @@ def workspace(agent: Any) -> dict[str, Any]:
         one = _step(unit, titles, outline)
         one["steps"] = [_step(step, titles, outline) for step in every if step.parent == unit.key]
         units.append(one)
-    large = outline.chars > store.WHOLE
+    large = store.has_units(course) if every else outline.chars > store.WHOLE
     listed = desk.courses.files(course.id)
     draft = desk.draft if desk.draft is not None and desk.draft.course == course.id else None
     proposed = None
@@ -241,6 +241,6 @@ def create(agent: Any, title: str, goal: str, language: str, paths: list[str], p
         desk.problem = "The course is made. Its plan waits: a plan needs the local brain, awake."
         return
     try:
-        desk.start(agent.llm, desk.courses.get(course.id), course_plans.loader(agent))
+        desk.start(agent.llm, desk.courses.get(course.id), load=course_plans.loader(agent))
     except CourseError as exc:
         desk.problem = str(exc)

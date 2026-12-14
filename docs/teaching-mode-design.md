@@ -332,8 +332,10 @@ sections above, this section holds.
   (up to its places) is put into the prompt by the core. `read_material` is not built.
 - **A unit is taught through steps of its own.** In a large course the owner plans a unit's steps and
   accepts them before its lesson; "New lesson" says so, and the overview offers that as the one thing to do.
-- **Records:** up to three propositions after a check that was understood; a confusion when a check fails
-  twice, marked repaired when the step is checked later; an `owner` line when the owner overrules her or
+- **Records:** up to three propositions after a check that was understood; a confusion when an answer
+  shows one, or when a check is still only partly right after two more explanations; marked repaired when the
+  step is checked later (and open again, with the propositions of that check taken back, when the owner says
+  the check was wrong); an `owner` line when the owner overrules her or
   marks a step by hand. Each can be forgotten from the step's panel.
 - **The owner's word wins without a model call:** "That was right" / "That was wrong" after a judgement,
   "I know this" / "Teach me this" on any step, "Skip this step" (kept as skipped, never as checked).

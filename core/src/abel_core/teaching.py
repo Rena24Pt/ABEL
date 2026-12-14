@@ -26,7 +26,7 @@ from abel_core.lessons import Measure
 STEP_CHARS = 24_000  # of a step's material put into a turn
 HISTORY_CHARS = 12_000  # of the step's own conversation given back to the model
 LIVE_EVERY_S = 0.1
-MAX_ANSWER = 4000
+MAX_ANSWER = 8000  # what the answer message may carry: nothing typed is cut without a word
 TURNS_SHOWN = 200  # of a session sent to the page at first; "Show earlier" adds as many again
 # A question is short and plain. Over these many words it is asked for once more.
 MAX_WORDS = {"measure_ask": 30, "follow": 30, "predict": 35, "check": 45, "problem_ask": 130}
@@ -153,6 +153,7 @@ class Teacher:
     shown: dict[int, int] = field(default_factory=dict)  # session -> how many of its turns the page gets
     _thread: threading.Thread | None = field(default=None, repr=False)
     _run: int = 0
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)  # which run is the live one, and what it is doing
 
     def wait(self, seconds: float = 30.0) -> None:
         if self._thread is not None:
@@ -223,9 +224,10 @@ class Teacher:
     def stop(self, number: int) -> None:
         """End a session. What a measuring found so far is kept; a lesson's step keeps its place."""
         session = self.courses.session(number)
-        if self.working and self.working[0] == number:
-            self._run += 1
-            self.working, self.stage, self.said = None, "", ""
+        with self._lock:  # a turn that is still at the model finds itself dropped, and can set nothing more
+            if self.working and self.working[0] == number:
+                self._run += 1
+                self.working, self.stage, self.said = None, "", ""
         if session.ended:
             return
         state = dict(session.state)
@@ -321,7 +323,7 @@ class Teacher:
     # --- the rules, applied -------------------------------------------------------------------------------
 
     def _begin(self, course: Course, state: dict[str, Any], number: int, step: Step, unit: Step | None) -> None:
-        state.update(step=step.key, unit=unit.key if unit else "", tries=0, last=None, awaiting="", from_turn=len(self.courses.turns(number)) + 1,
+        state.update(step=step.key, unit=unit.key if unit else "", tries=0, last=None, awaiting="", from_turn=self.courses.last_turn(number),
                      phase="predict" if course.predict else "explain", todo="predict" if course.predict else "explain")  # fmt: skip
         self.courses.set_state(course.id, step.key, "teaching")
         self.courses.add_turn(number, "note", "step", step.title)
@@ -354,6 +356,7 @@ class Teacher:
             raise CourseError("not_found", "The step of this lesson is no longer in the plan.")
         does = lessons.after_check(note.outcome, int(state.get("tries", 0)))
         before = {step.key: step.state}
+        had = {record.id: record for record in self.courses.records(course)}
         if note.say.strip():
             self.courses.add_turn(number, "abel", "verdict", note.say)
         if does == "checked":
@@ -383,7 +386,11 @@ class Teacher:
             self.courses.add_turn(number, "note", "confused", line)
             state.update(awaiting="next", todo="", phase="done")
             status = f"To repair: {step.title}"
-        state["last"] = {"step": step.key, "outcome": does, "before": before, "kind": "lesson"}
+        # What this judgement wrote down, so that the owner's "that was wrong" can take it back.
+        now = self.courses.records(course)
+        state["last"] = {"step": step.key, "outcome": does, "before": before, "kind": "lesson",
+                         "kept": [record.id for record in now if record.id not in had and record.kind == "proposition"],
+                         "repaired": [record.id for record in now if record.kind == "confusion" and record.repaired and record.id in had and not had[record.id].repaired]}  # fmt: skip
         self._log("lesson_check", course=course, outcome=does)
         self.courses.save_session(number, state, status)
 
@@ -424,8 +431,10 @@ class Teacher:
         steps = self.courses.steps(course, None)
         m = Measure.of(state.get("measure"))
         found = lessons.measured(steps, m)
+        by_key = {step.key: step for step in steps}
         for key, new in found.items():
-            self.courses.set_state(course, key, new)
+            if key in by_key and (new == "known" or by_key[key].state in ("not reached", "assumed")):
+                self.courses.set_state(course, key, new)
         known, assumed = sum(1 for v in found.values() if v == "known"), sum(1 for v in found.values() if v == "assumed")
         teach = sum(1 for v in m.verdict.values() if v == "teach")
         line = f"{'Stopped' if stopped else 'Done'}: {known} known, {assumed} taken as known, {teach} to be taught" + (", the rest not asked." if stopped else ".")
@@ -469,6 +478,12 @@ class Teacher:
             step = next((one for one in every if one.key == key), None)
             if step is not None:
                 self._to_repair(course.id, step, every, {})
+            for record in last.get("kept") or ():  # what the judgement had kept as understood is not, then
+                try:
+                    self.courses.forget_record(course.id, int(record))
+                except CourseError:
+                    pass
+            self.courses.unrepaired(course.id, [int(one) for one in last.get("repaired") or ()])
         self._record(course.id, key, "owner", "You decided this check was right." if right else "You decided this check was wrong.")
         self.courses.add_turn(number, "note", "understood" if right else "confused", "You decided: that was right. Checked." if right else "You decided: that was wrong. To repair.")
         self._close_units(course.id)
@@ -496,12 +511,13 @@ class Teacher:
         """Do what the session has to do next, beside the conversation, until it waits for the owner."""
         from abel_core import course_plans  # noqa: PLC0415
 
-        self._run += 1
-        run = self._run
         load = course_plans.loader(agent)
         llm, address = agent.llm, getattr(agent.policy, "address", None) or "Creator"
-        self.working, self.since, self.failed, self.said = (number, ""), time.monotonic(), None, ""
-        self.stage = "loading" if load is not None else "writing"
+        with self._lock:
+            self._run += 1
+            run = self._run
+            self.working, self.since, self.failed, self.said = (number, ""), time.monotonic(), None, ""
+            self.stage = "loading" if load is not None else "writing"
 
         def work() -> None:
             problem = ""
@@ -509,24 +525,27 @@ class Teacher:
                 if load is not None:
                     load()
                 for _ in range(8):  # judge, then explain again, then ...: never without end
-                    if run != self._run:
-                        return
                     session = self.courses.session(number)
                     state = dict(session.state)
                     todo = str(state.get("todo") or "")
                     if not todo or session.ended:
                         break
-                    self.working, self.since, self.stage, self.said = (number, todo), time.monotonic(), "writing", ""
+                    _may_teach(agent)  # every round: rest mode may have begun since the last one
+                    with self._lock:
+                        if run != self._run:
+                            return
+                        self.working, self.since, self.stage, self.said = (number, todo), time.monotonic(), "writing", ""
                     self._tell()
                     self._turn(llm, address, session, state, todo, run)
             except CourseError as exc:
                 problem = str(exc)
             except Exception as exc:  # the model server: said plainly, never a crash of the session
                 problem = course_plans._server_problem(exc)
-            if run != self._run:
-                return
-            self.working, self.stage, self.said = None, "", ""
-            self.failed = (number, problem) if problem else None
+            with self._lock:
+                if run != self._run:
+                    return
+                self.working, self.stage, self.said = None, "", ""
+                self.failed = (number, problem) if problem else None
             self._tell()
 
         self._thread = threading.Thread(target=work, name="course-teach", daemon=True)
@@ -541,7 +560,7 @@ class Teacher:
             if key is None:
                 self._finish_measure(course.id, number, state)
                 return
-            state.update(step=key, followed=False, from_turn=len(self.courses.turns(number)) + 1, count=int(state.get("count", 0)) + 1, todo="measure_ask")
+            state.update(step=key, followed=False, from_turn=self.courses.last_turn(number), count=int(state.get("count", 0)) + 1, todo="measure_ask")
             self.courses.add_turn(number, "note", "step", next(one.title for one in steps if one.key == key))
             self._save(number, state)  # chosen once: a turn that is tried again asks about the same step
         elif todo == "problem":
@@ -550,7 +569,7 @@ class Teacher:
                 self.courses.add_turn(number, "note", "end", "Nothing is left to practise.")
                 self.courses.save_session(number, state | {"todo": "", "awaiting": ""}, "Finished", ended=True)
                 return
-            state.update(step=step.key, hints=0, last=None, from_turn=len(self.courses.turns(number)) + 1, count=int(state.get("count", 0)) + 1, todo="problem_ask")
+            state.update(step=step.key, hints=0, last=None, from_turn=self.courses.last_turn(number), count=int(state.get("count", 0)) + 1, todo="problem_ask")
             self.courses.add_turn(number, "note", "step", step.title)
             self._save(number, state)
         step = next((one for one in steps if one.key == state.get("step")), None)
@@ -634,11 +653,14 @@ class Teacher:
         return RULES.format(address=address, language=store.LANGUAGES[course.language], course=course.title, goal=course.goal or course.title, title=step.title,
                             covers=f" (covers: {step.covers})" if step.covers else "", why=step.why or "-", material=material)  # fmt: skip
 
-    def _history(self, number: int, start: int) -> list[dict[str, str]]:
-        """This step's own conversation, the newest within the budget: hers as the assistant's, the owner's as the user's."""
+    def _history(self, number: int, after: int) -> list[dict[str, str]]:
+        """This step's own conversation (the turns after the one with id ``after``), the newest within
+        the budget: hers as the assistant's, the owner's as the user's."""
         out: list[dict[str, str]] = []
         used = 0
-        for turn in reversed(self.courses.turns(number)[max(0, start - 1) :]):
+        for turn in reversed(self.courses.turns(number)):
+            if turn.id <= after:
+                break
             if turn.who == "note":
                 continue
             used += len(turn.text)
@@ -678,7 +700,7 @@ class Teacher:
 
 def _units(course: Course) -> bool:
     """Whether the course's own steps are units (a lot of material), each taught through steps of its own."""
-    return course.chars > store.WHOLE
+    return store.has_units(course)
 
 
 def _back_words(step: Step, steps: list[Step]) -> str:

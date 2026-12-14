@@ -203,6 +203,7 @@ def run(agent: Any, line: str, out: TextIO) -> None:
             course = desk.current()
             key, what = rest.split()
             courses.set_state(course.id, key.casefold(), "known" if what == "known" else "to teach")
+            courses.add_record(course.id, key.casefold(), "owner", "You marked this step as known." if what == "known" else "You marked this step to be taught.")
             log("course_mark", course=course.id, known=what == "known")
             print("Marked as known by you." if what == "known" else "Marked to be taught.", file=out)
         elif verb in ("export", "import") and rest:

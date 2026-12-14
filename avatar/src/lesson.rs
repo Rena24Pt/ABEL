@@ -13,6 +13,7 @@ use crate::pages::Kind;
 use crate::teach::{label, run, scrolled, sure_as, Act, Course, Place, Tell};
 
 pub const CSS: &str = "
+.abel-outer label.abel-teach-warn { color: #e6b450; font-size: 12px; }
 .abel-lesson { padding: 6px 26px 14px 26px; }
 .abel-outer label.abel-lesson-over { color: #8b93a1; font-size: 12.5px; }
 .abel-lesson-steps { margin-top: 2px; }
@@ -241,8 +242,42 @@ struct Live {
 
 thread_local! {
     static LIVE: RefCell<Option<Live>> = const { RefCell::new(None) };
-    /// What is typed into the answer card: kept over a redraw of the workspace, gone when it is sent.
-    static DRAFT: RefCell<(u64, String)> = const { RefCell::new((0, String::new())) };
+    /// What is typed into the answer card: kept over a redraw of the workspace, and after it was
+    /// sent until the core has taken it (a refused answer, or one sent while the core was away, is
+    /// still there to send again).
+    static DRAFT: RefCell<Draft> = const { RefCell::new(Draft { key: String::new(), text: String::new(), cursor: 0, sent: false }) };
+}
+
+/// The longest answer the core takes in one message.
+pub const MAX_ANSWER: usize = 8000;
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Draft {
+    /// The question it answers: another question never gets this text.
+    pub key: String,
+    pub text: String,
+    pub cursor: i32,
+    pub sent: bool,
+}
+
+/// Which question the answer card asks now: the session, what is awaited, and the step and its round.
+pub fn question_key(lesson: &Lesson) -> String {
+    format!("{}|{}|{}|{}|{}|{}", lesson.id, lesson.kind, lesson.awaiting, lesson.phase, lesson.step_title, lesson.count)
+}
+
+/// The draft as it stands when the session is drawn again. It goes when the question is another
+/// one, and when a sent answer was taken (she is working on it); a sent answer that was not taken
+/// is a draft again.
+pub fn draft_after(draft: &Draft, key: &str, working: bool) -> Draft {
+    if draft.key.is_empty() || (draft.sent && working) || (!working && draft.key != key) {
+        return Draft::default();
+    }
+    Draft { sent: draft.sent && working, ..draft.clone() }
+}
+
+/// What to say of an answer that is too long to send, or nothing.
+pub fn too_long(chars: usize) -> Option<String> {
+    (chars > MAX_ANSWER).then(|| format!("Too long to send: {chars} of {MAX_ANSWER} characters. Shorten it, or send it in two parts."))
 }
 
 /// Where the owner is in the session: following its end, or reading further up (then it stays put).
@@ -470,6 +505,8 @@ fn quiet(words: &str, tip: &str, line: &str, tell: &Tell) -> gtk::Button {
 
 /// The card at the foot: the one thing to do now.
 fn answer_card(lesson: &Lesson, tell: &Tell) -> gtk::Box {
+    let now = question_key(lesson);
+    DRAFT.with_borrow_mut(|draft| *draft = draft_after(draft, &now, !lesson.working.is_empty()));
     let card = gtk::Box::new(gtk::Orientation::Vertical, 10);
     card.add_css_class("abel-lesson-answer");
     let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -502,16 +539,32 @@ fn answer_card(lesson: &Lesson, tell: &Tell) -> gtk::Box {
             view.set_top_margin(4);
             view.set_bottom_margin(4);
             let buffer = view.buffer();
-            DRAFT.with_borrow(|(session, text)| {
-                if *session == lesson.id {
-                    buffer.set_text(text);
+            let key = question_key(lesson);
+            DRAFT.with_borrow(|draft| {
+                if draft.key == key && !draft.text.is_empty() {
+                    buffer.set_text(&draft.text);
+                    buffer.place_cursor(&buffer.iter_at_offset(draft.cursor)); // where it was, not the end
                 }
             });
-            let id = lesson.id;
-            buffer.connect_changed(move |buffer| {
-                let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).to_string();
-                DRAFT.with_borrow_mut(|draft| *draft = (id, text));
-            });
+            let long = label("", "abel-teach-warn", 60);
+            long.set_visible(false);
+            {
+                let (key, long) = (key.clone(), long.clone());
+                let keep = move |buffer: &gtk::TextBuffer| {
+                    let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).to_string();
+                    let said = too_long(text.trim().chars().count());
+                    long.set_text(said.as_deref().unwrap_or(""));
+                    long.set_visible(said.is_some());
+                    DRAFT.with_borrow_mut(|draft| *draft = Draft { key: key.clone(), text, cursor: buffer.cursor_position(), sent: false });
+                };
+                let on_move = keep.clone();
+                buffer.connect_changed(move |buffer| keep(buffer));
+                buffer.connect_cursor_position_notify(move |buffer| {
+                    if DRAFT.with_borrow(|draft| !draft.text.is_empty()) {
+                        on_move(buffer);
+                    }
+                });
+            }
             let scroller = gtk::ScrolledWindow::new();
             scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
             scroller.set_min_content_height(if asks { 44 } else { 84 });
@@ -520,12 +573,14 @@ fn answer_card(lesson: &Lesson, tell: &Tell) -> gtk::Box {
             scroller.set_child(Some(&view));
             card.append(&label(if asks { "Ask something first, or go on to the check" } else { "Your answer, in your own words" }, "abel-teach-dim", 60));
             card.append(&scroller);
+            card.append(&long);
             let send = {
                 let (tell, buffer) = (tell.clone(), buffer.clone());
                 move || {
                     let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).trim().to_string();
-                    if !text.is_empty() {
-                        DRAFT.with_borrow_mut(|draft| *draft = (0, String::new()));
+                    if !text.is_empty() && too_long(text.chars().count()).is_none() {
+                        // Kept until the core has taken it: refused or unheard, it is still here.
+                        DRAFT.with_borrow_mut(|draft| draft.sent = true);
                         tell(Act::Answer { text, dont_know: false });
                     }
                 }
@@ -572,7 +627,7 @@ fn answer_card(lesson: &Lesson, tell: &Tell) -> gtk::Box {
                 unknown.set_tooltip_text(Some("An answer too: she goes on from there"));
                 let telling = tell.clone();
                 unknown.connect_clicked(move |_| {
-                    DRAFT.with_borrow_mut(|draft| *draft = (0, String::new()));
+                    DRAFT.with_borrow_mut(|draft| draft.sent = true);
                     telling(Act::Answer { text: String::new(), dont_know: true });
                 });
                 buttons.append(&unknown);
@@ -727,6 +782,28 @@ mod tests {
         assert_eq!(over("Kerberos", &lesson("practice", "", true)), "Kerberos   Practice");
         asked.ended = true;
         assert_eq!(over("Kerberos", &asked), "Kerberos   3 questions asked");
+    }
+
+    #[test]
+    fn a_typed_answer_stays_until_the_core_has_taken_it_and_never_moves_to_another_question() {
+        let mut asked = lesson("lesson", "check", true);
+        asked.awaiting = "answer".to_string();
+        asked.step_title = "Keys".to_string();
+        let key = question_key(&asked);
+        let typed = Draft { key: key.clone(), text: "half an answer".to_string(), cursor: 4, sent: false };
+        assert_eq!(draft_after(&typed, &key, false), typed); // a redraw keeps it, cursor and all
+        let sent = Draft { sent: true, ..typed.clone() };
+        assert_eq!(draft_after(&sent, &key, false), typed); // refused, or the core was away: a draft again
+        assert_eq!(draft_after(&sent, "other", true), Draft::default()); // taken: she is working on it
+        let mut next = asked.clone();
+        next.step_title = "Tickets".to_string();
+        assert_eq!(draft_after(&typed, &question_key(&next), false), Draft::default()); // another question
+        assert_eq!(draft_after(&typed, "", true), typed); // while she works on something else it waits
+        next.step_title = "Keys".to_string();
+        next.awaiting = "go".to_string();
+        assert_ne!(question_key(&next), key); // a side question is not the check's answer
+        assert_eq!(too_long(MAX_ANSWER), None);
+        assert!(too_long(MAX_ANSWER + 1).unwrap().contains("8001 of 8000"));
     }
 
     #[test]
