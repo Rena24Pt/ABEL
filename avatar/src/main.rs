@@ -54,7 +54,7 @@ const TROUBLE_FOR: Duration = Duration::from_secs(6);
 const CSS: &str = "
 window.abel-overlay { background: none; }
 .abel-dots { background-color: rgba(7, 9, 12, 0.80); border-radius: 15px; padding: 5px 13px 4px 13px; }
-.abel-dots label { color: #8b93a2; font-family: Inter, 'Adwaita Sans', sans-serif; font-size: 8px; font-weight: 500; }
+.abel-dots label { color: #8b93a2; font-family: 'Adwaita Sans', Inter, sans-serif; font-size: 8px; font-weight: 500; }
 ";
 
 struct Options {

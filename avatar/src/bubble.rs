@@ -123,7 +123,7 @@ pub struct Bubble {
 
 pub const CSS: &str = "
 window.abel-bubble { background: none; }
-.abel-bubble-box { background-color: #0d1016; background-image: radial-gradient(ellipse 90% 70% at 50% 0%, alpha(@abel_accent, 0.13), transparent 75%); box-shadow: inset 0 0 0 1px alpha(@abel_accent, 0.26); border-radius: 15px; padding: 12px 16px 13px 16px; font-family: Inter, 'Adwaita Sans', sans-serif; }
+.abel-bubble-box { background-color: #0d1016; background-image: radial-gradient(ellipse 90% 70% at 50% 0%, alpha(@abel_accent, 0.13), transparent 75%); box-shadow: inset 0 0 0 1px alpha(@abel_accent, 0.26); border-radius: 15px; padding: 12px 16px 13px 16px; font-family: 'Adwaita Sans', Inter, sans-serif; }
 .abel-bubble-you { color: #7d8594; font-size: 12px; }
 .abel-bubble-heading { color: @abel_accent; font-size: 12px; font-weight: 600; }
 .abel-bubble-text { color: #eceff4; font-size: 13.5px; }

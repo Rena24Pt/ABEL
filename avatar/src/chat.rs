@@ -48,7 +48,7 @@ const METER_AGAIN: std::time::Duration = std::time::Duration::from_secs(240);
 const CSS: &str = "
 @keyframes abel-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 window.abel-chat { background: none; }
-.abel-outer { background-color: #07090c; border-radius: 18px; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.055); font-family: Inter, 'Adwaita Sans', sans-serif; }
+.abel-outer { background-color: #07090c; border-radius: 18px; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.055); font-family: 'Adwaita Sans', Inter, sans-serif; }
 .abel-outer.abel-full { background-image: radial-gradient(ellipse 52% 50% at 50% 0%, alpha(@abel_accent, 0.13), alpha(@abel_accent, 0)); }
 .abel-outer button { transition: background-color 140ms, color 140ms, box-shadow 140ms; }
 .abel-outer label { color: #eceff4; }
@@ -73,7 +73,7 @@ window.abel-chat { background: none; }
 .abel-outer label.abel-state { color: #b4bac6; font-size: 13px; margin-top: -22px; margin-bottom: 16px; }
 .abel-outer label.abel-state.busy { color: @abel_accent; }
 .abel-outer label.abel-state.trouble { color: #e9b866; }
-.abel-scrim { background-color: rgba(2,3,4,0.72); border-radius: 18px; font-family: Inter, 'Adwaita Sans', sans-serif; }
+.abel-scrim { background-color: rgba(2,3,4,0.72); border-radius: 18px; font-family: 'Adwaita Sans', Inter, sans-serif; }
 .abel-palette { background-color: #10131a; border-radius: 16px; box-shadow: 0 0 0 1px alpha(@abel_accent, 0.25), 0 0 60px -10px alpha(@abel_accent, 0.35), 0 30px 80px rgba(0,0,0,0.8); margin-top: 130px; padding-bottom: 6px; }
 .abel-palette entry { background: none; border: none; box-shadow: inset 0 -1px 0 rgba(255,255,255,0.05); outline: none; border-radius: 0; color: #eceff4; font-size: 16px; padding: 15px 18px; min-height: 0; }
 .abel-palette .abel-place { padding: 8px 18px; }

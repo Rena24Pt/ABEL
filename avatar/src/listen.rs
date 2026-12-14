@@ -125,7 +125,7 @@ pub fn thinking(seconds: f64) -> [f32; BARS] {
 
 const CSS: &str = "
 window.abel-listen { background: none; }
-.abel-listen-pill { background-color: rgba(9, 11, 15, 0.95); background-image: radial-gradient(ellipse 80% 120% at 0% 50%, alpha(@abel_accent, 0.14), transparent 70%); box-shadow: inset 0 0 0 1px alpha(@abel_accent, 0.22); border-radius: 26px; padding: 11px 22px 11px 20px; font-family: Inter, 'Adwaita Sans', sans-serif; }
+.abel-listen-pill { background-color: rgba(9, 11, 15, 0.95); background-image: radial-gradient(ellipse 80% 120% at 0% 50%, alpha(@abel_accent, 0.14), transparent 70%); box-shadow: inset 0 0 0 1px alpha(@abel_accent, 0.22); border-radius: 26px; padding: 11px 22px 11px 20px; font-family: 'Adwaita Sans', Inter, sans-serif; }
 .abel-listen-word { color: #b4bac6; font-size: 13px; font-weight: 600; }
 .abel-listen-words { color: #eceff4; font-size: 13.5px; margin-left: 4px; }
 ";
