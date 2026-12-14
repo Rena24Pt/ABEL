@@ -588,7 +588,8 @@ The files name files and headings of your material, so for a course made from pr
 what you do with them is your decision. "Import a plan" (`/course import FILE`) reads such a JSON file back, for
 example after someone else reviewed and edited it. It is checked exactly like a plan of hers (real files and
 headings only, needs only to earlier steps, the same limits) and shown as a proposal with what it would change;
-nothing is kept until you accept it. A step keeps what is on record for it when its id stays the same. The
+nothing is kept until you accept it. A step keeps what is on record for it when its id stays the same. A step's
+title is a short name (70 characters at most; a longer one is refused, never cut) and its topics go in `covers`. The
 format is described in `docs/course-plan-format.md`.
 
 A plan is long work: with a lot of material it takes a minute or two. While it is written, its units or steps

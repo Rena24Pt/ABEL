@@ -224,6 +224,10 @@ empty one when the session ends. The Courses page is a page like the others. Ver
   difference to the plan there is (added, removed, changed, and removed steps with something on record).
   Only accepting keeps it; a step whose id stays keeps its state.
 
+- A step's `title` is a short name (70 characters at most; longer is refused and asked for again, never cut);
+  its topics go in `covers`, shown under the title and exported. Steps about an exam itself (format, scoring,
+  how to study) are not lessons, like revision sections.
+
 ## Long work (2026-12-14)
 
 A plan, and later a lesson or a measuring turn over long material, is asked for as long work

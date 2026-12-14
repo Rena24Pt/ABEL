@@ -22,6 +22,7 @@ two files.
       {
         "id": "secrets",
         "title": "Symmetric keys and shared secrets",
+        "covers": "symmetric keys, long-term keys, why a password is never sent",
         "why": "Everything later seals a message with a key two parties share.",
         "needs": [],
         "where": [{"file": "slides-week3.md", "heading": "Recap"}]
@@ -49,7 +50,8 @@ two files.
 | `comment` | Optional, at most 4,000 characters, ignored. |
 | `plan.steps` | The course's steps in teaching order, 1 to 40. For a course with a lot of material these are its units. |
 | `id` | A short name: lower-case letters, digits, `-` and `_`, at most 40 characters, unique among its siblings. **A step keeps what is on record for it (checked, known, to repair) only if its `id` stays the same.** |
-| `title` | One line, at most 140 characters. |
+| `title` | A short name for the step: one line, at most 70 characters. A longer title is refused, never cut. Not a list of topics. |
+| `covers` | Optional: the topics the step covers, separated by commas, at most 400 characters. Shown under the title. |
 | `why` | One line, at most 240 characters: why the goal needs this step. |
 | `needs` | The `id`s of the steps without which this one cannot be understood. Only steps **earlier in the same list**; not "what comes before", only real prerequisites, usually one to three. |
 | `where` | Where the step is taught in the course's material: a `file` exactly as the export names it, and a `heading` of that file (empty for the whole file; `page 12` or `pages 12-20` for a PDF). At most six. |
@@ -77,5 +79,6 @@ A unit whose own `steps` the file leaves out keeps the steps it has.
 ## For a reviewer
 
 Useful changes: reorder steps, split or merge them, fix `needs`, correct titles and reasons, remove steps
-that are revision or notes about the notes rather than lessons. Keep the `id` of a step that stays the
+that are revision, notes about the notes, or about an exam itself (its format, scoring, how to study) rather than
+lessons. Keep titles short and put topic lists in `covers`. Keep the `id` of a step that stays the
 same step. Do not invent files or headings: use only the ones the export contains.

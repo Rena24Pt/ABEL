@@ -25,7 +25,10 @@ RULES = (
     "read it first'. Most steps need one to three others; a step that only shares a chapter with another does not need it; list only the "
     "direct ones, not what those already need.\n"
     "- Steps are things to learn. Never make a step out of a revision section, a question bank, a summary, an index, a study plan or "
-    "notes about the notes themselves: practice is a separate part of the course.\n"
+    "notes about the notes themselves: practice is a separate part of the course. Nor out of anything about an exam itself (its format, "
+    "its question types, how it is scored, how to register or how to study for it): only the subject is taught.\n"
+    "- `title` is a short name for the step, at most {title} characters, never a list. The topics a step covers go in `covers`, "
+    "separated by commas.\n"
     "- Cover what the goal needs and leave out what it does not.\n"
     "{places}"
     "- The course's language is {language}: write every title and reason in {language}, whatever language the material is in. Keep "
@@ -91,7 +94,8 @@ class Watch:
                 title = json.loads(f'"{found}"')
             except ValueError:
                 continue
-            title = " ".join(str(title).split())[:140]
+            title = " ".join(str(title).split())
+            title = title if len(title) <= 100 else title[:100].rsplit(" ", 1)[0] + "…"  # only what is shown while it is written
             if title:
                 titles.append(title)
         self.titles = titles
@@ -246,7 +250,7 @@ def _ask(llm: Any, messages: list[dict[str, Any]], watch: Watch | None = None) -
 
 
 def _rules(course: Course, has_material: bool, shape: str) -> str:
-    return RULES.format(limit=store.MAX_STEPS, places=(WITH_MATERIAL if has_material else WITHOUT_MATERIAL) + shape,
+    return RULES.format(limit=store.MAX_STEPS, title=store.MAX_STEP_TITLE, places=(WITH_MATERIAL if has_material else WITHOUT_MATERIAL) + shape,
                         language=store.LANGUAGES[course.language])  # fmt: skip
 
 

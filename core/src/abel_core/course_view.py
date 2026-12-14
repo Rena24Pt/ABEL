@@ -22,7 +22,7 @@ DONE = ("known", "checked", "assumed")  # states that count as behind the owner
 
 
 def _step(step: Step, titles: dict[str, str], outline: Any) -> dict[str, Any]:
-    return {"key": step.key, "title": clean(step.title, 140), "why": clean(step.why, 240), "state": step.state,
+    return {"key": step.key, "title": clean(step.title, 140), "covers": clean(step.covers, 400), "why": clean(step.why, 240), "state": step.state,
             "needs": [clean(titles.get(need, need), 80) for need in step.needs],
             "places": [{"file": clean(place.file, 120), "heading": clean(place.heading, 120)} for place in step.places],
             "size": sum(outline.size(place) for place in step.places)}  # fmt: skip

@@ -416,6 +416,8 @@ A proposed plan (`open.draft`) also carries `source` (`model` or `import`) and, 
 plan, `diff`: `added`, `removed`, `changed` (step titles, 40 at most each), `lost` (removed steps that have
 something on record) and `same` (a count).
 
+A step also carries `covers`: its topics, shown under its short title (empty when the title says it all).
+
 ## Notices
 
 A second socket, `$XDG_RUNTIME_DIR/abel-notify.sock` (mode 600, same owner check), takes short messages from

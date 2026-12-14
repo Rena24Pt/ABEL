@@ -56,7 +56,7 @@ def _local(key: str, parent: str) -> str:
 
 
 def _as_step(step: Step, parent: str = "") -> dict[str, Any]:
-    return {"id": _local(step.key, parent), "title": step.title, "why": step.why, "needs": [_local(need, parent) for need in step.needs],
+    return {"id": _local(step.key, parent), "title": step.title, "covers": step.covers, "why": step.why, "needs": [_local(need, parent) for need in step.needs],
             "where": [{"file": place.file, "heading": place.heading} for place in step.places]}  # fmt: skip
 
 
@@ -85,6 +85,8 @@ def as_markdown(course: Course, steps: list[Step]) -> str:
 
     def body(step: Step, parent: str) -> list[str]:
         out = []
+        if step.covers:
+            out.append(f"- Covers: {step.covers}")
         if step.why:
             out.append(f"- Why: {step.why}")
         if step.needs:
@@ -189,7 +191,7 @@ def imported(raw: Any, outline: Outline) -> tuple[list[Step], dict[str, list[Ste
 
 
 def _face(step: Step, parent: str = "") -> tuple[Any, ...]:
-    return (step.title, step.why, tuple(sorted(_local(need, parent) for need in step.needs)), tuple((place.file, place.heading) for place in step.places))
+    return (step.title, step.covers, step.why, tuple(sorted(_local(need, parent) for need in step.needs)), tuple((place.file, place.heading) for place in step.places))
 
 
 def difference(current: list[Step], top: list[Step] | None, units: dict[str, list[Step]]) -> dict[str, Any]:

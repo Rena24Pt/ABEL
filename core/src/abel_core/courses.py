@@ -30,7 +30,8 @@ MAX_STEPS = 40  # in the course's plan, and in one unit
 MAX_PLACES = 6  # one step names at most this many places in the material
 MAX_TITLE = 80
 MAX_GOAL = 400
-MAX_STEP_TITLE = 140
+MAX_STEP_TITLE = 70  # a title is short; a longer one is refused, never cut
+MAX_COVERS = 400  # the topics a step covers, shown under its title
 MAX_WHY = 240
 LANGUAGES = {"en": "English", "pt": "Portuguese"}
 STATES = ("not reached", "known", "assumed", "teaching", "checked", "to repair")
@@ -51,7 +52,7 @@ _TABLES = (
     "level INTEGER NOT NULL, heading TEXT NOT NULL, text TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS steps (id INTEGER PRIMARY KEY AUTOINCREMENT, course INTEGER NOT NULL REFERENCES courses(id), key TEXT NOT NULL, "
     "parent TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL, title TEXT NOT NULL, why TEXT NOT NULL, needs TEXT NOT NULL, places TEXT NOT NULL, "
-    "state TEXT NOT NULL DEFAULT 'not reached', UNIQUE(course, key))",
+    "state TEXT NOT NULL DEFAULT 'not reached', covers TEXT NOT NULL DEFAULT '', UNIQUE(course, key))",
 )
 
 
@@ -77,6 +78,7 @@ class Proposed(BaseModel):
     id: str = Field(min_length=1, max_length=60)
     title: str = Field(min_length=1, max_length=400)
     why: str = Field(default="", max_length=800)
+    covers: str = Field(default="", max_length=2000)
     needs: list[str] = Field(default_factory=list, max_length=MAX_STEPS)
     where: list[Where] = Field(default_factory=list, max_length=2000)  # cut to MAX_PLACES by the rules, not refused
 
@@ -90,9 +92,11 @@ PLAN_TOOL: dict[str, Any] = {"type": "function", "function": {
     "name": "course_plan", "description": "Propose the steps of the course (or of one unit of it).",
     "parameters": {"type": "object", "additionalProperties": False, "required": ["steps"], "properties": {"steps": {
         "type": "array", "minItems": 1, "maxItems": MAX_STEPS, "items": {
-            "type": "object", "additionalProperties": False, "required": ["id", "title", "why", "needs", "where"], "properties": {
+            "type": "object", "additionalProperties": False, "required": ["id", "title", "covers", "why", "needs", "where"], "properties": {
                 "id": {"type": "string", "description": "a short name: lower-case letters, digits and -"},
-                "title": {"type": "string"}, "why": {"type": "string", "description": "one line: why the goal needs it"},
+                "title": {"type": "string", "description": f"a short name for the step, at most {MAX_STEP_TITLE} characters; never a list of topics"},
+                "covers": {"type": "string", "description": "the topics the step covers, separated by commas; empty when the title says it all"},
+                "why": {"type": "string", "description": "one line: why the goal needs it"},
                 "needs": {"type": "array", "items": {"type": "string"}, "description": "ids of the steps without which this one cannot be understood"},
                 "where": {"type": "array", "maxItems": MAX_PLACES, "items": {"type": "object", "additionalProperties": False, "required": ["file", "heading"], "properties": {
                     "file": {"type": "string"}, "heading": {"type": "string", "description": "a heading of that file as listed (or 'page 12', 'pages 12-20' for a PDF); empty for the whole file"}}}},
@@ -117,6 +121,7 @@ class Step:
     places: tuple[Place, ...]
     parent: str = ""  # the unit it belongs to; "" for a step of the course's own plan
     state: str = "not reached"
+    covers: str = ""  # its topics, when the title does not say them all
 
 
 @dataclass(frozen=True)
@@ -214,6 +219,16 @@ def _line(text: Any, limit: int) -> str:
     return " ".join(text.split())[:limit].strip()
 
 
+def _whole_words(text: str, limit: int) -> str:
+    """At most ``limit`` characters, ending at a comma or a space: never in the middle of a word."""
+    if len(text) <= limit:
+        return text
+    cut = text[: limit + 1]
+    at = max(cut.rfind(","), cut.rfind(";"))
+    at = at if at > limit // 2 else cut.rfind(" ")
+    return cut[: at if at > 0 else limit].rstrip(" ,;")
+
+
 # --- the rules for a plan -------------------------------------------------------------------------
 
 
@@ -244,7 +259,7 @@ def without_implied(steps: list[Step]) -> tuple[list[Step], int]:
     for step in steps:
         keep = tuple(need for need in step.needs if not any(need in reach(other, set()) for other in step.needs if other != need))
         dropped += len(step.needs) - len(keep)
-        out.append(Step(step.key, step.title, step.why, keep, step.places, step.parent, step.state))
+        out.append(Step(step.key, step.title, step.why, keep, step.places, step.parent, step.state, step.covers))
     return out, dropped
 
 
@@ -267,9 +282,13 @@ def checked(raw: Any, outline: Outline, within: tuple[Place, ...] = ()) -> tuple
             raise CourseError("bad_plan", f"The step id {step.id[:40]!r} is not a short name of letters, digits and -.")
         if key in seen:
             raise CourseError("bad_plan", f"Two steps have the id {key!r}.")
-        title, why = _line(step.title, MAX_STEP_TITLE), _line(step.why, MAX_WHY)
+        title, why = _line(step.title, 10_000), _line(step.why, MAX_WHY)
         if not title:
             raise CourseError("bad_plan", f"The step {key!r} has no title.")
+        if len(title) > MAX_STEP_TITLE:  # refused, never cut: a cut title ends in the middle of a word
+            raise CourseError("bad_plan", f"The title of the step {key!r} is {len(title)} characters long. Write a short title of at most {MAX_STEP_TITLE} "
+                              "characters, and put the list of its topics in `covers`.")  # fmt: skip
+        covers = _whole_words(_line(step.covers, 10_000), MAX_COVERS)
         needs = []
         for need in step.needs:
             need = re.sub(r"[^a-z0-9_-]+", "-", need.strip().casefold()).strip("-")[:40]
@@ -295,7 +314,7 @@ def checked(raw: Any, outline: Outline, within: tuple[Place, ...] = ()) -> tuple
         if needs_place and not places:
             raise CourseError("bad_plan", f"The step {key!r} does not say where in the material it is taught (a file and heading exactly as listed).")
         seen.append(key)
-        steps.append(Step(key, title, why, tuple(needs), tuple(places)))
+        steps.append(Step(key, title, why, tuple(needs), tuple(places), covers=covers))
     steps, notes["needs_dropped"] = without_implied(steps)
     return steps, notes
 
@@ -320,6 +339,8 @@ class Courses:
             db.execute("PRAGMA foreign_keys = ON")
             for table in _TABLES:
                 db.execute(table)
+            if "covers" not in [row[1] for row in db.execute("PRAGMA table_info(steps)")]:  # a store from before steps had topics
+                db.execute("ALTER TABLE steps ADD COLUMN covers TEXT NOT NULL DEFAULT ''")
             return db
         except (OSError, sqlite3.Error):
             raise CourseError("io_error", "The file of courses could not be opened.") from None
@@ -502,9 +523,9 @@ class Courses:
     def steps(self, course: int, parent: str | None = "") -> list[Step]:
         """The course's own steps (``parent=""``), one unit's, or every step (``parent=None``)."""
         def work(db: sqlite3.Connection) -> list[Step]:
-            rows = db.execute("SELECT key, title, why, needs, places, parent, state FROM steps WHERE course = ?" + ("" if parent is None else " AND parent = ?") + " ORDER BY parent, at",
+            rows = db.execute("SELECT key, title, why, needs, places, parent, state, covers FROM steps WHERE course = ?" + ("" if parent is None else " AND parent = ?") + " ORDER BY parent, at",
                               (course,) if parent is None else (course, parent)).fetchall()  # fmt: skip
-            return [Step(row[0], row[1], row[2], tuple(json.loads(row[3])), tuple(Place(*place) for place in json.loads(row[4])), row[5], row[6]) for row in rows]
+            return [Step(row[0], row[1], row[2], tuple(json.loads(row[3])), tuple(Place(*place) for place in json.loads(row[4])), row[5], row[6], row[7]) for row in rows]
 
         return self._do(work)
 
@@ -525,8 +546,8 @@ class Courses:
             for at, step in enumerate(steps):
                 key = f"{parent}.{step.key}" if parent else step.key
                 needs = [f"{parent}.{need}" if parent else need for need in step.needs]
-                db.execute("INSERT INTO steps (course, key, parent, at, title, why, needs, places, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                           (course, key, parent, at, step.title, step.why, json.dumps(needs), json.dumps([[p.file, p.heading] for p in step.places]), states.get(key, "not reached")))  # fmt: skip
+                db.execute("INSERT INTO steps (course, key, parent, at, title, why, needs, places, state, covers) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                           (course, key, parent, at, step.title, step.why, json.dumps(needs), json.dumps([[p.file, p.heading] for p in step.places]), states.get(key, "not reached"), step.covers))  # fmt: skip
             db.execute("UPDATE courses SET updated = ? WHERE id = ?", (_now(), course))
 
         self._do(work)

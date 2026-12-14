@@ -291,3 +291,80 @@ def test_the_difference_of_a_units_own_plan_touches_only_that_unit() -> None:
     # A new plan for the course that drops a unit drops that unit's steps with it, and says what was on record.
     found = course_files.difference(now, [Step("b", "B", "", (), ())], {})
     assert (found["removed"], found["lost"], found["changed"]) == (["A", "X", "Y"], ["X"], ["B"])
+
+
+# --- short titles, topics, and both levels -----------------------------------------------------------------
+
+
+def test_a_long_title_is_refused_and_never_cut_and_topics_have_their_own_field(tmp_path: Path, policy: Policy, home: Path) -> None:  # noqa: F811
+    from abel_core import courses
+
+    agent, desk = planned(tmp_path, policy, home)
+    long = "Wireless networking: standards, channels, antennas, access points, controllers and site surveys"
+    answer = run(agent, f"/course import {written(home, file_of([step('keys', title=long)]))}")
+    assert f"{len(long)} characters long" in answer and "`covers`" in answer and desk.draft is None
+    exact = "x" * courses.MAX_STEP_TITLE
+    topics = ", ".join(f"topic number {n}" for n in range(60))
+    run(agent, f"/course import {written(home, file_of([step('keys', title=exact, covers=topics)]))}")
+    kept = desk.draft.steps[0]
+    assert kept.title == exact and len(kept.covers) <= courses.MAX_COVERS and kept.covers.endswith(("topic number 2", "topic number 20", "topic number 21", "topic number 22", "topic number 23", "topic number 24", "topic number 25"))
+    assert not kept.covers.endswith(",") and topics.startswith(kept.covers)  # cut between topics, never inside one
+    shown = course_view.workspace(agent)["open"]["draft"]
+    assert shown["steps"][0]["covers"] == kept.covers and shown["diff"]["changed"] == [exact]
+    run(agent, "/course accept")
+    assert desk.courses.steps(desk.opened)[0].covers == kept.covers
+
+
+def test_the_planner_is_told_about_short_titles_and_that_an_exam_is_not_a_lesson() -> None:
+    from abel_core import courses
+
+    rules = course_plans.RULES.format(limit=40, title=courses.MAX_STEP_TITLE, places="", language="English")
+    assert "at most 70 characters" in rules and "`covers`" in rules and "exam itself" in rules and "how it is scored" in rules
+    step_fields = courses.PLAN_TOOL["function"]["parameters"]["properties"]["steps"]["items"]
+    assert "covers" in step_fields["required"] and "70" in step_fields["properties"]["title"]["description"]
+
+
+def test_a_title_too_long_from_the_model_is_asked_for_again_with_the_reason(tmp_path: Path, policy: Policy, home: Path) -> None:  # noqa: F811
+    bad = plan(("keys", "K" * 90, (), [("kerberos.md", "Keys")]))
+    model = LongModel(bad, GOOD)
+    agent = _Agent(tmp_path, policy, model)
+    run(agent, "/course new Kerberos | Explain a login")
+    run(agent, f"/course add {home / 'notes'}")
+    run(agent, "/course plan")
+    desk = course_plans.for_agent(agent)
+    desk.wait()
+    assert desk.draft is not None and desk.draft.asked_again and [s.key for s in desk.draft.steps] == ["keys", "tickets", "exchanges"]
+    assert "90 characters long" in model.asked[1][0][2]["content"]
+
+
+def test_a_store_from_before_topics_is_opened_and_keeps_its_steps(tmp_path: Path) -> None:
+    import sqlite3
+
+    path = tmp_path / "courses.db"
+    Courses(path).new("Old")
+    con = sqlite3.connect(path)
+    con.execute("ALTER TABLE steps DROP COLUMN covers")
+    con.execute("INSERT INTO steps (course, key, parent, at, title, why, needs, places, state) VALUES (1, 'a', '', 0, 'A', '', '[]', '[]', 'checked')")
+    con.commit()
+    con.close()
+    old = Courses(path).steps(1)
+    assert [(s.key, s.state, s.covers) for s in old] == [("a", "checked", "")]
+
+
+def test_an_export_carries_each_units_own_steps_and_they_come_back(tmp_path: Path, policy: Policy, home: Path) -> None:  # noqa: F811
+    agent, desk = planned(tmp_path, policy, home)
+    unit = step("basics", where=(("kerberos.md", "Basics"),), covers="keys, tickets", steps=[step("keys"), step("tickets", ("keys",), (("kerberos.md", "Tickets"),))])
+    run(agent, f"/course import {written(home, file_of([unit, step('exchanges', ('basics',), (('kerberos.md', 'Exchanges'),))]))}")
+    run(agent, "/course accept")
+    out = home / "out"
+    out.mkdir()
+    run(agent, f"/course export {out}")
+    exact = json.loads((out / "kerberos-plan.json").read_text())
+    first = exact["plan"]["steps"][0]
+    assert first["covers"] == "keys, tickets" and [(s["id"], s["needs"]) for s in first["steps"]] == [("keys", []), ("tickets", ["keys"])]
+    assert "steps" not in exact["plan"]["steps"][1]
+    text = (out / "kerberos-plan.md").read_text()
+    assert "### 1.2 Tickets (`tickets`)" in text and "- Covers: keys, tickets" in text
+    run(agent, f"/course import {out / 'kerberos-plan.json'}")
+    diff = course_view.workspace(agent)["open"]["draft"]["diff"]
+    assert (diff["added"], diff["removed"], diff["changed"], diff["same"]) == ([], [], [], 4)

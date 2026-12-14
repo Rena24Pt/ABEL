@@ -228,6 +228,9 @@ pub struct StepLine {
     pub title: String,
     #[serde(default)]
     pub why: String,
+    /// The topics it covers, when its title does not say them all.
+    #[serde(default)]
+    pub covers: String,
     #[serde(default)]
     pub state: String,
     #[serde(default)]
@@ -721,6 +724,9 @@ fn step_lines(into: &gtk::Box, steps: &[StepLine], numbered: bool) {
         }
         let title = if numbered { format!("{}. {}", at + 1, step.title) } else { step.title.clone() };
         row.append(&label(&title, "abel-teach-text", 84));
+        if !step.covers.is_empty() {
+            row.append(&label(&step.covers, "abel-teach-small", 92));
+        }
         if !step.why.is_empty() {
             row.append(&label(&step.why, "abel-teach-dim", 92));
         }
@@ -1098,6 +1104,9 @@ fn plan(course: &Course, view: &View, tell: &Tell) -> gtk::Box {
         let detail = gtk::Box::new(gtk::Orientation::Vertical, 6);
         detail.add_css_class("abel-teach-detail");
         detail.append(&label(&step.title, "abel-teach-name", 36));
+        if !step.covers.is_empty() {
+            detail.append(&label(&format!("Covers: {}", step.covers), "abel-teach-small", 42));
+        }
         if !step.why.is_empty() {
             detail.append(&label(&step.why, "abel-teach-dim", 42));
         }
