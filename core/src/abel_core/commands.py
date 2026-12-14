@@ -360,6 +360,7 @@ def _hub_command(agent: Agent, line: str, out: TextIO) -> None:
     words = line.split()[1:]
     verb, rest = (words[0] if words else ""), words[1:]
     log = agent.audit.log
+    hub.problem = ""  # what went wrong before is not said again under a new command
     try:
         if verb in ("search", "next", "previous", "") and (verb in ("search", "") or not rest):
             text = " ".join(rest)
@@ -411,7 +412,7 @@ def _hub_command(agent: Agent, line: str, out: TextIO) -> None:
                 return
             hub.start(repo, pack)
             log("hub_download", repo=repo, file=pack.name, size=pack.size, sha256=pack.sha256, outcome="started")
-            print(f"Downloading {sanitize(pack.name)}. The Hub page shows how far it is; /hub cancel stops it.", file=out)
+            print(f"Downloading {sanitize(pack.name)}.", file=out)
         elif verb == "cancel" and not rest:
             print("Stopping. What arrived is kept, and Download goes on from there." if hub.cancel() else "No download is running.", file=out)
         elif verb == "discard" and len(rest) == 1:

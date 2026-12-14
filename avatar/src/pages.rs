@@ -515,14 +515,23 @@ pub fn field_on<'a>(blocks: &'a [Block], id: &str) -> Option<&'a Field> {
 
 /// Is this a command of the model hub, used on its own page? Its lists and page turns are shown by the
 /// page, so neither the command nor its answer is put into the conversation.
-pub fn kept_off_chat(tab: Tab, line: &str) -> bool {
-    tab == Tab::Hub && (line == "/hub" || line.starts_with("/hub "))
+pub fn kept_off_chat(tab: Tab, from_page: bool, line: &str) -> bool {
+    // A button pressed on a page is the page's business; a line typed into the entry is the conversation's.
+    from_page && tab != Tab::Chat && line.starts_with('/')
 }
 
 /// Of the hub's commands, those whose answer is a sentence worth a line on the page (a download that
 /// started or was declined, a stop, a page opened in the browser), not a list the page already shows.
 pub fn said_on_page(line: &str) -> bool {
-    matches!(line.split_whitespace().nth(1), Some("get" | "cancel" | "discard" | "web" | "install" | "remove" | "restart"))
+    let mut words = line.split_whitespace();
+    !(words.next() == Some("/hub") && matches!(words.next(), None | Some("search" | "next" | "previous" | "files" | "back")))
+}
+
+/// The hub's page without the block that shows a running download: while the rest is the same, only
+/// that block's words and bar are changed in place.
+pub fn besides_the_download(blocks: &[Block]) -> String {
+    let rest: Vec<&Block> = blocks.iter().filter(|block| !(block.kind == "cards" && block.cards.first().is_some_and(|card| card.id == "download"))).collect();
+    format!("{rest:?}")
 }
 
 #[cfg(test)]
@@ -532,10 +541,20 @@ mod tests {
 
     #[test]
     fn the_hub_s_commands_stay_out_of_the_chat_on_its_page_only() {
-        assert!(kept_off_chat(Tab::Hub, "/hub search qwen") && kept_off_chat(Tab::Hub, "/hub") && kept_off_chat(Tab::Hub, "/hub next"));
-        assert!(!kept_off_chat(Tab::Chat, "/hub search qwen") && !kept_off_chat(Tab::Hub, "/hubris") && !kept_off_chat(Tab::Hub, "/memory"));
-        assert!(said_on_page("/hub get a/b c.basalt") && said_on_page("/hub cancel") && said_on_page("/hub web a/b") && said_on_page("/hub install c.basalt"));
+        assert!(kept_off_chat(Tab::Hub, true, "/hub search qwen") && kept_off_chat(Tab::Direct, true, "/direct load qwen4") && kept_off_chat(Tab::Memory, true, "/memory forget 2"));
+        // Typed into the entry, or on the chat itself, or not a command: the conversation's.
+        assert!(!kept_off_chat(Tab::Hub, false, "/hub next") && !kept_off_chat(Tab::Chat, true, "/guide hub") && !kept_off_chat(Tab::Hub, true, "hello"));
+        assert!(said_on_page("/hub get a/b c.basalt") && said_on_page("/hub cancel") && said_on_page("/hub install c.basalt") && said_on_page("/direct load qwen4"));
         assert!(!said_on_page("/hub search get") && !said_on_page("/hub next") && !said_on_page("/hub"));
+        let page = |sub: &str| -> Vec<Block> {
+            let text = format!(r#"{{"type":"page","page":"hub","blocks":[{{"kind":"cards","cards":[{{"id":"download","title":"Downloading","sub":"{sub}"}}]}},{{"kind":"rows","title":"In your models folder"}}]}}"#);
+            match parse(&text) {
+                Some(FromCore::Page { blocks, .. }) => blocks,
+                _ => panic!("not a page"),
+            }
+        };
+        assert_eq!(besides_the_download(&page("1 GB of 20 GB")), besides_the_download(&page("2 GB of 20 GB")));
+        assert_ne!(besides_the_download(&page("1 GB")), besides_the_download(&page("1 GB")[..1]));
     }
 
     #[test]

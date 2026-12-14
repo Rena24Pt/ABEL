@@ -44,7 +44,7 @@ MAX_FILE_BYTES = 80 * 1000**3
 KEEP_FREE_BYTES = 20 * 1000**3
 ASK_TIMEOUT_S = 15
 PIECE = 1024 * 1024
-TELL_EVERY_S = 1.0
+TELL_EVERY_S = 0.5
 PARTIAL = ".partial"
 
 _REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$")

@@ -340,7 +340,9 @@ pub struct Chat {
     folds: RefCell<std::collections::VecDeque<glib::WeakRef<gtk::Expander>>>,
     /// The page that is drawn and what its fields showed when it was: to keep what is half typed.
     page_drawn: RefCell<(String, std::collections::HashMap<String, String>)>,
-    /// Commands sent from the hub's page whose answers are still to come: they stay out of the chat
+    /// A line is being sent by a page's button, not typed (see `pages::kept_off_chat`).
+    from_page: Cell<bool>,
+    /// Commands sent from a page whose answers are still to come: they stay out of the chat
     /// (true: the answer's first line is said on the page).
     off_chat: RefCell<std::collections::VecDeque<bool>>,
     /// The hub page as it was last drawn, without its first block (see `draw_page`).
@@ -885,6 +887,7 @@ impl Chat {
             page_drawn: RefCell::new((String::new(), std::collections::HashMap::new())),
             hub_rest: RefCell::new(String::new()),
             off_chat: RefCell::new(std::collections::VecDeque::new()),
+            from_page: Cell::new(false),
             opened: RefCell::new(std::collections::HashSet::new()),
             card_chosen: RefCell::new(std::collections::HashMap::new()),
             changes: RefCell::new(std::collections::VecDeque::new()),
@@ -1497,7 +1500,7 @@ impl Chat {
         // The hub's page arrives about once a second while a download runs. Only its first block (how
         // far the download is) may change in place: its buttons carry commands, and a list that
         // changed under the same shape would leave the old ones behind.
-        let rest = if page == "hub" { format!("{:?}", blocks.iter().skip(1).collect::<Vec<_>>()) } else { String::new() };
+        let rest = if page == "hub" { pages::besides_the_download(blocks) } else { String::new() };
         let same_rest = page != "hub" || self.hub_rest.replace(rest.clone()) == rest;
         if (page == "server" || page == "hub") && same_rest && self.page_drawn.borrow().0 == page {
             if let Some(old) = self.page.child() {
@@ -1534,7 +1537,9 @@ impl Chat {
                 if ["/chats open", "/chats new", "/guide"].iter().any(|start| line.starts_with(start)) {
                     self.show_tab(Tab::Chat);
                 }
+                self.from_page.set(true);
                 self.typed(&line);
+                self.from_page.set(false);
                 self.refresh_page(); // her own commands (do not disturb) answer nothing: look again
             }
             page_view::Act::Fill(start) => {
@@ -1563,6 +1568,7 @@ impl Chat {
                     self.filter.set_text(&filter); // its change asks for the page
                 }
             }
+            page_view::Act::Pick { field, folder } => self.pick_place(field, folder),
             page_view::Act::Side => {
                 self.side_open.set(!self.side_open.get());
                 let blocks = self.page_blocks.borrow().clone();
@@ -2327,6 +2333,40 @@ impl Chat {
 
     /// The "+" beside the entry: the desktop's own file window, to choose up to four images. What is
     /// chosen is only named to the core (as `/attach`), which reads it under its own rules.
+    /// The file window for a setting that names a place: what is chosen is sent as that setting's new
+    /// value, exactly as if its path had been typed and applied (so it asks where typing would).
+    fn pick_place(&self, field: String, folder: bool) {
+        let dialog = gtk::FileDialog::builder().title(if folder { "Choose a folder" } else { "Choose a file" }).modal(false).build();
+        dialog.set_initial_folder(Some(&gio::File::for_path(glib::home_dir())));
+        // As for an image: the panel steps aside while the file window is open, and comes back.
+        self.window.set_keyboard_mode(KeyboardMode::OnDemand);
+        self.window.set_visible(false);
+        let weak = self.me.borrow().clone();
+        let done = move |chosen: Result<gio::File, glib::Error>| {
+            let Some(chat) = weak.upgrade() else { return };
+            if chat.panel_size.get() != panel::Size::Closed {
+                chat.window.present();
+            }
+            let path = match chosen {
+                Ok(file) => file.path().and_then(|path| path.to_str().map(str::to_string)),
+                Err(why) => {
+                    if !why.matches(gtk::DialogError::Dismissed) && !why.matches(gtk::DialogError::Cancelled) {
+                        eprintln!("abel-avatar: file dialog: {why}");
+                    }
+                    return; // closed without choosing
+                }
+            };
+            if let Some(path) = path.filter(|path| !path.chars().any(char::is_control) && path.chars().count() < 1000) {
+                chat.change(field.clone(), serde_json::Value::String(path));
+            }
+        };
+        if folder {
+            dialog.select_folder(gtk::Window::NONE, gio::Cancellable::NONE, done);
+        } else {
+            dialog.open(gtk::Window::NONE, gio::Cancellable::NONE, done);
+        }
+    }
+
     fn pick_image(&self) {
         let images = gtk::FileFilter::new();
         images.set_name(Some("Images (PNG, JPEG, WebP)"));
@@ -2747,7 +2787,7 @@ impl Chat {
                 }
                 self.asked_bubble.replace(None);
                 // The hub's own commands, used on its page, belong to the page: its lists are not a conversation.
-                let quiet = matches!(&message, ToCore::Command { text, .. } if pages::kept_off_chat(self.tab.get(), text));
+                let quiet = matches!(&message, ToCore::Command { text, .. } if pages::kept_off_chat(self.tab.get(), self.from_page.get(), text));
                 if quiet {
                     self.off_chat.borrow_mut().push_back(pages::said_on_page(text));
                 } else {
@@ -2977,7 +3017,10 @@ impl Chat {
         let Some(id) = self.pending.take() else { return };
         self.send(&ToCore::ConfirmResponse { id, approved });
         self.clear_question();
-        self.note(if approved { "You said yes." } else { "You said no." });
+        if self.off_chat.borrow().is_empty() {
+            // Asked by something done on a page: the page says how it went, the conversation is left alone.
+            self.note(if approved { "You said yes." } else { "You said no." });
+        }
     }
 
     /// The answer given in her speech bubble.

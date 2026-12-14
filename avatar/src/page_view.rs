@@ -33,6 +33,8 @@ pub enum Act {
     Filter(String),
     /// The drawer beside the page is opened or closed (the direct chat's settings).
     Side,
+    /// Choose a place for this setting in the file window (a folder, or a file).
+    Pick { field: String, folder: bool },
 }
 
 pub type Tell = Rc<dyn Fn(Act)>;
@@ -566,6 +568,16 @@ fn field(field: &Field, group: &str, chars: i32, narrow: bool, tell: &Tell) -> g
             });
             place.append(&entry);
             place.append(&apply);
+            if field.choose == "folder" || field.choose == "file" {
+                // A place on this machine: chosen in the file window, no path to type.
+                let choose = gtk::Button::with_label("Choose…");
+                choose.add_css_class("act");
+                choose.set_focus_on_click(false);
+                choose.set_valign(gtk::Align::Center);
+                let (tell, id, folder) = (tell.clone(), field.id.clone(), field.choose == "folder");
+                choose.connect_clicked(move |_| tell(Act::Pick { field: id.clone(), folder }));
+                place.append(&choose);
+            }
         }
         Control::Secret => place.append(&label(&now, "abel-row-note", 30)), // a key's state, or a kind not known here: shown, not changed
     }

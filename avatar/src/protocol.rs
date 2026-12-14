@@ -395,6 +395,9 @@ pub struct Field {
     /// What the setting does, at more length: shown when the pointer rests on its "?".
     #[serde(default)]
     pub explain: String,
+    /// "folder" or "file" for a setting that names a place on this machine: the file window is offered.
+    #[serde(default)]
+    pub choose: String,
 }
 
 /// One choice of a field that is picked from cards.

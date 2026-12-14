@@ -582,3 +582,24 @@ def test_the_page_offers_install_for_a_new_pack_and_remove_for_one_on_the_server
     config.write_text("broken")
     blocks = pages.build(agent, None, folder, "hub")
     assert any("cannot be read" in block.text for block in blocks) and all(not row.actions for row in blocks[-1].rows)
+
+
+def test_a_finished_download_says_what_comes_next_and_an_old_problem_is_not_repeated(server) -> None:
+    from abel_core import commands, pages
+
+    agent, config, folder, _ = server
+    agent._hub.progress = hub.Progress("maker/New", "New-NVFP4.basalt", 3, done=3, state="done")
+    first = pages.build(agent, None, folder, "hub")[0]
+    assert first.title == "Downloaded" and first.rows[0].actions[0].run == "/hub install New-NVFP4.basalt"
+    agent._hub.progress = hub.Progress("maker/Old", "old-NVFP4.basalt", 3, done=3, state="done")  # already on the server
+    assert pages.build(agent, None, folder, "hub")[0].title != "Downloaded"
+    agent._hub.problem = "No models folder is set."
+    commands.run_text_command(agent, "/hub back")
+    assert agent._hub.problem == ""
+
+
+def test_settings_that_name_a_place_offer_the_file_window() -> None:
+    from abel_core import pages, settings
+
+    assert set(pages.CHOSEN) <= {spec.id for spec in settings._POLICY_SPECS}  # every one is a real setting
+    assert pages.CHOSEN["assistant.models_folder"] == "folder" and pages.CHOSEN["assistant.model_config"] == "file"

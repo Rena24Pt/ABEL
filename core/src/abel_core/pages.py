@@ -159,11 +159,17 @@ def _step(low: float, high: float) -> float:
 METER = "voice.sensitivity"
 
 
+# Settings that name a place on this machine, and whether that is a folder or a file.
+CHOSEN = {"assistant.models_folder": "folder", "assistant.model_config": "file", "assistant.notes_file": "file", "assistant.system_map": "folder"}
+
+
 def shown_as(field: settings.Field) -> dict[str, Any]:
     """How the avatar should draw one setting: the control, with what that control needs.
     Presentation only: what a change may do is decided when it is sent (settings.plan)."""
     badges = (["asks_first"] if field.asks else []) + (["restart"] if field.restart else [])
     shown: dict[str, Any] = {"control": "text", "badges": badges}
+    if field.id in CHOSEN:
+        shown["choose"] = CHOSEN[field.id]  # a place on this machine: the avatar offers its file window beside the text
     if field.kind == "switch":
         shown["control"] = "switch"
     elif field.kind == "choice":
@@ -587,6 +593,25 @@ _DIRECT_EXPLAINED = {
 }  # fmt: skip
 
 
+def _hub_named(agent: Any, hub: Any) -> tuple[dict[str, str], bool]:
+    """The packs of the models folder that the server's config names (file name -> its name there),
+    and whether that config could not be read."""
+    from abel_core import hub_config as cfg  # noqa: PLC0415
+
+    config = getattr(getattr(agent, "policy", None), "model_config", None)
+    named: dict[str, str] = {}
+    if config is None or hub.folder is None:
+        return named, False
+    try:
+        for entry in cfg.models(cfg.read(config)):
+            file = cfg.model_path(config, str(entry.get("model", "")))
+            if file.parent.resolve() == hub.folder.resolve():
+                named[file.name] = str(entry.get("alias", ""))
+    except (cfg.ConfigError, OSError):
+        return {}, True
+    return named, False
+
+
 _HUB_LIGHT = {"fits": "green", "tight": "amber", "too_large": "off", "unknown": "off"}
 
 
@@ -604,8 +629,15 @@ def _hub(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     if going is not None and going.state in ("running", "checking"):
         card = Card("download", f"Downloading {clean(going.file, 80)}", clean(going.line, 120), stat=("", going.percent), actions=(Action("Cancel", "/hub cancel", sure=True),))
         blocks.append(Block("cards", "", cards=(card,), look="stats"))
+    elif going is not None and going.state == "done":
+        # Downloaded is not yet usable: say what comes next, where it cannot be missed.
+        named, broken = _hub_named(agent, hub)
+        here = hub.folder is not None and (hub.folder / going.file).is_file()
+        if here and not broken and going.file not in named:
+            blocks.append(Block("rows", "Downloaded", rows=(Row(clean(going.file, 120), "next: put it on the model server, so that it can be loaded",
+                                                                   (Action("Install", f"/hub install {going.file}"),), mark="green"),)))  # fmt: skip
     elif going is not None:
-        blocks.append(_text(f"{going.file}: {going.problem or going.state}", "" if going.state == "done" else "warn"))
+        blocks.append(_text(f"{going.file}: {going.problem or going.state}", "warn"))
     blocks.append(Block("rows", "Find a model pack", entry=Action("Search", "/hub search "),
                         help="Packs for your model server on Hugging Face. The search text is sent there when you press Enter."))  # fmt: skip
     if hub.shown[0] == "repo" and hub.opened is not None:
@@ -646,20 +678,9 @@ def _hub(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     if hub.folder is None:
         blocks.append(_text("No models folder is set, so nothing can be downloaded yet. Name it on the Privacy page, under her places: the folder your model server reads its packs from.", "warn", "In your models folder"))
     else:
-        from abel_core import hub_config as cfg  # noqa: PLC0415
-
-        config = getattr(getattr(agent, "policy", None), "model_config", None)
-        named: dict[str, str] = {}  # file name -> its name on the server
-        broken = False
-        if config is not None:
-            try:
-                for entry in cfg.models(cfg.read(config)):
-                    file = cfg.model_path(config, str(entry.get("model", "")))
-                    if file.parent.resolve() == hub.folder.resolve():
-                        named[file.name] = str(entry.get("alias", ""))
-            except (cfg.ConfigError, OSError):
-                blocks.append(_text("The model server's config file cannot be read, so Install and Remove are not offered.", "warn"))
-                broken = True
+        named, broken = _hub_named(agent, hub)
+        if broken:
+            blocks.append(_text("The model server's config file cannot be read, so Install and Remove are not offered.", "warn"))
         have = []
         for name, size in hub.installed():
             if broken:
