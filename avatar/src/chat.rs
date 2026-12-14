@@ -58,7 +58,8 @@ window.abel-chat { background: none; }
 .abel-top label.abel-name { font-weight: 600; font-size: 13px; letter-spacing: 0.14em; color: #b4bac6; padding: 0 4px; }
 .abel-sections button { background: none; border: none; border-radius: 0; box-shadow: none; color: #7d8594; padding: 4px 1px 5px 1px; margin: 0 12px; min-height: 0; font-size: 13.5px; }
 .abel-sections button:hover { color: #b4bac6; }
-.abel-sections button.shown { color: #eceff4; box-shadow: inset 0 -2px 0 @abel_accent, 0 8px 12px -8px @abel_accent; }
+.abel-sections button.shown { color: #eceff4; box-shadow: inset 0 -2px 0 @abel_accent; background-image: radial-gradient(ellipse 60% 70% at 50% 100%, alpha(@abel_accent, 0.22), alpha(@abel_accent, 0) 100%); }
+.abel-sections button:focus, .abel-sections button:focus-visible { outline: none; }
 .abel-top label.abel-brain { color: #b4bac6; font-size: 12px; padding: 0 4px; }
 .abel-top label.abel-tag { font-size: 12px; padding: 0 6px; color: #7d8594; }
 .abel-top label.abel-tag.on-air { color: @abel_accent; }
