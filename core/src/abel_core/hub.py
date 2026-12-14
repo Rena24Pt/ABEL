@@ -320,6 +320,7 @@ class Hub:
     opened: Repo | None = None
     problem: str = ""
     progress: Progress | None = None
+    only_fits: bool = False  # the list leaves out what is too large for this machine
     restart_due: bool = False  # the server's config was changed and the server has not been restarted since
     run: Callable[..., Any] = subprocess.run  # starts systemctl and the trash (replaced in tests)
     log: Callable[..., None] | None = None  # the audit log's writer, for how a download ended

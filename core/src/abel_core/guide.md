@@ -531,7 +531,8 @@ when its SHA-256 is the one the site lists.
 (`/hub install FILE`, or `/hub install FILE NAME` to choose its name). After your yes she adds it to the model
 server's config file, with the limits of the first model listed there, keeping your comments and a dated
 backup beside the file. Then she asks whether to restart the server, which unloads a loaded model; say no and
-the page keeps a "Restart it" button (`/hub restart`). Remove (`/hub remove NAME`) takes a model out of the
+the page keeps a "Restart it" button (`/hub restart`). "Only what runs here" (`/hub fits on`, `/hub fits off`) leaves out of the
+list what is too large for this machine. A model on the server that no brain names yet has "Add a brain". Remove (`/hub remove NAME`) takes a model out of the
 config the same way and moves its file to the trash; a file outside the models folder is left where it is.
 
 **What you need to set.** On the Privacy page, under her places: the models folder (the folder your model

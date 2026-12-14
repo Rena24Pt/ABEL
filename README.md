@@ -20,6 +20,8 @@ On the screen she is a quiet orb in a corner that appears when called and never 
 
 ![The Server page: speed, requests, a map of the model's experts and tokens per request](docs/screenshots/server.png)
 
+![The Hub page: a search of Hugging Face for model packs, each with its downloads, likes and whether it fits this machine](docs/screenshots/hub.png)
+
 </details>
 
 The screenshots show a test instance with made-up figures and a scripted answer, not a real conversation.

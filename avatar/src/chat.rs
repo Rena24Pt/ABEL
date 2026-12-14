@@ -2352,6 +2352,9 @@ impl Chat {
                 Err(why) => {
                     if !why.matches(gtk::DialogError::Dismissed) && !why.matches(gtk::DialogError::Cancelled) {
                         eprintln!("abel-avatar: file dialog: {why}");
+                        // Said on the page: without it the button would seem to do nothing.
+                        chat.page_said.replace("The file window could not be opened. Type the path instead.".to_string());
+                        chat.refresh_page();
                     }
                     return; // closed without choosing
                 }

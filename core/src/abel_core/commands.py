@@ -345,7 +345,7 @@ def _direct_command(agent: Agent, line: str, out: TextIO) -> None:
         print("Usage: /direct [set KEY VALUE | clear | load NAME | unload]", file=out)
 
 
-HUB_USAGE = "Usage: /hub search [TEXT] | /hub next | /hub previous | /hub files OWNER/NAME | /hub web OWNER/NAME | /hub get OWNER/NAME FILE | /hub cancel | /hub discard FILE | /hub install FILE [NAME] | /hub remove NAME | /hub restart | /hub back"
+HUB_USAGE = "Usage: /hub search [TEXT] | /hub next | /hub previous | /hub files OWNER/NAME | /hub web OWNER/NAME | /hub get OWNER/NAME FILE | /hub cancel | /hub discard FILE | /hub install FILE [NAME] | /hub remove NAME | /hub restart | /hub fits on|off | /hub back"
 
 
 def _hub_command(agent: Agent, line: str, out: TextIO) -> None:
@@ -391,10 +391,14 @@ def _hub_command(agent: Agent, line: str, out: TextIO) -> None:
                 raise hubs.HubError(str(exc)) from None
             log("hub_web", repo=hubs.repo_name(rest[0]))
             print(f"Opened {address} in your browser.", file=out)
+        elif verb == "fits" and rest in (["on"], ["off"]):
+            hub.only_fits = rest == ["on"]
+            print("The list shows only what runs on this machine." if hub.only_fits else "The list shows every model pack.", file=out)
         elif verb == "back" and not rest:
             hub.back()
             print("Back to the list.", file=out)
         elif verb == "get" and len(rest) == 2:
+            _hub_not_private(agent, hub.folder)
             repo, pack, already = hub.check(rest[0], rest[1])
             import shutil  # noqa: PLC0415
 
@@ -435,6 +439,23 @@ def _hub_command(agent: Agent, line: str, out: TextIO) -> None:
         print(hub.problem, file=out)
 
 
+def _hub_not_private(agent: Agent, *places: Any) -> None:
+    """The hub writes only where the owner's own rules let anything be read: a models folder or a
+    config file set to one of the private places (keys, passwords) is refused, whatever the settings say."""
+    from abel_core import hub as hubs  # noqa: PLC0415
+    from abel_core.permissions import PathDenied  # noqa: PLC0415
+
+    check = getattr(agent.policy, "check_read", None)
+    for place in places:
+        if place is None or check is None:
+            continue
+        try:
+            check(place)
+        except PathDenied as exc:
+            if exc.code == "denied_path":  # outside the allowed folders is the owner's own choice; a private place is not
+                raise hubs.HubError("That place is one of your private ones, so the hub does not write there. Choose another on the Privacy page.") from None
+
+
 def _hub_asks(agent: Agent, action: str, summary: str, details: tuple[tuple[str, str], ...]) -> bool:
     import uuid  # noqa: PLC0415
 
@@ -459,6 +480,7 @@ def _hub_install(agent: Agent, hub: Any, words: list[str], out: TextIO) -> None:
         print("No config file is set for the model server: name it on the Privacy page, or add this to its list of models yourself and restart it.", file=out)
         print(json.dumps({"model": str(hub.folder / name), "alias": alias}, indent=2), file=out)
         return
+    _hub_not_private(agent, config, hub.folder)
     old = cfg.read(config)
     entry = cfg.entry_for(old, cfg.written_as(config, hub.folder / name), alias)
     new = cfg.added(old, entry)
@@ -483,6 +505,7 @@ def _hub_remove(agent: Agent, hub: Any, alias: str, out: TextIO) -> None:
     config = getattr(agent.policy, "model_config", None)
     if config is None:
         raise hubs.HubError("No config file is set for the model server, so there is nothing to take a model out of.")
+    _hub_not_private(agent, config, hub.folder)
     old = cfg.read(config)
     new, gone = cfg.removed(old, alias)
     file = cfg.model_path(config, str(gone.get("model", "")))

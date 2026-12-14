@@ -656,16 +656,23 @@ def _hub(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
         blocks.append(Block("rows", "", rows=(Row("More about it", "its page on Hugging Face, in your browser", (Action("Open its page", f"/hub web {repo.id}"),)),
                                               Row("Back to the list", actions=(Action("Back", "/hub back"),)))))  # fmt: skip
     elif hub.shown[0] == "search":
-        rows = []
+        rows, hidden = [], 0
         for repo in hub.found:
             verdicts = [hubs.fit(pack.size, machine).verdict for pack in repo.packs or ()]
+            if hub.only_fits and not ({"fits", "tight"} & set(verdicts)):
+                hidden += 1
+                continue
             light = "green" if "fits" in verdicts else "amber" if "tight" in verdicts else "off"
             who = "server's author" if repo.official else ("uncensored" if repo.freer else "")
             rows.append(Row(clean(repo.id, 120), clean(f"{hubs.counts(repo)}   {hubs.best(repo, machine)}", 200),
                             (Action("Files", f"/hub files {repo.id}"), Action("Web page", f"/hub web {repo.id}")), mark=light, result=who))  # fmt: skip
         title = f"Found for \"{clean(hub.shown[1], 60)}\"" if hub.shown[1] else "All model packs, most downloaded first"
-        blocks.append(Block("rows", title, "" if rows else "Nothing by that name has a model pack.", tuple(rows),
+        empty = "" if rows else ("Nothing on this page runs on this machine: try the next one." if hidden else "Nothing by that name has a model pack.")
+        blocks.append(Block("rows", title, empty, tuple(rows),
                             help="Green: a pack fits this machine. Amber: it runs, with little memory left. An estimate from sizes."))  # fmt: skip
+        switch = Action("Show all", "/hub fits off") if hub.only_fits else Action("Only what runs here", "/hub fits on")
+        blocks.append(Block("rows", "", rows=(Row("Showing only what runs on this machine" if hub.only_fits else "Showing every model pack",
+                                                  f"{hidden} left out on this page" if hidden else "", (switch,)),)))  # fmt: skip
         turns = ((Action("Previous", "/hub previous"),) if hub.at > 0 else ()) + ((Action("Next", "/hub next"),) if hub.has_more else ())
         if turns:
             blocks.append(Block("rows", "", rows=(Row(f"Page {hub.at + 1}", "" if hub.has_more else "the last one", turns),)))
@@ -678,6 +685,9 @@ def _hub(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     if hub.folder is None:
         blocks.append(_text("No models folder is set, so nothing can be downloaded yet. Name it on the Privacy page, under her places: the folder your model server reads its packs from.", "warn", "In your models folder"))
     else:
+        brains = list(getattr(getattr(getattr(agent, "session", None), "brains", None), "all", {}).values())
+        used = {brain.model for brain in brains if brain.model}
+        local_url = next((brain.url for brain in brains if brain.kind == "tools" and brain.location == "local" and brain.url and " " not in brain.url), "")
         cfg_alias = lambda alias: bool(alias) and not any(ch.isspace() for ch in alias)  # noqa: E731  (a name the command line can carry)
         named, broken = _hub_named(agent, hub)
         if broken:
@@ -689,7 +699,9 @@ def _hub(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
             elif name in named and not cfg_alias(named[name]):
                 have.append(Row(clean(name, 120), clean(f"{hubs.size_text(size)}, on the server as \"{named[name]}\" (a name she cannot type: take it out by hand)", 200), mark="green"))
             elif name in named:
-                have.append(Row(clean(name, 120), clean(f"{hubs.size_text(size)}, on the server as {named[name]}", 160), (Action("Remove", f"/hub remove {named[name]}"),), mark="green"))
+                # A model no brain names yet: offer the brain (her own "/brain add", left for the name to be typed).
+                brain = () if named[name] in used or not local_url else (Action("Add a brain", f"/brain add --kind tools --url {local_url} --model {named[name]} "),)
+                have.append(Row(clean(name, 120), clean(f"{hubs.size_text(size)}, on the server as {named[name]}", 160), (*brain, Action("Remove", f"/hub remove {named[name]}")), mark="green"))
             else:
                 have.append(Row(clean(name, 120), f"{hubs.size_text(size)}, not on the server yet",
                                 (Action("Install", f"/hub install {name}"), Action("Install as", f"/hub install {name} ")), mark="off"))  # fmt: skip

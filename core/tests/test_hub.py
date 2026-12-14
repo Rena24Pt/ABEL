@@ -679,3 +679,50 @@ def test_remove_leaves_a_file_that_another_model_still_uses(server) -> None:
     said = commands.run_text_command(agent, "/hub remove old")
     assert "its file was left where it is" in said and ran == [] and (folder / "old-NVFP4.basalt").exists()
     assert "another model on the server uses it" in dict(agent.confirmer.requests[0].details)["The file"]
+
+
+# --- the hub round after the review
+
+
+def test_the_list_can_leave_out_what_does_not_run_here(site: str, models: Path, monkeypatch) -> None:
+    from abel_core import commands, pages
+
+    small = Machine(vram_mb=16303, ram_mb=31956)
+    agent = _Agent(Hub(models, machine=lambda: small, site=site))
+    _hub_for(agent, monkeypatch)
+    commands.run_text_command(agent, "/hub search tiny")
+    monkeypatch.setattr(hub, "fit", lambda size, machine: hub.Fit("too_large", "too large"))
+    listed = lambda: next(block for block in pages.build(agent, None, models, "hub") if block.title.startswith("Found for"))  # noqa: E731
+    assert len(listed().rows) == 2
+    assert commands.run_text_command(agent, "/hub fits on") == "The list shows only what runs on this machine."
+    blocks = pages.build(agent, None, models, "hub")
+    assert listed().rows == () and "try the next one" in listed().text
+    assert any(row.note == "2 left out on this page" and row.actions[0].run == "/hub fits off" for block in blocks for row in block.rows)
+    commands.run_text_command(agent, "/hub fits off")
+    assert len(listed().rows) == 2 and commands.run_text_command(agent, "/hub fits maybe").startswith("Usage")
+
+
+def test_a_model_without_a_brain_offers_one_and_a_private_place_is_refused(server) -> None:
+    from types import SimpleNamespace
+
+    from abel_core import commands, pages
+    from abel_core.permissions import PathDenied
+
+    agent, config, folder, ran = server
+    local = SimpleNamespace(kind="tools", location="local", url="http://127.0.0.1:8080/v1", model="other")
+    agent.session = SimpleNamespace(brains=SimpleNamespace(all={"local": local}))
+    row = pages.build(agent, None, folder, "hub")[-1].rows[1]
+    assert [a.run for a in row.actions] == ["/brain add --kind tools --url http://127.0.0.1:8080/v1 --model old ", "/hub remove old"]
+    local.model = "old"
+    assert [a.run for a in pages.build(agent, None, folder, "hub")[-1].rows[1].actions] == ["/hub remove old"]
+
+    def check(path):
+        if str(path) == str(config):
+            raise PathDenied("denied_path")
+        return path
+
+    agent.policy.check_read = check
+    agent.confirmer = _Answers("hub_install", "hub_remove", "hub_restart")
+    for line in ("/hub install New-NVFP4.basalt", "/hub remove old"):
+        assert "one of your private ones" in commands.run_text_command(agent, line)
+    assert agent.confirmer.requests == [] and config.read_text() == CONFIG and ran == []
