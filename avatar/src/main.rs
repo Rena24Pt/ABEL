@@ -28,6 +28,7 @@ mod pages;
 mod panel;
 mod picker;
 mod protocol;
+mod rings;
 mod state;
 mod steps;
 mod text;
@@ -127,6 +128,7 @@ impl Abel {
         let remembered = state::load();
         let chat = chat::Chat::new(app, options.say.clone(), options.type_first.clone(), (remembered.chat_width, remembered.chat_height));
         chat.set_zoom(remembered.zoom);
+        chat.set_vitals_folded(remembered.vitals_folded);
         let bubble = bubble::Bubble::new(app);
         // In the full panel she is there too: a second orb, above the conversation.
         let inside = orb::Orb::new(panel::CROWN_ORB);
@@ -338,6 +340,11 @@ impl Abel {
             chat::Body::Zoom(percent) => {
                 let mut remembered = self.remembered.borrow_mut();
                 remembered.zoom = percent;
+                state::save(&remembered);
+            }
+            chat::Body::Vitals(folded) => {
+                let mut remembered = self.remembered.borrow_mut();
+                remembered.vitals_folded = folded;
                 state::save(&remembered);
             }
             chat::Body::Mood(mood) => {

@@ -59,7 +59,7 @@ window.abel-chat { background: none; }
 .abel-sections button { background: none; border: none; border-radius: 0; box-shadow: none; color: #7d8594; padding: 4px 1px 5px 1px; margin: 0 12px; min-height: 0; font-size: 13.5px; }
 .abel-sections button:hover { color: #b4bac6; }
 .abel-sections button.shown { color: #eceff4; box-shadow: inset 0 -2px 0 @abel_accent, 0 8px 12px -8px @abel_accent; }
-.abel-top label.abel-brain { color: #7d8594; font-size: 12px; padding: 0 4px; }
+.abel-top label.abel-brain { color: #b4bac6; font-size: 12px; padding: 0 4px; }
 .abel-top label.abel-tag { font-size: 12px; padding: 0 6px; color: #7d8594; }
 .abel-top label.abel-tag.on-air { color: @abel_accent; }
 .abel-top label.abel-tag.no-signal { color: #e9b866; }
@@ -70,17 +70,13 @@ window.abel-chat { background: none; }
 .abel-outer label.abel-grip:hover { color: @abel_accent; }
 .abel-panel { padding: 8px 12px 12px 12px; }
 .abel-full .abel-panel { padding: 0 44px 20px 44px; }
-.abel-outer label.abel-state { color: #b4bac6; font-size: 13px; margin-top: -22px; margin-bottom: 14px; }
+.abel-outer label.abel-state { color: #b4bac6; font-size: 13px; margin-top: -22px; margin-bottom: 16px; }
 .abel-outer label.abel-state.busy { color: @abel_accent; }
 .abel-outer label.abel-state.trouble { color: #e9b866; }
 .abel-studio { box-shadow: inset 1px 0 0 rgba(255,255,255,0.045); padding: 12px 14px 14px 14px; }
-.abel-outer label.abel-group { color: #7d8594; font-size: 11px; font-weight: 600; margin-top: 14px; margin-bottom: 4px; }
 .abel-outer label.abel-readout { color: #7d8594; font-size: 12px; }
 .abel-outer label.abel-readout.value { color: #eceff4; }
 .abel-outer label.abel-readout.warn { color: #e9b866; }
-.abel-bar { background-color: rgba(255,255,255,0.07); border-radius: 2px; margin-bottom: 6px; }
-.abel-bar-fill { background-color: @abel_accent; border-radius: 2px; }
-.abel-bar-warn { background-color: #e9b866; border-radius: 2px; }
 .abel-log { padding: 4px 2px 10px 2px; }
 .abel-log > * { animation: abel-in 220ms ease-out; }
 .abel-user { background-color: #171b22; border-radius: 16px 16px 5px 16px; padding: 8px 14px; }
@@ -192,6 +188,8 @@ pub enum Body {
     Resized(i32, i32),
     /// The conversation's text size changed (percent): to be remembered.
     Zoom(i32),
+    /// The rings under her were folded to dots, or opened again: to be remembered.
+    Vitals(bool),
     /// What she is doing changed (for her face and her tie).
     Mood(Mood),
     /// The box was opened (true) or closed.
@@ -392,14 +390,15 @@ pub struct Chat {
     /// The window's colour: (as it is drawn now, the one it is becoming), and which change is under way.
     accent: Cell<((f32, f32, f32), (f32, f32, f32))>,
     accent_turn: Cell<u32>,
-    readouts: gtk::Box,
-    readouts_shown: RefCell<Vec<panel::Readout>>,
+    /// The five rings under her: the context and the machine's load.
+    rings: Rc<crate::rings::Rings>,
+    /// The brain's name and colour, for the top bar (the model's name is put beside it).
+    brain: RefCell<(String, overlay::Colour)>,
     sizer: gtk::Button,
     /// The monitor's size, as the avatar last told it: where the full size goes depends on it.
     monitor: Cell<(i32, i32)>,
     status: RefCell<panel::Status>,
     context: Cell<Option<(u64, u64)>>,
-    elsewhere: RefCell<String>,
     connection: RefCell<Option<gio::SocketConnection>>,
     /// The id of the confirmation the core is waiting for, if any.
     pending: RefCell<Option<String>>,
@@ -424,7 +423,6 @@ fn chars_for(width: i32) -> i32 {
 }
 
 /// How long a readout's bar is, in pixels (the studio's width less its padding).
-const READOUT_BAR: i32 = panel::STUDIO_WIDTH - 30;
 
 /// How much of a model's thinking the direct chat shows above its answer, in characters.
 /// The most a live card keeps of one kind of text (the core stops sooner).
@@ -504,7 +502,7 @@ impl Chat {
         accent_css.load_from_string(&accent_style(overlay::Colour::default().rgb()));
         let zoom_css = gtk::CssProvider::new();
         let css = gtk::CssProvider::new();
-        css.load_from_string(&format!("{CSS}{}", crate::page_view::CSS));
+        css.load_from_string(&format!("{CSS}{}{}", crate::rings::CSS, crate::page_view::CSS));
         if let Some(display) = gdk::Display::default() {
             for provider in [&accent_css, &css, &zoom_css] {
                 gtk::style_context_add_provider_for_display(&display, provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
@@ -680,6 +678,14 @@ impl Chat {
         let crown = gtk::Box::new(gtk::Orientation::Vertical, 0);
         crown.append(&stage);
         crown.append(&state);
+        let fold_to: Rc<RefCell<std::rc::Weak<Chat>>> = Rc::new(RefCell::new(std::rc::Weak::new()));
+        let told = fold_to.clone();
+        let rings = crate::rings::Rings::new(move |folded| {
+            if let Some(chat) = told.borrow().upgrade() {
+                chat.tell_body(Body::Vitals(folded));
+            }
+        });
+        crown.append(&rings.root);
         crown.set_visible(false);
         panel.append(&crown);
         panel.append(&tabs);
@@ -721,17 +727,15 @@ impl Chat {
         panel.append(&quick);
         panel.append(&suggest);
         panel.append(&footer);
-        // The drawer on the right, only at full size: what she runs on and the machine's load.
-        let readouts = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        // The drawer on the right: only there while a page's own settings stand in it.
         let studio = gtk::Box::new(gtk::Orientation::Vertical, 0);
         studio.add_css_class("abel-studio");
-        studio.set_size_request(panel::STUDIO_WIDTH, -1);
+        studio.set_size_request(panel::SIDE_WIDTH, -1);
         let side = gtk::ScrolledWindow::new();
         side.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
         side.set_vexpand(true);
         side.set_visible(false);
         studio.append(&side);
-        studio.append(&readouts);
         studio.set_visible(false);
         panel.set_hexpand(true);
         let beside = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -830,13 +834,12 @@ impl Chat {
             send,
             accent: Cell::new((overlay::Colour::default().rgb(), overlay::Colour::default().rgb())),
             accent_turn: Cell::new(0),
-            readouts,
-            readouts_shown: RefCell::new(Vec::new()),
+            rings,
+            brain: RefCell::new((String::new(), overlay::Colour::default())),
             sizer,
             monitor: Cell::new((1920, 1080)),
             status: RefCell::new(panel::Status::default()),
             context: Cell::new(None),
-            elsewhere: RefCell::new(String::new()),
             connection: RefCell::new(None),
             pending: RefCell::new(None),
             retrying: Cell::new(false),
@@ -844,6 +847,7 @@ impl Chat {
             type_first: RefCell::new(type_first),
         });
         chat.me.replace(Rc::downgrade(&chat));
+        fold_to.replace(Rc::downgrade(&chat));
         let weak = Rc::downgrade(&chat);
         chat.plus.connect_clicked(move |_| {
             if let Some(chat) = weak.upgrade() {
@@ -1116,7 +1120,6 @@ impl Chat {
         self.stay(); // the full size never puts itself away: this stops the timer
         self.show_entries();
         self.outer.add_css_class("abel-full");
-        self.studio.set_visible(true);
         self.sync_crown();
         self.sizer.set_label("▫");
         self.sizer.set_tooltip_text(Some("Small size (Ctrl+M)"));
@@ -1127,7 +1130,7 @@ impl Chat {
         // window can take it back with a click. (Holding it until Esc locked the desktop.)
         self.window.set_keyboard_mode(KeyboardMode::OnDemand);
         self.lay_out_full();
-        self.draw_readouts();
+        self.draw_vitals();
         self.window.present();
         self.entry.grab_focus();
         self.scroll_down();
@@ -1438,18 +1441,26 @@ impl Chat {
         }
     }
 
-    /// Put a page's own settings into the drawer, in place of the readouts, or take them out again.
-    /// The drawer is wider while they are there, and the chat gives that width up.
+    /// Put a page's own settings into the drawer on the right, or take them out again: the drawer
+    /// is only there meanwhile, and the page gives it the room.
     fn show_side(&self, content: Option<gtk::Box>) {
         let open = content.is_some() && self.panel_size.get() == panel::Size::Full;
         self.side.set_child(content.as_ref().filter(|_| open));
         self.side.set_visible(open);
-        self.readouts.set_visible(!open);
-        let width = if open { panel::SIDE_WIDTH } else { panel::STUDIO_WIDTH };
-        self.studio.set_size_request(width, -1);
-        if self.panel_size.get() == panel::Size::Full {
-            self.panel.set_size_request(panel::full_area(self.monitor.get()).2 - width, -1);
+        if self.studio.is_visible() != open {
+            self.studio.set_visible(open);
+            if self.panel_size.get() == panel::Size::Full {
+                // Only the widths: which lists are shown is the page's business, not the drawer's.
+                self.panel.set_size_request(self.panel_width(), -1);
+                self.lay_out_column();
+                self.window.queue_resize();
+            }
         }
+    }
+
+    /// How wide the part beside the drawer is at full size.
+    fn panel_width(&self) -> i32 {
+        panel::full_area(self.monitor.get()).2 - if self.studio.is_visible() { panel::SIDE_WIDTH } else { 0 }
     }
 
     /// The core answered the change that was sent: it went through or it did not. The next one goes.
@@ -1517,68 +1528,33 @@ impl Chat {
         let there = self.outer.has_css_class("abel-full") && self.tab.get() == Tab::Chat;
         self.crown.set_visible(there);
         self.tag.set_visible(!there);
+        self.meter.set_visible(!there); // her first ring says it
     }
 
-    /// The readouts in the drawer, from what is known right now.
-    fn draw_readouts(&self) {
-        let lines = if self.panel_size.get() == panel::Size::Full { panel::readouts(&self.status.borrow(), self.context.get(), &self.elsewhere.borrow()) } else { Vec::new() };
-        if *self.readouts_shown.borrow() == lines {
-            return; // nothing changed: nothing is redrawn (the status comes every two seconds)
-        }
-        while let Some(child) = self.readouts.first_child() {
-            self.readouts.remove(&child);
-        }
-        self.readouts_shown.replace(lines.clone());
-        let mut group = "";
-        for line in lines {
-            if panel::group(line.label) != group {
-                group = panel::group(line.label);
-                let heading = gtk::Label::new(Some(group));
-                heading.set_xalign(0.0);
-                heading.add_css_class("abel-group");
-                self.readouts.append(&heading);
-            }
-            let value = gtk::Label::new(Some(&line.value)); // plain text: nothing in it is interpreted
-            value.set_wrap(true);
-            value.set_wrap_mode(gtk::pango::WrapMode::WordChar);
-            value.set_max_width_chars(24);
-            value.add_css_class("abel-readout");
-            value.add_css_class(if line.warn { "warn" } else { "value" });
-            if panel::group(line.label).eq_ignore_ascii_case(line.label) {
-                value.set_xalign(0.0); // a group of one line: the heading is its name
-                self.readouts.append(&value);
-            } else {
-                let label = gtk::Label::new(Some(&line.label.to_lowercase()));
-                label.set_xalign(0.0);
-                label.set_valign(gtk::Align::Start);
-                label.set_hexpand(true);
-                label.add_css_class("abel-readout");
-                value.set_xalign(1.0);
-                let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-                row.append(&label);
-                row.append(&value);
-                self.readouts.append(&row);
-            }
-            if let Some(full) = line.bar {
-                // A plain bar: a dark track with a coloured piece as long as the share says.
-                let filled = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-                filled.add_css_class(if line.warn { "abel-bar-warn" } else { "abel-bar-fill" });
-                filled.set_size_request((f64::from(READOUT_BAR) * full).round() as i32, 3);
-                filled.set_halign(gtk::Align::Start);
-                let bar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-                bar.add_css_class("abel-bar");
-                bar.set_size_request(READOUT_BAR, 3);
-                bar.set_halign(gtk::Align::Start);
-                bar.append(&filled);
-                self.readouts.append(&bar);
-            }
-        }
+    /// The rings under her and the model's name in the top bar, from what is known right now.
+    fn draw_vitals(&self) {
+        self.rings.show(panel::vitals(&self.status.borrow(), self.context.get()));
+        self.draw_brain();
+    }
+
+    /// Whether the rings are folded to dots (remembered between starts).
+    pub fn set_vitals_folded(&self, folded: bool) {
+        self.rings.set_folded(folded);
     }
 
     /// The brain that answers: its name in the top bar, its colour as the window's accent.
     fn show_brain(&self, name: &str, colour: overlay::Colour) {
         self.fade_accent(colour.rgb());
-        self.chip.set_markup(&format!("<span foreground=\"{}\">●</span> {}", overlay::hex(colour.rgb()), glib::markup_escape_text(name)));
+        self.brain.replace((name.to_string(), colour));
+        self.draw_brain();
+    }
+
+    /// The top bar's right end: a dot in the brain's colour, its name, and quieter the model that answers.
+    fn draw_brain(&self) {
+        let (name, colour) = self.brain.borrow().clone();
+        let model = panel::runs_on(&self.status.borrow()).filter(|model| !model.eq_ignore_ascii_case(name.trim()));
+        let model = model.map(|model| format!("  <span foreground=\"#5d6574\">{}</span>", glib::markup_escape_text(&model))).unwrap_or_default();
+        self.chip.set_markup(&format!("<span foreground=\"{}\">●</span> {}{model}", overlay::hex(colour.rgb()), glib::markup_escape_text(&name)));
         self.chip.set_visible(!name.trim().is_empty());
     }
 
@@ -1591,6 +1567,7 @@ impl Chat {
         if from == to || !may_move() || !self.window.is_visible() {
             self.accent.set((to, to));
             self.accent_css.load_from_string(&accent_style(to));
+            self.rings.set_accent(to);
             return;
         }
         let weak = self.me.borrow().clone();
@@ -1604,6 +1581,7 @@ impl Chat {
             let now = overlay::mixed(from, to, step.get() as f32 / ACCENT_STEPS as f32);
             chat.accent.set((now, to));
             chat.accent_css.load_from_string(&accent_style(now));
+            chat.rings.set_accent(now);
             if step.get() >= ACCENT_STEPS { glib::ControlFlow::Break } else { glib::ControlFlow::Continue }
         });
     }
@@ -1757,16 +1735,27 @@ impl Chat {
         }
     }
 
-    /// How wide the chat itself is right now: its remembered width, or at full size what the studio leaves.
+    /// How wide the chat itself is right now: its remembered width, or at full size the reading column.
     fn text_width(&self) -> i32 {
-        if self.panel_size.get() == panel::Size::Full { panel::column_width(panel::full_area(self.monitor.get()).2 - panel::STUDIO_WIDTH) + 44 } else { self.size.get().0 }
+        if self.panel_size.get() == panel::Size::Full { panel::column_width(self.panel_width()) + 44 } else { self.size.get().0 }
+    }
+
+    /// At full size the conversation and the entry line are a column to read in, in the middle of
+    /// what the drawer leaves.
+    fn lay_out_column(&self) {
+        let margin = if self.panel_size.get() == panel::Size::Full { panel::column_margin(self.panel_width()) } else { 0 };
+        let column: [&gtk::Widget; 10] = [self.detail.upcast_ref(), self.code.upcast_ref(), self.earlier.upcast_ref(), self.scroller.upcast_ref(), self.direct_scroller.upcast_ref(), self.question.upcast_ref(), self.waiting.upcast_ref(), self.quick.upcast_ref(), self.suggest.upcast_ref(), self.footer.upcast_ref()];
+        for widget in column {
+            widget.set_margin_start(margin);
+            widget.set_margin_end(margin);
+        }
     }
 
     fn apply_size(&self) {
         let (width, height) = self.size.get();
         if self.panel_size.get() == panel::Size::Full {
             let (_, _, full_width, full_height) = panel::full_area(self.monitor.get());
-            self.panel.set_size_request(full_width - panel::STUDIO_WIDTH, -1);
+            self.panel.set_size_request(self.panel_width(), -1);
             self.panel.set_vexpand(true);
             self.scroller.set_max_content_height(-1);
             self.scroller.set_propagate_natural_height(false);
@@ -1782,13 +1771,7 @@ impl Chat {
             self.scroller.set_visible(self.log.first_child().is_some());
             self.window.set_default_size(width, -1);
         }
-        // At full size the conversation and the entry line are a column to read in, in the middle.
-        let margin = if self.panel_size.get() == panel::Size::Full { panel::column_margin(panel::full_area(self.monitor.get()).2 - panel::STUDIO_WIDTH) } else { 0 };
-        let column: [&gtk::Widget; 10] = [self.detail.upcast_ref(), self.code.upcast_ref(), self.earlier.upcast_ref(), self.scroller.upcast_ref(), self.direct_scroller.upcast_ref(), self.question.upcast_ref(), self.waiting.upcast_ref(), self.quick.upcast_ref(), self.suggest.upcast_ref(), self.footer.upcast_ref()];
-        for widget in column {
-            widget.set_margin_start(margin);
-            widget.set_margin_end(margin);
-        }
+        self.lay_out_column();
         let chars = chars_for(self.text_width());
         self.detail.set_max_width_chars(chars);
         let mut child = self.log.first_child();
@@ -2877,7 +2860,7 @@ impl Chat {
                 self.meter.set_text(protocol::context_short(context_used, context_size).as_deref().unwrap_or(""));
                 if let (Some(used), Some(size)) = (context_used, context_size) {
                     self.context.set(Some((used, size)));
-                    self.draw_readouts();
+                    self.draw_vitals();
                 }
                 self.meter.set_tooltip_text(protocol::context_meter(context_used, context_size).as_deref());
                 self.tell_body(Body::Answered(text.chars().count()));
@@ -2953,8 +2936,6 @@ impl Chat {
             FromCore::CodeSessions { line, working, waiting } => {
                 self.code.set_text(&line);
                 self.code.set_visible(!line.is_empty());
-                self.elsewhere.replace(line.clone());
-                self.draw_readouts();
                 self.tell_body(Body::Code(working, waiting));
             }
             FromCore::Heard { text, answer } => {
@@ -3055,7 +3036,7 @@ impl Chat {
             FromCore::Status(status) => {
                 self.tell_body(Body::Load(status.load()));
                 self.status.replace(status);
-                self.draw_readouts();
+                self.draw_vitals();
             }
             FromCore::Overlay { action } => {
                 let event = match action.as_str() {
@@ -3089,6 +3070,8 @@ impl Chat {
                     self.log.remove(&child);
                 }
                 self.meter.set_text("");
+                self.context.set(None);
+                self.draw_vitals();
                 self.note("Conversation forgotten.");
             }
         }

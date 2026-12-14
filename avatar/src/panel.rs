@@ -4,11 +4,9 @@
 //! top edge. Full, it fills most of the monitor: her studio on the left (she is inside), the chat wide
 //! on the right. This file is the part of that which is plain arithmetic and rules, with no window
 //! code in it, so all of it is unit tested: which size a request leads to, where the full size goes
-//! on a monitor, where she is, and what the readouts under her say.
+//! on a monitor, where she is, and what the rings under her say.
 
-/// Room for her 240-pixel picture and a margin.
-pub const STUDIO_WIDTH: i32 = 264;
-/// The drawer's width while a page's own settings stand in it.
+/// The drawer's width: it is only there while a page's own settings stand in it.
 pub const SIDE_WIDTH: i32 = 340;
 /// The full size is never smaller than this (a smaller monitor gets the small size only) ...
 pub const FULL_MIN: (i32, i32) = (1000, 620);
@@ -153,14 +151,17 @@ impl Status {
     }
 }
 
-/// One line under her in the studio.
+/// One ring under her: how full something is, in a word and in full.
 #[derive(Clone, PartialEq, Debug)]
-pub struct Readout {
-    pub label: &'static str,
-    pub value: String,
-    /// How full, 0.0 to 1.0, when the line has a bar.
-    pub bar: Option<f64>,
-    /// Drawn in red: nearly full, or resting.
+pub struct Vital {
+    pub name: &'static str,
+    /// What stands inside the ring: "20%", "12.5".
+    pub short: String,
+    /// What the pointer resting on it says: "RAM 9.1 of 31.2 GB".
+    pub full: String,
+    /// How full, 0.0 to 1.0; None while the figure is not known (an empty ring).
+    pub share: Option<f64>,
+    /// Drawn in amber: nearly full.
     pub warn: bool,
 }
 
@@ -171,66 +172,53 @@ pub fn fits_beside(name: &str, value: &str, width: i32) -> bool {
     name.chars().count() <= 12 && !value.contains('\n') && value.chars().count() <= room
 }
 
-/// The heading a readout is shown under in the drawer.
-pub fn group(label: &str) -> &'static str {
-    match label {
-        "MODEL" | "BRAIN" | "CONTEXT" => "RUNNING ON",
-        "ELSEWHERE" => "ELSEWHERE",
-        _ => "MACHINE",
-    }
-}
-
 const GPU_NEARLY_FULL: f64 = 0.92;
 const CONTEXT_NEARLY_FULL: f64 = 0.8;
 
 fn thousands(n: u64) -> String {
-    if n >= 1000 { format!("{:.1}K", n as f64 / 1000.0) } else { n.to_string() }
+    if n >= 1000 { format!("{:.1}k", n as f64 / 1000.0) } else { n.to_string() }
 }
 
-/// The readout lines, top to bottom, from what is known. A line whose numbers are missing is left
-/// out; nothing here can fail on odd numbers.
-pub fn readouts(status: &Status, context: Option<(u64, u64)>, elsewhere: &str) -> Vec<Readout> {
-    let mut lines = Vec::new();
-    let line = |label, value: String| Readout { label, value, bar: None, warn: false };
+/// The five rings, always the same five in the same order, so nothing jumps when a figure comes or
+/// goes: the conversation's share of the model's context, then the machine. A figure that is not
+/// known (or makes no sense) is an empty ring; nothing here can fail on odd numbers.
+pub fn vitals(status: &Status, context: Option<(u64, u64)>) -> Vec<Vital> {
     let share = |used: u64, total: u64| (used as f64 / total as f64).clamp(0.0, 1.0);
-    let gigabytes = |used: u64, total: u64| format!("{:.1} / {:.1} GB", used as f64 / 1024.0, total as f64 / 1024.0);
-    // What she is running on.
+    let unknown = |name: &'static str, what: &str| Vital { name, short: "–".to_string(), full: format!("{what}: not known yet"), share: None, warn: false };
+    let percent = |name: &'static str, what: &str, value: Option<u64>| match value {
+        Some(value) => Vital { name, short: format!("{}%", value.min(100)), full: format!("{what} {}%", value.min(100)), share: Some(share(value.min(100), 100)), warn: false },
+        None => unknown(name, what),
+    };
+    let memory = |name: &'static str, what: &str, sizes: Option<(u64, u64)>, nearly: f64| match sizes {
+        Some((used, total)) if total > 0 => {
+            let full = share(used, total);
+            let gigabytes = |megabytes: u64| megabytes as f64 / 1024.0;
+            Vital { name, short: format!("{:.1}", gigabytes(used.min(total))), full: format!("{what} {:.1} of {:.1} GB", gigabytes(used.min(total)), gigabytes(total)), share: Some(full), warn: full > nearly }
+        }
+        _ => unknown(name, what),
+    };
+    let context = match context {
+        Some((used, size)) if size > 0 => {
+            let full = share(used, size);
+            Vital { name: "Context", short: format!("{}%", (full * 100.0).round() as u64), full: format!("Context {} of {} tokens", thousands(used), thousands(size)), share: Some(full), warn: full > CONTEXT_NEARLY_FULL }
+        }
+        _ => unknown("Context", "Context"),
+    };
+    vec![
+        context,
+        percent("CPU", "Processor", status.cpu_percent),
+        memory("RAM", "Memory", status.ram_used_mb.zip(status.ram_total_mb), 2.0),
+        percent("GPU", "Graphics card", status.gpu_percent),
+        memory("VRAM", "Video memory", status.gpu_used_mb.zip(status.gpu_total_mb), GPU_NEARLY_FULL),
+    ]
+}
+
+/// What the top bar says beside the brain's name: the model that answers, or that she rests.
+pub fn runs_on(status: &Status) -> Option<String> {
     if status.resting {
-        lines.push(Readout { label: "MODEL", value: "resting".to_string(), bar: None, warn: true });
-    } else if let Some(model) = status.model.as_ref() {
-        lines.push(line("MODEL", model.clone()));
+        return Some("resting".to_string());
     }
-    if let Some(brain) = status.brain.as_ref() {
-        lines.push(line("BRAIN", brain.clone()));
-    }
-    if let Some((used, size)) = context
-        && size > 0
-    {
-        let full = share(used, size);
-        lines.push(Readout { label: "CONTEXT", value: format!("{} / {}", thousands(used), thousands(size)), bar: Some(full), warn: full > CONTEXT_NEARLY_FULL });
-    }
-    // The machine.
-    if let Some(percent) = status.cpu_percent {
-        lines.push(Readout { label: "CPU", value: format!("{percent}%"), bar: Some(share(percent.min(100), 100)), warn: false });
-    }
-    if let (Some(used), Some(total)) = (status.ram_used_mb, status.ram_total_mb)
-        && total > 0
-    {
-        lines.push(Readout { label: "RAM", value: gigabytes(used, total), bar: Some(share(used, total)), warn: false });
-    }
-    if let Some(percent) = status.gpu_percent {
-        lines.push(Readout { label: "GPU", value: format!("{percent}%"), bar: Some(share(percent.min(100), 100)), warn: false });
-    }
-    if let (Some(used), Some(total)) = (status.gpu_used_mb, status.gpu_total_mb)
-        && total > 0
-    {
-        let full = share(used, total);
-        lines.push(Readout { label: "VRAM", value: gigabytes(used, total), bar: Some(full), warn: full > GPU_NEARLY_FULL });
-    }
-    if !elsewhere.trim().is_empty() {
-        lines.push(line("ELSEWHERE", elsewhere.trim().to_string()));
-    }
-    lines
+    status.model.as_ref().map(|model| model.trim().to_string()).filter(|model| !model.is_empty())
 }
 
 /// The small line under an answer: which model wrote it, how long it took, how fast it wrote, and
@@ -350,38 +338,44 @@ mod tests {
     }
 
     #[test]
-    fn the_readouts() {
-        let full = Status { brain: Some("local".into()), model: Some("inkling-2-mini".into()), gpu_used_mb: Some(12_800), gpu_total_mb: Some(16_300),
+    fn the_rings() {
+        let full = Status { brain: Some("local".into()), model: Some("qwen4".into()), gpu_used_mb: Some(12_800), gpu_total_mb: Some(16_300),
                             cpu_percent: Some(7), gpu_percent: Some(41), ram_used_mb: Some(9_318), ram_total_mb: Some(31_900), resting: false };
-        let lines = readouts(&full, Some((9_100, 32_000)), "Claude Code is working in demo");
-        assert_eq!(lines.iter().map(|l| l.label).collect::<Vec<_>>(), ["MODEL", "BRAIN", "CONTEXT", "CPU", "RAM", "GPU", "VRAM", "ELSEWHERE"]);
-        assert_eq!((lines[0].value.as_str(), lines[1].value.as_str()), ("inkling-2-mini", "local"));
-        assert_eq!((lines[2].value.as_str(), lines[2].warn), ("9.1K / 32.0K", false));
-        assert_eq!((lines[3].value.as_str(), lines[3].bar), ("7%", Some(0.07)));
-        assert_eq!(lines[4].value, "9.1 / 31.2 GB");
-        assert_eq!((lines[6].value.as_str(), lines[6].warn), ("12.5 / 15.9 GB", false));
-        assert!((lines[6].bar.unwrap() - 12_800.0 / 16_300.0).abs() < 1e-9);
-        assert_eq!(lines[7].value, "Claude Code is working in demo");
+        let rings = vitals(&full, Some((9_100, 32_000)));
+        assert_eq!(rings.iter().map(|r| r.name).collect::<Vec<_>>(), ["Context", "CPU", "RAM", "GPU", "VRAM"]);
+        assert_eq!(rings.iter().map(|r| r.short.as_str()).collect::<Vec<_>>(), ["28%", "7%", "9.1", "41%", "12.5"]);
+        assert_eq!(rings[0].full, "Context 9.1k of 32.0k tokens");
+        assert_eq!((rings[1].full.as_str(), rings[1].share), ("Processor 7%", Some(0.07)));
+        assert_eq!(rings[2].full, "Memory 9.1 of 31.2 GB");
+        assert_eq!(rings[4].full, "Video memory 12.5 of 15.9 GB");
+        assert!((rings[4].share.unwrap() - 12_800.0 / 16_300.0).abs() < 1e-9);
+        assert!(rings.iter().all(|r| !r.warn));
 
-        let nearly = Status { gpu_used_mb: Some(15_700), gpu_total_mb: Some(16_300), ..full.clone() };
-        let warned: Vec<&str> = readouts(&nearly, Some((30_000, 32_000)), "").iter().filter(|l| l.warn).map(|l| l.label).collect();
-        assert_eq!(warned, ["CONTEXT", "VRAM"]);
-        let resting = Status { resting: true, ..full.clone() };
-        assert_eq!((readouts(&resting, None, "")[0].value.as_str(), readouts(&resting, None, "")[0].warn), ("resting", true));
-        assert_eq!(readouts(&Status { model: None, ..full.clone() }, None, "")[0].label, "BRAIN");
+        let nearly = Status { gpu_used_mb: Some(15_700), gpu_total_mb: Some(16_300), ram_used_mb: Some(31_800), ..full.clone() };
+        let warned: Vec<&str> = vitals(&nearly, Some((30_000, 32_000))).iter().filter(|r| r.warn).map(|r| r.name).collect();
+        assert_eq!(warned, ["Context", "VRAM"]); // full memory is the system's business, not a warning of hers
 
-        // In the drawer they come in three groups, each kept together.
-        let groups: Vec<&str> = lines.iter().map(|l| group(l.label)).collect();
-        assert_eq!(groups, ["RUNNING ON", "RUNNING ON", "RUNNING ON", "MACHINE", "MACHINE", "MACHINE", "MACHINE", "ELSEWHERE"]);
-
-        // Missing or odd numbers leave the line out; nothing panics, no bar runs past its end.
-        let labels = |status: &Status, context| readouts(status, context, "  ").iter().map(|l| l.label).collect::<Vec<_>>();
-        assert_eq!(labels(&Status::default(), None), Vec::<&str>::new());
-        assert_eq!(labels(&Status { gpu_used_mb: Some(5), ram_used_mb: Some(5), ..Status::default() }, None), Vec::<&str>::new());
-        assert_eq!(labels(&Status { gpu_used_mb: Some(5), gpu_total_mb: Some(0), ram_used_mb: Some(1), ram_total_mb: Some(0), ..Status::default() }, Some((5, 0))), Vec::<&str>::new());
-        let over = readouts(&Status { gpu_used_mb: Some(u64::MAX), gpu_total_mb: Some(1), cpu_percent: Some(9000), ..Status::default() }, Some((u64::MAX, 1)), "");
-        assert!(over.iter().all(|l| l.bar.is_none_or(|bar| (0.0..=1.0).contains(&bar))));
+        // Always five: what is not known, or makes no sense, is an empty ring. Nothing runs past its end.
+        for (status, context) in [(Status::default(), None), (Status { gpu_used_mb: Some(5), ram_used_mb: Some(5), ..Status::default() }, None),
+                                  (Status { gpu_used_mb: Some(5), gpu_total_mb: Some(0), ram_used_mb: Some(1), ram_total_mb: Some(0), ..Status::default() }, Some((5, 0)))] {
+            let rings = vitals(&status, context);
+            assert_eq!(rings.len(), 5);
+            assert!(rings.iter().all(|r| r.share.is_none() && r.short == "–" && !r.warn && r.full.ends_with("not known yet")));
+        }
+        let over = vitals(&Status { gpu_used_mb: Some(u64::MAX), gpu_total_mb: Some(1), cpu_percent: Some(9000), ..Status::default() }, Some((u64::MAX, 1)));
+        assert!(over.iter().all(|r| r.share.is_none_or(|share| (0.0..=1.0).contains(&share))));
+        assert_eq!((over[1].short.as_str(), over[4].short.as_str(), over[0].short.as_str()), ("100%", "0.0", "100%"));
     }
+
+    #[test]
+    fn what_she_runs_on() {
+        let status = Status { model: Some(" qwen4 ".into()), ..Status::default() };
+        assert_eq!(runs_on(&status).as_deref(), Some("qwen4"));
+        assert_eq!(runs_on(&Status { resting: true, ..status.clone() }).as_deref(), Some("resting"));
+        assert_eq!(runs_on(&Status { model: Some("  ".into()), ..Status::default() }), None);
+        assert_eq!(runs_on(&Status::default()), None);
+    }
+
     #[test]
     fn the_facts_line_shows_only_what_is_known() {
         assert_eq!(facts_line(Some("Inkling 2 Mini"), Some(5.2), Some(369), "local"), "Inkling 2 Mini   5.2 s   71 tok/s   local");
