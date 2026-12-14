@@ -211,6 +211,14 @@ empty one when the session ends. The Courses page is a page like the others. Ver
 - Avatar: `Tab::Courses`, the line under the top bar.
 - `eval/`: cases for a teacher (below).
 
+## Long work (2026-12-14)
+
+A plan, and later a lesson or a measuring turn over long material, is asked for as long work
+(`LocalLLM.chat_long`): always streamed, given up on after 120 s without a piece or 10 minutes in all, never
+under the chat's 60 s timeout. Measured on a real course of 2.2 million characters: 90 s for the plan, the first
+piece after 10 s, the longest silence 40 s. Loading the model is a stage of its own before that clock starts.
+Every model call of part 2 uses the same request.
+
 ## What the probes showed (2026-12-14, Qwen4 on this machine)
 
 Three throwaway probes, on five pages of made-up notes with planted differences and on the owner's own notes

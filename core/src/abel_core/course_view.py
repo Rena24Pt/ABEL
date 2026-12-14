@@ -7,6 +7,7 @@ button of the workspace is a ``/course`` command.
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 from abel_core import course_plans, material
@@ -38,6 +39,10 @@ def workspace(agent: Any) -> dict[str, Any]:
             out["problem"] = clean(str(exc), 300)
             return out
         desk.opened, course, found = None, None, desk.courses.all()
+    if desk.working or desk.failed:
+        out["said"] = ""  # the status, or the failure's card, says it
+    if desk.failed and desk.failed[0] == desk.opened:
+        out["problem"] = ""
     out["courses"] = [{"id": c.id, "title": clean(c.title, 80), "goal": clean(c.goal, 200), "steps": c.steps, "files": c.files} for c in found]
     if course is None:
         return out
@@ -72,6 +77,10 @@ def workspace(agent: Any) -> dict[str, Any]:
         # What is counted is what the plan shows: its units (or, for a small course, its steps).
         "counted": "units" if large else "steps", "total": len(units), "done": sum(1 for unit in units if unit["state"] in DONE),
         "units": units, "working": bool(desk.working and desk.working[0] == course.id), "working_unit": desk.working[1] if desk.working else "",
+        # One status at a time: what it is doing now and for how long, or what went wrong last (to try again).
+        "stage": desk.stage if desk.working and desk.working[0] == course.id else "",
+        "elapsed": int(time.monotonic() - desk.since) if desk.working else 0,
+        "failed": {"unit": desk.failed[1], "why": clean(desk.problem, 300)} if desk.failed and desk.failed[0] == course.id and not desk.working else None,
         "draft": proposed, "teacher": "local",
     }  # fmt: skip
     return out
@@ -81,7 +90,7 @@ def create(agent: Any, title: str, goal: str, language: str, paths: list[str], p
     """The new-course dialog's one step: the course, its material, and (when asked) its plan begun.
     What goes wrong with a place is said and the course still stands; a bad title makes no course."""
     desk = course_plans.for_agent(agent)
-    desk.problem, desk.said = "", ""
+    desk.problem, desk.said, desk.failed = "", "", None
     log = agent.audit.log
     try:
         course = desk.courses.new(title, goal, language)
@@ -110,6 +119,6 @@ def create(agent: Any, title: str, goal: str, language: str, paths: list[str], p
         desk.problem = "The course is made. Its plan waits: a plan needs the local brain, awake."
         return
     try:
-        desk.start(agent.llm, desk.courses.get(course.id))
+        desk.start(agent.llm, desk.courses.get(course.id), course_plans.loader(agent))
     except CourseError as exc:
         desk.problem = str(exc)

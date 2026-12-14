@@ -47,6 +47,7 @@ pub const CSS: &str = "
 .abel-teach-row { padding: 9px 0; box-shadow: inset 0 1px 0 rgba(255,255,255,0.045); }
 .abel-teach-row.first { box-shadow: none; }
 .abel-teach-card { background-color: rgba(255,255,255,0.03); border-radius: 14px; padding: 16px 18px; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.06); }
+.abel-teach-card.failed { background-color: alpha(#e6b450, 0.06); box-shadow: inset 0 0 0 1px alpha(#e6b450, 0.3); }
 .abel-teach-card.accent { background-color: alpha(@abel_accent, 0.05); box-shadow: inset 0 0 0 1px alpha(@abel_accent, 0.22); }
 .abel-teach button.abel-teach-step { background: none; border: none; box-shadow: none; border-radius: 8px; padding: 5px 8px; min-height: 0; transition: background-color 140ms ease; }
 .abel-teach button.abel-teach-step:hover { background-color: rgba(255,255,255,0.045); }
@@ -133,10 +134,27 @@ pub struct Course {
     /// A plan is being made now.
     #[serde(default)]
     pub working: bool,
+    /// What it is doing: "loading" (the model is brought into memory) or "planning"; and for how many seconds.
+    #[serde(default)]
+    pub stage: String,
+    #[serde(default)]
+    pub elapsed: u64,
+    /// The plan that last could not be made, to try again.
+    #[serde(default)]
+    pub failed: Option<Failed>,
     #[serde(default)]
     pub draft: Option<Draft>,
     #[serde(default)]
     pub teacher: String,
+}
+
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Failed {
+    /// The unit whose steps were being planned; empty for the course's own plan.
+    #[serde(default)]
+    pub unit: String,
+    #[serde(default)]
+    pub why: String,
 }
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
@@ -269,6 +287,18 @@ pub fn dot_of(state: &str) -> Option<&'static str> {
         "to repair" => Some("repair"),
         _ => None,
     }
+}
+
+/// What she is doing about the plan, with how long it has taken: one line, counted on by the second.
+pub fn status(stage: &str, seconds: u64) -> String {
+    let what = if stage == "loading" { "Loading the model…" } else { "Making the plan…" };
+    let time = if seconds >= 60 { format!("{} min {:02} s", seconds / 60, seconds % 60) } else { format!("{seconds} s") };
+    format!("{what} {time}")
+}
+
+/// The command that tries a failed plan again.
+pub fn again_line(failed: &Failed) -> String {
+    if failed.unit.is_empty() { "/course plan".to_string() } else { format!("/course unit {}", failed.unit) }
 }
 
 /// A step of the plan by its key, among the units and their own steps.
@@ -457,8 +487,14 @@ fn list(ws: &Workspace, said: &str, tell: &Tell) -> gtk::Widget {
     scrolled(&column).upcast()
 }
 
+/// One line at most: what went wrong, else the answer to the button just pressed, else her last word.
+/// Nothing while a plan is at work or has failed: the status line or the failure's card says that.
 fn says(into: &gtk::Box, ws: &Workspace, said: &str) {
-    for (text, warn) in [(ws.problem.as_str(), true), (if ws.problem.is_empty() && said.is_empty() { ws.said.as_str() } else { "" }, false), (said, false)] {
+    if ws.open.as_ref().is_some_and(|course| course.working || course.failed.is_some()) {
+        return;
+    }
+    let line = if !ws.problem.is_empty() { (ws.problem.as_str(), true) } else if !said.is_empty() { (said, false) } else { (ws.said.as_str(), false) };
+    for (text, warn) in [line] {
         if !text.is_empty() {
             let line = label(text, "abel-teach-said", 90);
             if warn {
@@ -603,6 +639,23 @@ fn overview(ws: &Workspace, course: &Course, view: &View, said: &str, tell: &Tel
     stands.append(&words);
     column.append(&stands);
 
+    // A plan that could not be made: what happened, and the one thing to do about it.
+    if let (Some(failed), false) = (&course.failed, course.working) {
+        let card = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        card.add_css_class("abel-teach-card");
+        card.add_css_class("failed");
+        card.set_margin_top(12);
+        let words = gtk::Box::new(gtk::Orientation::Vertical, 3);
+        words.set_hexpand(true);
+        words.append(&label(if failed.unit.is_empty() { "The plan could not be made" } else { "That unit's steps could not be planned" }, "abel-teach-name", 60));
+        words.append(&label(if failed.why.is_empty() { "The model did not finish it." } else { &failed.why }, "abel-teach-text", 80));
+        card.append(&words);
+        let retry = run("Try again", Kind::Primary, None, again_line(failed), tell);
+        retry.set_valign(gtk::Align::Center);
+        card.append(&retry);
+        column.append(&card);
+    }
+
     // What moves it on.
     let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     actions.set_margin_top(12);
@@ -612,8 +665,20 @@ fn overview(ws: &Workspace, course: &Course, view: &View, said: &str, tell: &Tel
             let spin = gtk::Spinner::new();
             spin.start();
             actions.append(&spin);
-            actions.append(&label("She is working on the plan. With a lot of material it takes a minute or two.", "abel-teach-text", 80));
+            // One status, with its time counted here by the second (the core says when the stage moves on).
+            let line = label(&status(&course.stage, course.elapsed), "abel-teach-text", 60);
+            line.set_tooltip_text(Some("With a lot of material a plan takes a minute or two. It is given up on only if the model goes silent."));
+            let (weak, stage, since, from) = (line.downgrade(), course.stage.clone(), std::time::Instant::now(), course.elapsed);
+            glib::timeout_add_seconds_local(1, move || match weak.upgrade() {
+                Some(line) if line.is_mapped() || line.parent().is_some() => {
+                    line.set_text(&status(&stage, from + since.elapsed().as_secs()));
+                    glib::ControlFlow::Continue
+                }
+                _ => glib::ControlFlow::Break,
+            });
+            actions.append(&line);
         }
+        Next::MakePlan if course.failed.is_some() => {}
         Next::MakePlan => actions.append(&run("Make the plan", Kind::Primary, None, "/course plan".to_string(), tell)),
         Next::Accept | Next::Learn => {}
     }
@@ -1112,6 +1177,15 @@ mod tests {
         assert_eq!(progress(&course(r#"{"id": 1, "counted": "steps", "total": 9, "done": 0}"#)), "0 of 9 steps checked");
         let none = course(r#"{"id": 1}"#);
         assert_eq!((progress(&none).as_str(), share(&none)), ("No plan yet", 0.0));
+    }
+
+    #[test]
+    fn one_status_with_its_time_and_a_failed_plan_is_tried_again_the_same_way() {
+        assert_eq!((status("loading", 7).as_str(), status("planning", 48).as_str(), status("planning", 125).as_str()), ("Loading the model… 7 s", "Making the plan… 48 s", "Making the plan… 2 min 05 s"));
+        let failed = course(r#"{"id": 1, "failed": {"unit": "", "why": "The model went silent for 60 s, so I stopped waiting."}}"#);
+        assert_eq!(again_line(failed.failed.as_ref().unwrap()), "/course plan");
+        assert_eq!(again_line(&Failed { unit: "cloud".into(), why: String::new() }), "/course unit cloud");
+        assert_eq!(next(&course(r#"{"id": 1, "working": true, "stage": "loading", "elapsed": 3}"#)), Next::Wait);
     }
 
     #[test]

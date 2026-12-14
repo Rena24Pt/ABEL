@@ -1372,8 +1372,13 @@ class IpcServer:
 
         desk = course_plans.for_agent(self.agent)
         if link is None:
-            desk.tell = None
+            desk.tell = desk.changed = None
             return
+
+        def changed() -> None:
+            from abel_core import course_view  # noqa: PLC0415
+
+            link.send(course_view.workspace(self.agent))  # the model is loaded: now the plan
 
         def tell() -> None:
             from abel_core import course_view  # noqa: PLC0415
@@ -1381,8 +1386,9 @@ class IpcServer:
             link.send(course_view.workspace(self.agent))  # drawn when the workspace is up; otherwise she says so
             if getattr(self, "_page_shown", "") == "courses":
                 link.send(pages.as_message("courses", pages.build(self.agent, self.files, self._home(), "courses")))
-            link.send({"type": "teach_ready", "text": "The plan is ready to look at."})
+            link.send({"type": "teach_ready", "text": "The plan is ready to look at." if desk.draft is not None else "The plan could not be made. The Teach section says why."})
 
+        desk.changed = changed
         desk.tell = tell
 
     def _page(self, link: _Link, message: _PageGet) -> None:

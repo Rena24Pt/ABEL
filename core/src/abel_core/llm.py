@@ -16,6 +16,7 @@ from collections.abc import Callable
 import json
 import math
 import os
+import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -79,6 +80,30 @@ def sampling(path: Path | None) -> dict[str, float | int]:
 
 class LLMError(RuntimeError):
     """The model server failed to give a usable answer."""
+
+
+# Long work (a course's plan, a lesson): the answer may take minutes, so it is streamed and given up on
+# only when nothing has arrived for a while, or when it has gone on for longer than anything sensible.
+# Both can be set in the core's environment (ABEL_LLM_SILENCE_S, ABEL_LLM_LONG_CAP_S).
+LONG_SILENCE_S = 120.0  # the longest silence measured inside a real plan was 40 s (2026-12-14)
+LONG_CAP_S = 600.0
+
+
+def long_limits() -> tuple[float, float]:
+    """(seconds of silence, seconds in all) that long work is given."""
+
+    def read(name: str, default: float) -> float:
+        try:
+            value = float(os.environ.get(name, default))
+        except ValueError:
+            return default
+        return value if 5 <= value <= 7200 else default
+
+    return read("ABEL_LLM_SILENCE_S", LONG_SILENCE_S), read("ABEL_LLM_LONG_CAP_S", LONG_CAP_S)
+
+
+class _TooLong(Exception):
+    """A stream that went past its overall cap."""
 
 
 class LLMUnavailableError(LLMError):
@@ -295,6 +320,10 @@ class LocalLLM:
         except openai.APIStatusError as exc:
             raise LLMError(f"The model server returned an error (HTTP {exc.status_code}).") from exc
 
+        return self._plain(resp, model)
+
+    @staticmethod
+    def _plain(resp: Any, model: str) -> ChatReply:
         if not resp.choices:
             raise LLMUnavailableError("The model returned an empty reply.")
         choice = resp.choices[0]
@@ -319,17 +348,62 @@ class LocalLLM:
             completion_tokens=usage.completion_tokens if usage else None,
         )
 
+    def chat_long(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None,
+                  on_piece: Callable[[int], None] | None = None, silence_s: float | None = None, cap_s: float | None = None) -> ChatReply:  # fmt: skip
+        """One turn of long work. Always streamed, so that how long it takes in all does not matter:
+        it is given up on when nothing has arrived for ``silence_s``, or when it is still going after
+        ``cap_s``. ``on_piece`` is told the size of each piece (thinking, text or a tool call's
+        arguments) as it arrives: that it is alive, never what it says."""
+        quiet, cap = long_limits()
+        quiet, cap = silence_s or quiet, cap_s or cap
+        model = self._model()
+        extra: dict[str, Any] = {}
+        if tools:
+            extra = {"tools": tools, "tool_choice": "auto"}
+        fields = sampling(self.config.sampling_file)
+        if fields:
+            extra["extra_body"] = fields
+        minutes = f"{cap / 60:.0f} minutes" if cap >= 120 else f"{cap:.0f} s"
+        try:
+            try:
+                # The client's timeout counts between two arrivals, not the whole answer.
+                return self._streamed(model, messages, extra, lambda _piece: None, client=self._client.with_options(timeout=quiet),
+                                      deadline=time.monotonic() + cap, on_piece=on_piece)  # fmt: skip
+            except openai.APIStatusError as exc:
+                if exc.status_code not in _NO_STREAM_STATUSES:
+                    raise
+            # A server that will not stream: asked the plain way, with the whole cap to answer in.
+            return self._plain(self._client.with_options(timeout=cap).chat.completions.create(model=model, messages=messages, **extra), model)
+        except _TooLong:
+            raise LLMUnavailableError(f"The model was still writing after {minutes}, so I stopped it.") from None
+        except openai.APITimeoutError as exc:
+            raise LLMUnavailableError(f"The model went silent for {quiet:.0f} s, so I stopped waiting.") from exc
+        except openai.APIConnectionError as exc:
+            raise LLMUnavailableError(f"Lost the connection to the local model server at {self.config.base_url}.") from exc
+        except openai.APIStatusError as exc:
+            raise LLMError(f"The model server returned an error (HTTP {exc.status_code}).") from exc
+        except LLMError:
+            raise
+        except Exception as exc:  # the transport's own errors while a stream is read
+            if "timeout" in type(exc).__name__.casefold() or "timed out" in str(exc).casefold():
+                raise LLMUnavailableError(f"The model went silent for {quiet:.0f} s, so I stopped waiting.") from exc
+            raise LLMUnavailableError(f"Lost the connection to the local model server at {self.config.base_url}.") from exc
+
     def _streamed(self, model: str, messages: list[dict[str, Any]], extra: dict[str, Any], on_thought: Callable[[str], None],
-                  on_text: Callable[[str], None] | None = None) -> ChatReply:  # fmt: skip
+                  on_text: Callable[[str], None] | None = None, client: Any = None, deadline: float | None = None,
+                  on_piece: Callable[[int], None] | None = None) -> ChatReply:  # fmt: skip
         """The same request as a stream: pieces are put together again, and the thinking is told as it comes."""
-        stream = self._client.chat.completions.create(model=model, messages=messages, stream=True,
-                                                      stream_options={"include_usage": True}, **extra)  # fmt: skip
+        stream = (client or self._client).chat.completions.create(model=model, messages=messages, stream=True,
+                                                                  stream_options={"include_usage": True}, **extra)  # fmt: skip
         content: list[str] = []
         thinking: list[str] = []
         kept = 0
         calls: dict[int, dict[str, str]] = {}
         finish, said_model, usage, any_choice = None, "", None, False
         for chunk in stream:
+            if deadline is not None and time.monotonic() > deadline:
+                stream.close()
+                raise _TooLong
             usage = getattr(chunk, "usage", None) or usage
             said_model = getattr(chunk, "model", None) or said_model
             for choice in getattr(chunk, "choices", None) or []:
@@ -344,7 +418,11 @@ class LocalLLM:
                         thinking.append(piece)
                         kept += len(piece)
                     on_thought(piece)
+                    if on_piece is not None:
+                        on_piece(len(piece))
                 if isinstance(delta.content, str) and delta.content:
+                    if on_piece is not None:
+                        on_piece(len(delta.content))
                     content.append(delta.content)
                     if on_text is not None:
                         on_text(delta.content)
@@ -355,6 +433,8 @@ class LocalLLM:
                     if function is not None:
                         call["name"] += function.name or ""
                         call["arguments"] += function.arguments or ""
+                        if on_piece is not None and function.arguments:
+                            on_piece(len(function.arguments))
         if not any_choice:
             raise LLMUnavailableError("The model returned an empty reply.")
         return ChatReply(

@@ -432,3 +432,111 @@ def test_no_tool_reaches_the_courses_store() -> None:
     for info in pkgutil.iter_modules(tools.__path__):
         module = importlib.import_module(f"abel_core.tools.{info.name}")
         assert "courses" not in vars(module) and "course_plans" not in vars(module) and "material" not in vars(module), info.name
+
+
+# --- long plans: asked as long work, a loading stage first, one status at a time ---------------------------
+
+
+class LongModel(Model):
+    """A model with the long-work request: the planner must use it, never the chat's own timeout."""
+
+    def __init__(self, *answers) -> None:
+        super().__init__(*answers)
+        self.long = 0
+
+    def chat(self, messages, tools=None, **_):  # noqa: ANN001
+        raise AssertionError("a plan is long work: it must not go through the chat's timeout")
+
+    def chat_long(self, messages, tools=None, **_):  # noqa: ANN001
+        self.long += 1
+        return Model.chat(self, messages, tools)
+
+
+def test_a_plan_is_asked_as_long_work(store: Courses, policy: Policy, home: Path) -> None:
+    course = store.get(filled(store, policy, home))
+    model = LongModel(GOOD)
+    assert len(course_plans.propose(model, store, course).steps) == 3 and model.long == 1
+
+
+def test_the_model_is_loaded_first_and_the_clock_starts_after(store: Courses, policy: Policy, home: Path) -> None:
+    import threading
+
+    course = store.get(filled(store, policy, home))
+    desk = course_plans.Desk(store)
+    stages, release = [], threading.Event()
+    desk.changed = lambda: stages.append((desk.stage, desk.since))
+
+    def load() -> None:
+        stages.append((desk.stage, desk.since))
+        release.wait(5)
+
+    desk.start(LongModel(GOOD), course, None, load)
+    began = desk.since
+    assert desk.stage == "loading" and desk.working == (course.id, "")
+    release.set()
+    desk.wait()
+    assert [stage for stage, _ in stages] == ["loading", "planning"] and stages[1][1] >= began  # a new clock for the plan itself
+    assert desk.stage == "" and desk.draft is not None and desk.failed is None and desk.problem == ""
+
+
+def test_a_plan_that_fails_says_why_once_and_can_be_tried_again(tmp_path: Path, policy: Policy, home: Path) -> None:
+    from abel_core import course_view
+    from abel_core.llm import LLMUnavailableError
+
+    class Silent(LongModel):
+        def chat_long(self, messages, tools=None, **_):  # noqa: ANN001
+            raise LLMUnavailableError("The model went silent for 60 s, so I stopped waiting.")
+
+    agent = _Agent(tmp_path, policy, Silent())
+    run(agent, "/course new Kerberos | Explain a login")
+    run(agent, f"/course add {home / 'notes'}")
+    told = []
+    desk = course_plans.for_agent(agent)
+    desk.tell = lambda: told.append(desk.draft is not None)
+    assert "Working on the plan" in run(agent, "/course plan")
+    desk.wait()
+    shown = course_view.workspace(agent)
+    # One status: the failure, with what to try again; no "working" line, no second sentence beside it.
+    assert shown["open"]["failed"] == {"unit": "", "why": "The model went silent for 60 s, so I stopped waiting."}
+    assert (shown["open"]["working"], shown["open"]["stage"], shown["said"], shown["problem"], told) == (False, "", "", "", [False])
+    # Tried again with a model that answers: the failure is gone while it works, and after.
+    agent.llm = LongModel(GOOD)
+    run(agent, "/course plan")
+    working = course_view.workspace(agent)["open"]
+    assert working["failed"] is None
+    desk.wait()
+    after = course_view.workspace(agent)
+    assert after["open"]["failed"] is None and after["open"]["draft"] is not None and after["open"]["stage"] == "" and after["problem"] == ""
+
+
+def test_the_loader_is_only_for_a_server_that_can_load_a_model_not_in_memory() -> None:
+    class Models:
+        can_load = True
+
+        def __init__(self) -> None:
+            self.asked = []
+
+        def switch(self, name):  # noqa: ANN001
+            self.asked.append(name)
+
+    class Llm:
+        loaded = False
+
+        def is_loaded(self) -> bool:
+            return self.loaded
+
+        def _model(self) -> str:
+            return "qwen4"
+
+    class Agent:
+        llm, models = Llm(), Models()
+
+    agent = Agent()
+    load = course_plans.loader(agent)
+    assert load is not None
+    load()
+    assert agent.models.asked == ["qwen4"]
+    agent.llm.loaded = True
+    assert course_plans.loader(agent) is None
+    agent.llm.loaded, agent.models.can_load = False, False
+    assert course_plans.loader(agent) is None

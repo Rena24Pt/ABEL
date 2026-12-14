@@ -60,7 +60,10 @@ class Desk:
     courses: Courses
     opened: int | None = None
     working: tuple[int, str] | None = None  # (course, unit) being planned
-    since: float = 0.0
+    since: float = 0.0  # when the stage it is in began
+    stage: str = ""  # "loading" (the model is being brought into memory) or "planning"; "" when idle
+    failed: tuple[int, str] | None = None  # the planning that last went wrong, to be tried again
+    changed: Callable[[], None] | None = None  # set by the socket server: the stage moved on
     draft: Draft | None = None
     problem: str = ""
     said: str = ""  # one line about what just happened, for the page
@@ -82,7 +85,7 @@ class Desk:
         """Forget the proposal, and the result of a planning still at work."""
         had = self.draft is not None or self.working is not None
         self._run += 1
-        self.draft, self.working = None, None
+        self.draft, self.working, self.stage = None, None, ""
         return had
 
     def accept(self) -> Draft:
@@ -93,17 +96,34 @@ class Desk:
         self.draft = None
         return draft
 
-    def start(self, llm: Any, course: Course, unit: Step | None = None) -> None:
-        """Begin planning ``course`` (or one unit of it) beside the conversation."""
+    def start(self, llm: Any, course: Course, unit: Step | None = None, load: Callable[[], None] | None = None) -> None:
+        """Begin planning ``course`` (or one unit of it) beside the conversation. ``load`` brings the
+        model into memory when it is not there (it returns when it is): that wait is a stage of its
+        own, and the time a plan is given starts only after it."""
         if self.working is not None:
             raise CourseError("exists", "A plan is being made already.")
         self._run += 1
         run = self._run
-        self.working, self.since, self.draft, self.problem = (course.id, unit.key if unit else ""), time.monotonic(), None, ""
+        began = time.monotonic()
+        self.working, self.since, self.draft, self.problem, self.said, self.failed = (course.id, unit.key if unit else ""), began, None, "", "", None
+        self.stage = "loading" if load is not None else "planning"
+
+        def moved(stage: str) -> None:
+            if run != self._run:
+                return
+            self.stage, self.since = stage, time.monotonic()
+            if self.changed is not None:
+                try:
+                    self.changed()
+                except Exception:
+                    pass
 
         def work() -> None:
             draft, problem, outcome = None, "", "ok"
             try:
+                if load is not None:
+                    load()
+                    moved("planning")
                 draft = propose(llm, self.courses, course, unit)
             except CourseError as exc:
                 problem, outcome = str(exc), exc.code
@@ -111,10 +131,11 @@ class Desk:
                 problem, outcome = _server_problem(exc), "model_error"
             if run != self._run:  # dropped meanwhile
                 return
-            self.working, self.draft, self.problem = None, draft, problem
+            self.working, self.draft, self.problem, self.stage = None, draft, problem, ""
+            self.failed = None if draft is not None else (course.id, unit.key if unit else "")
             if self.log is not None:
                 self.log("course_plan", course=course.id, unit=bool(unit), outcome=outcome, steps=len(draft.steps) if draft else 0,
-                         seconds=round(time.monotonic() - self.since, 1), asked_again=bool(draft and draft.asked_again))  # fmt: skip
+                         seconds=round(time.monotonic() - began, 1), asked_again=bool(draft and draft.asked_again))  # fmt: skip
             if self.tell is not None:
                 try:
                     self.tell()
@@ -129,6 +150,35 @@ def _server_problem(exc: Exception) -> str:
     from abel_core.llm import LLMError  # noqa: PLC0415
 
     return str(exc)[:200] if isinstance(exc, LLMError) else "The model could not be asked for the plan."
+
+
+def loader(agent: Any) -> Callable[[], None] | None:
+    """What brings the local model into memory before a plan, or None when it is there already (or
+    this server loads by itself and cannot be asked to)."""
+    llm, models = getattr(agent, "llm", None), getattr(agent, "models", None)
+    try:
+        if llm is None or models is None or not getattr(models, "can_load", False) or llm.is_loaded():
+            return None
+    except Exception:
+        return None
+
+    def load() -> None:
+        from abel_core.llm import LLMUnavailableError  # noqa: PLC0415
+
+        try:
+            models.switch(llm._model())  # the model a question would bring back: this brain's own, else the last one
+        except LLMUnavailableError:
+            raise
+        except Exception as exc:
+            raise LLMUnavailableError(f"The model could not be loaded: {str(exc)[:160]}") from exc
+
+    return load
+
+
+def _ask(llm: Any, messages: list[dict[str, Any]]) -> Any:
+    """A plan takes a minute or more: asked as long work (streamed, see ``LocalLLM.chat_long``)."""
+    long = getattr(llm, "chat_long", None)
+    return long(messages, tools=[store.PLAN_TOOL]) if long is not None else llm.chat(messages, tools=[store.PLAN_TOOL])
 
 
 def _rules(course: Course, has_material: bool, shape: str) -> str:
@@ -171,7 +221,7 @@ def propose(llm: Any, courses: Courses, course: Course, unit: Step | None = None
     again = False
     for attempt in (1, 2):
         try:
-            steps, notes = store.checked(_proposal(llm.chat(messages, tools=[store.PLAN_TOOL])), outline, within)
+            steps, notes = store.checked(_proposal(_ask(llm, messages)), outline, within)
             if not store.mostly_a_chain(steps) or attempt == 2:
                 return Draft(course.id, unit.key if unit else "", steps, time.monotonic() - started, again, notes)
             reason = AGAIN_CHAIN

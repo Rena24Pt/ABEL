@@ -172,3 +172,120 @@ def test_slow_model_is_reported_as_a_timeout_not_a_lost_connection(fake_server, 
     llm = LocalLLM(LLMConfig(base_url=f"http://{host}:{port}/v1", timeout_s=0.5, model="m"))
     with pytest.raises(LLMUnavailableError, match="did not answer"):
         llm.chat([{"role": "user", "content": "hi"}])
+
+
+# --- long work: streamed, given up on only after silence or the overall cap ---------------------------
+
+
+class _Streaming(BaseHTTPRequestHandler):
+    """A server that writes a tool call's arguments piece by piece, waiting ``gaps[i]`` before piece i."""
+
+    gaps: list[float] = []
+    refuses_streams = False
+
+    def log_message(self, *args) -> None:
+        pass
+
+    def do_GET(self) -> None:
+        data = json.dumps({"object": "list", "data": [{"id": "m", "object": "model"}]}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_POST(self) -> None:
+        req = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+        call = {"index": 0, "id": "c1", "type": "function", "function": {"name": "course_plan", "arguments": ""}}
+        if not req.get("stream") or self.refuses_streams:
+            status = 200 if not req.get("stream") else 400
+            call["function"]["arguments"] = "".join(str(n) for n in range(len(self.gaps)))
+            body = {"id": "x", "object": "chat.completion", "created": 0, "model": "m",
+                    "choices": [{"index": 0, "finish_reason": "tool_calls", "message": {"role": "assistant", "content": None, "tool_calls": [call]}}]}
+            data = json.dumps(body if status == 200 else {"error": {"message": "no streams"}}).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+
+        def piece(delta: dict, finish: str | None = None) -> None:
+            chunk = {"id": "x", "object": "chat.completion.chunk", "created": 0, "model": "m", "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+            self.wfile.write(b"data: " + json.dumps(chunk).encode() + b"\n\n")
+            self.wfile.flush()
+
+        try:
+            piece({"role": "assistant", "tool_calls": [call]})
+            for n, gap in enumerate(self.gaps):
+                time.sleep(gap)
+                piece({"tool_calls": [{"index": 0, "function": {"arguments": str(n)}}]})
+            piece({}, "tool_calls")
+            self.wfile.write(b"data: [DONE]\n\n")
+        except OSError:
+            pass  # the client gave up: that is what some of these tests are about
+
+
+@pytest.fixture
+def streaming():
+    server = HTTPServer(("127.0.0.1", 0), _Streaming)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield server
+    server.shutdown()
+
+
+def _long(server) -> LocalLLM:
+    host, port = server.server_address
+    # The chat's own timeout is far shorter than the answers below take: long work must not use it.
+    return LocalLLM(LLMConfig(base_url=f"http://{host}:{port}/v1", timeout_s=0.3, model="m"))
+
+
+def test_long_work_that_answers_slowly_but_steadily_succeeds(streaming, monkeypatch):
+    # In the time scale of the test: an answer taking 3 s, with a chat timeout of 0.3 s and 1 s of silence
+    # allowed (in real use: 90 s of steady writing against 60 s of silence).
+    monkeypatch.setattr(_Streaming, "gaps", [0.15] * 20)
+    sizes: list[int] = []
+    started = time.monotonic()
+    reply = _long(streaming).chat_long([{"role": "user", "content": "plan"}], tools=[{"type": "function", "function": {"name": "course_plan"}}],
+                                       on_piece=sizes.append, silence_s=1.0, cap_s=30.0)  # fmt: skip
+    assert time.monotonic() - started > 2.5
+    assert reply.tool_calls[0].name == "course_plan" and reply.tool_calls[0].arguments == "".join(str(n) for n in range(20))
+    assert len(sizes) == 20 and all(size > 0 for size in sizes)
+
+
+def test_long_work_that_goes_silent_fails_with_a_clear_message(streaming, monkeypatch):
+    monkeypatch.setattr(_Streaming, "gaps", [0.05, 0.05, 5.0, 0.05])
+    started = time.monotonic()
+    with pytest.raises(LLMUnavailableError, match=r"went silent for 1 s"):
+        _long(streaming).chat_long([{"role": "user", "content": "plan"}], silence_s=1.0, cap_s=30.0)
+    assert time.monotonic() - started < 3.0  # after the silence, not after the server's own time
+
+
+def test_long_work_is_stopped_at_its_overall_cap(streaming, monkeypatch):
+    monkeypatch.setattr(_Streaming, "gaps", [0.1] * 60)
+    started = time.monotonic()
+    with pytest.raises(LLMUnavailableError, match="still writing after 1 s"):
+        _long(streaming).chat_long([{"role": "user", "content": "plan"}], silence_s=0.8, cap_s=1.0)
+    assert time.monotonic() - started < 3.0
+
+
+def test_long_work_asks_a_server_that_will_not_stream_the_plain_way(streaming, monkeypatch):
+    monkeypatch.setattr(_Streaming, "gaps", [0.0] * 4)
+    monkeypatch.setattr(_Streaming, "refuses_streams", True)
+    reply = _long(streaming).chat_long([{"role": "user", "content": "plan"}], silence_s=1.0, cap_s=10.0)
+    assert reply.tool_calls[0].arguments == "0123"
+
+
+def test_the_limits_of_long_work_can_be_set_and_nonsense_is_ignored(monkeypatch):
+    from abel_core import llm as llm_module
+
+    assert llm_module.long_limits() == (120.0, 600.0)
+    monkeypatch.setenv("ABEL_LLM_SILENCE_S", "90")
+    monkeypatch.setenv("ABEL_LLM_LONG_CAP_S", "1200")
+    assert llm_module.long_limits() == (90.0, 1200.0)
+    monkeypatch.setenv("ABEL_LLM_SILENCE_S", "soon")
+    monkeypatch.setenv("ABEL_LLM_LONG_CAP_S", "0")
+    assert llm_module.long_limits() == (120.0, 600.0)

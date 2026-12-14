@@ -582,6 +582,11 @@ plans one unit's own steps from its text.
 stay where they are). The log records that a course was made or planned, with counts, never its goal,
 titles or text.
 
+A plan is long work: with a lot of material it takes a minute or two. It is given up on only when the model
+has been silent for two minutes, or is still writing after ten (`ABEL_LLM_SILENCE_S` and `ABEL_LLM_LONG_CAP_S`
+in the core's environment change these, in seconds). If the model is not in memory it is loaded first, and
+that wait does not count. A plan that fails says why and offers "Try again".
+
 ## Rest
 
 Rest mode: while you play, ABEL gives the graphics card back.
