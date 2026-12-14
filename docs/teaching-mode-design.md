@@ -1,0 +1,242 @@
+# Teaching mode: design
+
+Status: approved by the owner (2026-12-14), with the changes folded in below. Not built yet: the probe comes
+first, and its results are shown to the owner before anything else is built.
+
+## What it is
+
+ABEL teaches a subject towards a goal the owner states ("understand Kerberos well enough to explain a golden
+ticket attack", "pass the networks exam in January"). She finds where the owner's understanding ends, lays out
+the steps from there to the goal, teaches each step as predict, explain, check, and repairs a confusion before
+building on it. Practice is a separate kind of session. What was taught is kept as plain statements the owner
+can read, not as a rating of the owner.
+
+The idea comes from LearnHarness (AGPL-3.0). Only the idea is taken: none of its code or prompts.
+
+## Why it needs a design first
+
+Three things make it more than a prompt:
+
+1. **A local model forgets the plan and drifts.** If the model is trusted to remember where the course is, a
+   long course falls apart. So the course lives in the core as data, and the core tells the model on every turn
+   where it is and what this turn is for.
+2. **A local model gets facts wrong.** Teaching from a model's memory teaches its mistakes with confidence. So
+   a course is taught from material the owner gives it wherever there is some, and says plainly when there is
+   none.
+3. **It keeps a record of what the owner knows and does not know.** That is personal, and a cloud teacher
+   would be sent it.
+
+## Rules
+
+1. **The core holds the course; the model holds the words.** The plan, the current step, the phase of the
+   lesson and every record are data in the core. The model never decides on its own which step comes next: it
+   reports what happened in a turn through one typed tool, and fixed rules in the core move the course on.
+2. **A lesson has no desktop tools.** While a lesson or practice session is open, the teaching brain is offered
+   only the course's own tools (below). It cannot open, write, commit, remember, send or escalate. Course
+   material is read as data (principle 6): the most a hostile PDF could do is spoil that course's plan, which
+   the owner sees and can undo.
+3. **The course tools write only into the course.** They change the plan, the step states and the records of
+   the open course, nothing else on the machine. They do not ask with a card each time (a card per teaching
+   turn would make lessons unusable); instead every change is shown in the chat as one line, listed on the
+   course's page and can be undone there. The first plan of a course is the exception: it is shown and needs
+   the owner's yes.
+4. **Material goes through the permission engine.** A file is added by the owner's command, read under the
+   usual allowed and denied places, and a file in a local-only folder marks the course local-only: such a
+   course cannot be taught by a brain that is not on this machine.
+5. **A cloud teacher is the owner's choice per course, and asks.** Choosing a brain that is not on this
+   machine shows a card saying what it will be sent on every turn: the goal, the plan, the records, the pages
+   of material in use and the owner's answers. It follows that brain's own trust profile and budget.
+   A course can also be set to **"cloud for the plan only"**: a stronger brain makes the plan (it is sent the
+   goal, what the measuring found and the material's outline, after the same card), and the local brain
+   teaches every lesson. A local-only course cannot use either.
+6. **Records are statements, not grades.** A record is a proposition ("a TGT is encrypted with the krbtgt
+   key"), a chain of reasoning in order, or a confusion and whether it was repaired. A step's state is what
+   happened to it (reached, taught, checked on a date, to repair), never a score.
+7. **Nothing is kept that the owner cannot see.** One page shows everything of a course; any record can be
+   removed; deleting a course deletes its records and sessions.
+8. **The audit log gets events and sizes**, as everywhere: a session started, a step checked, a record added
+   (its kind and length), never the text of a record, an answer or the material.
+
+## A course
+
+| Part | What it is |
+|---|---|
+| Goal | One or two sentences, the owner's words. |
+| Material | Files the owner added: PDF, Markdown, plain text, images. Optional. |
+| Plan | Up to 40 steps. Each has a title, one line on why it is needed, and the steps it needs first. |
+| Step state | not reached, measuring, teaching, checked (with the date), to repair. |
+| Records | Propositions, chains, confusions; each belongs to a step. Up to 400 per course, 300 characters each. |
+| Sessions | Saved chats of the course: lessons and practice sessions. |
+| Teacher | The brain that teaches it. The local one unless the owner chooses another; or another brain for the plan only. |
+| Predict | Whether lessons start each step with a prediction. On unless the owner switches it off for this course. |
+
+Stored in `<state>/abel/courses.db` (SQLite, mode 600, secure delete), like the saved chats. Up to 30 courses.
+A course's sessions are ordinary saved chats in a folder of the course's name, so opening, renaming, the
+summary of older turns and deletion work as they do today.
+
+## How a course starts
+
+1. `/course new` asks for a title and the goal. Material can be added now or later.
+2. **Measuring.** She asks short questions that work backwards from the goal: can the owner already do the
+   goal itself, then what it rests on, then what that rests on, until the answers are solid. Free answers,
+   typed or spoken; "I don't know" is an answer. At most 12 questions.
+3. **The plan.** From what she found she proposes the steps from where the owner stands to the goal. It is
+   shown as a card and on the page; the owner says yes, or says what to change.
+4. The first lesson starts at the first step whose needed steps are all checked.
+
+## A lesson
+
+The core picks the step: the first that is not checked and whose needed steps are. Each step goes through
+three phases, and the core tells the model which one this turn is:
+
+| Phase | What she does | What ends it |
+|---|---|---|
+| Predict | Asks what the owner expects before explaining ("what would happen if …?"). No teaching yet. | Any answer. |
+| Explain | Explains the step, from the material when there is some (naming the page), tied to what the owner predicted. Short. | The owner says go on, or asks questions first. |
+| Check | Asks for an explanation in the owner's own words, or a small problem. Never yes/no. | Her judgement of the answer. |
+
+After a check the model reports one of three outcomes, and the rule that follows is the core's:
+
+- **Understood:** the step is checked, its propositions are recorded, the next step is picked.
+- **Partly:** she says exactly what is missing from the answer (never only "almost"), explains that part
+  another way and checks again (at most twice, then it counts as a confusion).
+- **Confused:** the confusion is recorded, the step is marked to repair, and the lesson goes back to the
+  needed step the confusion points to, or to a new small step inserted before this one. Nothing that needs
+  this step is taught until it is checked.
+
+The owner can always say "stop", "skip this" (the step is marked skipped by the owner, not checked), "I know
+this" (she checks it at once, without teaching), "no prediction" (this step starts at the explanation; for
+easy steps and revision), or ask anything on the side.
+
+**The owner's word beats her judgement.** Right after a check the owner can say "I disagree, that was right"
+or "that was wrong": the outcome is changed at once, by the core, without arguing (the record keeps that the
+owner decided it). The same can be done later on the course's page.
+
+**What is not in the material is said to be so.** When she explains something the course's material does not
+contain, she says it in one short line ("This isn't in your notes; it's from my own knowledge, so double-check
+it").
+
+## Practice
+
+A separate session (`/course practice`), never mixed into a lesson, and it teaches nothing new.
+
+- The core picks from the checked steps: those checked longest ago first, and those that had a confusion.
+- She sets a problem that is not the one from the lesson: other numbers, another setting, or two steps
+  combined.
+- **Hints by level.** "Hint" gives a nudge; again, where to look; a third time, the first step worked out.
+  The core counts the level and tells the model which kind to give, so a hint never becomes the solution.
+- Solved without a hint keeps the step checked with today's date. Not solved, or solved only at the third
+  hint, marks it to repair: the next lesson starts there.
+
+## The course's tools
+
+Offered only inside a session of a course, and only these:
+
+| Tool | Level | What it does |
+|---|---|---|
+| `read_material(name, pages)` | read | Text of some pages of one of the course's files; at most 24,000 characters a call. |
+| `course_plan(steps)` | change | Proposes the plan, or a change to it. The first plan asks; a later change is shown as a line. |
+| `lesson_note(step, phase, outcome, record, confusion)` | change | What happened in this turn: the phase that ended, the outcome of a check, a proposition or chain to keep, a confusion found. |
+| `practice_note(step, solved, hints)` | change | How a practice problem ended. |
+
+Each has a strict Pydantic model, limits, and tests with hostile input, as every tool. `lesson_note` is
+refused when it does not fit where the course is (a check reported for a step that was never explained).
+
+## Material
+
+- `/course add PATH` adds a file: PDF, `.md`, `.txt`, PNG, JPEG or WebP. At most 20 files a course, 50 MB each.
+- A PDF's text is taken out with `pdftotext` (from poppler, already installed; run as an argument list with a
+  time limit), page by page, and kept in the course's store. A scanned PDF with no text is refused with a
+  plain message. No new Python dependency.
+- When the plan is made she reads the table of contents and first pages and notes which pages serve which
+  step. In a lesson the pages for the step are put into the prompt, within a budget of the context; she can
+  ask for more with `read_material`.
+- An image is shown only to a brain that can look at images (today: cloud brains with that switched on).
+  With the local brain an image is listed but not used, and the page says so.
+- **A course with no material is allowed and labelled:** "taught from the model's own knowledge: check
+  important facts". For such a course she recommends adding material or a stronger teacher.
+
+## Where it shows
+
+- **Library section, a third page "Courses":** the list of courses; an opened course shows its goal, the plan
+  as steps with a light each and "needs: …" under them, the records by step, the material, the sessions, and
+  buttons Continue the lesson, Practice, Add material, Export, Delete.
+- **In the chat during a session:** a quiet line under the top bar: the course, the step and the phase
+  ("Kerberos · Ticket-granting tickets · check"). A change to the plan or a new record shows as one small
+  line in the conversation.
+- **By voice:** answers can be spoken with the talk key as today. Nothing new is built for voice.
+- **Leaving:** `/course stop`, opening another chat, or `/clear` ends the session; the course keeps its place.
+
+## Commands
+
+`/course` (list) · `new` · `open N` · `lesson` · `practice` · `stop` · `add PATH` · `plan` (show it) ·
+`teacher BRAIN` · `forget RECORD` · `export` · `delete N`. The page's buttons are these commands.
+
+`/course export` writes the plan and the records as one Markdown file. Into the notes vault it follows the
+vault's rule: only on this command, with a card showing the path, never overwriting.
+
+## Protocol
+
+One new message, core to avatar: `lesson` {course, step, phase, kind} for the line under the top bar, and an
+empty one when the session ends. The Courses page is a page like the others. Version 15.
+
+## Pieces
+
+- `core/src/abel_core/courses.py`: the store and the rules (which step is next, what an outcome does, the
+  hint level), all pure and tested without a model.
+- `core/src/abel_core/tools/course.py`: the four tools.
+- `core/src/abel_core/material.py`: adding a file, `pdftotext`, pages.
+- `core/src/abel_core/teaching.md` + a few lines in `agent.py`: the teaching rules given to the model in
+  place of the everyday persona's working rules (her manner stays), and what this turn is for.
+- `course_commands.py`, the page in `pages.py`, the `lesson` message in `ipc.py`.
+- Avatar: `Tab::Courses`, the line under the top bar.
+- `eval/`: cases for a teacher (below).
+
+## Does the local model manage it? (to be measured first)
+
+Before anything is built, a throwaway probe with Qwen4 on a short fixed course with material:
+
+- Does it stay in the phase it is told (no explaining during predict)?
+- Does it judge a check answer as a careful reader would (ten prepared answers: right, wrong, half right,
+  right words with a wrong idea behind them)?
+- Does it report through `lesson_note` every time, with the right outcome?
+- Does it stay with the material where the material and its memory differ (two planted differences)?
+- Does it say so, in one line, when it explains something the material does not contain?
+- **The plan** (the hardest part): from a fixed goal and material, are the steps right, in a sensible order,
+  with no needed step missing?
+- **Measuring:** against learners whose knowledge is fixed beforehand, do its questions find where the
+  understanding really ends?
+- When it judges an answer "partly", does it name exactly what is missing?
+
+If it fails a point, that point is redesigned (more is taken off the model), or the design says honestly that
+teaching needs a stronger brain. These cases then become the eval set for teachers, run for any brain.
+
+## Build order
+
+0. The probe.
+1. The store, `/course` commands, material, the Courses page (a course with a plan written by her, no lessons
+   yet).
+2. Measuring and lessons.
+3. Practice with hints.
+4. Export, the line in the chat's top bar, polish.
+
+Each part is usable alone and ends with tests, a review of the result on screen, and the owner's look.
+
+## Not in this design
+
+- Spaced repetition by a fixed schedule (practice simply prefers what was checked longest ago).
+- A drawn graph of the plan (a list with "needs" first; a drawing can come later).
+- Several learners, sharing a course, or importing somebody's course.
+- Making flashcards, or a link to Anki.
+- Reading scanned PDFs (OCR).
+- Later, not now (the owner): an optional exam date per course, which practice uses to choose what comes
+  first.
+
+## Decisions (the owner, 2026-12-14)
+
+1. Course tools run without a card per turn; the first plan asks, every change is shown and can be undone.
+2. No desktop tools during a lesson.
+3. The local brain teaches by default; any other brain per course after a card; and the option "cloud for the
+   plan only". Local-only material blocks both.
+4. Records stay in ABEL's own store and go to the vault only on the export command.
+5. A course with no material is allowed, with its label.
