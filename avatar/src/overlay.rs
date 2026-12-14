@@ -68,6 +68,18 @@ impl Colour {
     }
 }
 
+/// A colour part of the way from one to another (`share` 0 is the first, 1 the second).
+pub fn mixed(from: (f32, f32, f32), to: (f32, f32, f32), share: f32) -> (f32, f32, f32) {
+    let share = if share.is_finite() { share.clamp(0.0, 1.0) } else { 1.0 };
+    (from.0 + (to.0 - from.0) * share, from.1 + (to.1 - from.1) * share, from.2 + (to.2 - from.2) * share)
+}
+
+/// A colour as `#rrggbb`.
+pub fn hex(colour: (f32, f32, f32)) -> String {
+    let part = |share: f32| (share.clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!("#{:02x}{:02x}{:02x}", part(colour.0), part(colour.1), part(colour.2))
+}
+
 /// How loaded the machine is, as the core reports it (each number may be missing).
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Load {
@@ -143,5 +155,17 @@ mod tests {
         assert_eq!(readout(Load { vram_mb: Some((1200, 16300)), ram_mb: Some((1, 0)), ..Load::default() }), ["VRAM 1.2/16G"]);
         assert_eq!(readout(Load::default()), Vec::<String>::new());
         assert!(readout(all).iter().all(|line| line.chars().count() <= 24)); // it fits under her
+    }
+
+    #[test]
+    fn a_colour_on_its_way_starts_at_the_first_and_ends_at_the_second() {
+        let (green, blue) = (Colour::Green.rgb(), Colour::Blue.rgb());
+        assert_eq!(mixed(green, blue, 0.0), green);
+        assert_eq!(mixed(green, blue, 1.0), blue);
+        assert_eq!(mixed(green, blue, 7.0), blue);
+        assert_eq!(mixed(green, blue, f32::NAN), blue); // never stuck on the way
+        let half = mixed((0.0, 0.0, 1.0), (1.0, 0.0, 0.0), 0.5);
+        assert_eq!(hex(half), "#800080");
+        assert_eq!(hex((2.0, -1.0, 0.5)), "#ff0080");
     }
 }

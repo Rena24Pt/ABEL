@@ -86,16 +86,16 @@ impl Trail {
         self.started.map_or(0.0, |started| (now - started).max(0.0))
     }
 
-    /// The fold's title under a finished answer: "How she got there · 4 s · 3 steps".
+    /// Beside the fold's title under a finished answer: "4 s, 3 steps".
     pub fn summary(&self) -> String {
         let count = self.steps.len();
-        format!("How she got there · {} · {count} step{}", span(self.seconds(self.latest)), if count == 1 { "" } else { "s" })
+        format!("{}, {count} step{}", span(self.seconds(self.latest)), if count == 1 { "" } else { "s" })
     }
 
     /// The live card while she works: its heading and the end of the newest thought.
     pub fn live(&self, now: f64) -> (String, String) {
         let heading = match self.steps.last() {
-            Some(Step::Tool { tool, .. }) => format!("Working… {} · after {}", span(self.seconds(now)), tool),
+            Some(Step::Tool { tool, .. }) => format!("Working… {}, after {}", span(self.seconds(now)), tool),
             _ => format!("Thinking… {}", span(self.seconds(now))),
         };
         let newest = self.steps.iter().rev().find_map(|step| match step {
@@ -130,12 +130,12 @@ pub fn span(seconds: f64) -> String {
     }
 }
 
-/// One step as a heading for the timeline: ("Thought · 2 s", its text) or ("read_file · path: ~/a · 250 ms", "").
+/// One step as a heading for the timeline: ("Thought, 2 s", its text) or ("read_file   path: ~/a   250 ms", "").
 pub fn worded(step: &Step) -> (String, String, bool) {
     match step {
         // (A thought that came in one piece has no length worth saying.)
         Step::Thought { text, seconds } if *seconds < 0.05 => ("Thought".to_string(), text.trim().to_string(), true),
-        Step::Thought { text, seconds } => (format!("Thought · {}", span(*seconds)), text.trim().to_string(), true),
+        Step::Thought { text, seconds } => (format!("Thought, {}", span(*seconds)), text.trim().to_string(), true),
         Step::Tool { tool, about, ok, ms } => {
             let mut parts = vec![tool.clone()];
             if !about.is_empty() {
@@ -145,7 +145,7 @@ pub fn worded(step: &Step) -> (String, String, bool) {
             if !ok {
                 parts.push("did not work".to_string());
             }
-            (parts.join(" · "), String::new(), *ok)
+            (parts.join("   "), String::new(), *ok)
         }
     }
 }
@@ -170,7 +170,7 @@ mod tests {
                 Step::Thought { text: "Found it.".into(), seconds: 0.0 },
             ]
         );
-        assert_eq!(trail.summary(), "How she got there · 3 s · 3 steps");
+        assert_eq!(trail.summary(), "3 s, 3 steps");
         assert!(trail.has_tools() && !trail.was_cut());
     }
 
@@ -197,7 +197,7 @@ mod tests {
         assert_eq!(trail.live(8.2), ("Thinking… 3 s".to_string(), "short thought".to_string()));
         trail.tool("list_apps", "", false, 40, 9.0);
         let (heading, text) = trail.live(9.0);
-        assert_eq!(heading, "Working… 4 s · after list_apps");
+        assert_eq!(heading, "Working… 4 s, after list_apps");
         assert_eq!(text, "short thought");
         let long = "word ".repeat(400);
         let shown = tail(&long);
@@ -208,10 +208,10 @@ mod tests {
     fn times_and_steps_are_worded_plainly() {
         assert_eq!((span(0.42), span(4.4), span(75.0), span(f64::NAN)), ("0.4 s".into(), "4 s".into(), "1 min 15 s".into(), "0.0 s".into()));
         let thought = worded(&Step::Thought { text: " why \n".into(), seconds: 2.0 });
-        assert_eq!(thought, ("Thought · 2 s".to_string(), "why".to_string(), true));
+        assert_eq!(thought, ("Thought, 2 s".to_string(), "why".to_string(), true));
         let failed = worded(&Step::Tool { tool: "git_push".into(), about: "repo: ~/p".into(), ok: false, ms: 1200 });
-        assert_eq!(failed, ("git_push · repo: ~/p · 1 s · did not work".to_string(), String::new(), false));
-        assert_eq!(worded(&Step::Tool { tool: "list_apps".into(), about: String::new(), ok: true, ms: 30 }).0, "list_apps · 30 ms");
+        assert_eq!(failed, ("git_push   repo: ~/p   1 s   did not work".to_string(), String::new(), false));
+        assert_eq!(worded(&Step::Tool { tool: "list_apps".into(), about: String::new(), ok: true, ms: 30 }).0, "list_apps   30 ms");
         assert_eq!(worded(&Step::Thought { text: "x".into(), seconds: 0.0 }).0, "Thought");
     }
 }

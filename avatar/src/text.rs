@@ -160,6 +160,144 @@ pub fn parts(text: &str) -> Vec<Part> {
     found
 }
 
+/// An answer's markup as it is shown: code inside a sentence is set in the code face, on a slightly
+/// lighter ground. (The answer was escaped before `markup` ran, so the only `<tt>` in it are the
+/// ones this file wrote.)
+pub fn shown(text: &str) -> String {
+    markup(text).replace("<tt>", "<span font_family=\"JetBrainsMono Nerd Font, Adwaita Mono, monospace\" size=\"92%\" background=\"#171b22\"> ").replace("</tt>", " </span>")
+}
+
+/// The colours of code that do not follow her brain: text in quotes, comments, figures and names of values.
+const CODE_STRING: &str = "#e6c98a";
+const CODE_COMMENT: &str = "#59606e";
+const CODE_VALUE: &str = "#9fc4ff";
+
+/// How a language's code is read: what starts a comment, and its own words.
+struct Grammar {
+    /// Starts a comment that runs to the end of the line.
+    line: &'static str,
+    /// `/* … */` comments.
+    block: bool,
+    /// `$name` is a value (shells).
+    dollar: bool,
+    /// The first word of a command is coloured (shells).
+    commands: bool,
+    /// `'a` may be a name, not text in quotes (Rust).
+    ticks: bool,
+    words: &'static [&'static str],
+}
+
+fn grammar(language: &str) -> Option<Grammar> {
+    let plain = Grammar { line: "#", block: false, dollar: false, commands: false, ticks: false, words: &[] };
+    Some(match language.trim().to_ascii_lowercase().as_str() {
+        "sh" | "bash" | "zsh" | "fish" | "shell" | "console" => Grammar {
+            dollar: true,
+            commands: true,
+            words: &["if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case", "esac", "in", "function", "return", "exit", "local", "export", "read", "set", "end"],
+            ..plain
+        },
+        "python" | "py" => Grammar {
+            words: &["def", "class", "return", "if", "elif", "else", "for", "while", "in", "not", "and", "or", "import", "from", "as", "with", "try", "except", "finally", "raise", "pass", "break", "continue", "lambda", "yield", "async", "await", "None", "True", "False", "is", "del", "global", "assert"],
+            ..plain
+        },
+        "toml" | "yaml" | "yml" | "ini" | "conf" | "dockerfile" | "makefile" | "ruby" | "rb" => Grammar { words: &["true", "false", "null", "yes", "no"], ..plain },
+        "rust" | "rs" => Grammar {
+            line: "//",
+            block: true,
+            ticks: true,
+            words: &["fn", "let", "mut", "pub", "struct", "enum", "impl", "trait", "use", "mod", "match", "if", "else", "for", "while", "loop", "in", "return", "break", "continue", "const", "static", "self", "Self", "crate", "super", "where", "as", "ref", "move", "async", "await", "dyn", "type", "unsafe", "true", "false", "Some", "None", "Ok", "Err"],
+            ..plain
+        },
+        "js" | "javascript" | "ts" | "typescript" | "jsx" | "tsx" | "json" | "c" | "h" | "cpp" | "c++" | "java" | "go" | "kotlin" | "swift" | "css" | "lua" | "qml" => Grammar {
+            line: "//",
+            block: true,
+            words: &["function", "const", "let", "var", "return", "if", "else", "for", "while", "do", "switch", "case", "break", "continue", "default", "class", "new", "this", "import", "export", "from", "async", "await", "try", "catch", "finally", "throw", "typeof", "in", "of", "true", "false", "null", "undefined", "void", "int", "char", "float", "double", "bool", "struct", "enum", "static", "public", "private", "protected", "func", "package", "type", "interface", "defer", "go", "nil", "local", "then", "end"],
+            ..plain
+        },
+        _ => return None,
+    })
+}
+
+/// A block of code as Pango markup, coloured: the language's own words in `accent` (her brain's
+/// colour, as `#rrggbb`), text in quotes, comments and figures in colours of their own. The code is
+/// data: every piece of it is escaped, and the only tags are the spans written here. A language this
+/// file does not know is shown as it is.
+pub fn highlight(language: &str, code: &str, accent: &str) -> String {
+    let Some(grammar) = grammar(language) else { return escape(code) };
+    let span = |colour: &str, text: &str, slanted: bool| {
+        format!("<span foreground=\"{colour}\"{}>{}</span>", if slanted { " font_style=\"italic\"" } else { "" }, escape(text))
+    };
+    let chars: Vec<char> = code.chars().collect();
+    let text_of = |from: usize, to: usize| chars[from..to.min(chars.len())].iter().collect::<String>();
+    let starts = |at: usize, with: &str| with.chars().enumerate().all(|(i, c)| chars.get(at + i) == Some(&c));
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut out = String::new();
+    let mut at = 0;
+    let mut command = grammar.commands; // the next word starts a command
+    while at < chars.len() {
+        let c = chars[at];
+        if starts(at, grammar.line) {
+            let end = (at..chars.len()).find(|&i| chars[i] == '\n').unwrap_or(chars.len());
+            out.push_str(&span(CODE_COMMENT, &text_of(at, end), true));
+            at = end;
+        } else if grammar.block && starts(at, "/*") {
+            let end = (at + 2..chars.len()).find(|&i| starts(i, "*/")).map_or(chars.len(), |i| i + 2);
+            out.push_str(&span(CODE_COMMENT, &text_of(at, end), true));
+            at = end;
+        } else if c == '"' || c == '`' || (c == '\'' && (!grammar.ticks || chars.get(at + 2) == Some(&'\'') || (chars.get(at + 1) == Some(&'\\') && chars.get(at + 3) == Some(&'\'')))) {
+            // To the same mark again, on this line; a backslash keeps the next sign inside.
+            let mut end = at + 1;
+            while end < chars.len() && chars[end] != c && chars[end] != '\n' {
+                end += if chars[end] == '\\' { 2 } else { 1 };
+            }
+            let end = (end + 1).min(chars.len());
+            out.push_str(&span(CODE_STRING, &text_of(at, end), false));
+            at = end;
+            command = false;
+        } else if grammar.dollar && c == '$' && chars.get(at + 1).is_some_and(|&next| word(next) || next == '{') {
+            let mut end = at + 1;
+            if chars[end] == '{' {
+                end = (end..chars.len()).find(|&i| chars[i] == '}' || chars[i] == '\n').map_or(chars.len(), |i| i + 1);
+            } else {
+                while end < chars.len() && word(chars[end]) {
+                    end += 1;
+                }
+            }
+            out.push_str(&span(CODE_VALUE, &text_of(at, end), false));
+            at = end;
+            command = false;
+        } else if c.is_ascii_digit() && (at == 0 || !(word(chars[at - 1]) || (grammar.commands && chars[at - 1] == '-'))) {
+            let mut end = at;
+            while end < chars.len() && (word(chars[end]) || chars[end] == '.') {
+                end += 1;
+            }
+            out.push_str(&span(CODE_VALUE, &text_of(at, end), false));
+            at = end;
+            command = false;
+        } else if word(c) {
+            let mut end = at;
+            while end < chars.len() && (word(chars[end]) || (grammar.commands && chars[end] == '-')) {
+                end += 1;
+            }
+            let name = text_of(at, end);
+            let own = grammar.words.contains(&name.as_str());
+            if own || command { out.push_str(&span(accent, &name, false)) } else { out.push_str(&escape(&name)) }
+            // After `do`, `then` and the like another command begins; after any other word it has begun.
+            command = grammar.commands && own;
+            at = end;
+        } else {
+            if grammar.commands && (c == '\n' || c == '|' || c == ';' || c == '&' || c == '(') {
+                command = true;
+            } else if !c.is_whitespace() {
+                command = false;
+            }
+            out.push_str(&escape(&c.to_string()));
+            at += 1;
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -251,5 +389,71 @@ mod tests {
             assert_eq!(out.matches("<b>").count(), out.matches("</b>").count(), "{text} -> {out}");
             assert_eq!(out.matches("<tt>").count(), out.matches("</tt>").count(), "{text} -> {out}");
         }
+    }
+
+    /// What a reader sees: the markup without its tags, with the escaped signs back.
+    fn seen(markup: &str) -> String {
+        let mut out = String::new();
+        let mut inside = false;
+        for c in markup.chars() {
+            match c {
+                '<' => inside = true,
+                '>' => inside = false,
+                _ if !inside => out.push(c),
+                _ => {}
+            }
+        }
+        out.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+    }
+
+    #[test]
+    fn code_in_a_sentence_gets_the_code_face_and_nothing_typed_becomes_a_tag() {
+        let out = shown("run `ls <b>` now, not <tt>this</tt>");
+        assert!(out.starts_with("run <span font_family=") && out.contains("> ls &lt;b&gt; </span> now"));
+        assert!(out.ends_with("not &lt;tt&gt;this&lt;/tt&gt;"));
+        assert_eq!(out.matches("<span").count(), 1);
+    }
+
+    #[test]
+    fn coloured_code_reads_exactly_as_it_was_written() {
+        let samples = [
+            ("bash", "# keep seven\ncd \"$BACKUPS\" || exit 1\nls -1t *.tar.zst | tail -n +8 | while read old; do\n  gio trash \"$old\"\ndone\n"),
+            ("rust", "fn main<'a>(x: &'a str) -> Option<char> { let c = 'x'; /* <b> */ Some(c) } // 1 < 2 && 3 > 2"),
+            ("python", "def f(a):\n    return 'it\\'s' + \"<b>\" if a > 1.5e3 else None  # why & how"),
+            ("json", "{\"a\": [1, 2.5, true, null], \"b\": \"</span>\"}"),
+            ("", "<span foreground=\"red\">not mine</span> & more"),
+            ("klingon", "<i>plain</i>"),
+            ("sh", "echo \"never closed\necho ${HOME"),
+        ];
+        for (language, code) in samples {
+            let marked = highlight(language, code, "#45e0a0");
+            assert_eq!(seen(&marked), code, "{language}");
+            // Nothing of the code is left as a tag: every tag is one of ours.
+            for tag in marked.split('<').skip(1) {
+                assert!(tag.starts_with("span foreground=\"#") || tag.starts_with("/span>"), "{language}: <{tag}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_languages_own_words_take_her_colour_and_the_rest_theirs() {
+        let shell = highlight("bash", "cd \"$HOME\" | tail -n 8 # done", "#45e0a0");
+        assert!(shell.contains("<span foreground=\"#45e0a0\">cd</span>"));
+        assert!(shell.contains("<span foreground=\"#45e0a0\">tail</span>"));
+        assert!(shell.contains(&format!("<span foreground=\"{CODE_STRING}\">\"$HOME\"</span>")));
+        assert!(shell.contains(&format!("<span foreground=\"{CODE_VALUE}\">8</span>")));
+        assert_eq!(highlight("sh", "ls -1t", "#45e0a0"), "<span foreground=\"#45e0a0\">ls</span> -1t"); // a switch is no figure
+        assert!(shell.contains(&format!("<span foreground=\"{CODE_COMMENT}\" font_style=\"italic\"># done</span>")));
+        let rust = highlight("rust", "let total = count + 1;", "#5aa8ff");
+        assert!(rust.contains("<span foreground=\"#5aa8ff\">let</span>"));
+        assert!(!rust.contains(">total<") && !rust.contains(">count<"));
+        // A name inside a word is no word of the language, and a figure inside a name is no figure.
+        assert_eq!(highlight("rust", "letter x2", "#5aa8ff"), "letter x2");
+    }
+
+    #[test]
+    fn code_in_a_language_she_does_not_know_is_only_escaped() {
+        assert_eq!(highlight("", "if a < b { }", "#45e0a0"), "if a &lt; b { }");
+        assert_eq!(highlight("brainfuck", "+>&", "#45e0a0"), "+&gt;&amp;");
     }
 }

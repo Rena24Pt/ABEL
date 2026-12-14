@@ -573,8 +573,8 @@ pub fn merged(core: Vec<Suggestion>, own: Vec<Suggestion>) -> Vec<Suggestion> {
 /// "context 22%" for the header; None when the core did not say. The full numbers go in the tooltip.
 pub fn context_short(used: Option<u64>, size: Option<u64>) -> Option<String> {
     match (used?, size) {
-        (used, Some(size)) if size > 0 => Some(format!("CTX {}%", used * 100 / size)),
-        (used, _) => Some(format!("CTX {:.1}k", used as f64 / 1000.0)),
+        (used, Some(size)) if size > 0 => Some(format!("context {}%", used * 100 / size)),
+        (used, _) => Some(format!("context {:.1}k", used as f64 / 1000.0)),
     }
 }
 
@@ -940,8 +940,8 @@ mod tests {
 
     #[test]
     fn the_short_context_reading_for_the_header() {
-        assert_eq!(context_short(Some(6700), Some(32768)).as_deref(), Some("CTX 20%"));
-        assert_eq!(context_short(Some(6700), None).as_deref(), Some("CTX 6.7k"));
+        assert_eq!(context_short(Some(6700), Some(32768)).as_deref(), Some("context 20%"));
+        assert_eq!(context_short(Some(6700), None).as_deref(), Some("context 6.7k"));
         assert_eq!(context_short(None, Some(1)), None);
     }
 

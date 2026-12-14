@@ -46,85 +46,106 @@ const SERVER_WAITS: std::time::Duration = std::time::Duration::from_secs(60);
 const METER_AGAIN: std::time::Duration = std::time::Duration::from_secs(240);
 
 const CSS: &str = "
-@keyframes abel-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes abel-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 window.abel-chat { background: none; }
-.abel-outer { background-color: #0e0f13; border: 1px solid #262a35; border-radius: 14px; }
-.abel-outer button { transition: background-color 140ms, color 140ms, border-color 140ms; }
-.abel-outer label { color: #e8e9ee; }
-.abel-top { padding: 7px 10px; background-color: #15171d; border-bottom: 1px solid #262a35; }
-.abel-top label.abel-name { font-weight: bold; font-size: 14px; padding: 0 4px; }
-.abel-sections button { background: none; border: none; box-shadow: none; border-radius: 999px; color: #8d92a3; padding: 3px 13px; min-height: 0; font-size: 13px; }
-.abel-sections button:hover { color: #e8e9ee; }
-.abel-sections button.shown { background-color: alpha(@abel_accent, 0.15); color: @abel_accent; }
-.abel-top label.abel-chip { border: 1px solid #262a35; border-radius: 999px; padding: 2px 10px; color: #8d92a3; font-size: 11px; }
-.abel-top label.abel-tag { font-size: 10px; letter-spacing: 1px; padding: 2px 9px; border-radius: 999px; background-color: #1b1e26; color: #8d92a3; }
-.abel-top label.abel-tag.on-air { background-color: alpha(@abel_accent, 0.15); color: @abel_accent; }
-.abel-top label.abel-tag.no-signal { color: #ffb347; }
-.abel-top label.abel-meter { color: #8d92a3; font-size: 11px; }
-.abel-sizer { background: none; border: none; box-shadow: none; color: #8d92a3; padding: 0 4px; min-height: 0; min-width: 0; font-size: 12px; }
-.abel-sizer:hover { color: #e8e9ee; }
-.abel-outer label.abel-grip { color: #5d6170; font-size: 12px; padding: 0 3px; }
+.abel-outer { background-color: #07090c; border-radius: 18px; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.055); font-family: Inter, 'Adwaita Sans', sans-serif; }
+.abel-outer.abel-full { background-image: radial-gradient(ellipse 52% 50% at 50% 0%, alpha(@abel_accent, 0.13), alpha(@abel_accent, 0)); }
+.abel-outer button { transition: background-color 140ms, color 140ms, box-shadow 140ms; }
+.abel-outer label { color: #eceff4; }
+.abel-outer .abel-sections button label, .abel-outer .abel-quick button label, .abel-outer .abel-plus label, .abel-outer .abel-send label, .abel-outer .abel-sizer label, .abel-outer .abel-copy label, .abel-outer .abel-code-copy label, .abel-outer .abel-confirm button label { color: inherit; }
+.abel-top { padding: 9px 14px 5px 14px; }
+.abel-full .abel-top { padding: 13px 20px 4px 20px; }
+.abel-top label.abel-name { font-weight: 600; font-size: 13px; letter-spacing: 0.14em; color: #b4bac6; padding: 0 4px; }
+.abel-sections button { background: none; border: none; border-radius: 0; box-shadow: none; color: #7d8594; padding: 4px 1px 5px 1px; margin: 0 12px; min-height: 0; font-size: 13.5px; }
+.abel-sections button:hover { color: #b4bac6; }
+.abel-sections button.shown { color: #eceff4; box-shadow: inset 0 -2px 0 @abel_accent, 0 8px 12px -8px @abel_accent; }
+.abel-top label.abel-brain { color: #7d8594; font-size: 12px; padding: 0 4px; }
+.abel-top label.abel-tag { font-size: 12px; padding: 0 6px; color: #7d8594; }
+.abel-top label.abel-tag.on-air { color: @abel_accent; }
+.abel-top label.abel-tag.no-signal { color: #e9b866; }
+.abel-top label.abel-meter { color: #4d5462; font-size: 11px; }
+.abel-sizer { background: none; border: none; box-shadow: none; color: #4d5462; padding: 0 4px; min-height: 0; min-width: 0; font-size: 12px; }
+.abel-sizer:hover { color: #eceff4; }
+.abel-outer label.abel-grip { color: #4d5462; font-size: 12px; padding: 0 3px; }
 .abel-outer label.abel-grip:hover { color: @abel_accent; }
-.abel-panel { padding: 10px 12px 12px 12px; }
-.abel-full .abel-panel { padding: 14px 44px 16px 44px; }
-.abel-studio { background-color: #15171d; border-left: 1px solid #262a35; padding: 12px 14px 14px 14px; }
-.abel-outer label.abel-group { color: #8d92a3; font-size: 10px; font-weight: bold; letter-spacing: 1px; margin-top: 12px; margin-bottom: 3px; }
-.abel-outer label.abel-readout { color: #8d92a3; font-size: 12px; }
-.abel-outer label.abel-readout.value { color: #e8e9ee; }
-.abel-outer label.abel-readout.warn { color: #ffb347; }
-.abel-bar { background-color: #262a35; border-radius: 2px; margin-bottom: 6px; }
+.abel-panel { padding: 8px 12px 12px 12px; }
+.abel-full .abel-panel { padding: 0 44px 20px 44px; }
+.abel-outer label.abel-state { color: #b4bac6; font-size: 13px; margin-top: -22px; margin-bottom: 14px; }
+.abel-outer label.abel-state.busy { color: @abel_accent; }
+.abel-outer label.abel-state.trouble { color: #e9b866; }
+.abel-studio { box-shadow: inset 1px 0 0 rgba(255,255,255,0.045); padding: 12px 14px 14px 14px; }
+.abel-outer label.abel-group { color: #7d8594; font-size: 11px; font-weight: 600; margin-top: 14px; margin-bottom: 4px; }
+.abel-outer label.abel-readout { color: #7d8594; font-size: 12px; }
+.abel-outer label.abel-readout.value { color: #eceff4; }
+.abel-outer label.abel-readout.warn { color: #e9b866; }
+.abel-bar { background-color: rgba(255,255,255,0.07); border-radius: 2px; margin-bottom: 6px; }
 .abel-bar-fill { background-color: @abel_accent; border-radius: 2px; }
-.abel-bar-warn { background-color: #ffb347; border-radius: 2px; }
-.abel-log > * { animation: abel-in 180ms ease-out; }
-.abel-user { background-color: alpha(@abel_accent, 0.14); border: 1px solid alpha(@abel_accent, 0.35); border-radius: 14px 14px 4px 14px; padding: 7px 12px; }
-.abel-answer { background-color: #15171d; border: 1px solid #262a35; border-radius: 12px; padding: 9px 13px; }
-.abel-outer label.abel-detail, .abel-outer label.abel-note, .abel-outer label.abel-tools { color: #8d92a3; font-size: 0.85em; }
-.abel-outer label.abel-tools { font-family: monospace; font-size: 0.8em; }
-.abel-outer label.abel-elsewhere { color: @abel_accent; font-size: 11px; }
+.abel-bar-warn { background-color: #e9b866; border-radius: 2px; }
+.abel-log { padding: 4px 2px 10px 2px; }
+.abel-log > * { animation: abel-in 220ms ease-out; }
+.abel-user { background-color: #171b22; border-radius: 16px 16px 5px 16px; padding: 8px 14px; }
+.abel-answer { background-image: linear-gradient(to bottom, alpha(@abel_accent, 0.085), alpha(@abel_accent, 0.035)); box-shadow: inset 0 0 0 1px alpha(@abel_accent, 0.15); border-radius: 5px 16px 16px 16px; padding: 13px 17px; }
+.abel-outer label.abel-answer-text { font-size: 1.04em; line-height: 1.5; }
+.abel-outer label.abel-detail, .abel-outer label.abel-note, .abel-outer label.abel-tools { color: #7d8594; font-size: 0.85em; }
+.abel-outer label.abel-tools { font-family: 'JetBrainsMono Nerd Font', 'Adwaita Mono', monospace; font-size: 0.78em; }
+.abel-outer label.abel-elsewhere { color: @abel_accent; font-size: 11.5px; }
 .abel-outer label.abel-error { color: #ff8a80; }
-.abel-outer label.abel-command { font-family: monospace; font-size: 0.85em; color: #cfd1da; }
-.abel-code { background-color: #0a0b0e; border: 1px solid #262a35; border-left: 2px solid @abel_accent; border-radius: 8px; margin: 2px 0; }
-.abel-outer label.abel-code-name { color: #8d92a3; font-family: monospace; font-size: 0.75em; padding: 3px 10px; }
-.abel-code-copy { background: none; border: none; box-shadow: none; color: @abel_accent; font-size: 0.8em; padding: 1px 10px; min-height: 0; }
-.abel-code-copy:hover { color: #e8e9ee; }
-.abel-outer box.abel-live { background-color: alpha(@abel_accent, 0.07); border: 1px solid alpha(@abel_accent, 0.35); border-radius: 12px; padding: 8px 12px; }
-.abel-outer label.abel-live-head { color: @abel_accent; font-size: 0.82em; font-weight: 600; }
-.abel-outer label.abel-live-text, .abel-outer label.abel-step-text { color: #8d92a3; font-size: 0.85em; font-style: italic; }
-.abel-outer .abel-fold title label, .abel-outer .abel-fold title expander { color: #8d92a3; font-size: 0.8em; }
-.abel-outer .abel-fold .abel-steps { border-left: 2px solid alpha(@abel_accent, 0.4); margin: 4px 0 4px 6px; padding-left: 10px; }
-.abel-outer label.abel-step-head { color: #a9aebd; font-family: monospace; font-size: 0.78em; }
-.abel-outer label.abel-step-head.bad { color: #e0af68; }
-.abel-outer label.abel-facts { color: #6c7182; font-family: monospace; font-size: 0.78em; padding-left: 4px; }
-.abel-copy { background: none; border: none; box-shadow: none; color: #8d92a3; font-size: 0.78em; padding: 0 8px; min-height: 0; opacity: 0; transition: opacity 150ms; }
+.abel-outer label.abel-command { font-family: 'JetBrainsMono Nerd Font', 'Adwaita Mono', monospace; font-size: 0.85em; color: #b4bac6; }
+.abel-code { background-color: #05070a; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.05); border-radius: 10px; margin: 3px 0; }
+.abel-outer label.abel-code-name { color: #7d8594; font-size: 0.78em; padding: 6px 12px 2px 12px; }
+.abel-code-copy { background: none; border: none; box-shadow: none; color: #7d8594; font-size: 0.78em; padding: 4px 12px 0 12px; min-height: 0; }
+.abel-code-copy:hover { color: @abel_accent; }
+.abel-outer label.abel-code-text { color: #cfd5df; font-family: 'JetBrainsMono Nerd Font', 'Adwaita Mono', monospace; font-size: 0.88em; line-height: 1.22; padding: 4px 14px 12px 14px; }
+.abel-outer box.abel-live { padding: 2px 3px; }
+.abel-outer label.abel-live-head { color: @abel_accent; font-size: 0.9em; font-weight: 500; }
+.abel-outer label.abel-live-text, .abel-outer label.abel-step-text { color: #7d8594; font-size: 0.86em; font-style: italic; }
+.abel-outer .abel-fold { margin-bottom: 5px; }
+.abel-outer .abel-fold title { min-height: 0; padding: 0; }
+.abel-outer .abel-fold title label.abel-facts { color: #4d5462; }
+.abel-outer .abel-fold title label { color: #7d8594; font-size: 0.84em; }
+.abel-outer .abel-fold title:hover label { color: #b4bac6; }
+.abel-outer .abel-fold title expander { color: #4d5462; min-width: 12px; min-height: 12px; -gtk-icon-size: 12px; margin-right: 5px; }
+.abel-outer .abel-fold .abel-steps { box-shadow: inset 1px 0 0 alpha(@abel_accent, 0.3); margin: 5px 0 7px 5px; padding-left: 13px; }
+.abel-outer label.abel-step-head { color: #b4bac6; font-family: 'JetBrainsMono Nerd Font', 'Adwaita Mono', monospace; font-size: 0.76em; }
+.abel-outer label.abel-step-head.bad { color: #e9b866; }
+.abel-outer label.abel-facts { color: #4d5462; font-family: 'JetBrainsMono Nerd Font', 'Adwaita Mono', monospace; font-size: 0.72em; padding-left: 3px; }
+.abel-copy { background: none; border: none; box-shadow: none; color: #7d8594; font-size: 0.78em; padding: 0 8px; min-height: 0; opacity: 0; transition: opacity 150ms; }
 .abel-turn:hover .abel-copy { opacity: 1; }
 .abel-copy:hover { color: @abel_accent; }
-.abel-quick { padding: 2px 0 4px 0; }
-.abel-quick button { background: none; border: 1px solid #262a35; border-radius: 999px; box-shadow: none; color: #8d92a3; font-size: 12px; padding: 2px 12px; min-height: 0; }
-.abel-quick button:hover { color: @abel_accent; border-color: alpha(@abel_accent, 0.38); }
-.abel-outer label.abel-code-text { color: #e6e7ec; font-family: monospace; font-size: 0.92em; padding: 4px 10px 8px 10px; }
-.abel-notice { background-color: #15171d; border: 1px solid #262a35; border-left: 2px solid @abel_accent; border-radius: 10px; padding: 7px 11px; }
-.abel-notice .key { color: @abel_accent; font-size: 10px; letter-spacing: 1px; }
-.abel-confirm { background-color: #15171d; border: 1px solid alpha(@abel_accent, 0.55); border-radius: 12px; padding: 10px 13px; }
-.abel-confirm.cloud { border-color: #ffb347; }
-.abel-confirm .title { font-weight: bold; }
-.abel-confirm .key { color: #8d92a3; font-size: 10px; letter-spacing: 1px; }
-.abel-confirm button { background: none; color: #e8e9ee; border: 1px solid #262a35; border-radius: 8px; box-shadow: none; padding: 3px 14px; min-height: 0; }
-.abel-confirm button.yes { border-color: @abel_accent; color: @abel_accent; }
-.abel-confirm button:hover { background-color: #1f222b; }
-.abel-waiting { padding: 3px 8px; border-left: 2px solid @abel_accent; margin: 2px 0; }
-.abel-suggest button { background: none; border: none; box-shadow: none; padding: 3px 8px; border-radius: 8px; min-height: 0; }
-.abel-suggest button.chosen, .abel-suggest button:hover { background-color: alpha(@abel_accent, 0.15); }
-.abel-suggest .what { color: #8d92a3; font-size: 11px; }
-.abel-picker { border: 1px solid #262a35; border-radius: 10px; padding: 4px; background-color: #15171d; }
-.abel-panel .abel-picker label.abel-picker-head { color: @abel_accent; font-size: 10px; letter-spacing: 1px; padding: 2px 8px; }
-.abel-picker .note { color: #8d92a3; font-size: 11px; padding: 0 8px 2px 8px; }
+.abel-quick { padding: 0 10px 0 10px; }
+.abel-quick button { background: none; border: none; box-shadow: none; color: #5d6574; font-size: 12px; padding: 0 6px; min-height: 0; }
+.abel-quick button:hover { color: #b4bac6; }
+.abel-notice { background-color: #0d1015; box-shadow: inset 2px 0 0 @abel_accent; border-radius: 4px 12px 12px 4px; padding: 8px 13px; }
+.abel-notice .key { color: @abel_accent; font-size: 0.82em; }
+.abel-confirm { background-color: #0d1015; box-shadow: inset 0 0 0 1px alpha(@abel_accent, 0.45), 0 0 26px alpha(@abel_accent, 0.10); border-radius: 14px; padding: 12px 15px; }
+.abel-confirm.cloud { box-shadow: inset 0 0 0 1px alpha(#e9b866, 0.6), 0 0 26px alpha(#e9b866, 0.10); }
+.abel-confirm .title { font-weight: 600; }
+.abel-confirm .key { color: #7d8594; font-size: 0.82em; }
+.abel-confirm button { background-image: none; background-color: rgba(255,255,255,0.06); color: #b4bac6; border: none; border-radius: 10px; box-shadow: none; padding: 5px 18px; min-height: 0; }
+.abel-confirm button.yes { background-color: @abel_accent; color: #05100b; font-weight: 600; }
+.abel-confirm button:hover { background-color: rgba(255,255,255,0.11); }
+.abel-confirm button.yes:hover { background-color: @abel_accent; box-shadow: 0 0 16px alpha(@abel_accent, 0.5); }
+.abel-waiting { padding: 3px 10px; box-shadow: inset 2px 0 0 @abel_accent; margin: 2px 0; }
+.abel-suggest, .abel-picker { background-color: #10131a; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.06); border-radius: 12px; padding: 4px; }
+.abel-suggest button { background: none; border: none; box-shadow: none; padding: 4px 9px; border-radius: 8px; min-height: 0; }
+.abel-suggest button.chosen, .abel-suggest button:hover { background-color: alpha(@abel_accent, 0.12); }
+.abel-suggest .what { color: #7d8594; font-size: 11.5px; }
+.abel-panel .abel-picker label.abel-picker-head { color: @abel_accent; font-size: 11.5px; font-weight: 600; padding: 3px 9px; }
+.abel-picker .note { color: #7d8594; font-size: 11.5px; padding: 0 9px 2px 9px; }
 .abel-picker button { border-radius: 8px; }
-.abel-picker button.chosen, .abel-picker button.chosen:hover { background-color: alpha(@abel_accent, 0.15); box-shadow: inset 2px 0 0 @abel_accent; }
+.abel-picker button.chosen, .abel-picker button.chosen:hover { background-color: alpha(@abel_accent, 0.12); box-shadow: inset 2px 0 0 @abel_accent; }
 .abel-picker button:hover { background-color: rgba(255,255,255,0.05); }
-.abel-plus { background-image: none; background-color: #15171d; color: @abel_accent; border: 1px solid #262a35; border-radius: 12px; padding: 0 11px; min-height: 0; font-size: 16px; box-shadow: none; }
-.abel-plus:hover { background-color: #1f222b; }
-.abel-panel entry { background-color: #15171d; color: #e8e9ee; border: 1px solid #262a35; border-radius: 12px; box-shadow: none; min-height: 34px; padding: 0 10px; outline: none; }
-.abel-panel entry:focus-within { border-color: @abel_accent; }
+.abel-panel entry { background-color: #12151b; color: #eceff4; border: none; border-radius: 12px; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.06); min-height: 34px; padding: 0 10px; outline: none; }
+.abel-panel entry:focus-within { box-shadow: inset 0 0 0 1px alpha(@abel_accent, 0.5); }
+.abel-line { background-color: #12151b; border-radius: 20px; padding: 4px 5px 4px 6px; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.065), 0 10px 26px rgba(0,0,0,0.45); transition: box-shadow 200ms; }
+.abel-line:focus-within { box-shadow: inset 0 0 0 1px alpha(@abel_accent, 0.45), 0 0 24px alpha(@abel_accent, 0.13), 0 10px 26px rgba(0,0,0,0.45); }
+.abel-panel .abel-line entry, .abel-panel .abel-line entry:focus-within { background: none; box-shadow: none; min-height: 32px; padding: 0 4px; font-size: 14px; }
+.abel-plus { background: none; color: #7d8594; border: none; border-radius: 999px; padding: 0; min-width: 30px; min-height: 30px; font-size: 18px; box-shadow: none; }
+.abel-plus:hover { background-color: rgba(255,255,255,0.07); color: #eceff4; }
+.abel-outer label.abel-key { color: #5d6574; font-family: 'JetBrainsMono Nerd Font', 'Adwaita Mono', monospace; font-size: 11px; padding: 1px 6px; border-radius: 5px; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.09); }
+.abel-outer label.abel-key-what { color: #4d5462; font-size: 12px; padding-right: 4px; }
+.abel-send { background-image: none; background-color: @abel_accent; color: #05100b; border: none; border-radius: 999px; padding: 0; min-width: 32px; min-height: 32px; font-size: 15px; font-weight: bold; box-shadow: 0 0 16px alpha(@abel_accent, 0.42); }
+.abel-send:hover { box-shadow: 0 0 22px alpha(@abel_accent, 0.7); }
 ";
 
 /// Where the chat box goes on the monitor.
@@ -157,6 +178,8 @@ pub enum Body {
     Colour(overlay::Colour),
     /// A word of her answer was just spoken.
     Word,
+    /// A key was pressed in the entry line (which one is not said).
+    Typing,
     /// How loaded the machine is, for her readout.
     Load(overlay::Load),
     /// The panel got this size (closed, small, or full): she moves to where she belongs for it.
@@ -205,6 +228,22 @@ pub enum Mood {
     Talking,
 }
 
+impl Mood {
+    /// What she is doing, as she would say it: shown under her at full size.
+    pub fn words(self) -> &'static str {
+        match self {
+            Mood::Idle => "Here when you need me",
+            Mood::Thinking => "Thinking",
+            Mood::Asking => "Waiting for your answer",
+            Mood::Trouble => "Something went wrong",
+            Mood::NoSignal => "No model is answering",
+            Mood::Resting => "Resting while you play",
+            Mood::Listening => "Listening",
+            Mood::Talking => "Speaking",
+        }
+    }
+}
+
 /// (the pointer on the desktop, the box's size) when a resize began.
 type ResizeStart = ((i32, i32), (i32, i32));
 type BodyHandler = Box<dyn Fn(Body)>;
@@ -231,7 +270,7 @@ pub struct Chat {
     quick_ok: Cell<bool>,
     pastes: Cell<u32>,
     plus: gtk::Button,
-    /// "CTX 22%": how full the model's memory of the conversation is.
+    /// "context 22%": how full the model's memory of the conversation is.
     meter: gtk::Label,
     log: gtk::Box,
     scroller: gtk::ScrolledWindow,
@@ -343,6 +382,16 @@ pub struct Chat {
     side_open: Cell<bool>,
     /// Where her picture is put at full size.
     stage: gtk::Box,
+    /// Her place above the conversation at full size: the stage, and what she is doing in words.
+    crown: gtk::Box,
+    state: gtk::Label,
+    /// The entry line with its grips, the reminder of the commands in it, and the button that sends.
+    footer: gtk::Box,
+    slash: gtk::Box,
+    send: gtk::Button,
+    /// The window's colour: (as it is drawn now, the one it is becoming), and which change is under way.
+    accent: Cell<((f32, f32, f32), (f32, f32, f32))>,
+    accent_turn: Cell<u32>,
     readouts: gtk::Box,
     readouts_shown: RefCell<Vec<panel::Readout>>,
     sizer: gtk::Button,
@@ -385,14 +434,21 @@ const DIRECT_LIVE_BYTES: usize = 200_000;
 const DETAIL_NAME_WIDTH: i32 = 96;
 
 /// The accent colour as a style: every other style names it, so one line recolours the window.
-fn accent_style(colour: overlay::Colour) -> String {
-    let (red, green, blue) = colour.rgb();
-    let part = |share: f32| (share.clamp(0.0, 1.0) * 255.0).round() as u8;
-    format!("@define-color abel_accent #{:02x}{:02x}{:02x};", part(red), part(green), part(blue))
+fn accent_style(colour: (f32, f32, f32)) -> String {
+    format!("@define-color abel_accent {};", overlay::hex(colour))
+}
+
+/// How long the window's colour takes to become another brain's, and in how many steps.
+const ACCENT_FADE: std::time::Duration = std::time::Duration::from_millis(400);
+const ACCENT_STEPS: u32 = 12;
+
+/// Whether things may move: the desktop's own setting for animations.
+fn may_move() -> bool {
+    gtk::Settings::default().is_none_or(|settings| settings.is_gtk_enable_animations())
 }
 
 /// What the empty entry line says.
-const ENTRY_HINT: &str = "Ask ABEL…   / for commands";
+const ENTRY_HINT: &str = "Ask ABEL";
 
 /// Her body's own commands: carried out by the avatar, never sent to the core.
 fn body_command(text: &str) -> Option<Body> {
@@ -445,7 +501,7 @@ impl Chat {
     pub fn new(app: &gtk::Application, say_first: Option<String>, type_first: Option<String>, size: (i32, i32)) -> Rc<Chat> {
         let size = state::chat_size(size.0, size.1);
         let accent_css = gtk::CssProvider::new();
-        accent_css.load_from_string(&accent_style(overlay::Colour::default()));
+        accent_css.load_from_string(&accent_style(overlay::Colour::default().rgb()));
         let zoom_css = gtk::CssProvider::new();
         let css = gtk::CssProvider::new();
         css.load_from_string(&format!("{CSS}{}", crate::page_view::CSS));
@@ -480,11 +536,11 @@ impl Chat {
         grips[3].set_text("◣"); // bottom-left: for the box under her in the right corner
         grips[3].set_cursor_from_name(Some("nesw-resize"));
 
-        let tag = gtk::Label::new(Some("READY"));
+        let tag = gtk::Label::new(Some("Ready"));
         tag.add_css_class("abel-tag");
         let name = gtk::Label::new(Some("ABEL"));
         name.add_css_class("abel-name");
-        let sections = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+        let sections = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         sections.add_css_class("abel-sections");
         sections.set_visible(false);
         for section in pages::Section::ALL {
@@ -493,26 +549,28 @@ impl Chat {
             sections.append(&button);
         }
         let chip = gtk::Label::new(None);
-        chip.add_css_class("abel-chip");
+        chip.add_css_class("abel-brain");
         chip.set_visible(false);
         let meter = gtk::Label::new(None);
         meter.add_css_class("abel-meter");
-        meter.set_hexpand(true);
-        meter.set_xalign(1.0);
-        let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        // Her name on the left, the sections in the middle, what she runs on at the right.
+        let header = gtk::CenterBox::new();
         header.add_css_class("abel-top");
-        header.append(&grips[0]);
-        header.append(&name);
-        header.append(&sections);
-        header.append(&tag);
-        header.append(&meter);
-        header.append(&chip);
+        let (left, right) = (gtk::Box::new(gtk::Orientation::Horizontal, 6), gtk::Box::new(gtk::Orientation::Horizontal, 8));
+        left.append(&grips[0]);
+        left.append(&name);
+        right.append(&tag);
+        right.append(&meter);
+        right.append(&chip);
         let sizer = gtk::Button::with_label("▢");
         sizer.add_css_class("abel-sizer");
         sizer.set_focus_on_click(false);
-        sizer.set_tooltip_text(Some("Full size · Ctrl+M"));
-        header.append(&sizer);
-        header.append(&grips[1]);
+        sizer.set_tooltip_text(Some("Full size (Ctrl+M)"));
+        right.append(&sizer);
+        right.append(&grips[1]);
+        header.set_start_widget(Some(&left));
+        header.set_center_widget(Some(&sections));
+        header.set_end_widget(Some(&right));
         let detail = gtk::Label::new(None);
         detail.set_xalign(0.0);
         detail.set_wrap(true);
@@ -570,14 +628,37 @@ impl Chat {
         entry.set_placeholder_text(Some(ENTRY_HINT));
         entry.set_max_length(protocol::MAX_TEXT_CHARS as i32);
         entry.set_hexpand(true);
+        // The entry line: one rounded bar that holds the attach button, the line itself, a reminder
+        // of the commands while it is empty, and the button that sends.
         let footer = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         let plus = gtk::Button::with_label("+");
         plus.add_css_class("abel-plus");
         plus.set_focus_on_click(false);
+        plus.set_valign(gtk::Align::Center);
         plus.set_tooltip_text(Some("Show her an image (or paste one with Ctrl+V)"));
+        let slash = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        slash.set_valign(gtk::Align::Center);
+        slash.set_can_target(false);
+        let key = gtk::Label::new(Some("/"));
+        key.add_css_class("abel-key");
+        let what = gtk::Label::new(Some("for commands"));
+        what.add_css_class("abel-key-what");
+        slash.append(&key);
+        slash.append(&what);
+        let send = gtk::Button::with_label("↑");
+        send.add_css_class("abel-send");
+        send.set_focus_on_click(false);
+        send.set_valign(gtk::Align::Center);
+        send.set_tooltip_text(Some("Send (Enter)"));
+        let line = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        line.add_css_class("abel-line");
+        line.set_hexpand(true);
+        line.append(&plus);
+        line.append(&entry);
+        line.append(&slash);
+        line.append(&send);
         footer.append(&grips[3]);
-        footer.append(&plus);
-        footer.append(&entry);
+        footer.append(&line);
         footer.append(&grips[2]);
 
         let panel = gtk::Box::new(gtk::Orientation::Vertical, 7);
@@ -590,6 +671,17 @@ impl Chat {
             button.set_focus_on_click(false);
             tabs.append(&button);
         }
+        // Above the conversation, at full size: she herself (her orb is put on the stage) and what
+        // she is doing, in words.
+        let stage = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        stage.set_halign(gtk::Align::Center);
+        let state = gtk::Label::new(Some(Mood::Idle.words()));
+        state.add_css_class("abel-state");
+        let crown = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        crown.append(&stage);
+        crown.append(&state);
+        crown.set_visible(false);
+        panel.append(&crown);
         panel.append(&tabs);
         let filter = gtk::Entry::new();
         filter.add_css_class("abel-filter");
@@ -629,12 +721,7 @@ impl Chat {
         panel.append(&quick);
         panel.append(&suggest);
         panel.append(&footer);
-        // The drawer on the right, only at full size: what she runs on and the machine's load, and
-        // under them she herself (her orb is put on the stage).
-        let stage = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        stage.set_vexpand(true);
-        stage.set_valign(gtk::Align::End);
-        stage.set_halign(gtk::Align::Center);
+        // The drawer on the right, only at full size: what she runs on and the machine's load.
         let readouts = gtk::Box::new(gtk::Orientation::Vertical, 2);
         let studio = gtk::Box::new(gtk::Orientation::Vertical, 0);
         studio.add_css_class("abel-studio");
@@ -645,7 +732,6 @@ impl Chat {
         side.set_visible(false);
         studio.append(&side);
         studio.append(&readouts);
-        studio.append(&stage);
         studio.set_visible(false);
         panel.set_hexpand(true);
         let beside = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -737,6 +823,13 @@ impl Chat {
             side,
             side_open: Cell::new(false),
             stage,
+            crown,
+            state,
+            footer,
+            slash,
+            send,
+            accent: Cell::new((overlay::Colour::default().rgb(), overlay::Colour::default().rgb())),
+            accent_turn: Cell::new(0),
             readouts,
             readouts_shown: RefCell::new(Vec::new()),
             sizer,
@@ -834,6 +927,12 @@ impl Chat {
         });
 
         let weak = Rc::downgrade(&chat);
+        chat.send.connect_clicked(move |_| {
+            if let Some(chat) = weak.upgrade() {
+                chat.entry.emit_activate(); // the same as Enter in the line
+            }
+        });
+        let weak = Rc::downgrade(&chat);
         chat.entry.connect_activate(move |entry| {
             if let Some(chat) = weak.upgrade() {
                 let text = entry.text().to_string();
@@ -846,6 +945,8 @@ impl Chat {
         let weak = Rc::downgrade(&chat);
         chat.entry.connect_changed(move |entry| {
             let Some(chat) = weak.upgrade() else { return };
+            chat.slash.set_visible(entry.text().is_empty());
+            chat.tell_body(Body::Typing); // only that a key was pressed, never which
             if chat.key_for.borrow().is_some() {
                 return; // a key is being typed: it is no command, and nothing about it goes anywhere yet
             }
@@ -953,6 +1054,12 @@ impl Chat {
     }
 
     fn tell_body(&self, what: Body) {
+        if let Body::Mood(mood) = what {
+            self.state.set_text(mood.words());
+            for (class, on) in [("busy", matches!(mood, Mood::Thinking | Mood::Listening | Mood::Talking)), ("trouble", matches!(mood, Mood::Trouble | Mood::NoSignal | Mood::Asking))] {
+                if on { self.state.add_css_class(class) } else { self.state.remove_css_class(class) }
+            }
+        }
         if let Some(handler) = self.body.borrow().as_ref() {
             handler(what);
         }
@@ -1010,8 +1117,9 @@ impl Chat {
         self.show_entries();
         self.outer.add_css_class("abel-full");
         self.studio.set_visible(true);
+        self.sync_crown();
         self.sizer.set_label("▫");
-        self.sizer.set_tooltip_text(Some("Small size · Ctrl+M"));
+        self.sizer.set_tooltip_text(Some("Small size (Ctrl+M)"));
         for grip in &self.grips {
             grip.set_visible(false); // the full size is not resized by hand
         }
@@ -1127,6 +1235,7 @@ impl Chat {
             button = widget.next_sibling();
         }
         self.tabs.set_visible(section.tabs().len() > 1 && self.panel_size.get() == panel::Size::Full);
+        self.sync_crown();
         let mut button = self.tabs.first_child();
         for one in Tab::ALL {
             let Some(widget) = button else { break };
@@ -1336,7 +1445,6 @@ impl Chat {
         self.side.set_child(content.as_ref().filter(|_| open));
         self.side.set_visible(open);
         self.readouts.set_visible(!open);
-        self.stage.set_vexpand(!open); // she keeps her place at the bottom; the settings get the height
         let width = if open { panel::SIDE_WIDTH } else { panel::STUDIO_WIDTH };
         self.studio.set_size_request(width, -1);
         if self.panel_size.get() == panel::Size::Full {
@@ -1385,8 +1493,9 @@ impl Chat {
         self.outer.remove_css_class("abel-full");
         self.outer.set_size_request(-1, -1);
         self.studio.set_visible(false);
+        self.sync_crown();
         self.sizer.set_label("▢");
-        self.sizer.set_tooltip_text(Some("Full size · Ctrl+M"));
+        self.sizer.set_tooltip_text(Some("Full size (Ctrl+M)"));
         self.window.set_keyboard_mode(KeyboardMode::OnDemand);
         self.status.replace(panel::Status::default());
     }
@@ -1402,7 +1511,15 @@ impl Chat {
         }
     }
 
-    /// The readouts under her in the studio, from what is known right now.
+    /// She is above the conversation at full size (and says there what she is doing); everywhere
+    /// else the top bar says it in a word.
+    fn sync_crown(&self) {
+        let there = self.outer.has_css_class("abel-full") && self.tab.get() == Tab::Chat;
+        self.crown.set_visible(there);
+        self.tag.set_visible(!there);
+    }
+
+    /// The readouts in the drawer, from what is known right now.
     fn draw_readouts(&self) {
         let lines = if self.panel_size.get() == panel::Size::Full { panel::readouts(&self.status.borrow(), self.context.get(), &self.elsewhere.borrow()) } else { Vec::new() };
         if *self.readouts_shown.borrow() == lines {
@@ -1460,9 +1577,40 @@ impl Chat {
 
     /// The brain that answers: its name in the top bar, its colour as the window's accent.
     fn show_brain(&self, name: &str, colour: overlay::Colour) {
-        self.accent_css.load_from_string(&accent_style(colour));
-        self.chip.set_markup(&format!("<span foreground=\"{}\">●</span> {}", accent_style(colour).trim_start_matches("@define-color abel_accent ").trim_end_matches(';'), glib::markup_escape_text(name)));
+        self.fade_accent(colour.rgb());
+        self.chip.set_markup(&format!("<span foreground=\"{}\">●</span> {}", overlay::hex(colour.rgb()), glib::markup_escape_text(name)));
         self.chip.set_visible(!name.trim().is_empty());
+    }
+
+    /// The window's colour becomes this one: at once where nothing may move, else in a few steps.
+    fn fade_accent(&self, to: (f32, f32, f32)) {
+        let from = self.accent.get().1;
+        let turn = self.accent_turn.get() + 1;
+        self.accent_turn.set(turn);
+        self.accent.set((from, to));
+        if from == to || !may_move() || !self.window.is_visible() {
+            self.accent.set((to, to));
+            self.accent_css.load_from_string(&accent_style(to));
+            return;
+        }
+        let weak = self.me.borrow().clone();
+        let step = Cell::new(0u32);
+        glib::timeout_add_local(ACCENT_FADE / ACCENT_STEPS, move || {
+            let Some(chat) = weak.upgrade() else { return glib::ControlFlow::Break };
+            if chat.accent_turn.get() != turn {
+                return glib::ControlFlow::Break; // another colour is on its way already
+            }
+            step.set(step.get() + 1);
+            let now = overlay::mixed(from, to, step.get() as f32 / ACCENT_STEPS as f32);
+            chat.accent.set((now, to));
+            chat.accent_css.load_from_string(&accent_style(now));
+            if step.get() >= ACCENT_STEPS { glib::ControlFlow::Break } else { glib::ControlFlow::Continue }
+        });
+    }
+
+    /// The colour her brain's own words get in code: the one the window is on its way to.
+    fn accent_hex(&self) -> String {
+        overlay::hex(self.accent.get().1)
     }
 
     /// The conversation's text size, in percent (kept inside its limits).
@@ -1611,7 +1759,7 @@ impl Chat {
 
     /// How wide the chat itself is right now: its remembered width, or at full size what the studio leaves.
     fn text_width(&self) -> i32 {
-        if self.panel_size.get() == panel::Size::Full { panel::full_area(self.monitor.get()).2 - panel::STUDIO_WIDTH } else { self.size.get().0 }
+        if self.panel_size.get() == panel::Size::Full { panel::column_width(panel::full_area(self.monitor.get()).2 - panel::STUDIO_WIDTH) + 44 } else { self.size.get().0 }
     }
 
     fn apply_size(&self) {
@@ -1633,6 +1781,13 @@ impl Chat {
             self.scroller.set_max_content_height(height);
             self.scroller.set_visible(self.log.first_child().is_some());
             self.window.set_default_size(width, -1);
+        }
+        // At full size the conversation and the entry line are a column to read in, in the middle.
+        let margin = if self.panel_size.get() == panel::Size::Full { panel::column_margin(panel::full_area(self.monitor.get()).2 - panel::STUDIO_WIDTH) } else { 0 };
+        let column: [&gtk::Widget; 10] = [self.detail.upcast_ref(), self.code.upcast_ref(), self.earlier.upcast_ref(), self.scroller.upcast_ref(), self.direct_scroller.upcast_ref(), self.question.upcast_ref(), self.waiting.upcast_ref(), self.quick.upcast_ref(), self.suggest.upcast_ref(), self.footer.upcast_ref()];
+        for widget in column {
+            widget.set_margin_start(margin);
+            widget.set_margin_end(margin);
         }
         let chars = chars_for(self.text_width());
         self.detail.set_max_width_chars(chars);
@@ -1817,8 +1972,15 @@ impl Chat {
         if !keep || steps.is_empty() {
             return;
         }
-        let fold = gtk::Expander::new(Some(&steps.summary()));
+        // The fold's title: what it is, and beside it, quieter, how long it took and how many steps.
+        let fold = gtk::Expander::new(None);
         fold.add_css_class("abel-fold");
+        let title = gtk::Box::new(gtk::Orientation::Horizontal, 9);
+        title.append(&gtk::Label::new(Some("How she got there")));
+        let took = gtk::Label::new(Some(&steps.summary()));
+        took.add_css_class("abel-facts");
+        title.append(&took);
+        fold.set_label_widget(Some(&title));
         let lines = gtk::Box::new(gtk::Orientation::Vertical, 4);
         lines.add_css_class("abel-steps");
         for step in steps.steps() {
@@ -1974,18 +2136,18 @@ impl Chat {
         name.add_css_class("abel-code-name");
         name.set_xalign(0.0);
         name.set_hexpand(true);
-        let copy = gtk::Button::with_label("copy");
+        let copy = gtk::Button::with_label("Copy");
         copy.add_css_class("abel-code-copy");
         copy.set_focus_on_click(false);
         let text = body.to_string();
         copy.connect_clicked(move |button| {
             if let Some(display) = gdk::Display::default() {
                 display.clipboard().set_text(&text); // the user's own click: exactly this block, nothing else
-                button.set_label("copied");
+                button.set_label("Copied");
                 let weak = button.downgrade();
                 glib::timeout_add_local_once(std::time::Duration::from_millis(1500), move || {
                     if let Some(button) = weak.upgrade() {
-                        button.set_label("copy");
+                        button.set_label("Copy");
                     }
                 });
             }
@@ -1993,6 +2155,12 @@ impl Chat {
         top.append(&name);
         top.append(&copy);
         let code = gtk::Label::new(Some(body)); // plain: nothing in it is interpreted
+        // Coloured where the language is known: the code is escaped piece by piece, and the only
+        // tags are the colour spans (text.rs). If Pango refuses them all the same, it stays plain.
+        let marked = crate::text::highlight(language, body, &self.accent_hex());
+        if gtk::pango::parse_markup(&marked, '\0').is_ok() {
+            code.set_markup(&marked);
+        }
         code.add_css_class("abel-code-text");
         code.set_xalign(0.0);
         code.set_selectable(true);
@@ -2006,10 +2174,10 @@ impl Chat {
 
     fn set_tag(&self, tag: Tag, detail: &str) {
         let (text, class) = match tag {
-            Tag::Standby => ("READY", None),
-            Tag::OnAir => ("WORKING", Some("on-air")),
-            Tag::NoSignal => ("NO MODEL", Some("no-signal")),
-            Tag::Resting => ("RESTING", Some("no-signal")),
+            Tag::Standby => ("Ready", None),
+            Tag::OnAir => ("Working", Some("on-air")),
+            Tag::NoSignal => ("No model", Some("no-signal")),
+            Tag::Resting => ("Resting", Some("no-signal")),
         };
         self.tag.set_text(text);
         for known in ["on-air", "no-signal"] {
@@ -2121,7 +2289,7 @@ impl Chat {
 
     /// What the empty entry line says: on the direct page a line goes to the model itself.
     fn hint(&self) -> &'static str {
-        if self.tab.get() == Tab::Direct { "Ask the local model itself…   no persona, no tools" } else { ENTRY_HINT }
+        if self.tab.get() == Tab::Direct { "Ask the local model itself: no persona, no tools" } else { ENTRY_HINT }
     }
 
     /// Add to the direct chat's conversation and keep its newest entry in view.
@@ -2205,7 +2373,7 @@ impl Chat {
             match piece {
                 crate::text::Part::Text(words) => {
                     let label = self.text_label(&words, "abel-answer-text");
-                    let marked = crate::text::markup(&words);
+                    let marked = crate::text::shown(&words);
                     if gtk::pango::parse_markup(&marked, '\0').is_ok() {
                         label.set_markup(&marked);
                     }
@@ -2734,7 +2902,7 @@ impl Chat {
                         match piece {
                             crate::text::Part::Text(words) => {
                                 let label = self.text_label(&words, "abel-answer-text");
-                                let marked = crate::text::markup(&words);
+                                let marked = crate::text::shown(&words);
                                 if gtk::pango::parse_markup(&marked, '\0').is_ok() {
                                     label.set_markup(&marked);
                                 }
@@ -2747,7 +2915,7 @@ impl Chat {
                     return self.cost_note(&source, cost_usd);
                 }
                 let answer = self.text_label(&text, "abel-answer");
-                let marked = crate::text::markup(&text);
+                let marked = crate::text::shown(&text);
                 let marked = gtk::pango::parse_markup(&marked, '\0').is_ok().then_some(marked);
                 match protocol::typing_pace(typing_ms) {
                     // She "talks" in blips: the text is typed out in step with them, then shown whole.

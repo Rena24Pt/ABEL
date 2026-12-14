@@ -318,7 +318,7 @@ impl Bubble {
             return self.leave_in(WAITS_AT_MOST);
         }
         let chars: Vec<char> = text.chars().collect();
-        let marked = crate::text::markup(&text);
+        let marked = crate::text::shown(&text);
         let marked = gtk::pango::parse_markup(&marked, '\0').is_ok().then_some(marked);
         let finish = move |bubble: &Bubble| match marked.as_deref() {
             Some(marked) => bubble.text.set_markup(marked),

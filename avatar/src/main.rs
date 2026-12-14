@@ -128,11 +128,9 @@ impl Abel {
         let chat = chat::Chat::new(app, options.say.clone(), options.type_first.clone(), (remembered.chat_width, remembered.chat_height));
         chat.set_zoom(remembered.zoom);
         let bubble = bubble::Bubble::new(app);
-        // In the full panel she is there too: a second, smaller orb in its side column.
-        let inside = orb::Orb::new(panel::STUDIO_WIDTH - 44);
+        // In the full panel she is there too: a second orb, above the conversation.
+        let inside = orb::Orb::new(panel::CROWN_ORB);
         inside.widget().set_halign(gtk::Align::Center);
-        inside.widget().set_valign(gtk::Align::Center);
-        inside.widget().set_vexpand(true);
         chat.studio().append(inside.widget());
 
         let abel = Rc::new(Abel {
@@ -305,6 +303,7 @@ impl Abel {
                 self.orb.pulse();
                 inside.pulse();
             }
+            chat::Body::Typing => inside.nudge(),
             chat::Body::Load(load) => {
                 let lines = overlay::readout(load);
                 self.readout.set_text(&lines.join("\n"));

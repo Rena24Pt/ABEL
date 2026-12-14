@@ -51,6 +51,24 @@ pub fn full_area(monitor: (i32, i32)) -> (i32, i32, i32, i32) {
     ((monitor.0 - width) / 2, (monitor.1 - height) / 2, width, height)
 }
 
+/// How wide the conversation and the entry line are at full size, at most: a column to read in.
+pub const COLUMN: i32 = 780;
+/// The room the full panel keeps free on each side of what it shows (its own padding).
+pub const FULL_PAD: i32 = 44;
+/// How big her orb is above the conversation.
+pub const CROWN_ORB: i32 = 190;
+
+/// How far the reading column stands in from each side of a panel this wide, beyond the panel's own
+/// padding: it is centred, and never narrower than the panel allows.
+pub fn column_margin(panel_width: i32) -> i32 {
+    ((panel_width - 2 * FULL_PAD - COLUMN) / 2).max(0)
+}
+
+/// How wide the column really is in a panel this wide.
+pub fn column_width(panel_width: i32) -> i32 {
+    (panel_width - 2 * FULL_PAD).clamp(1, COLUMN)
+}
+
 /// Whether the full size fits at all on a monitor of this size.
 pub fn full_fits(monitor: (i32, i32)) -> bool {
     monitor.0 - 2 * EDGE >= FULL_MIN.0 && monitor.1 - 2 * EDGE >= FULL_MIN.1
@@ -232,7 +250,7 @@ pub fn facts_line(model: Option<&str>, seconds: Option<f64>, tokens_out: Option<
     if !source.is_empty() {
         parts.push(source.to_string());
     }
-    parts.join(" · ")
+    parts.join("   ")
 }
 
 #[cfg(test)]
@@ -366,13 +384,26 @@ mod tests {
     }
     #[test]
     fn the_facts_line_shows_only_what_is_known() {
-        assert_eq!(facts_line(Some("Inkling 2 Mini"), Some(5.2), Some(369), "local"), "Inkling 2 Mini · 5.2 s · 71 tok/s · local");
-        assert_eq!(facts_line(Some("Inkling 2 Mini"), Some(5.2), None, "local"), "Inkling 2 Mini · 5.2 s · local");
-        assert_eq!(facts_line(None, Some(0.1), Some(40), "cloud"), "0.1 s · cloud"); // too short a time to make a speed of
+        assert_eq!(facts_line(Some("Inkling 2 Mini"), Some(5.2), Some(369), "local"), "Inkling 2 Mini   5.2 s   71 tok/s   local");
+        assert_eq!(facts_line(Some("Inkling 2 Mini"), Some(5.2), None, "local"), "Inkling 2 Mini   5.2 s   local");
+        assert_eq!(facts_line(None, Some(0.1), Some(40), "cloud"), "0.1 s   cloud"); // too short a time to make a speed of
         assert_eq!(facts_line(None, None, Some(40), ""), "");
         assert_eq!(facts_line(None, None, None, ""), "");
         assert_eq!(facts_line(Some(""), Some(f64::NAN), Some(3), "local"), "local");
         assert_eq!(facts_line(None, Some(-2.0), None, ""), "");
         assert_eq!(facts_line(None, Some(75.0), Some(0), ""), "75 s");
+    }
+
+    #[test]
+    fn the_reading_column_is_centred_and_never_wider_than_the_panel() {
+        assert_eq!(column_margin(COLUMN + 2 * FULL_PAD), 0);
+        assert_eq!(column_margin(COLUMN + 2 * FULL_PAD + 200), 100);
+        assert_eq!(column_margin(600), 0); // a narrow panel: its padding is all the room there is
+        assert_eq!(column_width(COLUMN + 2 * FULL_PAD + 200), COLUMN);
+        assert_eq!(column_width(600), 600 - 2 * FULL_PAD);
+        assert_eq!(column_width(0), 1); // never nothing, whatever the numbers
+        for width in [300, 868, 1236, 1500] {
+            assert!(2 * column_margin(width) + column_width(width) + 2 * FULL_PAD <= width, "{width}");
+        }
     }
 }

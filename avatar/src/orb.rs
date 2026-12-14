@@ -190,6 +190,11 @@ impl Orb {
         self.pulse.set(1.0);
     }
 
+    /// Something small happened (a key was typed): she brightens a little, never less than she already does.
+    pub fn nudge(&self) {
+        self.pulse.set(self.pulse.get().max(0.3));
+    }
+
     fn draw(&self, cr: &cairo::Context, width: i32) {
         let now = Instant::now();
         let passed = self.last.replace(Some(now)).map_or(0.0, |before| now.duration_since(before).as_secs_f32().min(0.2));
