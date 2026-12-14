@@ -19,7 +19,6 @@ from abel_core.pages import clean
 MAX_FILES_SHOWN = 80
 MAX_PATHS = 40  # places named in the new-course dialog
 DONE = store.DONE  # states that count as behind the owner
-MAX_TURNS_SHOWN = 80
 WAITS = {"answer": "Waiting for your answer", "go": "Explained: ask, or go on", "next": "Judged", "": ""}
 
 
@@ -97,6 +96,9 @@ def workspace(agent: Any) -> dict[str, Any]:
         "failed": {"unit": desk.failed[1], "why": clean(desk.problem, 300)} if desk.failed and desk.failed[0] == course.id and not desk.working else None,
         "progress": progress(agent) if desk.working and desk.working[0] == course.id else None,
         "draft": proposed, "teacher": "local",
+        # What measuring found, beside what lessons checked: both are progress, and they are not the same.
+        "measured": sum(1 for unit in units if unit["state"] in ("to teach", "known", "assumed")),
+        "checked": sum(1 for unit in units if unit["state"] == "checked"),
     }  # fmt: skip
     teacher = teaching.for_desk(desk)
     by_step: dict[str, list[dict[str, Any]]] = {}
@@ -140,10 +142,25 @@ def lesson(agent: Any, course: Any, every: list[Step]) -> dict[str, Any] | None:
         return None
     state = session.state
     step = next((one for one in every if one.key == state.get("step")), None)
+    if session.ended and session.kind == "measure":
+        step = None  # a finished measuring is about the whole plan, not about the step asked last
     unit = next((one for one in every if step is not None and one.key == step.parent), None)
     turns = desk.courses.turns(session.id)
     working = teacher.working is not None and teacher.working[0] == session.id
     failed = teacher.failed[1] if teacher.failed and teacher.failed[0] == session.id and not working else ""
+    if not working and not failed and not session.ended and state.get("todo"):
+        failed = "This turn was cut off before it was finished."  # she was restarted in the middle of it
+    shown = teacher.shown.get(session.id, teaching.TURNS_SHOWN)
+    measure, summary = None, []
+    if session.kind == "measure":
+        m = lessons.Measure.of(state.get("measure"))
+        left = 0 if session.ended else lessons.measure_left(every, m)
+        measure = {"asked": int(state.get("count") or 0), "left": left, "decided": len(m.verdict) + len(m.assumed)}
+        if session.ended:
+            whys = state.get("why") if isinstance(state.get("why"), dict) else {}
+            found = {**{key: "assumed" for key in m.assumed}, **{key: "known" if verdict == "known" else "to teach" for key, verdict in m.verdict.items()}}
+            summary = [{"key": one.key, "title": clean(one.title, 140), "found": found[one.key], "state": one.state, "why": clean(str(whys.get(one.key, "")), 220)}
+                       for one in every if one.key in found]  # fmt: skip
     awaiting = "" if working or failed or session.ended else str(state.get("awaiting") or "")
     last = state.get("last") if isinstance(state.get("last"), dict) else None
     return {
@@ -151,7 +168,8 @@ def lesson(agent: Any, course: Any, every: list[Step]) -> dict[str, Any] | None:
         "step": step.key if step else "", "step_title": clean(step.title, 100) if step else "", "unit_title": clean(unit.title, 100) if unit else "",
         "places": [{"file": clean(place.file, 120), "heading": clean(place.heading, 120)} for place in (step.places if step else ())],
         "phase": str(state.get("phase") or ""), "predicts": bool(course.predict), "count": int(state.get("count") or 0), "hints": int(state.get("hints") or 0),
-        "turns": [{"who": turn.who, "kind": turn.kind, "text": turn.text} for turn in turns[-MAX_TURNS_SHOWN:]], "earlier": max(0, len(turns) - MAX_TURNS_SHOWN),
+        "turns": [{"who": turn.who, "kind": turn.kind, "text": turn.text} for turn in turns[-shown:]], "earlier": max(0, len(turns) - shown),
+        "measure": measure, "summary": summary,
         "awaiting": awaiting, "working": teaching.WORDS.get(teacher.working[1].removesuffix("_ask"), "Working") if working and teacher.working[1] else ("Starting" if working else ""),
         "stage": teacher.stage if working else "", "elapsed": int(time.monotonic() - teacher.since) if working else 0, "said": teacher.said[:teaching.store.MAX_TURN] if working else "",
         "failed": clean(failed, 300), "can_disagree": bool(last and last.get("step")) and awaiting == "next",

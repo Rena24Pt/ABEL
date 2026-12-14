@@ -435,6 +435,16 @@ The open course also carries:
   many older turns are not sent), `awaiting` (`answer`, `go`, `next`, or empty while she writes), `working`
   (what she is doing, in words), `stage`, `elapsed`, `said` (the turn so far), `failed`, `can_disagree`.
 
+Added since, without a new version number (a client that does not know them loses nothing):
+
+- on the open course, `measured` and `checked`: how many of the plan's own steps measuring has decided, and
+  how many a lesson has checked;
+- on `lesson`, `measure` (`{asked, left, decided}` while finding out what is known; `left` is an upper
+  estimate) and `summary` (once that has ended: each decided step as `{key, title, found, state, why}`,
+  where `found` is what measuring made of it and `state` what the plan says now);
+- a step's `state` may be `to teach`;
+- `turns` holds the newest 200 of a session until `/course earlier` asks for more; `earlier` counts the rest.
+
 Avatar → core, main socket only:
 
 ```json

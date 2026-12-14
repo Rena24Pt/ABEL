@@ -177,27 +177,75 @@ refused when it does not fit where the course is (a check reported for a step th
 
 ## Where it shows
 
-- **Library section, a third page "Courses":** the list of courses; an opened course shows its goal, the plan
-  as steps with a light each and "needs: …" under them, the records by step, the material, the sessions, and
-  buttons Continue the lesson, Practice, Add material, Export, Delete.
-- **In the chat during a session:** a quiet line under the top bar: the course, the step and the phase
-  ("Kerberos · Ticket-granting tickets · check"). A change to the plan or a new record shows as one small
-  line in the conversation.
-- **By voice:** answers can be spoken with the talk key as today. Nothing new is built for voice.
-- **Leaving:** `/course stop`, opening another chat, or `/clear` ends the session; the course keeps its place.
+Teaching has a section of its own in her window, **Teach**, and everything in it is done with the mouse.
+The commands further down are aliases of its buttons, never the other way round.
+
+- **No course yet:** one card that says what a course is, with "Create your first course".
+- **New course:** a dialog with the title, the goal, the language (English or Português), and the material
+  (dropped onto it, or chosen with "Add files" and "Add folder").
+- **The sidebar (left):** the open course's name with its count, which opens the overview; "New lesson" and
+  "Practice"; the course's sessions with an All / Teaching / Practice filter, each with its status and time;
+  "All courses" and "New course" at the foot. One session of a kind is open at a time: "New lesson" goes
+  back into the open lesson, and a new one starts only after that one finished or was ended.
+- **The overview (middle, when no session is open):** progress, the goal, one filled button for what moves
+  the course on ("Make the plan", "Accept the plan", "Continue with a lesson", or "Plan the next unit's
+  steps"), "Find out what I know", the material, export and import of the plan, the language, the
+  prediction switch, and "Delete this course".
+- **A session (middle):** the course, the unit and the step as its head; for a lesson a quiet Predict ›
+  Explain › Check stepper; chips naming the file and heading the step comes from; then everything said,
+  from the first line on. The view follows the newest line, also while she writes; scrolled up, it stays
+  where it is and a small "New" button jumps back down. A long session shows its newest 200 lines and a
+  "Show earlier" button for the rest: what the model's context holds never limits what can be read.
+- **The answer card (foot of a session):** a large field, "I don't know", and "Submit answer" as the one
+  filled button; in a lesson also "Skip this step", "I know this" and "No prediction"; in practice "Hint"
+  with how many of three are used; after her judgement "That was right" / "That was wrong" and "Next step".
+- **While finding out what is known:** "Question 28, about 7 left" with a thin bar, and "Stop here, teach
+  the rest" on the card. Between two questions there is one neutral line and nothing else: "Noted: you know
+  this." / "Noted: to be taught." when a step is decided, "One more on this step:" before the one follow-up
+  after a partly right answer. Nothing is taught or hinted at. At the end a summary lists every step that
+  was decided, with what was found and one line on why, and a button on each to say otherwise.
+- **The plan (right):** every step with a dot for its state, each state with a look of its own (nothing
+  known yet, to be taught, known, taken as known, being taught, checked, to repair, skipped), changed the
+  moment a step is decided; the step the open session is about is marked. The count reads "35 measured,
+  0 checked" once measuring has found anything. A row's tooltip gives the whole title; the strip between
+  session and plan is dragged to make the plan wider. A selected step shows why the goal needs it, what it
+  needs, its places in the material, what is on record for it (each with a forget button), and "I know
+  this" / "Teach me this".
+- **In lessons and practice** every judgement is shown before the next question: what she made of the
+  answer and, on "partly", exactly what was missing.
+- **By voice:** nothing is built for it yet.
+
+## Questions
+
+Her questions are short and plain: everyday words, one idea when measuring (one sentence, one question
+mark, under 25 words), a stage named by its name and never only by its number, and never a question about
+how the notes word something. The rule is in the prompt, and the core holds each question to it
+(`teaching.hard`): one that is too long, asks two things or uses a word from a short list is asked for once
+more, and what comes then is taken. `python -m abel_core.teaching_eval --brain NAME` asks a model for the
+questions of a made-up course in both languages and reports which fail the rule on their first wording
+(Qwen4, 2026-12-14: 18 of 18 measuring, follow-up and check questions passed; practice problems run long,
+23 of 24 in all).
 
 ## Commands
 
-`/course` (list) · `new` · `open N` · `lesson` · `practice` · `stop` · `add PATH` · `plan` (show it) ·
-`teacher BRAIN` · `forget RECORD` · `export` · `delete N`. The page's buttons are these commands.
+Each is what a button sends. `/course` lists the courses.
 
-`/course export` writes the plan and the records as one Markdown file. Into the notes vault it follows the
-vault's rule: only on this command, with a card showing the path, never overwriting.
+- **Courses:** `new [--pt] TITLE | GOAL`, `open N`, `close`, `goal TEXT`, `language en|pt`, `predict on|off`,
+  `delete N` (asks).
+- **Material and plan:** `add PATH`, `remove N`, `plan`, `unit STEP`, `accept`, `discard`, `export FOLDER`
+  (asks), `import FILE`.
+- **Sessions:** `measure`, `lesson`, `practice` (each opens the open session of its kind, or starts one),
+  `session N`, `leave`, `stop`, `drop N`, `earlier`.
+- **In a session:** `answer TEXT`, `dontknow`, `go`, `next`, `skip`, `known`, `nopredict`, `hint`, `right`,
+  `wrong`, `retry`.
+- **Steps and records:** `mark STEP known|teach`, `forget RECORD`.
 
 ## Protocol
 
-One new message, core to avatar: `lesson` {course, step, phase, kind} for the line under the top bar, and an
-empty one when the session ends. The Courses page is a page like the others. Version 15.
+Version 16; `docs/ipc-protocol.md` has every field. The workspace is one message, `teach`, sent after
+every `/course` command and whenever a turn ends. Beside it: `teach_new` (the dialog), `teach_answer` (the
+owner's answer: text of theirs, so never part of a command line), `teach_progress` (a plan as it is
+written) and `teach_piece` (a turn as it is written). The last two are shown only and never logged.
 
 ## Pieces
 
@@ -291,6 +339,9 @@ sections above, this section holds.
   "I know this" / "Teach me this" on any step, "Skip this step" (kept as skipped, never as checked).
 - **Practice** picks a checked step, confusions first and then the one checked longest ago; hints go nudge,
   where to look, first step worked out; a third hint or a wrong answer sends the step back to be repaired.
+- **After the first real use (2026-12-14):** measuring marks a step the moment it is decided ("to teach" is a
+  state of its own, and a step found out once is not asked again), keeps one line on why for each, and ends
+  with the summary; one session of a kind is open at a time; a turn cut off by a restart can be tried again.
 - **Not built:** a plan change from inside a lesson (inserting a step), a cloud teacher, "cloud for the plan
   only", the line in the chat's top bar, voice answers, attached images, an exam date, the search field over
   sessions.

@@ -16,7 +16,7 @@ from abel_core.text import sanitize
 
 USAGE = ("Usage: /course | new [--pt] TITLE | GOAL | open N | close | goal TEXT | language en|pt | predict on|off | add PATH | remove N | "
          "plan | unit STEP | accept | discard | export FOLDER | import FILE | delete N | measure | lesson | practice | stop | leave | session N | drop N | "
-         "answer TEXT | dontknow | go | next | skip | known | nopredict | hint | right | wrong | retry | forget RECORD | mark STEP known|teach")  # fmt: skip
+         "earlier | answer TEXT | dontknow | go | next | skip | known | nopredict | hint | right | wrong | retry | forget RECORD | mark STEP known|teach")  # fmt: skip
 
 
 def size_text(chars: int) -> str:
@@ -149,8 +149,18 @@ def run(agent: Any, line: str, out: TextIO) -> None:
         elif verb in ("measure", "lesson", "practice") and not rest:
             teacher = teaching.for_desk(desk)
             teacher.start(agent, desk.current(), verb)
+            if teacher.resumed:
+                print({"measure": "Back in the measuring that is still open.", "lesson": "Back in the lesson that is still open.",
+                       "practice": "Back in the practice that is still open."}[verb] + " End it to start a new one.", file=out)  # fmt: skip
+                return
             print({"measure": "Finding out what you know: I ask, you answer; \"I don't know\" is an answer too.", "lesson": "The lesson is starting.",
                    "practice": "Practice is starting."}[verb] + " It is in the Teach section.", file=out)  # fmt: skip
+        elif verb == "earlier" and not rest:
+            teacher = teaching.for_desk(desk)
+            if teacher.opened is None:
+                raise CourseError("not_found", "No session is open.")
+            teacher.earlier(teacher.opened)
+            print("More of the session is shown.", file=out)
         elif verb in ("stop", "leave") and not rest:
             teacher = teaching.for_desk(desk)
             if teacher.opened is None:
@@ -192,7 +202,7 @@ def run(agent: Any, line: str, out: TextIO) -> None:
         elif verb == "mark" and len(rest.split()) == 2 and rest.split()[1] in ("known", "teach"):
             course = desk.current()
             key, what = rest.split()
-            courses.set_state(course.id, key.casefold(), "known" if what == "known" else "not reached")
+            courses.set_state(course.id, key.casefold(), "known" if what == "known" else "to teach")
             log("course_mark", course=course.id, known=what == "known")
             print("Marked as known by you." if what == "known" else "Marked to be taught.", file=out)
         elif verb in ("export", "import") and rest:

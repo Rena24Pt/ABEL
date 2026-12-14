@@ -563,11 +563,17 @@ your own words; "I don't know" is an answer too. When her judgement is wrong, sa
 card. When she explains something that is not in your material she says so, so that you can check it.
 
 **What you already know.** "Find out what I know" (`/course measure`) asks from the goal backwards and marks
-what you know, so that lessons start where your understanding ends. Stopping keeps what was found.
+what you know, so that lessons start where your understanding ends. She does not teach or hint while she
+asks: between questions she only says what she noted. "Stop here, teach the rest" keeps what was found. At
+the end every step she decided is listed with one line on why, and a button to say otherwise.
 
 **Practice.** "Practice" (`/course practice`) sets a problem on a step you have checked, the weakest first.
 A hint is a nudge, then where to look, then the first step worked out; after a third the step goes back to
 be repaired.
+
+**One at a time.** A course has one open lesson, one open practice and one open measuring: the buttons take
+you back into it, and a new one starts when it finished or you ended it. A session can be read from its
+first line; "Show earlier" loads the older part of a long one.
 
 **Records.** What you showed you understand, and what confused you, is kept as short plain statements on
 the step: select a step in the plan to read them, forget one, or mark the step yourself. Sessions and

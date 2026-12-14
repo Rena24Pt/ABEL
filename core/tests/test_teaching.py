@@ -217,7 +217,7 @@ def test_skip_known_no_prediction_dont_know_and_a_question_on_the_side(store: Co
     teacher.answer(agent, session, "", dont_know=True)
     teacher.wait()
     assert len(model.asked) == asked + 1 and "another way" in model.asked[-1][0][-1]["content"]  # not judged by the model: explained again
-    assert store.turns(session)[-3].text == "I don't know." and "Partly. Missing: the whole answer" in store.turns(session)[-2].text
+    assert store.turns(session)[-3].text == "I don't know." and "Partly. Missing: the answer itself: you said you don't know" in store.turns(session)[-2].text
     with pytest.raises(CourseError):
         teacher.act(agent, session, "hint")  # a lesson has no hints
     with pytest.raises(CourseError):
@@ -340,14 +340,20 @@ def test_measuring_is_steered_by_the_core_with_one_follow_up_on_partly(store: Co
     teacher.wait()
     assert "the third exchange" in model.asked[-1][0][-1]["content"] and "without a hint" in model.asked[-1][0][-1]["content"]
     assert store.session(session).state["step"] == "exchanges" and states(store, course.id)["exchanges"] == "not reached"
+    assert store.turns(session)[-2].text == "One more on this step:"  # a neutral line: what was missing is never said while measuring
     teacher.answer(agent, session, "... and the third is the service request.")
     teacher.wait()
     assert store.session(session).state["step"] == "tickets"  # known: one spot-check on the nearest step it needs
+    assert states(store, course.id)["exchanges"] == "known"  # marked at once, for the plan
+    assert [turn.text for turn in store.turns(session) if turn.who == "note" and turn.kind != "step"][-1] == "Noted: you know this."
     teacher.answer(agent, session, "A ticket is ...")
     teacher.wait()
     got = store.session(session)
     assert got.ended and got.status == "Done: 2 known, 1 taken as known, 0 to be taught."
     assert states(store, course.id) == {"keys": "assumed", "tickets": "known", "exchanges": "known"}
+    why = got.state["why"]
+    assert why["exchanges"] == "answered well after one more question" and why["tickets"] == "answered well" and why["keys"].startswith("not asked")
+    assert not any("third exchange" in turn.text for turn in store.turns(session))  # nor is it written into the session
 
 
 def test_i_dont_know_needs_no_model_and_stopping_keeps_what_was_found(store: Courses, policy: Policy) -> None:  # noqa: F811
@@ -364,7 +370,8 @@ def test_i_dont_know_needs_no_model_and_stopping_keeps_what_was_found(store: Cou
     teacher.stop(session)
     got = store.session(session)
     assert got.ended and got.status.startswith("Stopped: 1 known, 0 taken as known, 1 to be taught")
-    assert states(store, course.id) == {"keys": "not reached", "tickets": "known", "exchanges": "not reached"}
+    assert states(store, course.id) == {"keys": "not reached", "tickets": "known", "exchanges": "to teach"}  # what was found shows in the plan
+    assert store.session(session).state["why"] == {"exchanges": "you said you don't know", "tickets": "answered well"}
     with pytest.raises(CourseError):
         teacher.answer(agent, session, "more")
 
@@ -428,3 +435,188 @@ def test_a_session_and_its_records_go_with_the_course_and_a_record_can_be_forgot
     with pytest.raises(CourseError):
         store.session(session)
     assert store.turns(session) == []
+
+
+# --- after the first real use -----------------------------------------------------------------------------
+
+
+def workspace_of(teacher: Teacher, agent, store: Courses, course):  # noqa: ANN001, ANN201, F811
+    from abel_core import course_plans, course_view
+
+    desk = course_plans.Desk(store)
+    desk.opened, desk._teacher = course.id, teacher
+    agent._courses = desk
+    return course_view.workspace(agent)["open"]
+
+
+@pytest.mark.parametrize("answers", [["partly", "partly", "partly"], ["not", "partly", "well"], ["well", "not", "partly"], ["partly", "well", "not"]])
+def test_measuring_asks_each_step_once_plus_one_follow_up_on_a_partly(answers, store: Courses, policy: Policy) -> None:  # noqa: ANN001, F811
+    course = course_of(store)
+    notes = []
+    for outcome in answers:  # every partly is followed by a second partly: the most questions there can be
+        notes += [{"outcome": outcome, "missing": "a part"}] + ([{"outcome": "partly", "missing": "still"}] if outcome == "partly" else [])
+    teacher, agent, _ = teacher_of(store, policy, Scripted(notes=notes + [{"outcome": "not"}] * 6))
+    session = teacher.start(agent, course, "measure")
+    teacher.wait()
+    for _ in range(12):
+        if store.session(session).ended:
+            break
+        teacher.answer(agent, session, "an answer")
+        teacher.wait()
+    assert store.session(session).ended
+    asked: dict[str, int] = {}
+    step = ""
+    for turn in store.turns(session):
+        if (turn.who, turn.kind) == ("note", "step"):
+            step = turn.text
+        elif (turn.who, turn.kind) == ("abel", "question"):
+            asked[step] = asked.get(step, 0) + 1
+    assert asked and all(count <= 2 for count in asked.values()) and len(asked) <= 3
+    assert [turn.text for turn in store.turns(session)].count("One more on this step:") == sum(1 for count in asked.values() if count == 2)
+    assert "not reached" not in [state for key, state in states(store, course.id).items() if key in store.session(session).state["measure"]["verdict"]]
+
+
+def test_the_page_gets_how_far_measuring_is_and_a_summary_that_can_be_overruled(store: Courses, policy: Policy) -> None:  # noqa: F811
+    from abel_core import commands
+
+    course = course_of(store)
+    teacher, agent, _ = teacher_of(store, policy, Scripted(notes=[{"outcome": "partly", "missing": "when it expires"}, {"outcome": "not", "missing": "what a ticket holds"}]))
+    session = teacher.start(agent, course, "measure")
+    teacher.wait()
+    now = workspace_of(teacher, agent, store, course)
+    assert now["lesson"]["measure"] == {"asked": 1, "left": 3, "decided": 0} and now["lesson"]["summary"] == [] and now["measured"] == 0
+    teacher.answer(agent, session, "", dont_know=True)
+    teacher.wait()
+    now = workspace_of(teacher, agent, store, course)
+    assert now["lesson"]["measure"] == {"asked": 2, "left": 2, "decided": 1} and (now["measured"], now["checked"]) == (1, 0)
+    assert [unit["state"] for unit in now["units"]] == ["not reached", "not reached", "to teach"] and now["lesson"]["step"] == "tickets"
+    teacher.answer(agent, session, "It names the user")
+    teacher.wait()
+    teacher.answer(agent, session, "No idea about the rest")
+    teacher.wait()
+    teacher.answer(agent, session, "", dont_know=True)
+    teacher.wait()
+    done = workspace_of(teacher, agent, store, course)
+    assert done["lesson"]["ended"] and done["lesson"]["measure"]["left"] == 0
+    assert [(row["key"], row["found"], row["why"]) for row in done["lesson"]["summary"]] == [
+        ("keys", "to teach", "you said you don't know"), ("tickets", "to teach", "partly: when it expires"), ("exchanges", "to teach", "you said you don't know")]
+    # Overruled right there, by the command the row's button sends.
+    agent.audit = type("Audit", (), {"log": lambda self, *a, **k: None, "path": None})()
+    assert "known" in commands.run_text_command(agent, "/course mark tickets known")
+    assert workspace_of(teacher, agent, store, course)["lesson"]["summary"][1]["state"] == "known"
+    assert "to be taught" in commands.run_text_command(agent, "/course mark tickets teach").lower() and states(store, course.id)["tickets"] == "to teach"
+    assert not workspace_of(teacher, agent, store, course)["can_measure"]  # what was found out is not asked again
+
+
+def test_a_question_that_is_long_or_asks_two_things_is_asked_for_once_more(store: Courses, policy: Policy) -> None:  # noqa: F811
+    assert teaching.hard("Why does a ticket expire?", "measure_ask") == ""
+    assert "words" in teaching.hard("word " * 31, "measure_ask") and teaching.hard("word " * 31, "check") == "" and "words" in teaching.hard("word " * 46, "check")
+    assert "one idea" in teaching.hard("Which port? And which one when encrypted?", "measure_ask") and teaching.hard("Which port? And why?", "check") == ""
+    assert "everyday" in teaching.hard("What does that qualifier cover?", "follow") and teaching.hard("word " * 400, "explain") == ""
+    course = course_of(store)
+    long = "Your notes flag the first exchange as belonging to the start and not to the later part, so why is it placed there, and what does that choice buy you later in the whole process?"
+    model = Scripted([long, "Why does the first exchange come first?", long, long])
+    teacher, agent, events = teacher_of(store, policy, model)
+    session = teacher.start(agent, course, "measure")
+    teacher.wait()
+    assert store.turns(session)[-1].text == "Why does the first exchange come first?" and len(model.asked) == 2
+    assert "shorter and plainer" in model.asked[1][0][-1]["content"] and model.asked[1][0][-2] == {"role": "assistant", "content": long}
+    assert ("lesson_reworded", {"course": course.id, "what": "measure_ask", "better": True}) in events
+    teacher.answer(agent, session, "", dont_know=True)
+    teacher.wait()
+    assert store.turns(session)[-1].text == long and len(model.asked) == 4  # asked once more, never without end
+    for rule in ("under 25 words", "ONE idea"):
+        assert rule in teaching.TURNS["measure"]
+    assert "never only by its number" in teaching.RULES and "everyday words" in teaching.RULES
+
+
+def test_one_session_of_a_kind_is_open_and_a_long_one_can_be_read_whole(store: Courses, policy: Policy) -> None:  # noqa: F811
+    course = course_of(store, predict=False, states={"keys": "checked"})
+    teacher, agent, _ = teacher_of(store, policy, Scripted())
+    first = teacher.start(agent, course, "lesson")
+    teacher.wait()
+    teacher.close()
+    assert teacher.start(agent, course, "lesson") == first and teacher.resumed and teacher.opened == first and len(store.sessions(course.id)) == 1
+    practice = teacher.start(agent, course, "practice")  # another kind is a session of its own
+    teacher.wait()
+    assert practice != first and not teacher.resumed and teacher.start(agent, course, "practice") == practice
+    teacher.stop(first)
+    second = teacher.start(agent, course, "lesson")
+    teacher.wait()
+    assert second not in (first, practice) and not teacher.resumed
+    # Every turn can be seen: the page gets the newest, and the earlier ones on request.
+    for at in range(teaching.TURNS_SHOWN + 30):
+        store.add_turn(second, "you", "answer", f"line {at}")
+    teacher.open(second)
+    shown = workspace_of(teacher, agent, store, course)["lesson"]
+    total = len(store.turns(second))
+    assert (len(shown["turns"]), shown["earlier"]) == (teaching.TURNS_SHOWN, total - teaching.TURNS_SHOWN)
+    teacher.earlier(second)
+    shown = workspace_of(teacher, agent, store, course)["lesson"]
+    assert (len(shown["turns"]), shown["earlier"]) == (total, 0)
+
+
+def test_a_turn_cut_off_by_a_restart_can_be_tried_again(store: Courses, policy: Policy) -> None:  # noqa: F811
+    course = course_of(store, predict=False)
+    teacher, agent, _ = teacher_of(store, policy, Scripted())
+    session = teacher.start(agent, course, "lesson")
+    teacher.wait()
+    teacher.act(agent, session, "go")
+    teacher.wait()
+    state = dict(store.session(session).state) | {"todo": "check", "awaiting": ""}
+    store.save_session(session, state, "Writing")
+    again, other = teacher_of(store, policy, Scripted(["Explain it once more?"]))[:2]  # she was started anew: nothing is at work
+    again.open(session)
+    shown = workspace_of(again, other, store, course)["lesson"]
+    assert "cut off" in shown["failed"] and shown["awaiting"] == ""
+    again.act(other, session, "again")
+    again.wait()
+    assert store.session(session).state["awaiting"] == "answer" and store.turns(session)[-1].text == "Explain it once more?"
+
+
+def test_every_judgement_is_shown_before_the_next_question(store: Courses, policy: Policy) -> None:  # noqa: F811
+    course = course_of(store, predict=False)
+    model = Scripted(notes=[{"outcome": "partly", "say": "", "missing": "who issues it"}, {"outcome": "understood", "say": ""}])
+    teacher, agent, _ = teacher_of(store, policy, model)
+    session = teacher.start(agent, course, "lesson")
+    teacher.wait()
+    teacher.act(agent, session, "go")
+    teacher.wait()
+    teacher.answer(agent, session, "half an answer")
+    teacher.wait()
+    order = kinds(store, session)
+    assert order[-3:] == ["you:answer", "note:partly", "abel:question"] and store.turns(session)[-2].text == "Partly. Missing: who issues it"
+    teacher.answer(agent, session, "the whole answer")
+    teacher.wait()
+    assert kinds(store, session)[-2:] == ["you:answer", "note:understood"] and store.turns(session)[-1].text.startswith("Checked.")
+
+
+def test_the_eval_holds_every_question_to_the_plain_rule() -> None:
+    from abel_core import teaching_eval
+
+    class Wordy:
+        def __init__(self) -> None:
+            self.asked = []
+
+        def chat_long(self, messages, **_):  # noqa: ANN001, ANN003
+            self.asked.append(messages)
+            turn = messages[-1]["content"]
+            if "practice problem" in turn:
+                return ChatReply(content="A disk fails on Tuesday. Which backups do you restore, and in which order?")
+            if "follow-up" in turn:
+                return ChatReply(content="What does that qualifier cover?")
+            if "not teaching" in turn:
+                return ChatReply(content="What does Step 4 ask of you? And why monthly?" if "Testing a restore" in messages[0]["content"].split("MATERIAL")[0] else "Why keep one copy away from the building?")
+            return ChatReply(content="Explain it. " + "word " * 50)
+
+    model = Wordy()
+    asked = teaching_eval.run(model, languages=("en",))
+    assert len(asked) == 12 and len(model.asked) == 12
+    by = {(one.what, one.step): one for one in asked}
+    assert by[("measure", "The 3-2-1 rule")].passed and by[("problem", "The 3-2-1 rule")].passed
+    assert "one idea" in by[("measure", "Testing a restore")].wrong and "everyday" in by[("follow", "The 3-2-1 rule")].wrong and "words" in by[("check", "The 3-2-1 rule")].wrong
+    assert teaching_eval.judge("What happens in Step 4?", "measure_ask", "Testing a restore") == "it names a stage only by its number"
+    assert teaching_eval.judge("What happens in Step 4, testing a restore?", "measure_ask", "Testing a restore") == ""
+    text = teaching_eval.report(asked)
+    assert "FAIL" in text and "of 12 questions are short and plain." in text
+    assert "Português" in teaching.store.LANGUAGES.values() or "pt" in teaching.store.LANGUAGES

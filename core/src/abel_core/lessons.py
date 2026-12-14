@@ -105,18 +105,31 @@ def _below(key: str, by_key: dict[str, Step]) -> list[str]:
     return seen
 
 
+FOUND = (*DONE, "to teach")  # states that already say whether the step is known: measuring does not ask again
+
+
+def _to_ask(step: Step, m: Measure) -> bool:
+    return not m.decided(step.key) and step.state not in FOUND
+
+
+def measure_left(steps: list[Step], m: Measure) -> int:
+    """How many steps are not decided yet: the most that can still be asked (a passed spot-check
+    decides several at once, so it is an upper estimate)."""
+    return sum(1 for step in _top(steps) if _to_ask(step, m))
+
+
 def measure_next(steps: list[Step], m: Measure) -> str | None:
     """The step to ask about now: what a failed step sent us down to first, else the last step of
     the plan nothing is known about (the goal's end, walking backwards). None when all are decided."""
     top = _top(steps)
-    keys = {step.key for step in top}
+    by_key = {step.key: step for step in top}
     while m.stack:
         key = m.stack[-1]
-        if key in keys and not m.decided(key):
+        if key in by_key and _to_ask(by_key[key], m):
             return key
         m.stack.pop()
     for step in reversed(top):
-        if not m.decided(step.key) and step.state not in DONE:
+        if _to_ask(step, m):
             return step.key
     return None
 

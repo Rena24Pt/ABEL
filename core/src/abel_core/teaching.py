@@ -27,6 +27,11 @@ STEP_CHARS = 24_000  # of a step's material put into a turn
 HISTORY_CHARS = 12_000  # of the step's own conversation given back to the model
 LIVE_EVERY_S = 0.1
 MAX_ANSWER = 4000
+TURNS_SHOWN = 200  # of a session sent to the page at first; "Show earlier" adds as many again
+# A question is short and plain. Over these many words it is asked for once more.
+MAX_WORDS = {"measure_ask": 30, "follow": 30, "predict": 35, "check": 45, "problem_ask": 130}
+ONE_IDEA = ("measure_ask", "follow")  # one question mark, one idea
+HARD_WORDS = ("qualifier", "buy you", "buys you", "vis-à-vis", "aforementioned", "delineate", "qualificador")
 PHASES = ("predict", "explain", "check")
 TITLES = {"measure": "Finding out what you know", "practice": "Practice"}
 
@@ -50,6 +55,21 @@ class MeasureNote(BaseModel):
     missing: str = Field(default="", max_length=1000)
 
 
+def hard(text: str, todo: str) -> str:
+    """Why a question is not short and plain enough, in words the model can act on; empty when it is."""
+    limit = MAX_WORDS.get(todo)
+    if limit is None:
+        return ""
+    words = len(text.split())
+    if words > limit:
+        return f"it has {words} words; at most {limit - 5}"
+    if todo in ONE_IDEA and text.count("?") > 1:
+        return "it asks more than one question; ask about one idea only"
+    low = text.casefold()
+    found = next((word for word in HARD_WORDS if word in low), "")
+    return f"\"{found}\" is not an everyday word" if found else ""
+
+
 class PracticeNote(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     solved: bool
@@ -71,7 +91,7 @@ LESSON_TOOL = _tool("lesson_note", "Report how the learner's answer to the check
 }, ["outcome", "say"])  # fmt: skip
 MEASURE_TOOL = _tool("measure_note", "Report how well the learner answered the question.", {
     "outcome": {"type": "string", "enum": ["well", "partly", "not"]},
-    "missing": {"type": "string", "description": "for partly: exactly what is missing from the answer"},
+    "missing": {"type": "string", "description": "for partly and for not: in a few plain words, what the answer did not show"},
 }, ["outcome"])  # fmt: skip
 PRACTICE_TOOL = _tool("practice_note", "Report whether the learner solved the practice problem.", {
     "solved": {"type": "boolean"},
@@ -86,21 +106,24 @@ RULES = (
     "- Take facts and figures from the material, not from your memory, and name the file and heading (or page) you take them from.\n"
     "- When you say something the material does not contain, say so in one short line (for example: \"This isn't in your notes; "
     "it's from my own knowledge, so double-check it\").\n"
+    "- Every question you ask is short and plain: everyday words, short sentences, no idioms, nothing that has to be read twice. "
+    "Ask about the subject itself, never about how the notes word or arrange it. Name a thing or a stage by its name, never only "
+    "by its number (not \"Step 1\" alone).\n"
     "- Do only what this turn is for (it is said last). You do not decide which step comes next.\n\n"
     "Course: {course}\nGoal: {goal}\nThe step: {title}{covers}\nWhy the goal needs it: {why}\n\n{material}"
 )
 NO_MATERIAL = "The course has no material: teach from your own knowledge, and say once that important facts should be checked."
 TURNS = {
-    "predict": "This turn: before any explanation, ask ONE question about what they expect or would guess about this step. Do not explain and do not hint. Only the question.",
+    "predict": "This turn: before any explanation, ask ONE short question (under 25 words) about what they expect or would guess about this step. Do not explain and do not hint. Only the question.",
     "explain": "This turn: explain the step, in at most about 250 words, tied to what they predicted if they did. Do not ask a check question yet; end by saying they can ask anything or go on.",
     "side": "This turn: they ask something before going on. Answer it briefly, within this step.",
-    "check": "This turn: ask ONE check of this step: an explanation in their own words, or a small problem. Never a yes/no question. Do not give the answer and do not hint.",
+    "check": "This turn: ask ONE check of this step: an explanation in their own words, or a small problem. Plain words, under 40 words. Never a yes/no question. Do not give the answer and do not hint.",
     "judge": "This turn: judge their last answer to the check with the lesson_note tool, and write nothing else. understood: the answer shows the step. partly: right as far as it goes; say in `missing` exactly what is missing (never only 'almost'). confused: it shows a wrong idea; name it in `confusion`{back}.",
     "again": "This turn: their answer was partly right. What is missing: {missing}\nExplain that part another way, briefly, then ask ONE new check question on it. Do not give the answer.",
-    "measure": "This turn: you are finding out what they already know, not teaching. Ask ONE question that only someone who understands this step can answer. Never yes/no, no teaching, no hints. Only the question.",
-    "measure_judge": "This turn: judge their answer with the measure_note tool, and write nothing else. well: it shows they understand the step. partly: right as far as it goes; say in `missing` exactly what is missing. not: it does not show it.",
-    "follow": "This turn: their answer was partly right. What is missing: {missing}\nAsk ONE follow-up question on exactly that, without a hint. Only the question.",
-    "problem": "This turn: set ONE practice problem on this step that is NOT a question already asked above: other numbers, another setting. No solution and no hint. Only the problem.",
+    "measure": "This turn: you are finding out what they already know, not teaching. Ask ONE question that only someone who understands this step can answer. It tests ONE idea: one sentence, one question mark, under 25 words, no list of parts to cover. Never yes/no, no teaching, no hints. Only the question.",
+    "measure_judge": "This turn: judge their answer with the measure_note tool, and write nothing else. well: it shows they understand the step. partly: right as far as it goes. not: it does not show it. For partly and not, say in `missing`, in a few plain words, what the answer did not show.",
+    "follow": "This turn: their answer was partly right. What is missing: {missing}\nAsk ONE follow-up question on exactly that, without a hint: one idea, one sentence, under 25 words. Only the question.",
+    "problem": "This turn: set ONE practice problem on this step that is NOT a question already asked above: other numbers, another setting. Short sentences and plain words, about 100 words at most; it may have a few parts. No solution and no hint. Only the problem.",
     "hint_nudge": "This turn: they ask for a hint. Give a nudge: one sentence that points their thinking. Nothing of the solution.",
     "hint_where": "This turn: they ask for a second hint. Say where to look: which idea, or which part of the notes. Not the solution.",
     "hint_first": "This turn: they ask for a third hint. Work out only the first step of the solution, and stop there.",
@@ -126,6 +149,8 @@ class Teacher:
     tell: Callable[[], None] | None = None  # the workspace changed
     live: Callable[[int, str], None] | None = None  # more of the turn's text has arrived
     log: Callable[..., Any] | None = None
+    resumed: bool = False  # the last start opened a session that was still open
+    shown: dict[int, int] = field(default_factory=dict)  # session -> how many of its turns the page gets
     _thread: threading.Thread | None = field(default=None, repr=False)
     _run: int = 0
 
@@ -136,7 +161,13 @@ class Teacher:
     # --- what the owner does ------------------------------------------------------------------------------
 
     def start(self, agent: Any, course: Course, kind: str) -> int:
-        """A new session of this course: measuring, a lesson, or practice."""
+        """A session of this course: measuring, a lesson, or practice. One of a kind is open at a
+        time: while one is, it is opened again, and a new one starts only after it ended."""
+        self.resumed = False
+        for one in self.courses.sessions(course.id):
+            if one.kind == kind and not one.ended:
+                self.opened, self.resumed = one.id, True
+                return one.id
         self._free()
         _may_teach(agent)
         every = self.courses.steps(course.id, None)
@@ -185,6 +216,10 @@ class Teacher:
     def close(self) -> None:
         self.opened = None
 
+    def earlier(self, number: int) -> None:
+        """Show more of a long session: what the page gets is never what the model's context holds."""
+        self.shown[number] = self.shown.get(number, TURNS_SHOWN) + TURNS_SHOWN
+
     def stop(self, number: int) -> None:
         """End a session. What a measuring found so far is kept; a lesson's step keeps its place."""
         session = self.courses.session(number)
@@ -220,7 +255,7 @@ class Teacher:
             state["todo"] = "side"
         elif session.kind == "measure":
             if dont_know:  # an answer, and a plain one: no model is needed to read it
-                self._measured(session.course, number, state, well=False)
+                self._measured(session.course, number, state, well=False, why="you said you don't know")
             else:
                 state["todo"] = "measure_judge"
         elif session.kind == "practice":
@@ -231,7 +266,7 @@ class Teacher:
         elif state.get("phase") == "predict":
             state["phase"], state["todo"] = "explain", "explain"
         elif dont_know:
-            self._checked(session.course, number, state, LessonNote(outcome="partly", missing="the whole answer: they said they do not know"))
+            self._checked(session.course, number, state, LessonNote(outcome="partly", missing="the answer itself: you said you don't know"))
         else:
             state["todo"] = "judge"
         self._save(number, state)
@@ -247,8 +282,8 @@ class Teacher:
         state = dict(session.state)
         course = self.courses.get(session.course)
         awaiting, phase = state.get("awaiting"), state.get("phase")
-        if verb == "again":
-            if not (self.failed and self.failed[0] == number):
+        if verb == "again":  # a turn that failed, or one that was cut off (she was restarted in the middle of it)
+            if not state.get("todo"):
                 raise CourseError("bad_text", "Nothing failed that could be tried again.")
         elif verb in ("right", "wrong"):
             self._overrule(course, number, state, verb == "right")
@@ -352,15 +387,35 @@ class Teacher:
         self._log("lesson_check", course=course, outcome=does)
         self.courses.save_session(number, state, status)
 
-    def _measured(self, course: int, number: int, state: dict[str, Any], well: bool, partly: str = "") -> None:
+    def _measured(self, course: int, number: int, state: dict[str, Any], well: bool, partly: str = "", why: str = "") -> None:
+        """An answer while measuring. Nothing is taught here and nothing is hinted at, so what is
+        said between two questions is one neutral line: what was noted, or that one more comes."""
         steps = self.courses.steps(course, None)
         if partly and not state.get("followed"):
-            state.update(followed=True, missing=store._line(partly, 300) or "part of the answer", todo="follow")
+            state.update(followed=True, missing=store._line(partly, 200) or "part of the answer", todo="follow")
+            self.courses.add_turn(number, "note", "more", "One more on this step:")
             return
         m = Measure.of(state.get("measure"))
-        lessons.measure_apply(steps, m, str(state.get("step")), well)
-        self.courses.add_turn(number, "note", "understood" if well else "partly", "You know this." if well else "To be taught.")
-        state.update(measure=m.as_dict(), followed=False, todo="measure", awaiting="")
+        key, followed = str(state.get("step")), bool(state.get("followed"))
+        taken = set(m.assumed)
+        lessons.measure_apply(steps, m, key, well)
+        whys = dict(state.get("why") or {}) if isinstance(state.get("why"), dict) else {}
+        if well:
+            whys[key] = "answered well after one more question" if followed else "answered well"
+        elif followed:
+            whys[key] = f"partly: {state.get('missing') or 'part of the answer'}"
+        else:
+            whys[key] = store._line(why, 200) or "the answer did not show it"
+        # Marked at once, so that the plan shows it: a step being taught or repaired keeps that state.
+        by_key = {step.key: step for step in steps}
+        if key in by_key and (well or by_key[key].state not in ("teaching", "to repair")):
+            self.courses.set_state(course, key, "known" if well else "to teach")
+        for other in m.assumed:
+            if other not in taken and other in by_key:
+                self.courses.set_state(course, other, "assumed")
+                whys[other] = "not asked: a step that needs it was answered well, and so was one more below it"
+        self.courses.add_turn(number, "note", "understood" if well else "change", "Noted: you know this." if well else "Noted: to be taught.")
+        state.update(measure=m.as_dict(), why=whys, followed=False, todo="measure", awaiting="")
         self._log("lesson_check", course=course, outcome="known" if well else "teach")
         if lessons.measure_next(steps, m) is None:
             self._finish_measure(course, number, state)
@@ -515,7 +570,8 @@ class Teacher:
             if todo == "judge":
                 self._checked(course.id, number, state, note)
             elif todo == "measure_judge":
-                self._measured(course.id, number, state, note.outcome == "well", note.missing or "part of the answer" if note.outcome == "partly" else "")
+                self._measured(course.id, number, state, note.outcome == "well", (note.missing or "part of the answer") if note.outcome == "partly" else "",
+                               why=f"not shown: {note.missing}" if note.outcome == "not" and note.missing.strip() else "")  # fmt: skip
                 if not self.courses.session(number).ended:
                     self._save(number, state)
             else:
@@ -534,8 +590,18 @@ class Teacher:
                 except Exception:  # showing it is a courtesy
                     pass
 
-        reply = llm.chat_long(messages, on_text=on_text) if hasattr(llm, "chat_long") else llm.chat(messages)
-        text = (getattr(reply, "content", None) or "").strip()
+        def ask_her(messages: list[dict[str, Any]]) -> str:
+            reply = llm.chat_long(messages, on_text=on_text) if hasattr(llm, "chat_long") else llm.chat(messages)
+            return (getattr(reply, "content", None) or "").strip()
+
+        text = ask_her(messages)
+        why_hard = hard(text, todo) if text else ""
+        if why_hard and run == self._run:  # once more, shorter and plainer; what comes then is taken
+            self.said = ""
+            again = ask_her([*messages, {"role": "assistant", "content": text},
+                             {"role": "user", "content": f"Ask it again, shorter and plainer: {why_hard}. One idea, everyday words. Only the question."}])  # fmt: skip
+            self._log("lesson_reworded", course=course.id, what=todo, better=bool(again) and not hard(again, todo))
+            text = again or text
         if run != self._run:
             return
         if not text:

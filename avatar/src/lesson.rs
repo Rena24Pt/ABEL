@@ -33,6 +33,11 @@ pub const CSS: &str = "
 .abel-outer label.abel-lesson-live { color: #aab1bd; font-size: 14.5px; }
 .abel-lesson-answer { background-color: rgba(255,255,255,0.035); border-radius: 16px; padding: 12px 14px; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.07); }
 .abel-lesson-answer textview, .abel-lesson-answer textview text { background-color: transparent; color: #eef1f5; font-size: 14.5px; }
+.abel-lesson button.abel-lesson-jump { border-radius: 999px; padding: 4px 12px; min-height: 0; margin-bottom: 10px; background-image: none; background-color: #1b2026; box-shadow: inset 0 0 0 1px alpha(@abel_accent, 0.45), 0 4px 14px rgba(0,0,0,0.45); }
+.abel-outer .abel-lesson button.abel-lesson-jump label { color: @abel_accent; font-size: 12.5px; }
+.abel-lesson progressbar.abel-lesson-bar trough { min-height: 3px; border-radius: 3px; background-color: rgba(255,255,255,0.07); border: none; }
+.abel-lesson progressbar.abel-lesson-bar progress { min-height: 3px; border-radius: 3px; background-color: @abel_accent; background-image: none; border: none; }
+.abel-lesson-found { padding: 7px 2px; box-shadow: inset 0 1px 0 rgba(255,255,255,0.05); }
 .abel-lesson-answer.failed { background-color: alpha(#e6b450, 0.06); box-shadow: inset 0 0 0 1px alpha(#e6b450, 0.3); }
 ";
 
@@ -90,6 +95,41 @@ pub struct Lesson {
     pub failed: String,
     #[serde(default)]
     pub can_disagree: bool,
+    /// The step it is about now, by its key in the plan.
+    #[serde(default)]
+    pub step: String,
+    /// While finding out what is known: how far it is.
+    #[serde(default)]
+    pub measure: Option<Measuring>,
+    /// What measuring found, step by step, once it has ended.
+    #[serde(default)]
+    pub summary: Vec<Found>,
+}
+
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Measuring {
+    #[serde(default)]
+    pub asked: u64,
+    #[serde(default)]
+    pub left: u64,
+    #[serde(default)]
+    pub decided: u64,
+}
+
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Found {
+    #[serde(default)]
+    pub key: String,
+    #[serde(default)]
+    pub title: String,
+    /// What measuring made of it: known, to teach, assumed.
+    #[serde(default)]
+    pub found: String,
+    /// What the plan says now (the owner may have overruled it since).
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub why: String,
 }
 
 // --- rules --------------------------------------------------------------------------------------------
@@ -114,6 +154,7 @@ pub fn stepper(lesson: &Lesson) -> Vec<(&'static str, &'static str)> {
 /// What stands over the title: the course, then the unit when the plan has units.
 pub fn over(course: &str, lesson: &Lesson) -> String {
     let what = match lesson.kind.as_str() {
+        "measure" if lesson.ended => format!("{} asked", if lesson.count == 1 { "1 question".to_string() } else { format!("{} questions", lesson.count) }),
         "measure" if lesson.count > 0 => format!("Finding out what you know, question {}", lesson.count),
         "measure" => "Finding out what you know".to_string(),
         "practice" if lesson.count > 0 => format!("Practice, problem {}", lesson.count),
@@ -153,6 +194,35 @@ pub fn hint_words(hints: u64) -> String {
     }
 }
 
+/// "Question 28, about 7 left" and how much of the bar is filled.
+pub fn measuring_line(now: &Measuring) -> (String, f64) {
+    let words = match now.left {
+        0 => format!("Question {}, the last one", now.asked.max(1)),
+        left => format!("Question {}, about {} left", now.asked.max(1), left),
+    };
+    let all = now.decided + now.left;
+    (words, if all == 0 { 0.0 } else { now.decided as f64 / all as f64 })
+}
+
+/// What measuring found, in the owner's words, and whether the plan still says so.
+pub fn found_words(one: &Found) -> String {
+    let said = |state: &str| match state {
+        "known" => "known",
+        "assumed" => "taken as known",
+        "to teach" => "to teach",
+        "checked" => "checked",
+        other => other,
+    }.to_string();
+    let found = said(&one.found);
+    let now = said(&one.state);
+    if now == found { found } else { format!("{now} (changed by you; found: {found})") }
+}
+
+/// Whether the view is at its end, give or take a few pixels.
+pub fn at_end(value: f64, upper: f64, page: f64) -> bool {
+    value >= upper - page - 28.0
+}
+
 /// How a line the core wrote is drawn: "ok", "warn" or plain.
 pub fn note_class(kind: &str) -> &'static str {
     match kind {
@@ -167,7 +237,6 @@ pub fn note_class(kind: &str) -> &'static str {
 struct Live {
     session: u64,
     text: glib::WeakRef<gtk::Label>,
-    scroller: glib::WeakRef<gtk::ScrolledWindow>,
 }
 
 thread_local! {
@@ -176,9 +245,110 @@ thread_local! {
     static DRAFT: RefCell<(u64, String)> = const { RefCell::new((0, String::new())) };
 }
 
-fn to_end(scroller: &gtk::ScrolledWindow) {
+/// Where the owner is in the session: following its end, or reading further up (then it stays put).
+#[derive(Clone, Copy)]
+struct Scroll {
+    session: u64,
+    follow: bool,
+    from_end: f64,
+    lines: usize,
+    ended: bool,
+}
+
+thread_local! {
+    static SCROLL: std::cell::Cell<Scroll> = const { std::cell::Cell::new(Scroll { session: 0, follow: true, from_end: 0.0, lines: 0, ended: false }) };
+}
+
+/// The session's text in a view that follows its newest line until the owner scrolls up, and a
+/// small button to jump back down when something new has arrived meanwhile.
+fn following(list: &gtk::Box, lesson: &Lesson) -> (gtk::Overlay, gtk::ScrolledWindow) {
+    let scroller = scrolled(list);
+    let lines = lesson.turns.len() + lesson.earlier as usize;
+    let mut now = SCROLL.get();
+    let mut unseen = false;
+    if now.session != lesson.id {
+        // Another session: at its end, or for a finished measuring at its top, where the summary is.
+        let top = lesson.ended && lesson.kind == "measure";
+        now = Scroll { session: lesson.id, follow: !top, from_end: f64::MAX, lines, ended: lesson.ended };
+    } else if lesson.ended && !now.ended && lesson.kind == "measure" {
+        now = Scroll { follow: false, from_end: f64::MAX, ended: true, ..now };
+    } else if !now.follow && lines != now.lines {
+        unseen = true;
+    }
+    now.lines = lines;
+    now.ended = lesson.ended;
+    SCROLL.set(now);
+    let jump = gtk::Button::new();
+    jump.add_css_class("abel-lesson-jump");
+    jump.set_focus_on_click(false);
+    let face = gtk::Box::new(gtk::Orientation::Horizontal, 5);
+    face.append(&gtk::Image::from_icon_name("go-down-symbolic"));
+    face.append(&gtk::Label::new(Some("New")));
+    jump.set_child(Some(&face));
+    jump.set_halign(gtk::Align::Center);
+    jump.set_valign(gtk::Align::End);
+    jump.set_tooltip_text(Some("Go to the newest line"));
+    jump.set_visible(unseen);
     let adjustment = scroller.vadjustment();
-    glib::idle_add_local_once(move || adjustment.set_value(adjustment.upper()));
+    // A view that was just built settles for a moment: until then it is put where the owner was.
+    let settling = std::rc::Rc::new(std::cell::Cell::new(true));
+    {
+        let settling = settling.clone();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || settling.set(false));
+    }
+    {
+        let (settling, jump) = (settling.clone(), jump.downgrade());
+        adjustment.connect_changed(move |adjustment| {
+            let now = SCROLL.get();
+            if now.follow || settling.get() {
+                // A moment later: the view is still being laid out when it says that it grew.
+                let (adjustment, settling) = (adjustment.clone(), settling.clone());
+                glib::idle_add_local_once(move || {
+                    let now = SCROLL.get();
+                    let end = (adjustment.upper() - adjustment.page_size()).max(0.0);
+                    if now.follow {
+                        adjustment.set_value(end);
+                    } else if settling.get() {
+                        adjustment.set_value((adjustment.upper() - now.from_end).clamp(0.0, end));
+                    }
+                });
+            } else if let Some(jump) = jump.upgrade() {
+                jump.set_visible(true); // it grew while they read further up
+            }
+        });
+    }
+    {
+        let jump = jump.downgrade();
+        adjustment.connect_value_changed(move |adjustment| {
+            if settling.get() {
+                return;
+            }
+            let mut now = SCROLL.get();
+            now.follow = at_end(adjustment.value(), adjustment.upper(), adjustment.page_size());
+            now.from_end = adjustment.upper() - adjustment.value();
+            SCROLL.set(now);
+            if now.follow {
+                if let Some(jump) = jump.upgrade() {
+                    jump.set_visible(false);
+                }
+            }
+        });
+    }
+    {
+        let adjustment = adjustment.clone();
+        jump.connect_clicked(move |jump| {
+            let mut now = SCROLL.get();
+            now.follow = true;
+            SCROLL.set(now);
+            adjustment.set_value((adjustment.upper() - adjustment.page_size()).max(0.0));
+            jump.set_visible(false);
+        });
+    }
+    let over = gtk::Overlay::new();
+    over.set_child(Some(&scroller));
+    over.add_overlay(&jump);
+    over.set_vexpand(true);
+    (over, scroller)
 }
 
 /// More of the turn she is writing: put into the page in place.
@@ -188,9 +358,6 @@ pub fn piece(session: u64, text: &str) {
         if let Some(label) = live.text.upgrade() {
             label.set_markup(&crate::text::markup(text));
             label.set_visible(true);
-        }
-        if let Some(scroller) = live.scroller.upgrade() {
-            to_end(&scroller);
         }
     });
 }
@@ -219,11 +386,47 @@ fn said(into: &gtk::Box, text: &str) {
     }
 }
 
-fn turns(lesson: &Lesson) -> gtk::Box {
+/// What measuring found, step by step, each with why and a button to say otherwise.
+fn summary(lesson: &Lesson, tell: &Tell) -> gtk::Box {
+    let rows = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    rows.append(&label("What I found", "abel-lesson-step", 40));
+    rows.append(&label("Each step that was decided, and why. Where I am wrong, say so: your word is what counts.", "abel-teach-small", 90));
+    for one in &lesson.summary {
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        row.add_css_class("abel-lesson-found");
+        let dot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        dot.add_css_class("abel-teach-dot");
+        if let Some(class) = crate::teach::dot_of(&one.state) {
+            dot.add_css_class(class);
+        }
+        dot.set_valign(gtk::Align::Center);
+        row.append(&dot);
+        let words = gtk::Box::new(gtk::Orientation::Vertical, 1);
+        words.set_hexpand(true);
+        words.append(&label(&one.title, "abel-teach-text", 70));
+        let why = if one.why.is_empty() { found_words(one) } else { format!("{}: {}", found_words(one), one.why) };
+        words.append(&label(&why, "abel-teach-small", 84));
+        row.append(&words);
+        let known = matches!(one.state.as_str(), "known" | "assumed" | "checked" | "skipped");
+        let change = run(if known { "Teach me this" } else { "I know this" }, Kind::Quiet, None, format!("/course mark {} {}", one.key, if known { "teach" } else { "known" }), tell);
+        change.set_valign(gtk::Align::Center);
+        row.append(&change);
+        rows.append(&row);
+    }
+    rows
+}
+
+fn turns(lesson: &Lesson, tell: &Tell) -> gtk::Box {
     let list = gtk::Box::new(gtk::Orientation::Vertical, 10);
     list.add_css_class("abel-lesson-turns");
+    if !lesson.summary.is_empty() {
+        list.append(&summary(lesson, tell));
+        list.append(&label("The questions and your answers", "abel-lesson-step", 40));
+    }
     if lesson.earlier > 0 {
-        list.append(&label(&format!("{} earlier lines of this session are not shown.", lesson.earlier), "abel-teach-small", 80));
+        let more = run(&format!("Show earlier ({} more lines)", lesson.earlier), Kind::Secondary, Some("go-up-symbolic"), "/course earlier".to_string(), tell);
+        more.set_halign(gtk::Align::Start);
+        list.append(&more);
     }
     let mut first_step = true;
     for turn in &lesson.turns {
@@ -338,6 +541,11 @@ fn answer_card(lesson: &Lesson, tell: &Tell) -> gtk::Box {
                 glib::Propagation::Proceed
             });
             view.add_controller(keys);
+            if lesson.kind == "measure" {
+                let stop = run("Stop here, teach the rest", Kind::Secondary, None, "/course stop".to_string(), tell);
+                stop.set_tooltip_text(Some("What was found so far is kept; the steps not asked about are simply taught"));
+                buttons.append(&stop);
+            }
             if is_lesson {
                 buttons.append(&quiet("Skip this step", "Marked as skipped by you, not as checked", "/course skip", tell));
                 if lesson.phase != "check" {
@@ -463,7 +671,17 @@ pub fn build(course: &Course, lesson: &Lesson, tell: &Tell) -> gtk::Box {
         }
         column.append(&chips);
     }
-    let list = turns(lesson);
+    if let Some(now) = lesson.measure.as_ref().filter(|_| !lesson.ended) {
+        let (words, share) = measuring_line(now);
+        let row = gtk::Box::new(gtk::Orientation::Vertical, 5);
+        row.append(&label(&words, "abel-lesson-over", 60));
+        let bar = gtk::ProgressBar::new();
+        bar.add_css_class("abel-lesson-bar");
+        bar.set_fraction(share);
+        row.append(&bar);
+        column.append(&row);
+    }
+    let list = turns(lesson, tell);
     // What she is writing now, as it arrives.
     let live = label("", "abel-lesson-live", 86);
     if !lesson.said.is_empty() {
@@ -471,10 +689,9 @@ pub fn build(course: &Course, lesson: &Lesson, tell: &Tell) -> gtk::Box {
     }
     live.set_visible(!lesson.said.is_empty());
     list.append(&live);
-    let scroller = scrolled(&list);
-    LIVE.with_borrow_mut(|now| *now = Some(Live { session: lesson.id, text: live.downgrade(), scroller: scroller.downgrade() }));
-    to_end(&scroller);
-    column.append(&scroller);
+    let (over, _) = following(&list, lesson);
+    LIVE.with_borrow_mut(|now| *now = Some(Live { session: lesson.id, text: live.downgrade() }));
+    column.append(&over);
     column.append(&answer_card(lesson, tell));
     column
 }
@@ -508,6 +725,8 @@ mod tests {
         asked.count = 3;
         assert_eq!(over("Kerberos", &asked), "Kerberos   Finding out what you know, question 3");
         assert_eq!(over("Kerberos", &lesson("practice", "", true)), "Kerberos   Practice");
+        asked.ended = true;
+        assert_eq!(over("Kerberos", &asked), "Kerberos   3 questions asked");
     }
 
     #[test]
@@ -519,6 +738,20 @@ mod tests {
         assert_eq!(working_line(&busy, 3), "Loading the model… 3 s");
         assert_eq!((hint_words(0).as_str(), hint_words(2).as_str(), hint_words(3).as_str()), ("Hint", "Another hint (2 of 3 used)", "No hints left"));
         assert_eq!((note_class("understood"), note_class("partly"), note_class("confused"), note_class("change")), ("ok", "warn", "warn", ""));
+    }
+
+    #[test]
+    fn measuring_says_how_far_it_is_and_what_it_found() {
+        assert_eq!(measuring_line(&Measuring { asked: 28, left: 7, decided: 28 }), ("Question 28, about 7 left".to_string(), 0.8));
+        assert_eq!(measuring_line(&Measuring { asked: 0, left: 0, decided: 0 }), ("Question 1, the last one".to_string(), 0.0));
+        let found = |found: &str, state: &str| Found { found: found.into(), state: state.into(), ..Default::default() };
+        assert_eq!(found_words(&found("to teach", "to teach")), "to teach");
+        assert_eq!(found_words(&found("assumed", "assumed")), "taken as known");
+        assert_eq!(found_words(&found("to teach", "known")), "known (changed by you; found: to teach)");
+        assert!(at_end(972.0, 1500.0, 500.0) && at_end(1000.0, 1500.0, 500.0) && !at_end(900.0, 1500.0, 500.0) && at_end(0.0, 300.0, 500.0));
+        let read: Lesson = serde_json::from_str(r#"{"id": 1, "kind": "measure", "step": "tgt", "measure": {"asked": 3, "left": 4, "decided": 2},
+            "summary": [{"key": "tgt", "title": "The TGT", "found": "to teach", "state": "to teach", "why": "you said you don't know"}]}"#).unwrap();
+        assert_eq!((read.step.as_str(), read.measure.unwrap().left, read.summary[0].why.as_str()), ("tgt", 4, "you said you don't know"));
     }
 
     #[test]

@@ -57,7 +57,14 @@ pub const CSS: &str = "
 .abel-outer .abel-teach button.abel-teach-step.sel label { color: #f2f5f9; }
 .abel-teach button.abel-teach-step image { color: #7d8594; -gtk-icon-size: 12px; }
 .abel-teach-dot { min-width: 8px; min-height: 8px; border-radius: 99px; background-color: rgba(255,255,255,0.16); margin: 0 2px; }
-.abel-teach-dot.known, .abel-teach-dot.checked { background-color: @abel_accent; }
+.abel-teach-dot.known { background-color: alpha(@abel_accent, 0.8); }
+.abel-teach-dot.checked { background-color: @abel_accent; box-shadow: 0 0 0 2.5px alpha(@abel_accent, 0.28); }
+.abel-teach-dot.teach { background-color: transparent; box-shadow: inset 0 0 0 1.5px @abel_accent; }
+.abel-teach-dot.skipped { background-color: transparent; box-shadow: inset 0 0 0 1.5px rgba(255,255,255,0.3); }
+.abel-teach button.abel-teach-step.asking { background-color: alpha(@abel_accent, 0.10); box-shadow: inset 2px 0 0 @abel_accent; }
+.abel-outer .abel-teach button.abel-teach-step.asking label { color: #f2f5f9; }
+.abel-teach-grip { min-width: 7px; }
+.abel-teach-grip:hover { background-color: alpha(@abel_accent, 0.25); }
 .abel-teach-dot.assumed { background-color: alpha(@abel_accent, 0.45); }
 .abel-teach-dot.partly, .abel-teach-dot.repair { background-color: #e6b450; }
 .abel-teach-dot.proposed { background-color: transparent; box-shadow: inset 0 0 0 1.5px rgba(255,255,255,0.28); }
@@ -166,6 +173,11 @@ pub struct Course {
     pub can_practise: bool,
     #[serde(default)]
     pub can_measure: bool,
+    /// How many of the plan's own steps measuring has decided, and how many a lesson has checked.
+    #[serde(default)]
+    pub measured: u64,
+    #[serde(default)]
+    pub checked: u64,
     #[serde(default)]
     pub draft: Option<Draft>,
     #[serde(default)]
@@ -360,13 +372,21 @@ pub fn quoted(path: &str) -> Option<String> {
     Some(format!("'{}'", path.replace('\'', "'\\''")))
 }
 
-/// "10 of 38 units checked": the same thing the plan lists, and it says which.
+/// "10 of 38 units done": the same thing the plan lists, and it says which.
 pub fn progress_of(course: &Course) -> String {
     let what = if course.counted.is_empty() { "steps" } else { &course.counted };
     if course.total == 0 {
         return "No plan yet".to_string();
     }
-    format!("{} of {} {what} checked", course.done, course.total)
+    format!("{} of {} {what} done", course.done, course.total)
+}
+
+/// The plan's count: what lessons checked, and beside it what measuring found, once it found anything.
+pub fn plan_count(course: &Course) -> String {
+    if course.measured == 0 {
+        return progress_of(course);
+    }
+    format!("{} measured, {} checked", course.measured, course.checked)
 }
 
 pub fn share(course: &Course) -> f64 {
@@ -396,10 +416,14 @@ pub fn next(course: &Course) -> Next {
     }
 }
 
-/// The colour of a step's dot, by its state as the core names it; None for one still to teach.
+/// A step's dot, by its state as the core names it: every state has a look of its own. None for
+/// a step that nothing is known about yet.
 pub fn dot_of(state: &str) -> Option<&'static str> {
     match state {
-        "known" | "checked" => Some("known"),
+        "known" => Some("known"),
+        "checked" => Some("checked"),
+        "to teach" => Some("teach"),
+        "skipped" => Some("skipped"),
         "assumed" => Some("assumed"),
         "teaching" => Some("current"),
         "to repair" => Some("repair"),
@@ -1146,7 +1170,41 @@ fn overview(ws: &Workspace, course: &Course, view: &View, said: &str, tell: &Tel
     scrolled(&column)
 }
 
-fn plan_row(step: &StepLine, sub: bool, open: Option<bool>, view: &View, tell: &Tell) -> gtk::Button {
+thread_local! {
+    /// How wide the owner has dragged the plan column, for as long as she runs.
+    static PLAN_WIDTH: std::cell::Cell<i32> = const { std::cell::Cell::new(PLAN) };
+}
+
+/// The plan column's width for where the pointer is: between a readable minimum and most of a screen.
+pub fn plan_width(right_edge: f64, pointer: f64) -> i32 {
+    ((right_edge - pointer).round() as i32).clamp(PLAN - 60, 720)
+}
+
+/// The strip between the lesson and the plan: dragged, it makes the plan wider or narrower.
+fn grip(column: &gtk::Box) -> gtk::Box {
+    let grip = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    grip.add_css_class("abel-teach-grip");
+    grip.set_cursor_from_name(Some("col-resize"));
+    grip.set_tooltip_text(Some("Drag to make the plan wider or narrower"));
+    let drag = gtk::GestureDrag::new();
+    let (column, handle) = (column.downgrade(), grip.downgrade());
+    drag.connect_drag_update(move |drag, x, y| {
+        let (Some(column), Some(handle), Some((sx, sy))) = (column.upgrade(), handle.upgrade(), drag.start_point()) else { return };
+        let Some(window) = handle.root() else { return };
+        // Both measured in the window, which stays put while the strip itself moves under the pointer.
+        let pointer = handle.compute_point(&window, &gtk::graphene::Point::new((sx + x) as f32, (sy + y) as f32));
+        let edge = column.compute_point(&window, &gtk::graphene::Point::new(column.width() as f32, 0.0));
+        if let (Some(pointer), Some(edge)) = (pointer, edge) {
+            let width = plan_width(edge.x() as f64, pointer.x() as f64);
+            PLAN_WIDTH.set(width);
+            column.set_size_request(width, -1);
+        }
+    });
+    grip.add_controller(drag);
+    grip
+}
+
+fn plan_row(step: &StepLine, sub: bool, open: Option<bool>, asking: &str, view: &View, tell: &Tell) -> gtk::Button {
     let row = gtk::Button::new();
     row.add_css_class("abel-teach-step");
     row.set_focus_on_click(false);
@@ -1157,6 +1215,17 @@ fn plan_row(step: &StepLine, sub: bool, open: Option<bool>, view: &View, tell: &
     if chosen {
         row.add_css_class("sel"); // a grey row with an arrow: not the bright dot of the step being taught
     }
+    if !asking.is_empty() && asking == step.key {
+        row.add_css_class("asking"); // the step the open session is about right now
+    }
+    let state = match step.state.as_str() {
+        "" | "not reached" => "not reached yet".to_string(),
+        "to teach" => "to be taught".to_string(),
+        "assumed" => "taken as known".to_string(),
+        "teaching" => "being taught".to_string(),
+        other => other.to_string(),
+    };
+    row.set_tooltip_text(Some(&format!("{}\n{state}", step.title)));
     let face = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let dot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     dot.add_css_class("abel-teach-dot");
@@ -1169,7 +1238,6 @@ fn plan_row(step: &StepLine, sub: bool, open: Option<bool>, view: &View, tell: &
     title.set_xalign(0.0);
     title.set_hexpand(true);
     title.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    title.set_tooltip_text(Some(&step.title));
     face.append(&title);
     if let Some(open) = open {
         face.append(&gtk::Image::from_icon_name(if open { "pan-down-symbolic" } else { "pan-end-symbolic" }));
@@ -1200,7 +1268,7 @@ fn plan(course: &Course, view: &View, tell: &Tell) -> gtk::Box {
         side.append(&fold);
         return side;
     }
-    side.set_size_request(PLAN, -1);
+    side.set_size_request(PLAN_WIDTH.get(), -1);
     let head = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     head.append(&label("Plan", "abel-teach-name", 10));
     if course.working {
@@ -1227,14 +1295,14 @@ fn plan(course: &Course, view: &View, tell: &Tell) -> gtk::Box {
         side.append(&scrolled(&rows));
         return side;
     }
-    let count = label(&progress_of(course), "abel-teach-dim", 30);
+    let count = label(&plan_count(course), "abel-teach-dim", 30);
     count.set_hexpand(true);
     head.append(&count);
     let legend = gtk::Label::new(Some("?"));
     legend.add_css_class("abel-badge");
     legend.add_css_class("help");
     legend.set_valign(gtk::Align::Center);
-    legend.set_tooltip_text(Some("Filled dot: checked or known. Pale dot: taken as known. Amber: to repair. Grey: still to teach. Ringed: the step being taught."));
+    legend.set_tooltip_text(Some("Grey: nothing known about it yet. Ring: to be taught. Filled: known. Pale: taken as known. Filled with a halo: checked in a lesson. Amber: to repair. White: being taught. The marked row is the step the open session is about."));
     head.append(&legend);
     head.append(&fold);
     side.append(&head);
@@ -1243,12 +1311,13 @@ fn plan(course: &Course, view: &View, tell: &Tell) -> gtk::Box {
         return side;
     }
     let rows = gtk::Box::new(gtk::Orientation::Vertical, 1);
+    let asking = course.lesson.as_ref().filter(|lesson| !lesson.ended).map(|lesson| lesson.step.as_str()).unwrap_or("");
     for unit in &course.units {
         let open = view.unfolded.contains(&unit.key);
-        rows.append(&plan_row(unit, false, if unit.steps.is_empty() { None } else { Some(open) }, view, tell));
+        rows.append(&plan_row(unit, false, if unit.steps.is_empty() { None } else { Some(open) }, asking, view, tell));
         if open {
             for step in &unit.steps {
-                rows.append(&plan_row(step, true, None, view, tell));
+                rows.append(&plan_row(step, true, None, asking, view, tell));
             }
         }
     }
@@ -1302,7 +1371,7 @@ fn plan(course: &Course, view: &View, tell: &Tell) -> gtk::Box {
             // The owner's word on a step, either way.
             let mark = gtk::Box::new(gtk::Orientation::Horizontal, 6);
             mark.set_margin_top(2);
-            if dot_of(&step.state) != Some("done") {
+            if !matches!(step.state.as_str(), "known" | "assumed" | "checked" | "skipped") {
                 let known = run("I know this", Kind::Quiet, None, format!("/course mark {} known", step.key), tell);
                 known.set_tooltip_text(Some("Mark it as known by you: it is not taught"));
                 mark.append(&known);
@@ -1359,7 +1428,11 @@ pub fn build(ws: &Workspace, view: &View, said: &str, tell: &Tell) -> gtk::Widge
         }
         None => root.append(&overview(ws, course, view, said, tell)),
     }
-    root.append(&plan(course, view, tell));
+    let column = plan(course, view, tell);
+    if !view.plan_folded {
+        root.append(&grip(&column));
+    }
+    root.append(&column);
     root.upcast()
 }
 
@@ -1606,8 +1679,8 @@ mod tests {
     #[test]
     fn the_count_says_what_it_counts_and_matches_the_plan() {
         let large = course(r#"{"id": 1, "counted": "units", "total": 38, "done": 10}"#);
-        assert_eq!((progress_of(&large).as_str(), (share(&large) * 100.0).round() as i32), ("10 of 38 units checked", 26));
-        assert_eq!(progress_of(&course(r#"{"id": 1, "counted": "steps", "total": 9, "done": 0}"#)), "0 of 9 steps checked");
+        assert_eq!((progress_of(&large).as_str(), (share(&large) * 100.0).round() as i32), ("10 of 38 units done", 26));
+        assert_eq!(progress_of(&course(r#"{"id": 1, "counted": "steps", "total": 9, "done": 0}"#)), "0 of 9 steps done");
         let none = course(r#"{"id": 1}"#);
         assert_eq!((progress_of(&none).as_str(), share(&none)), ("No plan yet", 0.0));
     }
@@ -1619,6 +1692,20 @@ mod tests {
         assert_eq!(again_line(failed.failed.as_ref().unwrap()), "/course plan");
         assert_eq!(again_line(&Failed { unit: "cloud".into(), why: String::new() }), "/course unit cloud");
         assert_eq!(next(&course(r#"{"id": 1, "working": true, "stage": "loading", "elapsed": 3}"#)), Next::Wait);
+    }
+
+    #[test]
+    fn every_state_has_its_own_dot_and_the_plan_counts_what_was_measured() {
+        let all = ["not reached", "to teach", "known", "assumed", "teaching", "checked", "to repair", "skipped"];
+        let dots: Vec<_> = all.iter().map(|state| dot_of(state)).collect();
+        assert_eq!(dots[0], None);
+        let mut seen = std::collections::HashSet::new();
+        assert!(dots.iter().all(|dot| seen.insert(*dot)));
+        let mut course = Course { id: 1, total: 35, done: 0, counted: "units".into(), ..Default::default() };
+        assert_eq!(plan_count(&course), "0 of 35 units done");
+        course.measured = 35;
+        assert_eq!(plan_count(&course), "35 measured, 0 checked");
+        assert_eq!((plan_width(1500.0, 1100.0), plan_width(1500.0, 1490.0), plan_width(1500.0, 0.0)), (400, PLAN - 60, 720));
     }
 
     #[test]
@@ -1657,7 +1744,7 @@ mod tests {
         let planned = course(&format!(r#"{{"id": 1, "units": [{step}]}}"#));
         assert_eq!(next(&planned), Next::Learn);
         assert_eq!(found(&planned, "osi.layers").map(|step| step.title.as_str()), Some("Layers"));
-        assert_eq!((dot_of("checked"), dot_of("teaching"), dot_of("to repair"), dot_of("not reached"), dot_of("x y")), (Some("known"), Some("current"), Some("repair"), None, None));
+        assert_eq!((dot_of("checked"), dot_of("teaching"), dot_of("to repair"), dot_of("not reached"), dot_of("x y")), (Some("checked"), Some("current"), Some("repair"), None, None));
         assert!(is_unit(&planned, "osi") && !is_unit(&planned, "osi.layers") && found(&planned, "nope").is_none());
     }
 
