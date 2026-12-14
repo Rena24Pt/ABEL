@@ -1,6 +1,6 @@
 # IPC protocol: avatar ↔ core
 
-Version 15. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
+Version 16. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
 user typed or clicked. They talk over a Unix socket.
 
 - **Socket:** `$XDG_RUNTIME_DIR/abel.sock`, created by the core with mode 600. Start the core with
@@ -417,6 +417,42 @@ plan, `diff`: `added`, `removed`, `changed` (step titles, 40 at most each), `los
 something on record) and `same` (a count).
 
 A step also carries `covers`: its topics, shown under its short title (empty when the title says it all).
+
+### Sessions: lessons, practice, finding out what is known (protocol 16)
+
+The open course also carries:
+
+- `sessions`: its sessions, the newest first, each `{id, kind, title, status, when, ended}`; `kind` is
+  `lesson`, `practice` or `measure`.
+- `next`: what a new lesson would teach, `{kind, title, unit}`; `kind` is `step`, `plan` (a unit that needs
+  steps of its own first), `done` or `blocked`.
+- `can_practise`, `can_measure`: whether those buttons do anything.
+- per step, `records`: what is kept about it, each `{id, kind, text, repaired}`; `kind` is `proposition`,
+  `confusion` or `owner`.
+- `lesson`: the session on screen, or null: `id`, `kind`, `title`, `ended`, `step`, `step_title`,
+  `unit_title`, `places`, `phase` (`predict`, `explain`, `check`, `done`), `predicts`, `count`, `hints`,
+  `turns` (each `{who, kind, text}`; `who` is `abel`, `you` or `note`, a line the core wrote), `earlier` (how
+  many older turns are not sent), `awaiting` (`answer`, `go`, `next`, or empty while she writes), `working`
+  (what she is doing, in words), `stage`, `elapsed`, `said` (the turn so far), `failed`, `can_disagree`.
+
+Avatar → core, main socket only:
+
+```json
+{"type": "teach_answer", "text": "Because only the KDC holds the key.", "dont_know": false}
+```
+
+The owner's answer in the open session (8,000 characters at most), or that they do not know. It is text of
+theirs, so it is a message of its own and never part of a command line. Every other button of a session is
+a `/course` command. The answer is the workspace (`teach`), with `problem` set when it was refused.
+
+Core → avatar, while she writes a turn:
+
+```json
+{"type": "teach_piece", "session": 3, "text": "After the first exchange the client holds"}
+```
+
+The whole turn so far, a few times a second: shown in place, never logged. The workspace follows when the
+turn is complete.
 
 ## Notices
 

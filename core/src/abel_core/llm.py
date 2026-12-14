@@ -350,12 +350,13 @@ class LocalLLM:
 
     def chat_long(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None,
                   on_piece: Callable[[int], None] | None = None, silence_s: float | None = None, cap_s: float | None = None,
-                  on_arguments: Callable[[str], None] | None = None) -> ChatReply:  # fmt: skip
+                  on_arguments: Callable[[str], None] | None = None, on_text: Callable[[str], None] | None = None) -> ChatReply:  # fmt: skip
         """One turn of long work. Always streamed, so that how long it takes in all does not matter:
         it is given up on when nothing has arrived for ``silence_s``, or when it is still going after
         ``cap_s``. ``on_piece`` is told the size of each piece (thinking, text or a tool call's
         arguments) as it arrives: that it is alive, never what it says. ``on_arguments`` is handed
-        each piece of a tool call's arguments, for a caller that shows its own work as it forms."""
+        each piece of a tool call's arguments, for a caller that shows its own work as it forms;
+        ``on_text`` each piece of the answer's text, for one that shows the answer as it is written."""
         quiet, cap = long_limits()
         quiet, cap = silence_s or quiet, cap_s or cap
         model = self._model()
@@ -369,7 +370,7 @@ class LocalLLM:
         try:
             try:
                 # The client's timeout counts between two arrivals, not the whole answer.
-                return self._streamed(model, messages, extra, lambda _piece: None, client=self._client.with_options(timeout=quiet),
+                return self._streamed(model, messages, extra, lambda _piece: None, on_text=on_text, client=self._client.with_options(timeout=quiet),
                                       deadline=time.monotonic() + cap, on_piece=on_piece, on_arguments=on_arguments)  # fmt: skip
             except openai.APIStatusError as exc:
                 if exc.status_code not in _NO_STREAM_STATUSES:

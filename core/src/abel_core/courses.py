@@ -34,7 +34,15 @@ MAX_STEP_TITLE = 70  # a title is short; a longer one is refused, never cut
 MAX_COVERS = 400  # the topics a step covers, shown under its title
 MAX_WHY = 240
 LANGUAGES = {"en": "English", "pt": "Portuguese"}
-STATES = ("not reached", "known", "assumed", "teaching", "checked", "to repair")
+STATES = ("not reached", "known", "assumed", "teaching", "checked", "to repair", "skipped")
+DONE = ("known", "assumed", "checked", "skipped")  # nothing more is taught of such a step
+SESSION_KINDS = ("measure", "lesson", "practice")
+RECORD_KINDS = ("proposition", "chain", "confusion", "owner")
+MAX_RECORDS = 400  # in one course
+MAX_RECORD = 300
+MAX_SESSIONS = 200  # of one course
+MAX_TURNS = 400  # of one session
+MAX_TURN = 8000
 WHOLE = 60_000  # material up to this many characters is given to the planner whole; above it, its outline
 OUTLINE_CHARS = 110_000
 UNIT_CHARS = 150_000  # of a unit's text given to the planner
@@ -52,7 +60,14 @@ _TABLES = (
     "level INTEGER NOT NULL, heading TEXT NOT NULL, text TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS steps (id INTEGER PRIMARY KEY AUTOINCREMENT, course INTEGER NOT NULL REFERENCES courses(id), key TEXT NOT NULL, "
     "parent TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL, title TEXT NOT NULL, why TEXT NOT NULL, needs TEXT NOT NULL, places TEXT NOT NULL, "
-    "state TEXT NOT NULL DEFAULT 'not reached', covers TEXT NOT NULL DEFAULT '', UNIQUE(course, key))",
+    "state TEXT NOT NULL DEFAULT 'not reached', covers TEXT NOT NULL DEFAULT '', stamp TEXT NOT NULL DEFAULT '', UNIQUE(course, key))",
+    "CREATE TABLE IF NOT EXISTS sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, course INTEGER NOT NULL REFERENCES courses(id), kind TEXT NOT NULL, "
+    "title TEXT NOT NULL, status TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT '{}', ended INTEGER NOT NULL DEFAULT 0, "
+    "created TEXT NOT NULL, updated TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS turns (id INTEGER PRIMARY KEY AUTOINCREMENT, session INTEGER NOT NULL REFERENCES sessions(id), who TEXT NOT NULL, "
+    "kind TEXT NOT NULL, text TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS records (id INTEGER PRIMARY KEY AUTOINCREMENT, course INTEGER NOT NULL REFERENCES courses(id), step TEXT NOT NULL, "
+    "kind TEXT NOT NULL, text TEXT NOT NULL, repaired INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL)",
 )
 
 
@@ -122,6 +137,36 @@ class Step:
     parent: str = ""  # the unit it belongs to; "" for a step of the course's own plan
     state: str = "not reached"
     covers: str = ""  # its topics, when the title does not say them all
+    stamp: str = ""  # the day it was last checked
+
+
+@dataclass(frozen=True)
+class Session:
+    id: int
+    course: int
+    kind: str  # measure, lesson, practice
+    title: str
+    status: str  # one line for the list: "Waiting for your answer", "Checked", ...
+    state: dict[str, Any]  # where it is: the core's own, never the model's
+    ended: bool
+    updated: str
+
+
+@dataclass(frozen=True)
+class Turn:
+    who: str  # abel, you, note (a line the core wrote: a verdict, a change)
+    kind: str
+    text: str
+
+
+@dataclass(frozen=True)
+class Record:
+    id: int
+    step: str
+    kind: str
+    text: str
+    repaired: bool
+    created: str
 
 
 @dataclass(frozen=True)
@@ -326,6 +371,18 @@ def _now() -> str:
     return datetime.now().astimezone().strftime("%Y-%m-%d %H:%M")
 
 
+def _session(row: tuple[Any, ...]) -> Session:
+    try:
+        state = json.loads(row[5])
+    except ValueError:
+        state = {}
+    return Session(row[0], row[1], row[2], row[3], row[4], state if isinstance(state, dict) else {}, bool(row[6]), row[7])
+
+
+def today() -> str:
+    return datetime.now().astimezone().strftime("%Y-%m-%d")
+
+
 class Courses:
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
@@ -339,8 +396,10 @@ class Courses:
             db.execute("PRAGMA foreign_keys = ON")
             for table in _TABLES:
                 db.execute(table)
-            if "covers" not in [row[1] for row in db.execute("PRAGMA table_info(steps)")]:  # a store from before steps had topics
-                db.execute("ALTER TABLE steps ADD COLUMN covers TEXT NOT NULL DEFAULT ''")
+            have = [row[1] for row in db.execute("PRAGMA table_info(steps)")]
+            for column in ("covers", "stamp"):  # a store from before steps had topics, or a day they were checked
+                if column not in have:
+                    db.execute(f"ALTER TABLE steps ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
             return db
         except (OSError, sqlite3.Error):
             raise CourseError("io_error", "The file of courses could not be opened.") from None
@@ -417,6 +476,9 @@ class Courses:
             db.execute("DELETE FROM sections WHERE file IN (SELECT id FROM files WHERE course = ?)", (course,))
             db.execute("DELETE FROM files WHERE course = ?", (course,))
             db.execute("DELETE FROM steps WHERE course = ?", (course,))
+            db.execute("DELETE FROM turns WHERE session IN (SELECT id FROM sessions WHERE course = ?)", (course,))
+            db.execute("DELETE FROM sessions WHERE course = ?", (course,))
+            db.execute("DELETE FROM records WHERE course = ?", (course,))
             db.execute("DELETE FROM courses WHERE id = ?", (course,))
 
         self._do(work)
@@ -523,11 +585,111 @@ class Courses:
     def steps(self, course: int, parent: str | None = "") -> list[Step]:
         """The course's own steps (``parent=""``), one unit's, or every step (``parent=None``)."""
         def work(db: sqlite3.Connection) -> list[Step]:
-            rows = db.execute("SELECT key, title, why, needs, places, parent, state, covers FROM steps WHERE course = ?" + ("" if parent is None else " AND parent = ?") + " ORDER BY parent, at",
+            rows = db.execute("SELECT key, title, why, needs, places, parent, state, covers, stamp FROM steps WHERE course = ?" + ("" if parent is None else " AND parent = ?") + " ORDER BY parent, at",
                               (course,) if parent is None else (course, parent)).fetchall()  # fmt: skip
-            return [Step(row[0], row[1], row[2], tuple(json.loads(row[3])), tuple(Place(*place) for place in json.loads(row[4])), row[5], row[6], row[7]) for row in rows]
+            return [Step(row[0], row[1], row[2], tuple(json.loads(row[3])), tuple(Place(*place) for place in json.loads(row[4])), row[5], row[6], row[7], row[8]) for row in rows]
 
         return self._do(work)
+
+    def set_state(self, course: int, key: str, state: str, stamp: str | None = None) -> None:
+        """What happened to a step. ``stamp``: the day, for a step that was checked."""
+        if state not in STATES:
+            raise CourseError("bad_text", "That is not a state a step can have.")
+
+        def work(db: sqlite3.Connection) -> None:
+            done = db.execute("UPDATE steps SET state = ?, stamp = COALESCE(?, stamp) WHERE course = ? AND key = ?", (state, stamp, course, key))
+            if done.rowcount != 1:
+                raise CourseError("not_found", "The plan has no such step.")
+
+        self._do(work)
+
+    # --- sessions, their turns, and the records ---------------------------------------------------
+
+    def new_session(self, course: int, kind: str, title: str) -> int:
+        self.get(course)
+        if kind not in SESSION_KINDS:
+            raise CourseError("bad_text", "That is not a kind of session.")
+
+        def work(db: sqlite3.Connection) -> int:
+            if db.execute("SELECT COUNT(*) FROM sessions WHERE course = ?", (course,)).fetchone()[0] >= MAX_SESSIONS:
+                oldest = db.execute("SELECT id FROM sessions WHERE course = ? AND ended = 1 ORDER BY id LIMIT 1", (course,)).fetchone()
+                if oldest is None:
+                    raise CourseError("full", "This course has too many open sessions.")
+                db.execute("DELETE FROM turns WHERE session = ?", (oldest[0],))
+                db.execute("DELETE FROM sessions WHERE id = ?", (oldest[0],))
+            return db.execute("INSERT INTO sessions (course, kind, title, created, updated) VALUES (?, ?, ?, ?, ?)", (course, kind, _line(title, MAX_STEP_TITLE + 40) or kind, _now(), _now())).lastrowid
+
+        return self._do(work)
+
+    def session(self, number: int) -> Session:
+        row = self._read(lambda db: db.execute("SELECT id, course, kind, title, status, state, ended, updated FROM sessions WHERE id = ?", (number,)).fetchone(), None)
+        if row is None:
+            raise CourseError("not_found", "There is no such session.")
+        return _session(row)
+
+    def sessions(self, course: int) -> list[Session]:
+        rows = self._read(lambda db: db.execute("SELECT id, course, kind, title, status, state, ended, updated FROM sessions WHERE course = ? ORDER BY id DESC", (course,)).fetchall(), [])
+        return [_session(row) for row in rows]
+
+    def save_session(self, number: int, state: dict[str, Any], status: str, ended: bool = False, title: str | None = None) -> None:
+        self._do(lambda db: db.execute("UPDATE sessions SET state = ?, status = ?, ended = ?, title = COALESCE(?, title), updated = ? WHERE id = ?",
+                                       (json.dumps(state), _line(status, 120), int(ended), None if title is None else _line(title, MAX_STEP_TITLE + 40), _now(), number)))  # fmt: skip
+
+    def delete_session(self, number: int) -> None:
+        def work(db: sqlite3.Connection) -> None:
+            db.execute("DELETE FROM turns WHERE session = ?", (number,))
+            db.execute("DELETE FROM sessions WHERE id = ?", (number,))
+
+        self._do(work)
+
+    def add_turn(self, session: int, who: str, kind: str, text: str) -> None:
+        """One thing said in a session. Kept as text; the oldest go when a session grows past its limit."""
+        text = "".join(c if c in "\n\t" or (ord(c) >= 0x20 and ord(c) != 0x7F and not 0x80 <= ord(c) <= 0x9F) else " " for c in str(text))[:MAX_TURN].strip()
+        if not text:
+            return
+
+        def work(db: sqlite3.Connection) -> None:
+            db.execute("INSERT INTO turns (session, who, kind, text) VALUES (?, ?, ?, ?)", (session, who, kind, text))
+            extra = db.execute("SELECT COUNT(*) FROM turns WHERE session = ?", (session,)).fetchone()[0] - MAX_TURNS
+            if extra > 0:
+                db.execute("DELETE FROM turns WHERE id IN (SELECT id FROM turns WHERE session = ? ORDER BY id LIMIT ?)", (session, extra))
+
+        self._do(work)
+
+    def turns(self, session: int) -> list[Turn]:
+        rows = self._read(lambda db: db.execute("SELECT who, kind, text FROM turns WHERE session = ? ORDER BY id", (session,)).fetchall(), [])
+        return [Turn(*row) for row in rows]
+
+    def add_record(self, course: int, step: str, kind: str, text: str) -> bool:
+        """A statement kept about a step. False when it is empty, already there, or the course is full of them."""
+        text = _line(text, MAX_RECORD)
+        if kind not in RECORD_KINDS or not text:
+            return False
+
+        def work(db: sqlite3.Connection) -> bool:
+            if db.execute("SELECT 1 FROM records WHERE course = ? AND step = ? AND kind = ? AND text = ?", (course, step, kind, text)).fetchone():
+                return False
+            if db.execute("SELECT COUNT(*) FROM records WHERE course = ?", (course,)).fetchone()[0] >= MAX_RECORDS:
+                return False
+            db.execute("INSERT INTO records (course, step, kind, text, created) VALUES (?, ?, ?, ?, ?)", (course, step, kind, text, _now()))
+            return True
+
+        return self._do(work)
+
+    def records(self, course: int) -> list[Record]:
+        rows = self._read(lambda db: db.execute("SELECT id, step, kind, text, repaired, created FROM records WHERE course = ? ORDER BY id", (course,)).fetchall(), [])
+        return [Record(row[0], row[1], row[2], row[3], bool(row[4]), row[5]) for row in rows]
+
+    def forget_record(self, course: int, number: int) -> None:
+        def work(db: sqlite3.Connection) -> None:
+            if db.execute("DELETE FROM records WHERE course = ? AND id = ?", (course, number)).rowcount != 1:
+                raise CourseError("not_found", "There is no such record.")
+
+        self._do(work)
+
+    def repaired(self, course: int, step: str) -> None:
+        """The step was checked: its confusions are repaired."""
+        self._do(lambda db: db.execute("UPDATE records SET repaired = 1 WHERE course = ? AND step = ? AND kind = 'confusion'", (course, step)))
 
     def keep_plan(self, course: int, steps: list[Step], parent: str = "") -> None:
         """Make these the course's steps (or one unit's). A step that keeps its key keeps its state."""
@@ -538,7 +700,7 @@ class Courses:
         def work(db: sqlite3.Connection) -> None:
             if parent and not db.execute("SELECT 1 FROM steps WHERE course = ? AND key = ? AND parent = ''", (course, parent)).fetchone():
                 raise CourseError("not_found", "The plan has no such unit.")
-            states = dict(db.execute("SELECT key, state FROM steps WHERE course = ? AND parent = ?", (course, parent)).fetchall())
+            states = {key: (state, stamp) for key, state, stamp in db.execute("SELECT key, state, stamp FROM steps WHERE course = ? AND parent = ?", (course, parent))}
             db.execute("DELETE FROM steps WHERE course = ? AND parent = ?", (course, parent))
             if not parent:  # a new plan for the course: the old units' own steps go with them
                 keys = [step.key for step in steps]
@@ -546,8 +708,10 @@ class Courses:
             for at, step in enumerate(steps):
                 key = f"{parent}.{step.key}" if parent else step.key
                 needs = [f"{parent}.{need}" if parent else need for need in step.needs]
-                db.execute("INSERT INTO steps (course, key, parent, at, title, why, needs, places, state, covers) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                           (course, key, parent, at, step.title, step.why, json.dumps(needs), json.dumps([[p.file, p.heading] for p in step.places]), states.get(key, "not reached"), step.covers))  # fmt: skip
+                db.execute("INSERT INTO steps (course, key, parent, at, title, why, needs, places, state, covers, stamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                           (course, key, parent, at, step.title, step.why, json.dumps(needs), json.dumps([[p.file, p.heading] for p in step.places]), states.get(key, ("not reached", ""))[0], step.covers, states.get(key, ("", ""))[1]))  # fmt: skip
+            # What was on record for a step that is gone goes with it.
+            db.execute("DELETE FROM records WHERE course = ? AND step NOT IN (SELECT key FROM steps WHERE course = ?)", (course, course))
             db.execute("UPDATE courses SET updated = ? WHERE id = ?", (_now(), course))
 
         self._do(work)

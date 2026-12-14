@@ -64,7 +64,7 @@ def test_a_hostile_chat_title_arrives_plain_and_cut(world) -> None:  # noqa: F81
 def test_hello_says_protocol_11(world) -> None:  # noqa: F811
     from abel_core.ipc import PROTOCOL
 
-    assert PROTOCOL == 15
+    assert PROTOCOL == 16
 
 
 def test_a_refused_change_says_which_setting_it_was(world) -> None:  # noqa: F811
@@ -132,3 +132,62 @@ def test_the_workspace_is_not_given_over_the_notice_socket(world) -> None:  # no
         sock.sendall(json.dumps({"type": "teach_new", "title": "x"}).encode() + b"\n")
         answer = json.loads(sock.recv(65536).split(b"\n")[0])
     assert answer["type"] == "error"
+
+
+def test_a_lesson_runs_over_the_socket_with_its_text_arriving_live(world) -> None:  # noqa: F811
+    from abel_core import course_plans, teaching
+    from abel_core.courses import Place, Step
+    from test_teaching import Scripted
+
+    w = world()
+    notes = w.home / "notes"
+    notes.mkdir(exist_ok=True)
+    (notes / "week1.md").write_text("# Sorting\n\n## Merge sort\n\nSplit, sort the halves, merge them.\n")
+    w.her.send({"type": "teach_new", "title": "Algorithms", "goal": "Sort things", "paths": [str(notes)], "plan": False})
+    course = w.her.until("teach")["open"]
+    agent = w.server.agent
+    desk = course_plans.for_agent(agent)
+    desk.courses.keep_plan(course["id"], [Step("merge", "Merge sort", "the goal", (), (Place("week1.md", "Merge sort"),))])
+    agent.llm = Scripted(["What would you guess merging means?", "Merging takes two sorted halves...", "Explain merge sort."],
+                         [{"outcome": "understood", "say": "Exactly.", "records": ["Merge sort splits, sorts and merges."]}])  # fmt: skip
+    w.her.send({"type": "command", "text": "/course lesson"})
+    piece = w.her.until("teach_piece")
+    assert piece["text"] == "What would you guess merging means?" and piece["session"] == 1
+    teaching.for_desk(desk).wait()
+
+    def lesson(awaiting: str) -> dict:
+        """The workspace once the session waits for this (the core takes a message when it gets to it)."""
+        import time
+
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            w.her.send({"type": "teach_get"})
+            got = w.her.until("teach")["open"]
+            if got["lesson"] and not got["lesson"]["working"] and got["lesson"]["awaiting"] == awaiting:
+                return got
+            time.sleep(0.02)
+        raise AssertionError(f"the session never waited for {awaiting!r}")
+
+    now = lesson("answer")["lesson"]
+    assert (now["kind"], now["step_title"], now["phase"], now["awaiting"], now["places"]) == ("lesson", "Merge sort", "predict", "answer", [{"file": "week1.md", "heading": "Merge sort"}])
+    assert [t["kind"] for t in now["turns"]] == ["step", "question"]
+    w.her.send({"type": "teach_answer", "text": "Joining two lists?"})
+    lesson("go")
+    w.her.send({"type": "command", "text": "/course go"})
+    assert lesson("answer")["lesson"]["phase"] == "check"
+    w.her.send({"type": "teach_answer", "dont_know": False, "text": "Split, sort the halves, merge."})
+    done = lesson("next")
+    assert done["lesson"]["can_disagree"] and done["units"][0]["state"] == "checked"
+    assert done["units"][0]["records"] == [{"id": 1, "kind": "proposition", "text": "Merge sort splits, sorts and merges.", "repaired": False}]
+    assert done["sessions"][0]["status"] == "Checked: Merge sort" and done["can_practise"] and done["next"]["kind"] == "done"
+    # An answer is never taken from the notice socket, and one sent when nothing waits is said on the page.
+    w.her.send({"type": "teach_answer", "text": "more"})
+    while "not waiting" not in (got := w.her.until("teach"))["problem"]:
+        assert got["problem"] == ""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(5)
+        sock.connect(str(w.tmp / "abel-notify.sock"))
+        sock.sendall(json.dumps({"type": "teach_answer", "text": "x"}).encode() + b"\n")
+        assert json.loads(sock.recv(65536).split(b"\n")[0])["type"] == "error"
+    log = (w.tmp / "audit.jsonl").read_text() if (w.tmp / "audit.jsonl").exists() else ""
+    assert "Joining two lists" not in log and "Merging takes" not in log

@@ -125,6 +125,7 @@ class Desk:
     log: Callable[..., Any] | None = None
     _thread: threading.Thread | None = field(default=None, repr=False)
     _run: int = 0
+    _teacher: Any = field(default=None, repr=False)  # the teaching at work (teaching.py)
 
     def current(self) -> Course:
         if self.opened is None:

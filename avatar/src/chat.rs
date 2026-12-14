@@ -550,7 +550,7 @@ impl Chat {
         accent_css.load_from_string(&accent_style(overlay::Colour::default().rgb()));
         let zoom_css = gtk::CssProvider::new();
         let css = gtk::CssProvider::new();
-        css.load_from_string(&format!("{CSS}{}{}{}", crate::rings::CSS, crate::page_view::CSS, crate::teach::CSS));
+        css.load_from_string(&format!("{CSS}{}{}{}{}", crate::rings::CSS, crate::page_view::CSS, crate::teach::CSS, crate::lesson::CSS));
         if let Some(display) = gdk::Display::default() {
             for provider in [&accent_css, &css, &zoom_css] {
                 gtk::style_context_add_provider_for_display(&display, provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
@@ -1943,6 +1943,12 @@ impl Chat {
                 view.plan_folded = !view.plan_folded;
             }
             crate::teach::Act::AllFiles => self.teach_view.borrow_mut().all_files = true,
+            crate::teach::Act::Answer { text, dont_know } => {
+                self.page_said.replace(String::new());
+                self.send(&ToCore::TeachAnswer { text, dont_know });
+                return;
+            }
+            crate::teach::Act::Filter(kind) => self.teach_view.borrow_mut().filter = kind,
             crate::teach::Act::Export => return self.pick_plan(true),
             crate::teach::Act::Import => return self.pick_plan(false),
         }
@@ -3683,6 +3689,11 @@ impl Chat {
             FromCore::Teach(ws) => {
                 self.teach.replace(Some(ws));
                 self.draw_teach();
+            }
+            FromCore::TeachPiece { session, text } => {
+                if self.tab.get() == Tab::Courses {
+                    crate::lesson::piece(session, &text);
+                }
             }
             FromCore::TeachProgress(now) => {
                 // Kept with what is known of the course (a redraw shows it too), and shown in place.

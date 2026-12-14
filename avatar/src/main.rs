@@ -32,6 +32,7 @@ mod protocol;
 mod rings;
 mod state;
 mod steps;
+mod lesson;
 mod teach;
 mod text;
 

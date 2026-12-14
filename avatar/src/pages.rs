@@ -593,7 +593,8 @@ pub fn said_on_page(line: &str) -> bool {
     match (words.next(), words.next()) {
         (Some("/hub"), None | Some("search" | "next" | "previous" | "files" | "back")) => false,
         // What the teaching workspace shows by itself once it is done.
-        (Some("/course"), None | Some("open" | "close" | "language" | "predict" | "goal" | "discard" | "plan" | "unit" | "accept" | "import")) => false,
+        (Some("/course"), None | Some("open" | "close" | "language" | "predict" | "goal" | "discard" | "plan" | "unit" | "accept" | "import" | "measure" | "lesson" | "practice" | "stop" | "leave" | "session" | "drop" | "go" | "next"
+            | "skip" | "known" | "nopredict" | "hint" | "right" | "wrong" | "retry" | "forget" | "mark" | "answer" | "dontknow")) => false,
         _ => true,
     }
 }

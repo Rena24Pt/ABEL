@@ -46,7 +46,7 @@ from abel_core.tools.base import ConfirmRequest, PermissionLevel
 from abel_core.text import sanitize
 from abel_core.tools import system as system_tools
 
-PROTOCOL = 15
+PROTOCOL = 16
 MAX_TYPED_CHARS = 200  # how much typed text a suggestion request may carry
 CONTEXT_SIZE_TTL_S = 30.0
 MAX_LINE_BYTES = 64 * 1024
@@ -290,6 +290,14 @@ class _TeachGet(_Strict):
     type: Literal["teach_get"]
 
 
+class _TeachAnswer(_Strict):
+    """The owner's answer in a course session (or "I don't know"): text of theirs, so never a command line."""
+
+    type: Literal["teach_answer"]
+    text: Annotated[str, Field(max_length=8000)] = ""
+    dont_know: bool = False
+
+
 class _TeachNew(_Strict):
     """The new-course dialog: a course made in one step (see course_view.create). The places are read
     through the permission engine like a typed path."""
@@ -386,9 +394,9 @@ _INCOMING = {"user_message": _UserMessage, "confirm_response": _ConfirmResponse,
              "settings_get": _SettingsGet, "settings_set": _SettingsSet, "key_set": _KeySet,
              "panel": _Panel, "watch": _Watch, "page_get": _PageGet, "attach_part": _AttachPart, "overlay": _Overlay,
              "direct_message": _Direct, "quick_get": _QuickGet, "voice_levels": _Levels, "meter": _Meter,
-             "teach_get": _TeachGet, "teach_new": _TeachNew}  # fmt: skip
+             "teach_get": _TeachGet, "teach_new": _TeachNew, "teach_answer": _TeachAnswer}  # fmt: skip
 # What only the avatar's own connection may send; the notice socket refuses these.
-_MAIN_ONLY = (_SettingsGet, _SettingsSet, _KeySet, _PageGet, _AttachPart, _Direct, _QuickGet, _Meter, _TeachGet, _TeachNew)
+_MAIN_ONLY = (_SettingsGet, _SettingsSet, _KeySet, _PageGet, _AttachPart, _Direct, _QuickGet, _Meter, _TeachGet, _TeachNew, _TeachAnswer)
 
 
 def _parse(line: bytes) -> _Strict | None:
@@ -792,7 +800,7 @@ class IpcServer:
                 self._page(link, message)
             elif isinstance(message, _QuickGet):
                 self._quick(link)
-            elif isinstance(message, (_TeachGet, _TeachNew)):
+            elif isinstance(message, (_TeachGet, _TeachNew, _TeachAnswer)):
                 self._teach(link, message)
             elif isinstance(message, _AttachPart):
                 self._attach_part(link, message)
@@ -873,6 +881,8 @@ class IpcServer:
         try:
             if isinstance(message, _TeachNew):
                 course_view.create(self.agent, message.title, message.goal, message.language, list(message.paths), message.plan)
+            elif isinstance(message, _TeachAnswer):
+                course_view.answer(self.agent, message.text, message.dont_know)
             link.send(course_view.workspace(self.agent))
         except Exception:
             link.send(_error("internal_error", "The courses could not be read."))
@@ -1371,9 +1381,23 @@ class IpcServer:
         from abel_core import course_plans  # noqa: PLC0415
 
         desk = course_plans.for_agent(self.agent)
+        from abel_core import teaching  # noqa: PLC0415
+
+        teacher = teaching.for_desk(desk)
         if link is None:
             desk.tell = desk.changed = desk.live = None
+            teacher.tell = teacher.live = None
             return
+
+        def taught() -> None:
+            from abel_core import course_view  # noqa: PLC0415
+
+            link.send(course_view.workspace(self.agent))  # a turn began, ended or failed
+
+        def writing(session: int, text: str) -> None:
+            link.send({"type": "teach_piece", "session": session, "text": text[:8000]})  # the turn as it is written: shown only
+
+        teacher.tell, teacher.live = taught, writing
 
         def live() -> None:
             from abel_core import course_view  # noqa: PLC0415

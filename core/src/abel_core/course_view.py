@@ -10,7 +10,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from abel_core import course_files, course_plans, material
+from abel_core import course_files, course_plans, lessons, material, teaching
 from abel_core import courses as store
 from abel_core.courses import CourseError, Step
 from abel_core.material import MaterialError
@@ -18,7 +18,9 @@ from abel_core.pages import clean
 
 MAX_FILES_SHOWN = 80
 MAX_PATHS = 40  # places named in the new-course dialog
-DONE = ("known", "checked", "assumed")  # states that count as behind the owner
+DONE = store.DONE  # states that count as behind the owner
+MAX_TURNS_SHOWN = 80
+WAITS = {"answer": "Waiting for your answer", "go": "Explained: ask, or go on", "next": "Judged", "": ""}
 
 
 def _step(step: Step, titles: dict[str, str], outline: Any) -> dict[str, Any]:
@@ -47,6 +49,9 @@ def workspace(agent: Any) -> dict[str, Any]:
     if course is None:
         return out
     outline = desk.courses.outline(course.id)
+    # The session first, the plan after: a turn that ends in between then shows in the plan too, never
+    # a session that says "checked" beside a plan that does not yet.
+    on_screen = lesson(agent, course, desk.courses.steps(course.id, None))
     every = desk.courses.steps(course.id, None)
     titles = {step.key: step.title for step in every}
     units = []
@@ -93,7 +98,77 @@ def workspace(agent: Any) -> dict[str, Any]:
         "progress": progress(agent) if desk.working and desk.working[0] == course.id else None,
         "draft": proposed, "teacher": "local",
     }  # fmt: skip
+    teacher = teaching.for_desk(desk)
+    by_step: dict[str, list[dict[str, Any]]] = {}
+    for record in desk.courses.records(course.id):
+        by_step.setdefault(record.step, []).append({"id": record.id, "kind": record.kind, "text": clean(record.text, 300), "repaired": record.repaired})
+    for unit in units:
+        for one in (unit, *unit["steps"]):
+            one["records"] = by_step.get(one["key"], [])
+    found = lessons.next_step(every, large) if every else None
+    out["open"]["next"] = None if found is None else {
+        "kind": found.kind, "title": clean((found.step or found.unit).title, 100) if (found.step or found.unit) else "",
+        "unit": found.unit.key if found.unit else ""}  # fmt: skip
+    out["open"]["can_practise"] = lessons.practice_pick(every, desk.courses.records(course.id), large) is not None
+    out["open"]["can_measure"] = bool(every) and lessons.measure_next(every, lessons.Measure()) is not None
+    out["open"]["sessions"] = [{"id": s.id, "kind": s.kind, "title": clean(s.title, 100), "status": clean(_status(teacher, s), 100), "when": s.updated, "ended": s.ended}
+                               for s in desk.courses.sessions(course.id)[:60]]  # fmt: skip
+    out["open"]["lesson"] = on_screen
     return out
+
+
+def _status(teacher: Any, session: Any) -> str:
+    if teacher.working and teacher.working[0] == session.id:
+        return "She is writing"
+    if teacher.failed and teacher.failed[0] == session.id:
+        return "Stopped on a problem"
+    return session.status
+
+
+def lesson(agent: Any, course: Any, every: list[Step]) -> dict[str, Any] | None:
+    """The session on screen: what was said, where it is, and what the owner can do now."""
+    desk = course_plans.for_agent(agent)
+    teacher = teaching.for_desk(desk)
+    if teacher.opened is None:
+        return None
+    try:
+        session = desk.courses.session(teacher.opened)
+    except CourseError:
+        session = None
+    if session is None or session.course != course.id:
+        teacher.opened = None
+        return None
+    state = session.state
+    step = next((one for one in every if one.key == state.get("step")), None)
+    unit = next((one for one in every if step is not None and one.key == step.parent), None)
+    turns = desk.courses.turns(session.id)
+    working = teacher.working is not None and teacher.working[0] == session.id
+    failed = teacher.failed[1] if teacher.failed and teacher.failed[0] == session.id and not working else ""
+    awaiting = "" if working or failed or session.ended else str(state.get("awaiting") or "")
+    last = state.get("last") if isinstance(state.get("last"), dict) else None
+    return {
+        "id": session.id, "kind": session.kind, "title": clean(session.title, 100), "ended": session.ended,
+        "step": step.key if step else "", "step_title": clean(step.title, 100) if step else "", "unit_title": clean(unit.title, 100) if unit else "",
+        "places": [{"file": clean(place.file, 120), "heading": clean(place.heading, 120)} for place in (step.places if step else ())],
+        "phase": str(state.get("phase") or ""), "predicts": bool(course.predict), "count": int(state.get("count") or 0), "hints": int(state.get("hints") or 0),
+        "turns": [{"who": turn.who, "kind": turn.kind, "text": turn.text} for turn in turns[-MAX_TURNS_SHOWN:]], "earlier": max(0, len(turns) - MAX_TURNS_SHOWN),
+        "awaiting": awaiting, "working": teaching.WORDS.get(teacher.working[1].removesuffix("_ask"), "Working") if working and teacher.working[1] else ("Starting" if working else ""),
+        "stage": teacher.stage if working else "", "elapsed": int(time.monotonic() - teacher.since) if working else 0, "said": teacher.said[:teaching.store.MAX_TURN] if working else "",
+        "failed": clean(failed, 300), "can_disagree": bool(last and last.get("step")) and awaiting == "next",
+    }  # fmt: skip
+
+
+def answer(agent: Any, text: str, dont_know: bool) -> None:
+    """The owner's answer from the answer card. What goes wrong is said on the page, never raised."""
+    desk = course_plans.for_agent(agent)
+    teacher = teaching.for_desk(desk)
+    desk.problem, desk.said = "", ""
+    try:
+        if teacher.opened is None:
+            raise CourseError("not_found", "No session is open.")
+        teacher.answer(agent, teacher.opened, text, dont_know)
+    except CourseError as exc:
+        desk.problem = str(exc)
 
 
 def progress(agent: Any) -> dict[str, Any] | None:

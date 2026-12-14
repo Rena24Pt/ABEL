@@ -63,6 +63,11 @@ pub const CSS: &str = "
 .abel-teach-dot.proposed { background-color: transparent; box-shadow: inset 0 0 0 1.5px rgba(255,255,255,0.28); }
 .abel-teach-proposed { padding: 5px 8px; }
 .abel-outer .abel-teach-proposed label { color: #7d8594; font-size: 12.5px; }
+.abel-teach-session { padding: 7px 10px; border-radius: 9px; background-image: none; background-color: transparent; box-shadow: none; border: none; }
+.abel-teach-session:hover { background-color: rgba(255,255,255,0.045); }
+.abel-teach-session.open { background-color: rgba(255,255,255,0.07); }
+.abel-outer label.abel-teach-small.live { color: @abel_accent; }
+.abel-outer label.abel-teach-small.warn { color: #e9b866; }
 .abel-teach-dot.current { background-color: #f2f5f9; box-shadow: 0 0 0 3px alpha(@abel_accent, 0.35); }
 .abel-teach-detail { padding: 12px 4px 0 4px; box-shadow: inset 0 1px 0 rgba(255,255,255,0.06); }
 .abel-teach button.abel-teach-course { background-image: none; background-color: rgba(255,255,255,0.03); border: none; border-radius: 13px; padding: 14px 16px; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.06); transition: background-color 150ms ease, box-shadow 150ms ease; }
@@ -148,10 +153,60 @@ pub struct Course {
     /// What has arrived of the plan being made.
     #[serde(default)]
     pub progress: Option<Progress>,
+    /// Its lessons, practice and measuring sessions, the newest first.
+    #[serde(default)]
+    pub sessions: Vec<SessionLine>,
+    /// The session on screen, in place of the overview.
+    #[serde(default)]
+    pub lesson: Option<crate::lesson::Lesson>,
+    /// What a new lesson would teach: a step, a unit to be planned first, or nothing more.
+    #[serde(default)]
+    pub next: Option<NextUp>,
+    #[serde(default)]
+    pub can_practise: bool,
+    #[serde(default)]
+    pub can_measure: bool,
     #[serde(default)]
     pub draft: Option<Draft>,
     #[serde(default)]
     pub teacher: String,
+}
+
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct SessionLine {
+    pub id: u64,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub when: String,
+    #[serde(default)]
+    pub ended: bool,
+}
+
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct NextUp {
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub unit: String,
+}
+
+/// A statement kept about a step: a proposition, a confusion, or a decision of the owner's.
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct RecordLine {
+    pub id: u64,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub repaired: bool,
 }
 
 /// A plan as it is written: the titles that have arrived so far, in order.
@@ -231,6 +286,9 @@ pub struct StepLine {
     /// The topics it covers, when its title does not say them all.
     #[serde(default)]
     pub covers: String,
+    /// What is on record for it.
+    #[serde(default)]
+    pub records: Vec<RecordLine>,
     #[serde(default)]
     pub state: String,
     #[serde(default)]
@@ -267,6 +325,8 @@ pub struct View {
     /// Units whose own steps are listed.
     pub unfolded: HashSet<String>,
     pub all_files: bool,
+    /// Which sessions the sidebar lists: "" (all), "teaching" or "practice".
+    pub filter: String,
 }
 
 pub enum Act {
@@ -283,6 +343,9 @@ pub enum Act {
     /// The file window: a folder to write the plan into, or a plan file to read.
     Export,
     Import,
+    /// The owner's answer in a session: text of theirs, so a message of its own and never a command.
+    Answer { text: String, dont_know: bool },
+    Filter(String),
 }
 
 pub type Tell = Rc<dyn Fn(Act)>;
@@ -386,6 +449,26 @@ pub fn diff_line(diff: &Diff) -> String {
     }
 }
 
+/// The sessions a filter leaves: measuring is listed with the teaching.
+pub fn filtered<'a>(sessions: &'a [SessionLine], filter: &str) -> Vec<&'a SessionLine> {
+    sessions.iter().filter(|one| match filter {
+        "practice" => one.kind == "practice",
+        "teaching" => one.kind != "practice",
+        _ => true,
+    }).collect()
+}
+
+/// Why no lesson can start, for the button's tooltip; None when one can.
+pub fn no_lesson(course: &Course) -> Option<String> {
+    match course.next.as_ref().map(|next| (next.kind.as_str(), next)) {
+        Some(("step", _)) => None,
+        Some(("plan", next)) => Some(format!("The unit \"{}\" has no steps of its own yet: select it in the plan and plan its steps.", next.title)),
+        Some(("done", _)) => Some("Every step of the plan is behind you. Practice keeps it fresh.".to_string()),
+        Some(_) => Some("The steps that are left wait for others.".to_string()),
+        None => Some("A plan comes first.".to_string()),
+    }
+}
+
 /// The command that tries a failed plan again.
 pub fn again_line(failed: &Failed) -> String {
     if failed.unit.is_empty() { "/course plan".to_string() } else { format!("/course unit {}", failed.unit) }
@@ -481,7 +564,7 @@ fn status_of(stage: &str, seconds: u64) -> String {
     status(stage, seconds)
 }
 
-fn label(text: &str, class: &str, chars: i32) -> gtk::Label {
+pub(crate) fn label(text: &str, class: &str, chars: i32) -> gtk::Label {
     let label = gtk::Label::new(Some(text));
     label.add_css_class(class);
     label.set_xalign(0.0);
@@ -501,7 +584,7 @@ fn tag(text: &str, amber: bool) -> gtk::Label {
     tag
 }
 
-fn run(words: &str, kind: Kind, icon: Option<&str>, line: String, tell: &Tell) -> gtk::Button {
+pub(crate) fn run(words: &str, kind: Kind, icon: Option<&str>, line: String, tell: &Tell) -> gtk::Button {
     let button = plain_button(words, kind, icon);
     let tell = tell.clone();
     button.connect_clicked(move |_| tell(Act::Run(line.clone())));
@@ -514,7 +597,7 @@ fn sure(words: &str, line: &str, tell: &Tell) -> gtk::Button {
 }
 
 /// The same asked-once-more button, drawn as another kind (a plan made again takes nothing away at once).
-fn sure_as(words: &str, line: &str, kind: &str, tell: &Tell) -> gtk::Button {
+pub(crate) fn sure_as(words: &str, line: &str, kind: &str, tell: &Tell) -> gtk::Button {
     let action = PageAction { label: words.to_string(), run: line.to_string(), sure: true, kind: kind.to_string(), ..Default::default() };
     let tell = tell.clone();
     let through: page_view::Tell = Rc::new(move |act| {
@@ -576,7 +659,7 @@ fn ring(share: f64, size: i32) -> gtk::DrawingArea {
     area
 }
 
-fn scrolled(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
+pub(crate) fn scrolled(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
     let scroller = gtk::ScrolledWindow::new();
     scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
     scroller.set_vexpand(true);
@@ -664,7 +747,7 @@ fn says(into: &gtk::Box, ws: &Workspace, said: &str) {
     }
 }
 
-fn sidebar(ws: &Workspace, course: &Course, tell: &Tell) -> gtk::Box {
+fn sidebar(ws: &Workspace, course: &Course, view: &View, tell: &Tell) -> gtk::Box {
     let side = gtk::Box::new(gtk::Orientation::Vertical, 8);
     side.add_css_class("abel-teach-side");
     side.set_size_request(SIDEBAR, -1);
@@ -684,12 +767,21 @@ fn sidebar(ws: &Workspace, course: &Course, tell: &Tell) -> gtk::Box {
     let overview = tell.clone();
     picker.connect_clicked(move |_| overview(Act::Select(None)));
     side.append(&picker);
-    let lesson = plain_button("New lesson", Kind::Secondary, Some("list-add-symbolic"));
-    let practice = plain_button("Practice", Kind::Secondary, None);
-    for button in [&lesson, &practice] {
-        button.set_sensitive(false);
-        button.set_tooltip_text(Some("Lessons and practice are the next part to be built."));
+    let lesson = run("New lesson", Kind::Secondary, Some("list-add-symbolic"), "/course lesson".to_string(), tell);
+    let practice = run("Practice", Kind::Secondary, None, "/course practice".to_string(), tell);
+    let busy = course.lesson.as_ref().is_some_and(|lesson| !lesson.working.is_empty());
+    match no_lesson(course) {
+        Some(why) => {
+            lesson.set_sensitive(false);
+            lesson.set_tooltip_text(Some(&why));
+        }
+        None => {
+            lesson.set_sensitive(!busy);
+            lesson.set_tooltip_text(course.next.as_ref().map(|next| format!("Next: {}", next.title)).as_deref());
+        }
     }
+    practice.set_sensitive(course.can_practise && !busy);
+    practice.set_tooltip_text(Some(if course.can_practise { "A problem on a step you have checked: nothing new is taught" } else { "Practice comes after the first checked step" }));
     let start = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     start.set_homogeneous(true);
     start.append(&lesson);
@@ -698,9 +790,50 @@ fn sidebar(ws: &Workspace, course: &Course, tell: &Tell) -> gtk::Box {
     let sessions = gtk::Box::new(gtk::Orientation::Vertical, 4);
     sessions.set_vexpand(true);
     sessions.set_margin_top(10);
-    sessions.set_margin_start(10);
-    sessions.append(&label("Lessons", "abel-teach-dim", 24));
-    sessions.append(&label("None yet. Each lesson and practice session is listed here.", "abel-teach-small", 30));
+    sessions.set_margin_start(if course.sessions.is_empty() { 10 } else { 2 });
+    if course.sessions.is_empty() {
+        sessions.append(&label("Sessions", "abel-teach-dim", 24));
+        sessions.append(&label("None yet. Each lesson and practice session is listed here.", "abel-teach-small", 30));
+    } else {
+        let telling = tell.clone();
+        let filter = segment(&[("", "All"), ("teaching", "Teaching"), ("practice", "Practice")], &view.filter, move |chosen| telling(Act::Filter(chosen.to_string())));
+        filter.set_halign(gtk::Align::Start);
+        sessions.append(&filter);
+        let rows = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        let shown = filtered(&course.sessions, &view.filter);
+        if shown.is_empty() {
+            rows.append(&label("None of that kind yet.", "abel-teach-small", 30));
+        }
+        for one in shown {
+            let row = gtk::Button::new();
+            row.add_css_class("abel-teach-session");
+            row.set_focus_on_click(false);
+            if course.lesson.as_ref().is_some_and(|open| open.id == one.id) {
+                row.add_css_class("open");
+            }
+            let words = gtk::Box::new(gtk::Orientation::Vertical, 1);
+            let name = label(&one.title, "abel-teach-text", 26);
+            name.set_wrap(false);
+            name.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            words.append(&name);
+            let status = label(&one.status, "abel-teach-small", 30);
+            status.set_wrap(false);
+            status.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            if !one.ended {
+                status.add_css_class("live");
+            }
+            words.append(&status);
+            words.append(&label(&format!("{}, {}", match one.kind.as_str() { "practice" => "Practice", "measure" => "What you know", _ => "Lesson" }, one.when), "abel-teach-small", 30));
+            row.set_child(Some(&words));
+            row.set_tooltip_text(Some(&format!("{}: {}", one.title, one.status)));
+            let (telling, line) = (tell.clone(), format!("/course session {}", one.id));
+            row.connect_clicked(move |_| telling(Act::Run(line.clone())));
+            rows.append(&row);
+        }
+        let list = scrolled(&rows);
+        list.set_margin_top(6);
+        sessions.append(&list);
+    }
     side.append(&sessions);
     if ws.courses.len() > 1 {
         let all = run("All courses", Kind::Quiet, Some("go-previous-symbolic"), "/course close".to_string(), tell);
@@ -850,7 +983,28 @@ fn overview(ws: &Workspace, course: &Course, view: &View, said: &str, tell: &Tel
         }
         Next::MakePlan if course.failed.is_some() => {}
         Next::MakePlan => actions.append(&run("Make the plan", Kind::Primary, None, "/course plan".to_string(), tell)),
-        Next::Accept | Next::Learn => {}
+        Next::Accept => {}
+        Next::Learn => {
+            // One thing moves the course on: the next lesson, or the unit that needs its steps first.
+            match course.next.as_ref().map(|next| (next.kind.as_str(), next)) {
+                Some(("step", next)) => {
+                    let start = run(if course.done == 0 && course.sessions.is_empty() { "Start the first lesson" } else { "Continue with a lesson" }, Kind::Primary, None, "/course lesson".to_string(), tell);
+                    start.set_tooltip_text(Some(&format!("Next: {}", next.title)));
+                    actions.append(&start);
+                }
+                Some(("plan", next)) if !next.unit.is_empty() => {
+                    let own = run("Plan the next unit's steps", Kind::Primary, None, format!("/course unit {}", next.unit), tell);
+                    own.set_tooltip_text(Some(&format!("{}: a unit is taught through steps of its own", next.title)));
+                    actions.append(&own);
+                }
+                _ => {}
+            }
+            if course.can_measure {
+                let measure = run("Find out what I know", Kind::Secondary, None, "/course measure".to_string(), tell);
+                measure.set_tooltip_text(Some("She asks from the goal backwards and marks what you already know, so lessons start where your understanding ends. \"I don't know\" is an answer."));
+                actions.append(&measure);
+            }
+        }
     }
     if stage != Next::Wait {
         for (words, folder) in [("Add files", false), ("Add folder", true)] {
@@ -1121,6 +1275,44 @@ fn plan(course: &Course, view: &View, tell: &Tell) -> gtk::Box {
             chip.set_tooltip_text(Some(&format!("{}: {}", place.file, place.heading)));
             detail.append(&chip);
         }
+        if !step.records.is_empty() {
+            detail.append(&label("On record", "abel-teach-dim", 30));
+            for record in &step.records {
+                let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+                let words = label(&record.text, "abel-teach-small", 34);
+                words.set_hexpand(true);
+                if record.kind == "confusion" && !record.repaired {
+                    words.add_css_class("warn");
+                }
+                words.set_tooltip_text(Some(match (record.kind.as_str(), record.repaired) {
+                    ("confusion", true) => "A confusion, repaired since",
+                    ("confusion", false) => "A confusion, still to repair",
+                    ("owner", _) => "Decided by you",
+                    _ => "Something you showed you understand",
+                }));
+                row.append(&words);
+                let forget = sure_as("", &format!("/course forget {}", record.id), "danger", tell);
+                forget.set_tooltip_text(Some("Forget this record"));
+                forget.set_valign(gtk::Align::Start);
+                row.append(&forget);
+                detail.append(&row);
+            }
+        }
+        if !course.working {
+            // The owner's word on a step, either way.
+            let mark = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+            mark.set_margin_top(2);
+            if dot_of(&step.state) != Some("done") {
+                let known = run("I know this", Kind::Quiet, None, format!("/course mark {} known", step.key), tell);
+                known.set_tooltip_text(Some("Mark it as known by you: it is not taught"));
+                mark.append(&known);
+            } else {
+                let teach = run("Teach me this", Kind::Quiet, None, format!("/course mark {} teach", step.key), tell);
+                teach.set_tooltip_text(Some("Mark it as not known: lessons come to it"));
+                mark.append(&teach);
+            }
+            detail.append(&mark);
+        }
         if is_unit(course, &step.key) && course.large && !course.working {
             let words = if step.steps.is_empty() { "Plan its steps" } else { "Plan its steps again" };
             let own = run(words, if step.steps.is_empty() { Kind::Secondary } else { Kind::Quiet }, None, format!("/course unit {}", step.key), tell);
@@ -1152,8 +1344,21 @@ pub fn build(ws: &Workspace, view: &View, said: &str, tell: &Tell) -> gtk::Widge
         root.append(&all);
         return root.upcast();
     };
-    root.append(&sidebar(ws, course, tell));
-    root.append(&overview(ws, course, view, said, tell));
+    root.append(&sidebar(ws, course, view, tell));
+    match &course.lesson {
+        Some(lesson) => {
+            let main = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            main.set_hexpand(true);
+            // What a button pressed here answered (a refusal, mostly) stands over the session.
+            let line = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            line.set_margin_start(26);
+            says(&line, ws, said);
+            main.append(&line);
+            main.append(&crate::lesson::build(course, lesson, tell));
+            root.append(&main);
+        }
+        None => root.append(&overview(ws, course, view, said, tell)),
+    }
     root.append(&plan(course, view, tell));
     root.upcast()
 }
@@ -1414,6 +1619,21 @@ mod tests {
         assert_eq!(again_line(failed.failed.as_ref().unwrap()), "/course plan");
         assert_eq!(again_line(&Failed { unit: "cloud".into(), why: String::new() }), "/course unit cloud");
         assert_eq!(next(&course(r#"{"id": 1, "working": true, "stage": "loading", "elapsed": 3}"#)), Next::Wait);
+    }
+
+    #[test]
+    fn sessions_are_filtered_and_a_lesson_says_why_it_cannot_start() {
+        let line = |id: u64, kind: &str| SessionLine { id, kind: kind.into(), ..Default::default() };
+        let all = vec![line(3, "practice"), line(2, "lesson"), line(1, "measure")];
+        let ids = |filter: &str| filtered(&all, filter).iter().map(|one| one.id).collect::<Vec<_>>();
+        assert_eq!((ids(""), ids("teaching"), ids("practice")), (vec![3, 2, 1], vec![2, 1], vec![3]));
+        let next = |kind: &str| Course { id: 1, next: Some(NextUp { kind: kind.into(), title: "Tickets".into(), unit: "tickets".into() }), ..Default::default() };
+        assert_eq!(no_lesson(&next("step")), None);
+        assert!(no_lesson(&next("plan")).unwrap().contains("\"Tickets\" has no steps of its own yet"));
+        assert!(no_lesson(&next("done")).unwrap().contains("behind you") && no_lesson(&Course::default()).unwrap().contains("plan comes first"));
+        let read: Course = serde_json::from_str(r#"{"id": 1, "sessions": [{"id": 2, "kind": "lesson", "title": "Keys", "status": "Checked: Keys", "when": "2026-12-14 21:00", "ended": false}],
+            "lesson": {"id": 2, "kind": "lesson", "awaiting": "next"}, "can_practise": true, "units": [{"key": "a", "records": [{"id": 1, "kind": "confusion", "text": "x", "repaired": true}]}]}"#).unwrap();
+        assert_eq!((read.sessions[0].status.as_str(), read.lesson.unwrap().awaiting.as_str(), read.can_practise, read.units[0].records[0].repaired), ("Checked: Keys", "next", true, true));
     }
 
     #[test]

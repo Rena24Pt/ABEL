@@ -8,14 +8,15 @@ from typing import Any, TextIO
 
 from pathlib import Path
 
-from abel_core import course_files, course_plans, material
+from abel_core import course_files, course_plans, material, teaching
 from abel_core import courses as store
 from abel_core.courses import CourseError
 from abel_core.material import MaterialError
 from abel_core.text import sanitize
 
 USAGE = ("Usage: /course | new [--pt] TITLE | GOAL | open N | close | goal TEXT | language en|pt | predict on|off | add PATH | remove N | "
-         "plan | unit STEP | accept | discard | export FOLDER | import FILE | delete N")  # fmt: skip
+         "plan | unit STEP | accept | discard | export FOLDER | import FILE | delete N | measure | lesson | practice | stop | leave | session N | drop N | "
+         "answer TEXT | dontknow | go | next | skip | known | nopredict | hint | right | wrong | retry | forget RECORD | mark STEP known|teach")  # fmt: skip
 
 
 def size_text(chars: int) -> str:
@@ -145,6 +146,55 @@ def run(agent: Any, line: str, out: TextIO) -> None:
             print(desk.said, file=out)
         elif verb == "discard" and not rest:
             print("The proposed plan is thrown away." if desk.drop() else "There is no proposed plan.", file=out)
+        elif verb in ("measure", "lesson", "practice") and not rest:
+            teacher = teaching.for_desk(desk)
+            teacher.start(agent, desk.current(), verb)
+            print({"measure": "Finding out what you know: I ask, you answer; \"I don't know\" is an answer too.", "lesson": "The lesson is starting.",
+                   "practice": "Practice is starting."}[verb] + " It is in the Teach section.", file=out)  # fmt: skip
+        elif verb in ("stop", "leave") and not rest:
+            teacher = teaching.for_desk(desk)
+            if teacher.opened is None:
+                raise CourseError("not_found", "No session is open.")
+            if verb == "stop":
+                teacher.stop(teacher.opened)
+                print("The session is ended; the course keeps its place.", file=out)
+            teacher.close()
+        elif verb in ("session", "drop") and rest:
+            teacher = teaching.for_desk(desk)
+            session = courses.session(_number(rest))
+            if verb == "session":
+                desk.opened = session.course
+                teacher.open(session.id)
+                print(f"Opened: {sanitize(session.title)}.", file=out)
+            else:
+                if teacher.working and teacher.working[0] == session.id:
+                    teacher.stop(session.id)
+                courses.delete_session(session.id)
+                teacher.opened = None if teacher.opened == session.id else teacher.opened
+                log("lesson_drop", course=session.course)
+                print("That session is deleted.", file=out)
+        elif verb in ("answer", "dontknow", "go", "next", "skip", "known", "nopredict", "hint", "right", "wrong", "retry"):
+            teacher = teaching.for_desk(desk)
+            if teacher.opened is None:
+                raise CourseError("not_found", "No session is open: start a lesson, practice, or finding out what you know.")
+            if verb in ("answer", "dontknow"):
+                if (verb == "answer") != bool(rest):
+                    raise CourseError("bad_text", USAGE)
+                teacher.answer(agent, teacher.opened, rest, dont_know=verb == "dontknow")
+            elif rest:
+                raise CourseError("bad_text", USAGE)
+            else:
+                teacher.act(agent, teacher.opened, "again" if verb == "retry" else verb)
+        elif verb == "forget" and rest:
+            courses.forget_record(desk.current().id, _number(rest))
+            log("course_forget", course=desk.current().id)
+            print("That record is forgotten.", file=out)
+        elif verb == "mark" and len(rest.split()) == 2 and rest.split()[1] in ("known", "teach"):
+            course = desk.current()
+            key, what = rest.split()
+            courses.set_state(course.id, key.casefold(), "known" if what == "known" else "not reached")
+            log("course_mark", course=course.id, known=what == "known")
+            print("Marked as known by you." if what == "known" else "Marked to be taught.", file=out)
         elif verb in ("export", "import") and rest:
             course = desk.current()
             try:

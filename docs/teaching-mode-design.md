@@ -267,6 +267,34 @@ a whole plan against the subject as a teacher would. The owner's own use is the 
 
 Each part is usable alone and ends with tests, a review of the result on screen, and the owner's look.
 
+## Part 2 as built (2026-12-14)
+
+Measuring, lessons, records and practice are built on the Teach workspace. Where the build differs from the
+sections above, this section holds.
+
+- **The core moves, the model words.** `lessons.py` holds the rules as plain functions: which step comes
+  next, how measuring walks the plan backwards, what follows a judged check, which step to practise and
+  which hint is due. `teaching.py` asks the model for one turn at a time, and for a judgement through one
+  typed note (`lesson_note`, `measure_note`, `practice_note`). A note that does not validate is asked for
+  once more; a second failure is shown as a failed turn with "Try again". Every call is long work.
+- **Sessions live in the course store**, not in saved chats: tables `sessions`, `turns` and `records` in
+  `courses.db`. A session keeps where it is, so it can be left and opened again. Deleting a course deletes
+  them; a plan accepted anew keeps the records of steps whose id stays and deletes those of steps that go.
+- **A session has no desktop tools**, as designed, and no tools of its own either: the material of the step
+  (up to its places) is put into the prompt by the core. `read_material` is not built.
+- **A unit is taught through steps of its own.** In a large course the owner plans a unit's steps and
+  accepts them before its lesson; "New lesson" says so, and the overview offers that as the one thing to do.
+- **Records:** up to three propositions after a check that was understood; a confusion when a check fails
+  twice, marked repaired when the step is checked later; an `owner` line when the owner overrules her or
+  marks a step by hand. Each can be forgotten from the step's panel.
+- **The owner's word wins without a model call:** "That was right" / "That was wrong" after a judgement,
+  "I know this" / "Teach me this" on any step, "Skip this step" (kept as skipped, never as checked).
+- **Practice** picks a checked step, confusions first and then the one checked longest ago; hints go nudge,
+  where to look, first step worked out; a third hint or a wrong answer sends the step back to be repaired.
+- **Not built:** a plan change from inside a lesson (inserting a step), a cloud teacher, "cloud for the plan
+  only", the line in the chat's top bar, voice answers, attached images, an exam date, the search field over
+  sessions.
+
 ## Not in this design
 
 - Spaced repetition by a fixed schedule (practice simply prefers what was checked longest ago).

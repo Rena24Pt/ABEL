@@ -553,8 +553,25 @@ whoever uploaded it can be trusted. Repositories by the server's author are mark
 ## Courses
 
 A course is something you want to learn towards a goal: your own material, and a plan of steps from the
-basics to the goal. It is the COURSES page in the Library section, and the `/course` command. For now a
-course has its material and its plan; lessons and practice come next.
+basics to the goal. It is the Teach section of her window; everything there is a button, and the `/course`
+commands below do the same things.
+
+**Lessons.** "New lesson" (`/course lesson`) teaches the next step of the plan: she asks what you expect,
+explains from your material, then checks with one question and says what she made of your answer. Answer in
+your own words; "I don't know" is an answer too. When her judgement is wrong, say so: "That was right" and
+"That was wrong" decide it at once. "Skip this step", "I know this" and "No prediction" are on the answer
+card. When she explains something that is not in your material she says so, so that you can check it.
+
+**What you already know.** "Find out what I know" (`/course measure`) asks from the goal backwards and marks
+what you know, so that lessons start where your understanding ends. Stopping keeps what was found.
+
+**Practice.** "Practice" (`/course practice`) sets a problem on a step you have checked, the weakest first.
+A hint is a nudge, then where to look, then the first step worked out; after a third the step goes back to
+be repaired.
+
+**Records.** What you showed you understand, and what confused you, is kept as short plain statements on
+the step: select a step in the plan to read them, forget one, or mark the step yourself. Sessions and
+records stay on this machine, in her own store; the log keeps counts, never their text.
 
 **Start one.** `/course new TITLE | GOAL`, for example `/course new Kerberos | Explain how a login works
 without the password crossing the network`. Put `--pt` before the title for a course in Portuguese

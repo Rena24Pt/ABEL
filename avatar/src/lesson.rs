@@ -1,0 +1,530 @@
+//! A course session on screen: a lesson, practice, or finding out what the owner knows. What was
+//! said, where it is (the core decides that), and the one thing to do now, in a card at the foot.
+//! Presentation only: every button is one of the core's commands, an answer is one message.
+
+use gtk::glib;
+use gtk::prelude::*;
+use gtk4 as gtk;
+use serde::Deserialize;
+use std::cell::RefCell;
+
+use crate::page_view::plain_button;
+use crate::pages::Kind;
+use crate::teach::{label, run, scrolled, sure_as, Act, Course, Place, Tell};
+
+pub const CSS: &str = "
+.abel-lesson { padding: 6px 26px 14px 26px; }
+.abel-outer label.abel-lesson-over { color: #8b93a1; font-size: 12.5px; }
+.abel-lesson-steps { margin-top: 2px; }
+.abel-outer label.abel-lesson-phase { color: #6f7785; font-size: 12.5px; padding: 2px 0; }
+.abel-outer label.abel-lesson-phase.now { color: @abel_accent; font-weight: 600; }
+.abel-outer label.abel-lesson-phase.done { color: #aab1bd; }
+.abel-outer label.abel-lesson-arrow { color: #4d5461; font-size: 12px; }
+.abel-lesson-turns { padding: 4px 2px 10px 2px; }
+.abel-outer label.abel-lesson-say { color: #e4e8ee; font-size: 14.5px; }
+.abel-outer label.abel-lesson-step { color: #f2f5f9; font-size: 16px; font-weight: 650; margin-top: 14px; }
+.abel-lesson-you { background-color: rgba(255,255,255,0.055); border-radius: 14px 14px 4px 14px; padding: 9px 13px; }
+.abel-outer .abel-lesson-you label { color: #dfe3ea; font-size: 14px; }
+.abel-lesson-code { background-color: rgba(0,0,0,0.32); border-radius: 9px; padding: 9px 12px; }
+.abel-outer .abel-lesson-code label { font-family: 'JetBrainsMono Nerd Font', 'JetBrains Mono', monospace; font-size: 12.5px; color: #cfd6e0; }
+.abel-outer label.abel-lesson-note { color: #9aa2af; font-size: 12.5px; padding: 3px 10px; border-radius: 999px; background-color: rgba(255,255,255,0.04); }
+.abel-outer label.abel-lesson-note.ok { color: @abel_accent; background-color: alpha(@abel_accent, 0.09); }
+.abel-outer label.abel-lesson-note.warn { color: #e9b866; background-color: alpha(#e6b450, 0.09); }
+.abel-outer label.abel-lesson-live { color: #aab1bd; font-size: 14.5px; }
+.abel-lesson-answer { background-color: rgba(255,255,255,0.035); border-radius: 16px; padding: 12px 14px; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.07); }
+.abel-lesson-answer textview, .abel-lesson-answer textview text { background-color: transparent; color: #eef1f5; font-size: 14.5px; }
+.abel-lesson-answer.failed { background-color: alpha(#e6b450, 0.06); box-shadow: inset 0 0 0 1px alpha(#e6b450, 0.3); }
+";
+
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Turn {
+    #[serde(default)]
+    pub who: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub text: String,
+}
+
+/// The session on screen, as the core describes it.
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Lesson {
+    pub id: u64,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub ended: bool,
+    #[serde(default)]
+    pub step_title: String,
+    #[serde(default)]
+    pub unit_title: String,
+    #[serde(default)]
+    pub places: Vec<Place>,
+    #[serde(default)]
+    pub phase: String,
+    #[serde(default)]
+    pub predicts: bool,
+    #[serde(default)]
+    pub count: u64,
+    #[serde(default)]
+    pub hints: u64,
+    #[serde(default)]
+    pub turns: Vec<Turn>,
+    #[serde(default)]
+    pub earlier: u64,
+    /// What she waits for: answer, go (on to the check, or a question first), next; empty while she writes.
+    #[serde(default)]
+    pub awaiting: String,
+    /// What she is doing right now, in words; empty when she waits.
+    #[serde(default)]
+    pub working: String,
+    #[serde(default)]
+    pub stage: String,
+    #[serde(default)]
+    pub elapsed: u64,
+    #[serde(default)]
+    pub said: String,
+    #[serde(default)]
+    pub failed: String,
+    #[serde(default)]
+    pub can_disagree: bool,
+}
+
+// --- rules --------------------------------------------------------------------------------------------
+
+/// The phases of a step as a quiet stepper: (name, "done" | "now" | "").
+pub fn stepper(lesson: &Lesson) -> Vec<(&'static str, &'static str)> {
+    if lesson.kind != "lesson" {
+        return Vec::new();
+    }
+    let order = ["predict", "explain", "check"];
+    let at = match lesson.phase.as_str() {
+        "done" => 3,
+        phase => order.iter().position(|one| *one == phase).unwrap_or(0),
+    };
+    [("Predict", 0), ("Explain", 1), ("Check", 2)]
+        .into_iter()
+        .filter(|(_, index)| *index != 0 || lesson.predicts)
+        .map(|(name, index)| (name, if index < at { "done" } else if index == at { "now" } else { "" }))
+        .collect()
+}
+
+/// What stands over the title: the course, then the unit when the plan has units.
+pub fn over(course: &str, lesson: &Lesson) -> String {
+    let what = match lesson.kind.as_str() {
+        "measure" if lesson.count > 0 => format!("Finding out what you know, question {}", lesson.count),
+        "measure" => "Finding out what you know".to_string(),
+        "practice" if lesson.count > 0 => format!("Practice, problem {}", lesson.count),
+        "practice" => "Practice".to_string(),
+        _ if lesson.unit_title.is_empty() => String::new(),
+        _ => lesson.unit_title.clone(),
+    };
+    if what.is_empty() {
+        course.to_string()
+    } else {
+        format!("{course}   {what}")
+    }
+}
+
+pub fn title(lesson: &Lesson) -> &str {
+    if lesson.step_title.is_empty() {
+        &lesson.title
+    } else {
+        &lesson.step_title
+    }
+}
+
+/// "Explaining… 12 s", or that the model is being loaded first.
+pub fn working_line(lesson: &Lesson, seconds: u64) -> String {
+    if lesson.stage == "loading" {
+        format!("Loading the model… {seconds} s")
+    } else {
+        format!("{}… {seconds} s", if lesson.working.is_empty() { "Working" } else { &lesson.working })
+    }
+}
+
+pub fn hint_words(hints: u64) -> String {
+    match hints {
+        0 => "Hint".to_string(),
+        n if n >= 3 => "No hints left".to_string(),
+        n => format!("Another hint ({n} of 3 used)"),
+    }
+}
+
+/// How a line the core wrote is drawn: "ok", "warn" or plain.
+pub fn note_class(kind: &str) -> &'static str {
+    match kind {
+        "understood" => "ok",
+        "partly" | "confused" => "warn",
+        _ => "",
+    }
+}
+
+// --- drawing ------------------------------------------------------------------------------------------
+
+struct Live {
+    session: u64,
+    text: glib::WeakRef<gtk::Label>,
+    scroller: glib::WeakRef<gtk::ScrolledWindow>,
+}
+
+thread_local! {
+    static LIVE: RefCell<Option<Live>> = const { RefCell::new(None) };
+    /// What is typed into the answer card: kept over a redraw of the workspace, gone when it is sent.
+    static DRAFT: RefCell<(u64, String)> = const { RefCell::new((0, String::new())) };
+}
+
+fn to_end(scroller: &gtk::ScrolledWindow) {
+    let adjustment = scroller.vadjustment();
+    glib::idle_add_local_once(move || adjustment.set_value(adjustment.upper()));
+}
+
+/// More of the turn she is writing: put into the page in place.
+pub fn piece(session: u64, text: &str) {
+    LIVE.with_borrow(|live| {
+        let Some(live) = live.as_ref().filter(|live| live.session == session) else { return };
+        if let Some(label) = live.text.upgrade() {
+            label.set_markup(&crate::text::markup(text));
+            label.set_visible(true);
+        }
+        if let Some(scroller) = live.scroller.upgrade() {
+            to_end(&scroller);
+        }
+    });
+}
+
+fn said(into: &gtk::Box, text: &str) {
+    for part in crate::text::parts(text) {
+        match part {
+            crate::text::Part::Text(text) => {
+                let words = label("", "abel-lesson-say", 86);
+                words.set_markup(&crate::text::markup(&text));
+                words.set_selectable(true);
+                into.append(&words);
+            }
+            crate::text::Part::Code { body, .. } => {
+                let code = gtk::Box::new(gtk::Orientation::Vertical, 0);
+                code.add_css_class("abel-lesson-code");
+                let words = gtk::Label::new(Some(&body));
+                words.set_xalign(0.0);
+                words.set_selectable(true);
+                words.set_wrap(true);
+                words.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+                code.append(&words);
+                into.append(&code);
+            }
+        }
+    }
+}
+
+fn turns(lesson: &Lesson) -> gtk::Box {
+    let list = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    list.add_css_class("abel-lesson-turns");
+    if lesson.earlier > 0 {
+        list.append(&label(&format!("{} earlier lines of this session are not shown.", lesson.earlier), "abel-teach-small", 80));
+    }
+    let mut first_step = true;
+    for turn in &lesson.turns {
+        match (turn.who.as_str(), turn.kind.as_str()) {
+            ("note", "step") => {
+                // The first step's name is the page's title already.
+                if !first_step || turn.text != title(lesson) {
+                    list.append(&label(&turn.text, "abel-lesson-step", 70));
+                }
+                first_step = false;
+            }
+            ("note", kind) => {
+                let note = label(&turn.text, "abel-lesson-note", 90);
+                let class = note_class(kind);
+                if !class.is_empty() {
+                    note.add_css_class(class);
+                }
+                note.set_halign(gtk::Align::Start);
+                list.append(&note);
+            }
+            ("you", _) => {
+                let bubble = gtk::Box::new(gtk::Orientation::Vertical, 0);
+                bubble.add_css_class("abel-lesson-you");
+                bubble.set_halign(gtk::Align::End);
+                let words = label(&turn.text, "abel-lesson-mine", 64);
+                words.set_selectable(true);
+                bubble.append(&words);
+                list.append(&bubble);
+            }
+            _ => said(&list, &turn.text),
+        }
+    }
+    list
+}
+
+fn quiet(words: &str, tip: &str, line: &str, tell: &Tell) -> gtk::Button {
+    let button = run(words, Kind::Quiet, None, line.to_string(), tell);
+    button.set_tooltip_text(Some(tip));
+    button
+}
+
+/// The card at the foot: the one thing to do now.
+fn answer_card(lesson: &Lesson, tell: &Tell) -> gtk::Box {
+    let card = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    card.add_css_class("abel-lesson-answer");
+    let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let spring = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    spring.set_hexpand(true);
+    if !lesson.failed.is_empty() {
+        card.add_css_class("failed");
+        card.append(&label("That turn did not work", "abel-teach-name", 60));
+        card.append(&label(&lesson.failed, "abel-teach-text", 90));
+        buttons.append(&spring);
+        buttons.append(&quiet("End session", "End it here; the course keeps its place", "/course stop", tell));
+        buttons.append(&run("Try again", Kind::Primary, Some("view-refresh-symbolic"), "/course retry".to_string(), tell));
+        card.append(&buttons);
+        return card;
+    }
+    if lesson.ended {
+        card.append(&label("This session has ended. The course keeps its place.", "abel-teach-text", 80));
+        buttons.append(&spring);
+        buttons.append(&run("Back to the course", Kind::Secondary, None, "/course leave".to_string(), tell));
+        card.append(&buttons);
+        return card;
+    }
+    let is_lesson = lesson.kind == "lesson";
+    match lesson.awaiting.as_str() {
+        "answer" | "go" => {
+            let asks = lesson.awaiting == "go";
+            let view = gtk::TextView::new();
+            view.set_wrap_mode(gtk::WrapMode::WordChar);
+            view.set_accepts_tab(false);
+            view.set_top_margin(4);
+            view.set_bottom_margin(4);
+            let buffer = view.buffer();
+            DRAFT.with_borrow(|(session, text)| {
+                if *session == lesson.id {
+                    buffer.set_text(text);
+                }
+            });
+            let id = lesson.id;
+            buffer.connect_changed(move |buffer| {
+                let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).to_string();
+                DRAFT.with_borrow_mut(|draft| *draft = (id, text));
+            });
+            let scroller = gtk::ScrolledWindow::new();
+            scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+            scroller.set_min_content_height(if asks { 44 } else { 84 });
+            scroller.set_max_content_height(200);
+            scroller.set_propagate_natural_height(true);
+            scroller.set_child(Some(&view));
+            card.append(&label(if asks { "Ask something first, or go on to the check" } else { "Your answer, in your own words" }, "abel-teach-dim", 60));
+            card.append(&scroller);
+            let send = {
+                let (tell, buffer) = (tell.clone(), buffer.clone());
+                move || {
+                    let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).trim().to_string();
+                    if !text.is_empty() {
+                        DRAFT.with_borrow_mut(|draft| *draft = (0, String::new()));
+                        tell(Act::Answer { text, dont_know: false });
+                    }
+                }
+            };
+            // Ctrl+Enter sends; Enter alone is a new line of the answer.
+            let keys = gtk::EventControllerKey::new();
+            let on_key = send.clone();
+            keys.connect_key_pressed(move |_, key, _, state| {
+                if matches!(key, gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter) && state.contains(gtk::gdk::ModifierType::CONTROL_MASK) {
+                    on_key();
+                    return glib::Propagation::Stop;
+                }
+                glib::Propagation::Proceed
+            });
+            view.add_controller(keys);
+            if is_lesson {
+                buttons.append(&quiet("Skip this step", "Marked as skipped by you, not as checked", "/course skip", tell));
+                if lesson.phase != "check" {
+                    buttons.append(&quiet("I know this", "Straight to the check, without the explanation", "/course known", tell));
+                }
+                if lesson.phase == "predict" && !asks {
+                    buttons.append(&quiet("No prediction", "Start this step at the explanation", "/course nopredict", tell));
+                }
+            }
+            buttons.append(&spring);
+            if asks {
+                let ask = plain_button("Ask", Kind::Secondary, None);
+                ask.connect_clicked(move |_| send());
+                buttons.append(&ask);
+                buttons.append(&run("Go on to the check", Kind::Primary, None, "/course go".to_string(), tell));
+            } else {
+                if lesson.kind == "practice" {
+                    let hint = run(&hint_words(lesson.hints), Kind::Secondary, None, "/course hint".to_string(), tell);
+                    hint.set_sensitive(lesson.hints < 3);
+                    hint.set_tooltip_text(Some("First a nudge, then where to look, then the first step worked out. A third hint sends the step back to be repaired."));
+                    buttons.append(&hint);
+                }
+                let unknown = plain_button("I don't know", Kind::Secondary, None);
+                unknown.set_tooltip_text(Some("An answer too: she goes on from there"));
+                let telling = tell.clone();
+                unknown.connect_clicked(move |_| {
+                    DRAFT.with_borrow_mut(|draft| *draft = (0, String::new()));
+                    telling(Act::Answer { text: String::new(), dont_know: true });
+                });
+                buttons.append(&unknown);
+                let submit = plain_button("Submit answer", Kind::Primary, None);
+                submit.set_tooltip_text(Some("Ctrl+Enter"));
+                submit.connect_clicked(move |_| send());
+                buttons.append(&submit);
+            }
+            card.append(&buttons);
+            glib::idle_add_local_once(move || {
+                view.grab_focus();
+            });
+        }
+        "next" => {
+            if lesson.can_disagree {
+                card.append(&label("Her judgement is not the last word: yours is.", "abel-teach-dim", 70));
+                buttons.append(&quiet("That was right", "Mark it as checked, decided by you", "/course right", tell));
+                buttons.append(&quiet("That was wrong", "Mark it to be repaired, decided by you", "/course wrong", tell));
+            }
+            buttons.append(&spring);
+            buttons.append(&run(if is_lesson { "Next step" } else { "Another problem" }, Kind::Primary, None, "/course next".to_string(), tell));
+            card.append(&buttons);
+        }
+        _ => {
+            // She is writing: what she does and for how long, counted here by the second.
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+            let spin = gtk::Spinner::new();
+            spin.start();
+            row.append(&spin);
+            let line = label(&working_line(lesson, lesson.elapsed), "abel-teach-text", 60);
+            let (weak, now, since) = (line.downgrade(), lesson.clone(), std::time::Instant::now());
+            glib::timeout_add_seconds_local(1, move || match weak.upgrade() {
+                Some(line) if line.parent().is_some() => {
+                    line.set_text(&working_line(&now, now.elapsed + since.elapsed().as_secs()));
+                    glib::ControlFlow::Continue
+                }
+                _ => glib::ControlFlow::Break,
+            });
+            line.set_hexpand(true);
+            row.append(&line);
+            row.append(&quiet("Stop", "End this session", "/course stop", tell));
+            card.append(&row);
+        }
+    }
+    card
+}
+
+/// The session as the main part of the workspace.
+pub fn build(course: &Course, lesson: &Lesson, tell: &Tell) -> gtk::Box {
+    let column = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    column.add_css_class("abel-lesson");
+    column.set_hexpand(true);
+    let top = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let names = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    names.set_hexpand(true);
+    names.append(&label(&over(&course.title, lesson), "abel-lesson-over", 80));
+    names.append(&label(title(lesson), "abel-teach-title", 46));
+    top.append(&names);
+    if !lesson.ended {
+        let stop = sure_as("End session", "/course stop", "quiet", tell);
+        stop.set_valign(gtk::Align::Start);
+        top.append(&stop);
+    }
+    let close = run("Overview", Kind::Quiet, Some("go-previous-symbolic"), "/course leave".to_string(), tell);
+    close.set_tooltip_text(Some("Back to the course; the session stays as it is"));
+    close.set_valign(gtk::Align::Start);
+    top.append(&close);
+    column.append(&top);
+    let phases = stepper(lesson);
+    if !phases.is_empty() {
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        row.add_css_class("abel-lesson-steps");
+        for (at, (name, state)) in phases.iter().enumerate() {
+            if at > 0 {
+                row.append(&label("›", "abel-lesson-arrow", 2));
+            }
+            let phase = label(name, "abel-lesson-phase", 12);
+            if !state.is_empty() {
+                phase.add_css_class(state);
+            }
+            row.append(&phase);
+        }
+        column.append(&row);
+    }
+    if !lesson.places.is_empty() {
+        let chips = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        for place in lesson.places.iter().take(3) {
+            let chip = label(&if place.heading.is_empty() { place.file.clone() } else { format!("{}  ›  {}", place.file, place.heading) }, "abel-teach-tag", 34);
+            chip.set_wrap(false);
+            chip.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+            chip.set_tooltip_text(Some(&format!("From your material: {} {}", place.file, place.heading)));
+            chips.append(&chip);
+        }
+        if lesson.places.len() > 3 {
+            chips.append(&label(&format!("and {} more", lesson.places.len() - 3), "abel-teach-small", 14));
+        }
+        column.append(&chips);
+    }
+    let list = turns(lesson);
+    // What she is writing now, as it arrives.
+    let live = label("", "abel-lesson-live", 86);
+    if !lesson.said.is_empty() {
+        live.set_markup(&crate::text::markup(&lesson.said));
+    }
+    live.set_visible(!lesson.said.is_empty());
+    list.append(&live);
+    let scroller = scrolled(&list);
+    LIVE.with_borrow_mut(|now| *now = Some(Live { session: lesson.id, text: live.downgrade(), scroller: scroller.downgrade() }));
+    to_end(&scroller);
+    column.append(&scroller);
+    column.append(&answer_card(lesson, tell));
+    column
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lesson(kind: &str, phase: &str, predicts: bool) -> Lesson {
+        Lesson { id: 1, kind: kind.into(), phase: phase.into(), predicts, ..Default::default() }
+    }
+
+    #[test]
+    fn the_stepper_shows_where_a_step_is() {
+        assert_eq!(stepper(&lesson("lesson", "predict", true)), vec![("Predict", "now"), ("Explain", ""), ("Check", "")]);
+        assert_eq!(stepper(&lesson("lesson", "check", true)), vec![("Predict", "done"), ("Explain", "done"), ("Check", "now")]);
+        assert_eq!(stepper(&lesson("lesson", "explain", false)), vec![("Explain", "now"), ("Check", "")]);
+        assert_eq!(stepper(&lesson("lesson", "done", false)), vec![("Explain", "done"), ("Check", "done")]);
+        assert!(stepper(&lesson("measure", "", true)).is_empty() && stepper(&lesson("practice", "", true)).is_empty());
+    }
+
+    #[test]
+    fn the_head_says_the_course_and_what_kind_of_session_it_is() {
+        let mut one = lesson("lesson", "explain", true);
+        one.title = "Keys".into();
+        assert_eq!((over("Kerberos", &one).as_str(), title(&one)), ("Kerberos", "Keys"));
+        one.unit_title = "Tickets".into();
+        one.step_title = "The TGT".into();
+        assert_eq!((over("Kerberos", &one).as_str(), title(&one)), ("Kerberos   Tickets", "The TGT"));
+        let mut asked = lesson("measure", "", true);
+        asked.count = 3;
+        assert_eq!(over("Kerberos", &asked), "Kerberos   Finding out what you know, question 3");
+        assert_eq!(over("Kerberos", &lesson("practice", "", true)), "Kerberos   Practice");
+    }
+
+    #[test]
+    fn the_small_words() {
+        let mut busy = lesson("lesson", "explain", true);
+        busy.working = "Explaining".into();
+        assert_eq!(working_line(&busy, 12), "Explaining… 12 s");
+        busy.stage = "loading".into();
+        assert_eq!(working_line(&busy, 3), "Loading the model… 3 s");
+        assert_eq!((hint_words(0).as_str(), hint_words(2).as_str(), hint_words(3).as_str()), ("Hint", "Another hint (2 of 3 used)", "No hints left"));
+        assert_eq!((note_class("understood"), note_class("partly"), note_class("confused"), note_class("change")), ("ok", "warn", "warn", ""));
+    }
+
+    #[test]
+    fn a_session_is_read_from_the_core() {
+        let got: Lesson = serde_json::from_str(r#"{"id": 4, "kind": "practice", "hints": 2, "awaiting": "answer", "turns": [{"who": "abel", "kind": "question", "text": "Solve it."}],
+            "places": [{"file": "a.md", "heading": "H"}], "new_field": 1}"#).unwrap();
+        assert_eq!((got.id, got.hints, got.awaiting.as_str(), got.turns[0].text.as_str(), got.places.len()), (4, 2, "answer", "Solve it.", 1));
+    }
+}
