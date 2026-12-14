@@ -62,7 +62,8 @@ Three things make it more than a prompt:
 | Part | What it is |
 |---|---|
 | Goal | One or two sentences, the owner's words. |
-| Material | Files the owner added: PDF, Markdown, plain text, images. Optional. |
+| Language | English or Portuguese, chosen when the course is made (English unless said). Plan titles, lessons, checks and practice are in it; technical terms stay as the material writes them. Everything outside courses stays English. |
+| Material | Files the owner added, one by one or a whole folder: PDF, Markdown, plain text, images. Optional. Up to 100 files. |
 | Plan | Up to 40 steps. Each has a title, one line on why it is needed, the steps it needs first, and where in the material it is taught (required when there is material). |
 | Step state | not reached, known (measured), assumed (not asked; below a known step), teaching, checked (with the date), to repair. |
 | Records | Propositions, chains, confusions; each belongs to a step. Up to 400 per course, 300 characters each. |
@@ -162,7 +163,7 @@ refused when it does not fit where the course is (a check reported for a step th
 
 ## Material
 
-- `/course add PATH` adds a file: PDF, `.md`, `.txt`, PNG, JPEG or WebP. At most 20 files a course, 50 MB each.
+- `/course add PATH` adds a file or every usable file of a folder: PDF, `.md`, `.txt`, PNG, JPEG or WebP. At most 100 files a course, 50 MB each, 8 million characters of text in all. A Markdown file is kept by its headings, a PDF by its pages.
 - A PDF's text is taken out with `pdftotext` (from poppler, already installed; run as an argument list with a
   time limit), page by page, and kept in the course's store. A scanned PDF with no text is refused with a
   plain message. No new Python dependency.
@@ -210,30 +211,31 @@ empty one when the session ends. The Courses page is a page like the others. Ver
 - Avatar: `Tab::Courses`, the line under the top bar.
 - `eval/`: cases for a teacher (below).
 
-## Does the local model manage it? (to be measured first)
+## What the probes showed (2026-12-14, Qwen4 on this machine)
 
-Before anything is built, a throwaway probe with Qwen4 on a short fixed course with material:
+Three throwaway probes, on five pages of made-up notes with planted differences and on the owner's own notes
+for a certification (51 files, 1.6 million characters).
 
-- Does it stay in the phase it is told (no explaining during predict)?
-- Does it judge a check answer as a careful reader would (ten prepared answers: right, wrong, half right,
-  right words with a wrong idea behind them)?
-- Does it report through `lesson_note` every time, with the right outcome?
-- Does it stay with the material where the material and its memory differ (two planted differences)?
-- Does it say so, in one line, when it explains something the material does not contain?
-- **The plan** (the hardest part): from a fixed goal and material, are the steps right, in a sensible order,
-  with no needed step missing?
-- **Measuring:** against learners whose knowledge is fixed beforehand, do its questions find where the
-  understanding really ends?
-- When it judges an answer "partly", does it name exactly what is missing?
+| Part | Result | What the design takes from it |
+|---|---|---|
+| Judging a check (ten prepared answers, twice) | 20 of 20 as expected, reported through the tool every time; "partly" always named what was missing | Kept as designed. |
+| Predict without explaining | 3 of 3 | Kept. |
+| The notes against her memory | 3 of 3 used the notes' figures | Kept. |
+| Saying when it is not in the notes | 3 of 3 said so; no needless warning | Kept. |
+| Measuring, steered by herself | Stopped after one to three questions and guessed the rest | **Dropped.** The core steers (above). |
+| Measuring, steered by the core | 34 of 44 steps placed right; with one follow-up on "partly", 40 of 44; no step ever wrongly marked known | A "partly" gets one follow-up question on exactly what was missing, without a hint, before the step is decided. A measuring question is bound to the step's own places in the material. The tool is not on offer in a turn that is for asking. |
+| The plan, small notes | 3 of 3 complete and ordered | Kept. |
+| The plan, large real notes (from the outline) | All references real; but 40 steps of about 31,000 characters each; one run a 26-step chain; revision sections and notes about the notes turned into steps | Two levels. `needs` is defined in her instructions (only what a step cannot be understood without; one to three; direct ones only). No steps from revision sections, question banks, summaries, indexes or notes about the notes. The core drops a need that another already implies and asks once for a new plan when most of it is one chain. A step names at most six places; headings are matched with their marks stripped. |
+| The plan again, with those rules | 3 of 3: 36 to 37 steps, six deep, no such steps, titles in the course's language | Built this way. |
 
-If it fails a point, that point is redesigned (more is taken off the model), or the design says honestly that
-teaching needs a stronger brain. These cases then become the eval set for teachers, run for any brain.
+Limits of the probes: few runs of each case; the learners were played by the same model; nobody has yet read
+a whole plan against the subject as a teacher would. The owner's own use is the real test.
 
 ## Build order
 
-0. The probe.
-1. The store, `/course` commands, material, the Courses page (a course with a plan written by her, no lessons
-   yet).
+0. The probe (done, above).
+1. The store, `/course` commands, material, the Courses page (a course with a plan written by her, and a
+   unit's own steps on request; no lessons yet; the local brain only).
 2. Measuring and lessons.
 3. Practice with hints.
 4. Export, the line in the chat's top bar, polish.
