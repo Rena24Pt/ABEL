@@ -64,8 +64,8 @@ window.abel-chat { background: none; }
 .abel-top label.abel-tag.on-air { color: @abel_accent; }
 .abel-top label.abel-tag.no-signal { color: #e9b866; }
 .abel-top label.abel-meter { color: #4d5462; font-size: 11px; }
-.abel-sizer { background: none; border: none; box-shadow: none; color: #4d5462; padding: 0 4px; min-height: 0; min-width: 0; font-size: 12px; }
-.abel-sizer:hover { color: #eceff4; }
+.abel-sizer { background: none; border: none; box-shadow: none; color: #7d8594; padding: 4px 5px; border-radius: 7px; min-height: 0; min-width: 0; font-size: 12px; }
+.abel-sizer:hover { color: #eceff4; background-color: rgba(255,255,255,0.06); }
 .abel-outer label.abel-grip { color: #4d5462; font-size: 12px; padding: 0 3px; }
 .abel-outer label.abel-grip:hover { color: @abel_accent; }
 .abel-panel { padding: 8px 12px 12px 12px; }
@@ -593,7 +593,32 @@ impl Chat {
         right.append(&tag);
         right.append(&meter);
         right.append(&chip);
-        let sizer = gtk::Button::with_label("▢");
+        // Two small arrows drawn by us: apart for "larger", towards each other for "smaller".
+        let sizer = gtk::Button::new();
+        let arrows = gtk::DrawingArea::new();
+        arrows.set_content_width(15);
+        arrows.set_content_height(15);
+        arrows.set_draw_func(|area, cr, width, height| {
+            let colour = area.color();
+            cr.set_source_rgba(f64::from(colour.red()), f64::from(colour.green()), f64::from(colour.blue()), f64::from(colour.alpha()));
+            cr.set_line_width(1.6);
+            cr.set_line_cap(gtk::cairo::LineCap::Round);
+            cr.set_line_join(gtk::cairo::LineJoin::Round);
+            let (w, h, head) = (f64::from(width), f64::from(height), 4.5);
+            let inward = area.has_css_class("full");
+            // One arrow in the top right corner, one in the bottom left: (tip, away from the tip).
+            for (corner, centre) in [((w - 2.0, 2.0), (w / 2.0 + 1.2, h / 2.0 - 1.2)), ((2.0, h - 2.0), (w / 2.0 - 1.2, h / 2.0 + 1.2))] {
+                let (tip, tail) = if inward { (centre, corner) } else { (corner, centre) };
+                cr.move_to(tail.0, tail.1);
+                cr.line_to(tip.0, tip.1);
+                let (dx, dy) = ((tail.0 - tip.0).signum(), (tail.1 - tip.1).signum());
+                cr.move_to(tip.0 + dx * head, tip.1);
+                cr.line_to(tip.0, tip.1);
+                cr.line_to(tip.0, tip.1 + dy * head);
+                let _ = cr.stroke();
+            }
+        });
+        sizer.set_child(Some(&arrows));
         sizer.add_css_class("abel-sizer");
         sizer.set_focus_on_click(false);
         sizer.set_tooltip_text(Some("Full size (Ctrl+M)"));
@@ -1215,7 +1240,10 @@ impl Chat {
         self.show_entries();
         self.outer.add_css_class("abel-full");
         self.sync_crown();
-        self.sizer.set_label("▫");
+        if let Some(arrows) = self.sizer.child() {
+            arrows.add_css_class("full");
+            arrows.queue_draw();
+        }
         self.sizer.set_tooltip_text(Some("Small size (Ctrl+M)"));
         for grip in &self.grips {
             grip.set_visible(false); // the full size is not resized by hand
@@ -1618,7 +1646,10 @@ impl Chat {
         self.outer.set_size_request(-1, -1);
         self.studio.set_visible(false);
         self.sync_crown();
-        self.sizer.set_label("▢");
+        if let Some(arrows) = self.sizer.child() {
+            arrows.remove_css_class("full");
+            arrows.queue_draw();
+        }
         self.sizer.set_tooltip_text(Some("Full size (Ctrl+M)"));
         self.window.set_keyboard_mode(KeyboardMode::OnDemand);
         self.status.replace(panel::Status::default());
