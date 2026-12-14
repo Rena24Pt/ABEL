@@ -443,3 +443,142 @@ def test_the_page_offers_browsing_and_turning_pages(site: str, models: Path, mon
     commands.run_text_command(agent, "/hub next")
     assert turns() == ["/hub previous"]
     assert commands.run_text_command(agent, "/hub next") == "That is the end of the list."
+
+
+# --- part 2: the server's config file, the restart, removing a pack
+
+
+CONFIG = """{
+  // the model server
+  "models": [
+    {
+      "model": "models/old-NVFP4.basalt",
+      "alias": "old",
+      "kv": "int8",
+      "max-context": 4096
+    }
+  ]
+}
+"""
+
+
+class _Answers:
+    """Says yes to the named actions only, and remembers what was asked."""
+
+    def __init__(self, *yes: str) -> None:
+        self.yes, self.requests = yes, []
+
+    def confirm(self, request):
+        self.requests.append(request)
+        return request.action in self.yes
+
+
+@pytest.fixture
+def server(tmp_path: Path, monkeypatch):
+    """A models folder with two packs, a config file that names one, and an agent whose settings point at them."""
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(hub, "KEEP_FREE_BYTES", 0)
+    folder = tmp_path / "models"
+    folder.mkdir()
+    (folder / "old-NVFP4.basalt").write_bytes(b"old")
+    (folder / "New-NVFP4.basalt").write_bytes(b"new")
+    config = tmp_path / "server.json"
+    config.write_text(CONFIG)
+    ran = []
+
+    def run(argv, **kwargs):
+        ran.append(argv)
+        return SimpleNamespace(returncode=0)
+
+    agent = _Agent(Hub(folder, machine=lambda: THIS, run=run))
+    agent.policy = SimpleNamespace(model_config=config, model_unit="models.service")
+    _hub_for(agent, monkeypatch)
+    return agent, config, folder, ran
+
+
+def test_install_asks_writes_the_entry_and_then_asks_for_the_restart(server) -> None:
+    from abel_core import commands, hub_config
+
+    agent, config, folder, ran = server
+    agent.confirmer = _Answers("hub_install", "hub_restart")
+    said = commands.run_text_command(agent, "/hub install New-NVFP4.basalt")
+    assert said == "new-nvfp4 is in the model server's config file. The model server was restarted."
+    assert [r.action for r in agent.confirmer.requests] == ["hub_install", "hub_restart"]
+    shown = dict(agent.confirmer.requests[0].details)
+    assert shown["Config file"] == str(config) and '"max-context": 4096' in shown["Entry"] and shown["Name on the server"] == "new-nvfp4"
+    listed = hub_config.models(config.read_text())
+    assert listed[1] == {"model": "models/New-NVFP4.basalt", "alias": "new-nvfp4", "kv": "int8", "max-context": 4096} and "// the model server" in config.read_text()
+    assert ran == [["systemctl", "--user", "restart", "models.service"]] and not agent._hub.restart_due
+    assert [p.read_text() for p in config.parent.glob("server.json.bak-*")] == [CONFIG]
+    assert [e for e, _ in agent.audit.events] == ["hub_install", "hub_restart"]
+    assert "already lists that file" in commands.run_text_command(agent, "/hub install New-NVFP4.basalt other")
+
+
+def test_a_no_changes_nothing_and_a_declined_restart_is_remembered(server) -> None:
+    from abel_core import commands, pages
+
+    agent, config, folder, ran = server
+    agent.confirmer = _Answers()
+    assert commands.run_text_command(agent, "/hub install New-NVFP4.basalt mine") == "Nothing was changed."
+    assert config.read_text() == CONFIG and ran == [] and not list(config.parent.glob("*.bak-*"))
+    agent.confirmer = _Answers("hub_install")
+    said = commands.run_text_command(agent, "/hub install New-NVFP4.basalt mine")
+    assert said.endswith("The model server reads the change after its next restart.") and ran == [] and agent._hub.restart_due
+    blocks = pages.build(agent, None, folder, "hub")
+    assert any(row.actions and row.actions[0].run == "/hub restart" for block in blocks for row in block.rows)
+    agent.confirmer = _Answers("hub_restart")
+    assert commands.run_text_command(agent, "/hub restart") == "The model server was restarted." and not agent._hub.restart_due
+
+
+def test_what_install_refuses_before_asking(server) -> None:
+    from abel_core import commands
+
+    agent, config, folder, ran = server
+    agent.confirmer = _Answers("hub_install", "hub_restart")
+    for line, why in (("/hub install missing.basalt", "not in the models folder"), ("/hub install ../server.json", "plain file name"),
+                      ("/hub install New-NVFP4.basalt old", "already has a model named old"), ("/hub install New-NVFP4.basalt Bad/Name", "lower-case"),
+                      ("/hub install old-NVFP4.basalt again", "already lists that file")):  # fmt: skip
+        assert why in commands.run_text_command(agent, line), line
+    config.write_text("{ not a config")
+    assert "left alone" in commands.run_text_command(agent, "/hub install New-NVFP4.basalt")
+    assert agent.confirmer.requests == [] and ran == [] and config.read_text() == "{ not a config"
+    agent.policy.model_config = None
+    said = commands.run_text_command(agent, "/hub install New-NVFP4.basalt")
+    assert said.startswith("No config file is set") and '"alias": "new-nvfp4"' in said and agent.confirmer.requests == []
+
+
+def test_remove_takes_the_entry_out_and_trashes_only_a_pack_of_the_models_folder(server, tmp_path: Path) -> None:
+    from abel_core import commands, hub_config
+
+    agent, config, folder, ran = server
+    agent.confirmer = _Answers("hub_remove")
+    said = commands.run_text_command(agent, "/hub remove old")
+    assert said.startswith("old is out of the model server's config file; its file is in the trash.") and hub_config.models(config.read_text()) == []
+    assert ran == [["gio", "trash", "--", str(folder / "old-NVFP4.basalt")]] and agent._hub.restart_due
+    assert dict(agent.confirmer.requests[0].details)["The file"] == "moved to the trash, not deleted"
+    assert "no model named old" in commands.run_text_command(agent, "/hub remove old")
+    # An entry whose file is somewhere else: the entry goes, the file is never touched.
+    outside = tmp_path / "elsewhere.basalt"
+    outside.write_bytes(b"x")
+    config.write_text(CONFIG.replace("models/old-NVFP4.basalt", str(outside)))
+    ran.clear()
+    commands.run_text_command(agent, "/hub remove old")
+    asked = [r for r in agent.confirmer.requests if r.action == "hub_remove"][-1]
+    assert ran == [] and outside.exists() and dict(asked.details)["The file"] == "left where it is"
+    agent.policy.model_unit = None
+    agent.confirmer = _Answers()
+    assert commands.run_text_command(agent, "/hub restart").startswith("No service is set") and agent.confirmer.requests == []
+
+
+def test_the_page_offers_install_for_a_new_pack_and_remove_for_one_on_the_server(server) -> None:
+    from abel_core import pages
+
+    agent, config, folder, _ = server
+    rows = pages.build(agent, None, folder, "hub")[-1].rows
+    assert [(row.text, [a.run for a in row.actions]) for row in rows] == [
+        ("New-NVFP4.basalt", ["/hub install New-NVFP4.basalt", "/hub install New-NVFP4.basalt "]), ("old-NVFP4.basalt", ["/hub remove old"])]
+    assert "on the server as old" in rows[1].note
+    config.write_text("broken")
+    blocks = pages.build(agent, None, folder, "hub")
+    assert any("cannot be read" in block.text for block in blocks) and all(not row.actions for row in blocks[-1].rows)

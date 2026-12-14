@@ -16,6 +16,7 @@ import hashlib
 import json
 import re
 import shutil
+import subprocess
 import threading
 import time
 import urllib.error
@@ -312,6 +313,8 @@ class Hub:
     opened: Repo | None = None
     problem: str = ""
     progress: Progress | None = None
+    restart_due: bool = False  # the server's config was changed and the server has not been restarted since
+    run: Callable[..., Any] = subprocess.run  # starts systemctl and the trash (replaced in tests)
     tell: Callable[[], None] | None = None  # called when the progress changed (not more than once a second)
     _thread: threading.Thread | None = None
     _stop: threading.Event = field(default_factory=threading.Event)

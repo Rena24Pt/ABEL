@@ -52,7 +52,7 @@ works exactly as before, and a picked command is the same command: same checks, 
 | `/load`, `/load NAME` | list the local models, or load one. ABEL never picks a model herself: with none loaded, a question brings back the one you used last |
 | `/unload` | free the model's memory (for a game, for example). It stays free until you ask her something or use `/load` |
 | `/model`, `/model NAME`, `/model unload` | list the models on the current brain's server, switch, or free the GPU memory |
-| `/hub`, `/hub search TEXT`, `/hub files OWNER/NAME`, `/hub get OWNER/NAME FILE`, `/hub cancel` | find model packs for the local server on Hugging Face and download one after your yes (see `/guide hub`) |
+| `/hub`, `/hub search TEXT`, `/hub files OWNER/NAME`, `/hub get OWNER/NAME FILE`, `/hub cancel`, `/hub install FILE`, `/hub remove NAME` | find model packs for the local server on Hugging Face, download one and put it on the server, each after your yes (see `/guide hub`) |
 | `/memory`, `/memory forget N` | what she remembers about you, each fact with its number; remove fact number N (see `/guide memory`) |
 | `/rest`, `/rest on`, `/rest off` | is she resting? Rest now (the model leaves the GPU), or wake her. She rests by herself while a game runs: see `/guide rest` |
 | `/cloud [options] TASK` | send a task straight to a cloud agent (see `/guide cloud`) |
@@ -527,8 +527,17 @@ One download runs at a time; the page shows how far it is, and `/hub cancel` sto
 and Download goes on from there; `/hub discard FILE` throws it away. A file is only put into the models folder
 when its SHA-256 is the one the site lists.
 
-**What you need to set.** The models folder, on the Privacy page under her places: the folder your model
-server reads its packs from. Without it she searches but cannot download.
+**Putting a pack on the server.** A downloaded pack appears under "In your models folder" with Install
+(`/hub install FILE`, or `/hub install FILE NAME` to choose its name). After your yes she adds it to the model
+server's config file, with the limits of the first model listed there, keeping your comments and a dated
+backup beside the file. Then she asks whether to restart the server, which unloads a loaded model; say no and
+the page keeps a "Restart it" button (`/hub restart`). Remove (`/hub remove NAME`) takes a model out of the
+config the same way and moves its file to the trash; a file outside the models folder is left where it is.
+
+**What you need to set.** On the Privacy page, under her places: the models folder (the folder your model
+server reads its packs from; without it she searches but cannot download), the model server's config file
+(without it Install shows the entry for you to paste) and its service, for example `basalt.service` (without
+it you restart the server yourself).
 
 **What it never does.** These are your commands, not tools: no brain can search or download. Requests go only
 to huggingface.co and its own file hosts, without a login, so only public repositories work. The search text
@@ -537,9 +546,6 @@ leave less than 20 GB of disk, is refused.
 
 **What the hash does not tell you.** It shows the file arrived whole and is the one the site lists, not that
 whoever uploaded it can be trusted. Repositories by the server's author are marked.
-
-A downloaded pack still has to be named in the server's config file and the server restarted before it can
-be loaded.
 
 ## Rest
 

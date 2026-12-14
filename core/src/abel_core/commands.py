@@ -345,7 +345,7 @@ def _direct_command(agent: Agent, line: str, out: TextIO) -> None:
         print("Usage: /direct [set KEY VALUE | clear | load NAME | unload]", file=out)
 
 
-HUB_USAGE = "Usage: /hub search [TEXT] | /hub next | /hub previous | /hub files OWNER/NAME | /hub web OWNER/NAME | /hub get OWNER/NAME FILE | /hub cancel | /hub discard FILE | /hub back"
+HUB_USAGE = "Usage: /hub search [TEXT] | /hub next | /hub previous | /hub files OWNER/NAME | /hub web OWNER/NAME | /hub get OWNER/NAME FILE | /hub cancel | /hub discard FILE | /hub install FILE [NAME] | /hub remove NAME | /hub restart | /hub back"
 
 
 def _hub_command(agent: Agent, line: str, out: TextIO) -> None:
@@ -353,6 +353,7 @@ def _hub_command(agent: Agent, line: str, out: TextIO) -> None:
     import uuid  # noqa: PLC0415
 
     from abel_core import hub as hubs  # noqa: PLC0415
+    from abel_core import hub_config as cfg  # noqa: PLC0415
     from abel_core.tools.base import ConfirmRequest, PermissionLevel  # noqa: PLC0415
 
     hub = hubs.for_agent(agent)
@@ -417,11 +418,109 @@ def _hub_command(agent: Agent, line: str, out: TextIO) -> None:
             gone = hub.discard(hubs.file_name(rest[0]))
             log("hub_discard", file=sanitize(rest[0])[:160], ok=gone)
             print("The unfinished download is thrown away." if gone else "There is no unfinished download by that name (or one is running).", file=out)
+        elif verb == "install" and len(rest) in (1, 2):
+            _hub_install(agent, hub, rest, out)
+        elif verb == "remove" and len(rest) == 1:
+            _hub_remove(agent, hub, rest[0], out)
+        elif verb == "restart" and not rest:
+            _hub_restart(agent, hub, out)
         else:
             print(HUB_USAGE, file=out)
-    except hubs.HubError as exc:
+    except (hubs.HubError, cfg.ConfigError) as exc:
         hub.problem = sanitize(str(exc))[:300]
         print(hub.problem, file=out)
+
+
+def _hub_asks(agent: Agent, action: str, summary: str, details: tuple[tuple[str, str], ...]) -> bool:
+    import uuid  # noqa: PLC0415
+
+    from abel_core.tools.base import ConfirmRequest, PermissionLevel  # noqa: PLC0415
+
+    return agent.confirmer.confirm(ConfirmRequest(uuid.uuid4().hex[:12], action, PermissionLevel.CHANGE, summary, details)) is True
+
+
+def _hub_install(agent: Agent, hub: Any, words: list[str], out: TextIO) -> None:
+    """Name a downloaded pack in the model server's config file (after a yes), then offer the restart."""
+    import json  # noqa: PLC0415
+
+    from abel_core import hub as hubs  # noqa: PLC0415
+    from abel_core import hub_config as cfg  # noqa: PLC0415
+
+    name = hubs.file_name(words[0])
+    if hub.folder is None or not (hub.folder / name).is_file():
+        raise hubs.HubError(f"{name} is not in the models folder.")
+    alias = cfg.check_alias(words[1]) if len(words) == 2 else cfg.alias_for(name)
+    config = getattr(agent.policy, "model_config", None)
+    if config is None:
+        print("No config file is set for the model server: name it on the Privacy page, or add this to its list of models yourself and restart it.", file=out)
+        print(json.dumps({"model": str(hub.folder / name), "alias": alias}, indent=2), file=out)
+        return
+    old = cfg.read(config)
+    entry = cfg.entry_for(old, cfg.written_as(config, hub.folder / name), alias)
+    new = cfg.added(old, entry)
+    details = (("File", name), ("Name on the server", alias), ("Entry", json.dumps(entry)), ("Config file", str(config)),
+               ("Backup", "kept beside it, with today's date"), ("Then", "the server sees it after a restart: you are asked next"))  # fmt: skip
+    if not _hub_asks(agent, "hub_install", f"Add {name} to the model server as {alias}?", details):
+        agent.audit.log("hub_install", file=name, alias=alias, outcome="declined")
+        print("Nothing was changed.", file=out)
+        return
+    backup = cfg.write(config, old, new)
+    hub.restart_due = True
+    agent.audit.log("hub_install", file=name, alias=alias, outcome="done", backup=backup.name)
+    print(f"{alias} is in the model server's config file.", end=" ", file=out)
+    _hub_restart(agent, hub, out)
+
+
+def _hub_remove(agent: Agent, hub: Any, alias: str, out: TextIO) -> None:
+    """Take a model out of the server's config file and move its pack to the trash (after a yes)."""
+    from abel_core import hub as hubs  # noqa: PLC0415
+    from abel_core import hub_config as cfg  # noqa: PLC0415
+
+    config = getattr(agent.policy, "model_config", None)
+    if config is None:
+        raise hubs.HubError("No config file is set for the model server, so there is nothing to take a model out of.")
+    old = cfg.read(config)
+    new, gone = cfg.removed(old, alias)
+    file = cfg.model_path(config, str(gone.get("model", "")))
+    # Only a pack in the models folder is moved to the trash; a file anywhere else is left where it is.
+    ours = (hub.folder is not None and file.name.endswith(hubs.ENDING) and file.is_file() and not file.is_symlink()
+            and file.parent.resolve() == hub.folder.resolve())  # fmt: skip
+    details = (("Name on the server", alias), ("File", str(file)), ("The file", "moved to the trash, not deleted" if ours else "left where it is"),
+               ("Config file", str(config)), ("Backup", "kept beside it, with today's date"), ("Note", "a brain that names this model will find it gone"))  # fmt: skip
+    if not _hub_asks(agent, "hub_remove", f"Remove {alias} from the model server?", details):
+        agent.audit.log("hub_remove", alias=alias, outcome="declined")
+        print("Nothing was changed.", file=out)
+        return
+    backup = cfg.write(config, old, new)
+    hub.restart_due = True
+    trashed = cfg.trash(file, hub.run) if ours else False
+    agent.audit.log("hub_remove", alias=alias, outcome="done", trashed=trashed, backup=backup.name)
+    where = "its file is in the trash" if trashed else "its file was left where it is"
+    print(f"{alias} is out of the model server's config file; {where}.", end=" ", file=out)
+    _hub_restart(agent, hub, out)
+
+
+def _hub_restart(agent: Agent, hub: Any, out: TextIO) -> None:
+    """Restart the model server's service: the one unit named in the settings, after a yes every time."""
+    from abel_core import hub_config as cfg  # noqa: PLC0415
+
+    unit = getattr(agent.policy, "model_unit", None)
+    if unit is None:
+        print("No service is set for the model server: restart it yourself for the change to count.", file=out)
+        return
+    details = (("Service", unit), ("Command", f"systemctl --user restart {unit}"), ("Note", "a loaded model is unloaded; your next question loads one again"))
+    if not _hub_asks(agent, "hub_restart", "Restart the model server now?", details):
+        agent.audit.log("hub_restart", unit=unit, outcome="declined")
+        print("The model server reads the change after its next restart.", file=out)
+        return
+    try:
+        cfg.restart(unit, hub.run)
+    except cfg.ConfigError:
+        agent.audit.log("hub_restart", unit=unit, outcome="failed")
+        raise
+    hub.restart_due = False
+    agent.audit.log("hub_restart", unit=unit, outcome="done")
+    print("The model server was restarted.", file=out)
 
 
 def _server_command(agent: Agent, line: str, out: TextIO) -> None:

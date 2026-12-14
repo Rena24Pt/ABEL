@@ -446,7 +446,8 @@ nothing on the system.
 - **Model hub** (the owner's own commands, never a tool): search Hugging Face for model packs for the local
   server, see per pack whether it fits this machine, and download one after a confirmation that shows the
   repository, size and SHA-256. One site only, no login, resumable, and a file is kept only when its hash is
-  the one the site lists. Design: [`docs/model-hub-design.md`](docs/model-hub-design.md).
+  the one the site lists. A downloaded pack is added to the server's config file (as text, comments kept, with
+  a backup) and the server restarted, each after its own confirmation. Design: [`docs/model-hub-design.md`](docs/model-hub-design.md).
 
 Run it by hand: `cd avatar && cargo run --release -- --show`. Tests: `cargo test`.
 

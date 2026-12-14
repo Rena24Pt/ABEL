@@ -646,9 +646,33 @@ def _hub(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     if hub.folder is None:
         blocks.append(_text("No models folder is set, so nothing can be downloaded yet. Name it on the Privacy page, under her places: the folder your model server reads its packs from.", "warn", "In your models folder"))
     else:
-        have = tuple(Row(clean(name, 120), hubs.size_text(size)) for name, size in hub.installed())
-        blocks.append(Block("rows", "In your models folder", "" if have else "No model pack yet.", have,
-                            help="A new pack still has to be named in the server's config file, and the server restarted, before it can be loaded."))  # fmt: skip
+        from abel_core import hub_config as cfg  # noqa: PLC0415
+
+        config = getattr(getattr(agent, "policy", None), "model_config", None)
+        named: dict[str, str] = {}  # file name -> its name on the server
+        broken = False
+        if config is not None:
+            try:
+                for entry in cfg.models(cfg.read(config)):
+                    file = cfg.model_path(config, str(entry.get("model", "")))
+                    if file.parent.resolve() == hub.folder.resolve():
+                        named[file.name] = str(entry.get("alias", ""))
+            except (cfg.ConfigError, OSError):
+                blocks.append(_text("The model server's config file cannot be read, so Install and Remove are not offered.", "warn"))
+                broken = True
+        have = []
+        for name, size in hub.installed():
+            if broken:
+                have.append(Row(clean(name, 120), hubs.size_text(size)))
+            elif name in named:
+                have.append(Row(clean(name, 120), clean(f"{hubs.size_text(size)}, on the server as {named[name]}", 160), (Action("Remove", f"/hub remove {named[name]}"),), mark="green"))
+            else:
+                have.append(Row(clean(name, 120), f"{hubs.size_text(size)}, not on the server yet",
+                                (Action("Install", f"/hub install {name}"), Action("Install as", f"/hub install {name} ")), mark="off"))  # fmt: skip
+        if hub.restart_due:
+            blocks.append(Block("rows", "", rows=(Row("The model server has not read the change yet", "it does after a restart", (Action("Restart it", "/hub restart"),), tone="warn"),)))
+        blocks.append(Block("rows", "In your models folder", "" if have else "No model pack yet.", tuple(have),
+                            help="Install names a pack in the model server's config file and restarts the server; Remove takes it out and moves the file to the trash. Each asks first."))  # fmt: skip
     return blocks
 
 

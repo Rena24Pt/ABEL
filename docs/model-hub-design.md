@@ -1,7 +1,7 @@
 # Model hub: design
 
-Status: approved by the owner (2026-12-14). **Part 1 is built** (search, files, the fit estimate, download);
-part 2 (adding a pack to the server's config, restarting the server, removing a pack) is not.
+Status: approved by the owner (2026-12-14) and built: part 1 (search, browsing, files, the fit estimate,
+download) and part 2 (adding a pack to the server's config, restarting the server, removing a pack).
 
 ## What it is
 
@@ -102,20 +102,20 @@ After a download the page offers **Install**, with its own card:
   settings. The card says that a loaded model is unloaded by it. If the owner declines the restart, the entry
   stays and the page says "after the next restart of the model server".
 
-Two new settings on the Models page, both empty by default, both asking when set: the server's config file
-and its service unit. Without them the hub still searches and downloads, and Install shows the entry to paste.
+Two new settings with her other places on the Privacy page (`assistant.model_config`, `assistant.model_unit`),
+both empty by default, both asking when set: the server's config file and its service unit. As built, the
+code is `core/src/abel_core/hub_config.py`; Install and the restart are two cards, one after the other. Without them the hub still searches and downloads, and Install shows the entry to paste.
 
 **Remove** takes the entry out of the config the same way, moves the file to the trash (never deletes it), and
 asks for the restart.
 
-After an install the page offers the existing "Add a brain" for the new model (for example a red brain for an
-uncensored one). That is the existing command, not new behaviour.
+Not built: offering "Add a brain" for the new model after an install (the owner adds a brain as before).
 
 ## Commands
 
 `/hub` and `/hub search [TEXT]`, `/hub next`, `/hub previous`, `/hub files REPO`, `/hub web REPO`, `/hub back`, `/hub get REPO FILE`, `/hub cancel`,
-`/hub discard FILE` (throw away an unfinished download); in part 2: `/hub install FILE [ALIAS]`,
-`/hub remove ALIAS`. A page button is its command typed, as everywhere.
+`/hub discard FILE` (throw away an unfinished download), `/hub install FILE [ALIAS]`, `/hub remove ALIAS`,
+`/hub restart`. A page button is its command typed, as everywhere.
 
 ## Protocol
 

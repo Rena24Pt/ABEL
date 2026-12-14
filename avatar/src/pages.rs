@@ -522,7 +522,7 @@ pub fn kept_off_chat(tab: Tab, line: &str) -> bool {
 /// Of the hub's commands, those whose answer is a sentence worth a line on the page (a download that
 /// started or was declined, a stop, a page opened in the browser), not a list the page already shows.
 pub fn said_on_page(line: &str) -> bool {
-    matches!(line.split_whitespace().nth(1), Some("get" | "cancel" | "discard" | "web"))
+    matches!(line.split_whitespace().nth(1), Some("get" | "cancel" | "discard" | "web" | "install" | "remove" | "restart"))
 }
 
 #[cfg(test)]
@@ -534,7 +534,7 @@ mod tests {
     fn the_hub_s_commands_stay_out_of_the_chat_on_its_page_only() {
         assert!(kept_off_chat(Tab::Hub, "/hub search qwen") && kept_off_chat(Tab::Hub, "/hub") && kept_off_chat(Tab::Hub, "/hub next"));
         assert!(!kept_off_chat(Tab::Chat, "/hub search qwen") && !kept_off_chat(Tab::Hub, "/hubris") && !kept_off_chat(Tab::Hub, "/memory"));
-        assert!(said_on_page("/hub get a/b c.basalt") && said_on_page("/hub cancel") && said_on_page("/hub web a/b"));
+        assert!(said_on_page("/hub get a/b c.basalt") && said_on_page("/hub cancel") && said_on_page("/hub web a/b") && said_on_page("/hub install c.basalt"));
         assert!(!said_on_page("/hub search get") && !said_on_page("/hub next") && !said_on_page("/hub"));
     }
 
