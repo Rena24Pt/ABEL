@@ -6,17 +6,17 @@
 for everyday questions, cloud brains for the hard ones, typed tools instead of a shell, and security by design.
 On the screen she is a quiet orb in a corner that appears when called and never gets in the way.
 
-![The chat window: a question, the fold "How she got there" open with her thoughts and tool steps, and the answer](docs/screenshots/chat.png)
+![The chat window: her orb with five rings for the machine, a question, the fold "How she got there" open with her thoughts and tool steps, and the answer](docs/screenshots/chat.png)
 
 | | |
 |---|---|
-| ![The orb in its corner with a notice card under it](docs/screenshots/orb.png) | **The orb.** Hidden until called by a key, a spoken command or a notice. It takes no keyboard focus and no clicks; its colour is the brain in use. |
+| ![The orb in its corner with four small rings and a notice card under it](docs/screenshots/orb.png) | **The orb.** Hidden until called by a key, a spoken command or a notice. It takes no keyboard focus and no clicks; its colour is the brain in use. |
 | ![The listening pill: bars and the words heard so far](docs/screenshots/pill.png) | **Listening.** While the microphone is open, a pill shows the voice's level and the words as they form. |
 
 <details>
 <summary>More screenshots: settings and the model server page</summary>
 
-![The Voice settings page, drawn as tiles with switches, sliders and choices](docs/screenshots/voice.png)
+![The Voice settings page: groups of settings with choices, sliders and switches](docs/screenshots/voice.png)
 
 ![The Server page: speed, requests, a map of the model's experts and tokens per request](docs/screenshots/server.png)
 

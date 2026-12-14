@@ -619,7 +619,10 @@ impl Chat {
                 let _ = cr.stroke();
             }
         });
+        arrows.set_halign(gtk::Align::Center);
+        arrows.set_valign(gtk::Align::Center); // never stretched: a taller top bar would pull the arrows apart
         sizer.set_child(Some(&arrows));
+        sizer.set_valign(gtk::Align::Center);
         sizer.add_css_class("abel-sizer");
         sizer.set_focus_on_click(false);
         sizer.set_tooltip_text(Some("Full size (Ctrl+M)"));
