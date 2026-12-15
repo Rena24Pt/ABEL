@@ -28,6 +28,8 @@ mod pages;
 mod palette;
 mod panel;
 mod picker;
+#[allow(dead_code)] // until the orb draws them
+mod points;
 mod protocol;
 mod rings;
 mod state;
