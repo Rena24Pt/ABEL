@@ -344,7 +344,9 @@ impl MapView {
         let weak = Rc::downgrade(&map);
         drag.connect_drag_end(move |_, _, _| {
             let Some(map) = weak.upgrade() else { return };
-            let pressed = match std::mem::replace(&mut map.state.borrow_mut().drag, Drag::None) {
+            // Taken out first: what is borrowed in a `match` stays borrowed for all of it.
+            let was = std::mem::replace(&mut map.state.borrow_mut().drag, Drag::None);
+            let pressed = match was {
                 Drag::Point { at, moved: false } => Some(Some(at)),
                 Drag::Pan { x, y } => {
                     let state = map.state.borrow();
