@@ -761,3 +761,15 @@ The owner wanted to see their words appear while they speak, inside the listenin
   (`stdbuf -o0`: 21 ms pieces), levels go out 25 times a second, and the voice service logs which spoken
   command it heard.
 - **Not built:** a Test button for her voice on the Voice page.
+
+## 2026-12-15: A cloud teacher, and a review of the knowledge map
+
+- **A course can be given to a brain elsewhere**, for everything or for the plans only (decision 3 of the
+  teaching design). It asks as that brain's profile says, per plan and per session rather than per turn: a
+  card on every answer would make a lesson unusable, and the card names everything a turn sends.
+- **The checks are made when something is sent, not only when the teacher is chosen**: material added later,
+  a folder that became local-only or a brain's narrowed folders count at once.
+- **An independent review of the map** found twelve defects, all fixed. The ones that could lose something: going
+  over a finished step and stopping left it unfinished; a place whose file had become a link to a launcher
+  would have been opened. A large course could not be linked to its files by adding its folder again.
+- **The map is laid out from a fixed edge**, in the order the courses were made: a new course moves no other.

@@ -11,6 +11,7 @@ On the screen she is a quiet orb in a corner that appears when called and never 
 | | |
 |---|---|
 | ![The orb in its corner with four small rings and a notice card under it](docs/screenshots/orb.png) | **The orb.** Hidden until called by a key, a spoken command or a notice. It takes no keyboard focus and no clicks; its colour is the brain in use. |
+| ![A lesson: the steps Predict, Explain and Check, a question, an answer, an explanation from the notes, and the course's plan beside it](docs/screenshots/lesson.png) | **Teaching.** A course from your own notes: she asks what you expect, explains, and checks. [More below.](#teaching) |
 | ![The listening pill: bars and the words heard so far](docs/screenshots/pill.png) | **Listening.** While the microphone is open, a pill shows the voice's level and the words as they form. |
 
 <details>
@@ -24,7 +25,7 @@ On the screen she is a quiet orb in a corner that appears when called and never 
 
 </details>
 
-The screenshots show a test instance with made-up figures and a scripted answer, not a real conversation. The Hub page shows a real search of the public site.
+The screenshots show a test instance with made-up figures, made-up courses and scripted answers, not a real conversation. The Hub page shows a real search of the public site.
 
 The rules it is built to are in [`docs/PRINCIPLES.md`](docs/PRINCIPLES.md); every decision and its reason in
 [`docs/DECISIONS.md`](docs/DECISIONS.md).
@@ -166,6 +167,31 @@ escalations are always read-only and always ask.
 often your own requests to it ask (`ask = "always"`, the default; `"session"`; or `"never"` for a brain you
 trust). Whatever the trust, the denylist holds, local-only folders stay out, budgets apply and every request
 is logged with whether it was asked.
+
+### Teaching
+
+Give her a goal and your own material (PDF, Markdown, text), and she makes a course of it, in English or Portuguese:
+
+- **A plan** of steps from the basics to the goal, each with what it needs first and where in your files it is
+  taught. The core checks what the model proposes (real files and headings only, needs only to earlier steps),
+  and nothing is kept until you accept it.
+- **Finding out what you know:** she asks from the goal backwards, so that lessons start where your
+  understanding ends.
+- **Lessons** go step by step: what do you expect, the explanation from your material, then one question to
+  check it. A confusion is repaired before anything is built on it, and when she judges an answer wrongly you
+  say so and it counts.
+- **Practice** on what was checked, the weakest first, with hints that begin as a nudge.
+- **Records:** what you showed you understand, as short plain statements you can read and forget. No scores.
+- **A knowledge map** across all courses: steps and statements as points, with arrows from the base to what
+  builds on it. A place in your material opens its file.
+
+![The knowledge map: two courses as rings of points joined by arrows, the current step in white and a confusion ringed in amber](docs/screenshots/map.png)
+
+The model words the lessons; the core decides what comes next, so a small local model cannot lose the thread.
+The local brain teaches by default and nothing leaves the machine. A course can be given to a cloud brain, for
+everything or **for the plans only**, after a card that says what it will be sent; a course with local-only
+material cannot. Design: [`docs/teaching-mode-design.md`](docs/teaching-mode-design.md). The idea comes from
+[LearnHarness](https://github.com/amosblomqvist/learnharness) (AGPL-3.0; ideas only, no code or prompts).
 
 ### More than a chat
 
@@ -377,7 +403,7 @@ workspace = "~/AbelWorkspace"
 
 ```bash
 cd core
-uv run pytest                     # about 2,000 tests, no model server or cloud needed
+uv run pytest                     # about 2,300 tests, no model server or cloud needed
 
 ABEL_LIVE_TESTS=1 ABEL_LLM_BASE_URL=http://127.0.0.1:8080/v1 \
   uv run pytest tests/test_live.py -v -s       # the real local model, on a fake home folder
@@ -424,9 +450,9 @@ nothing on the system.
 - **A readout** under it (processor, memory, graphics load, video memory), **a card** for notices, spoken
   exchanges and yes-or-no questions, and **the chat box** with the full panel of pages behind it.
 - **The chat window** (`chat.rs`), one window at two sizes. Small: a box under her for a quick question.
-  Full: a top bar with five sections (chat, library, models, settings, activity), the conversation as
+  Full: a top bar with six sections (chat, teach, library, models, settings, activity), the conversation as
   bubbles and cards with the Markdown a model writes (headings, lists, bold, code blocks with a copy button),
-  and a drawer with what she runs on, the machine's load and her orb. The accent colour is one named colour
+  and above it her orb with five rings (context, processor, memory, graphics load, video memory). The accent colour is one named colour
   that follows the brain; the conversation's text size is changed with Ctrl and + or - (or the wheel) and
   remembered. A model's answer is escaped before any of its Markdown is turned into markup. Under each answer
   a small line says which model wrote it, how long it took and how fast; above the entry line sit a few
@@ -440,7 +466,7 @@ nothing on the system.
   which is an ordinary change judged like any other.
 - **The direct chat** (`core/src/abel_core/direct.py`, a page in the Models section): straight to the local
   model with nothing added: no persona, no working rules, no tools, no memory. The conversation has the whole
-  page; its own sampling values and system text open in the drawer beside it. The conversation lives in
+  page; its own sampling values and system text open beside it. The conversation lives in
   memory only, and the log gets sizes, never the text. It is
   safe by what it lacks: it has no tools, and it talks only to a model server on this machine. The same page
   group shows the model's sampling defaults (with Basalt, kept by ABEL and sent with each of her requests),
@@ -519,15 +545,15 @@ Built, in this order:
 | 10 | Mirroring running coding-agent sessions | done |
 | Panel | The control panel: pickers for commands, every setting readable and changeable through the core (with a card when a change widens something), saved chats in folders, the full-size window and its pages. Design: [`docs/control-panel-design.md`](docs/control-panel-design.md) | done |
 | Rework | Mr. Kiri becomes ABEL: the orb overlay that never takes focus, the new chat window, the direct chat, the internal rename, spoken commands by keyword spotting | done |
+| Interface | Pages as tiles, how she got to an answer, the listening pill with live words, the orb with its rings above the chat | done |
+| Model hub | Finding and downloading model packs for the local server, each step confirmed | done |
+| Teaching | Courses from the owner's own material: plans, measuring, lessons, practice, records, the knowledge map, a cloud teacher by choice | done |
 
 Ideas for later, none started:
 
 - **A small model of her own:** a small local model fine-tuned to be her everyday brain (pick the right
   typed tool, ask when it should, answer briefly), trained from opt-in, local-only records of everyday runs
   and measured against the evaluation set.
-- **Teaching mode:** she teaches a subject towards a stated goal: finds where the understanding ends, plans
-  the steps from there, teaches each as predict, explain, check. Inspired by
-  [LearnHarness](https://github.com/amosblomqvist/learnharness) (AGPL-3.0; ideas only, no code).
 - **Image and video brains:** designed, then set aside as rarely needed
   ([`docs/media-brains-design.md`](docs/media-brains-design.md)).
 - **ABEL on a home server:** an always-on agent with cloud models only, reachable from other devices.

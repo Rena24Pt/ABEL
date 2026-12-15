@@ -1,7 +1,7 @@
 # Teaching mode: design
 
-Status: approved by the owner (2026-12-14), with the changes folded in below. Not built yet: the probe comes
-first, and its results are shown to the owner before anything else is built.
+Status: approved by the owner (2026-12-14) and built. Where the build differs from the design, the sections
+"as built" near the end hold.
 
 ## What it is
 
@@ -344,11 +344,24 @@ sections above, this section holds.
 - **After the first real use (2026-12-14):** measuring marks a step the moment it is decided ("to teach" is a
   state of its own, and a step found out once is not asked again), keeps one line on why for each, and ends
   with the summary; one session of a kind is open at a time; a turn cut off by a restart can be tried again.
-- **Not built:** a plan change from inside a lesson (inserting a step), a cloud teacher, "cloud for the plan
-  only", the line in the chat's top bar, voice answers, attached images, an exam date, the search field over
-  sessions.
+- **Not built:** a plan change from inside a lesson (inserting a step), the line in the chat's
+  top bar, voice answers, attached images, an exam date.
 
-## The knowledge map (2026-12-14, in progress)
+## A teacher elsewhere, as built (2026-12-15)
+
+`teachers.py` holds it. A course carries its teacher and whether that brain makes the plans only.
+
+- **Who can teach:** any brain of the owner's that is not on this machine: a chat brain, or Claude Code or
+  Codex, which are then given a request with no folders, whose conversation is not kept for resuming.
+- **Choosing it is a card**, with what is sent for a plan and on each turn, and the cost. After that the
+  brain's own `ask` holds: `always` for each plan and each session, `session` once since the core started,
+  `never` not at all.
+- **One place everything passes** (`Away.chat_long`), at the moment of sending: the teacher is still the one
+  chosen, the course is not local-only, the brain may read every file the material came from, anything shaped
+  like a secret is blanked, the budget has room. The log gets the brain, the sizes and the cost, never the text.
+- **Records stay here**; they are not part of what is sent.
+
+## The knowledge map (2026-12-14)
 
 One map across every course: steps and the records kept about them as points, grouped by unit, with arrows
 from what comes first to what builds on it. Built so far, in the core:
@@ -369,7 +382,7 @@ stretched; pan, zoom about the pointer, drag a point; an arrowhead on every link
 to the step that builds on it, a statement to the next of its chain); search that dims the rest and glides
 to what was found; the courses list (one can be shown alone) and the chains list (a picked chain is lit and
 its statements numbered, the base first); the panel of the chosen point with its buttons, each a `/course`
-command of the open course. Where the points are is kept in `map.json` beside her small state file. It is
+command of the open course. Where the points are is kept in `map4.json` beside her small state file. It is
 reached from the workspace's sidebar and the list of courses ("Knowledge map").
 
 The plan column has a switch between its list and a small map of the same rings: a dot a step in the
