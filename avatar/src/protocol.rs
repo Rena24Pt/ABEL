@@ -584,7 +584,7 @@ pub fn suggestions_for(entry: &str) -> Option<ToCore> {
 pub const BODY_COMMANDS: [(&str, &str); 3] = [
     ("/hide", "put her away; her key, or a notice, brings her back"),
     ("/corner", "move her to the other top corner of the screen"),
-    ("/motion", "less motion (no fades, a slow mist), or full motion again"),
+    ("/motion", "less motion (no fades, a still figure), or full motion again"),
 ];
 
 /// The avatar's own commands that what is typed so far could become.

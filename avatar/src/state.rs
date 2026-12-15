@@ -28,7 +28,7 @@ pub struct Remembered {
     pub zoom: i32,
     /// The rings under her in the chat window are folded to dots.
     pub vitals_folded: bool,
-    /// Less motion: no fades, a slow mist, no pulses.
+    /// Less motion: no fades, a still figure, no pulses.
     pub less_motion: bool,
     /// How wide the plan column of the Teach section is.
     pub plan_width: i32,

@@ -792,3 +792,26 @@ The design is [`app-mode-design.md`](app-mode-design.md). The owner's choices:
 - **A plan with revisions and checked hand-offs.** The owner approves it, hands over each objective, and alone marks one done.
 - **Points replace the mist**, everywhere, drawn with cairo: a loose, wandering cloud when she is calm, which gathers into a sphere
   with turning layers only while she thinks. Measured: about 2% of one core while it moves at its largest, under 1% calm.
+
+## 2026-12-15: The points avatar, as built
+
+The mist is replaced by the points of [`app-mode-design.md`](app-mode-design.md), part 3. What building it decided:
+
+- **The motion is shared, not the picture.** The mist was one picture scaled to every size; the number of points depends on the
+  size, so every orb of hers draws its own from one common figure, which moves by the time that really passed.
+- **The dots are written into the pixels by hand.** Filling 420 circles with cairo took 0.6 ms a picture, and 7 to 11% of one core with
+  the overlay and the full window both open while she thinks. By hand it is 0.06 ms, and looks the same.
+- **The clock follows what she does:** 30 pictures a second while she moves, 10 calm, none when she stands still or is hidden.
+- **While she waits for a yes or no she is calm:** it is the owner's turn, not hers. **She arrives and drifts apart on the overlay
+  only:** in the window every change of page would play it again.
+
+The whole avatar process, release build, 20 seconds each, as a share of one core, and its private memory:
+
+| | Mist | Points |
+|---|---|---|
+| Calm, overlay | 1.6%, 9.3 MB | 0.4%, 9.7 MB |
+| Thinking, overlay | 1.9%, 11.5 MB | 1.4%, 11.9 MB |
+| Calm, overlay and full window | 3.0%, 12.0 MB | 1.6%, 12.4 MB |
+| Thinking, overlay and full window | 3.0%, 12.1 MB | 3.3%, 12.5 MB |
+| Less motion, overlay | 1.6%, 9.3 MB | 0.05%, 9.3 MB |
+| Hidden | 0% | 0% |

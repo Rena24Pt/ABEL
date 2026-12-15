@@ -716,7 +716,7 @@ Saved chats: conversations you chose to keep, sorted into folders, each with its
 
 ## Panel
 
-ABEL is hidden until she is called. On the screen she is an orb of mist in a top corner, and nothing of that
+ABEL is hidden until she is called. On the screen she is a small cloud of points in a top corner, and nothing of that
 overlay ever takes the keyboard or a click: you type and click through it as if it were not there.
 
 - **Showing and hiding her:** `abel show` (bind it to a key) brings her to her corner on the monitor you are
@@ -725,7 +725,8 @@ overlay ever takes the keyboard or a click: you type and click through it as if 
   corner.
 - **Her colour** is the brain that answers: green for one on this machine, blue for a cloud brain, red for a
   brain you gave that colour (a brain's "Her colour with this brain" setting). While she speaks, she
-  brightens with every word; while she thinks, the mist moves faster.
+  swells a little with every word; while she thinks, her points gather into a sphere whose layers turn; when
+  something is wrong, they sink and dim. `/motion` makes each of these a still picture.
 - **Her readout**, two small lines under the orb: processor, memory, graphics load and video memory.
 - **Her card:** a notice ("Claude Code is done") appears on a card under her and stays, with her, until you
   put her away with the key. What you say to her by voice appears there too (what she heard, then her answer

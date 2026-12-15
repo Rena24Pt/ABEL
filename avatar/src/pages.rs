@@ -209,7 +209,7 @@ pub fn change(field: &Field, input: &str) -> Option<Value> {
 pub fn own_behaviour(corner_left: bool, less_motion: bool) -> Vec<Row> {
     let other = Action { label: if corner_left { "Top right" } else { "Top left" }.to_string(), run: "/corner".to_string(), ..Default::default() };
     let motion = Action { label: if less_motion { "Full motion" } else { "Less motion" }.to_string(), run: "/motion".to_string(), ..Default::default() };
-    let moving = Row { text: "Motion".to_string(), note: if less_motion { "less: no fades, a slow mist, no pulses" } else { "full" }.to_string(), actions: vec![motion], tone: String::new(), ..Default::default() };
+    let moving = Row { text: "Motion".to_string(), note: if less_motion { "less: no fades, a still figure, no pulses" } else { "full" }.to_string(), actions: vec![motion], tone: String::new(), ..Default::default() };
     vec![moving, Row { text: "Her corner".to_string(), note: format!("top {} of the screen", if corner_left { "left" } else { "right" }), actions: vec![other], tone: String::new(), ..Default::default() }]
 }
 

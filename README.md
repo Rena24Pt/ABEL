@@ -442,11 +442,13 @@ nothing on the system.
 - **Never in the way.** The overlay has no keyboard interactivity and an empty input region: typing and
   clicking go through it. Only the chat line takes the keyboard, and only when it is asked for (`abel chat`);
   a question's card takes clicks only while it shows its two buttons.
-- **The orb** (`orb.rs`): a mist with an edge that is never a circle, computed per pixel on the CPU at a
-  small size and scaled up. No video memory (the local model fills it), no extra library; about 2% of one
-  core while she is shown, nothing while hidden, about 7 MB of memory. Its colour is the brain that answers
-  (green on this machine, blue for a cloud brain, red for one the owner marks), it brightens with every
-  spoken word, and the mist moves faster while she thinks.
+- **The orb** (`points.rs` for the motion, `orb.rs` for the widget): 420 points. Calm, they are a loose cloud
+  in which each wanders on its own; when she thinks they gather into a sphere whose layers turn like a puzzle
+  cube; when something is wrong they sink into a low, dim layer. Drawn on the CPU: no video memory (the local
+  model fills it), no extra library; under half a percent of one core while calm, about 1.5% while she thinks,
+  nothing while hidden. The colour is the brain that answers (green on this machine, blue for a cloud brain,
+  red for one the owner marks), and she swells a little with every spoken word. With less motion each state
+  is one still picture.
 - **A readout** under it (processor, memory, graphics load, video memory), **a card** for notices, spoken
   exchanges and yes-or-no questions, and **the chat box** with the full panel of pages behind it.
 - **The chat window** (`chat.rs`), one window at two sizes. Small: a box under her for a quick question.
