@@ -361,6 +361,17 @@ impl Figure {
         }
     }
 
+    /// The dark shade behind her: how strong it is, and how far it has sunk with her (both 0 to 1).
+    pub fn shade(&self, presence: Presence) -> (f64, f64) {
+        let strength = match presence {
+            _ if self.still => 1.0,
+            Presence::Here => 1.0,
+            Presence::Arriving(seconds) => out((seconds / ARRIVE).clamp(0.0, 1.0)),
+            Presence::Leaving(seconds) => 1.0 - (seconds / LEAVE).clamp(0.0, 1.0),
+        };
+        (strength, self.look().sink)
+    }
+
     /// Her picture at this size, the far dots first.
     pub fn dots(&self, size: i32, presence: Presence) -> Vec<Dot> {
         let look = self.look();
@@ -606,6 +617,20 @@ mod tests {
         figure.set_mood(Mood::Trouble);
         figure.set_still(false);
         assert_eq!((figure.form, figure.sink, figure.pace()), (0.0, 1.0, None));
+    }
+
+    #[test]
+    fn the_shade_comes_goes_and_sinks_with_her() {
+        let mut figure = Figure::new();
+        assert_eq!(figure.shade(Presence::Here), (1.0, 0.0));
+        assert_eq!(figure.shade(Presence::Arriving(0.0)).0, 0.0);
+        assert_eq!(figure.shade(Presence::Arriving(ARRIVE)).0, 1.0);
+        assert_eq!(figure.shade(Presence::Leaving(LEAVE)).0, 0.0);
+        figure.set_mood(Mood::Trouble);
+        run(&mut figure, 0.6);
+        assert_eq!(figure.shade(Presence::Here), (1.0, 1.0));
+        figure.set_still(true);
+        assert_eq!(figure.shade(Presence::Arriving(0.0)), (1.0, 1.0)); // standing still she is there at once
     }
 
     #[test]

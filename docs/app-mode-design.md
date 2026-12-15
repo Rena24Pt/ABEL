@@ -398,6 +398,7 @@ Drawn on the CPU: for each picture the points are moved, sorted by depth and wri
 - **Depth** comes from three things: dots at the back are smaller (0.6 to 1.95 of the base size) and fainter (14% to 100%), those nearest to the eye are drawn in a lighter tint, and the front is 10% larger than the middle.
 - **From any state to another** she goes through one number, from cloud (0) to sphere (1). A short thought gathers and loosens without a turn; no turn starts before the sphere is whole.
 - **A turn keeps the sphere whole:** a layer turned by a quarter covers the same band, so nothing has to be put back afterwards.
+- **On the overlay a soft dark shade** lies behind her, so that the pale points stay in sight over a white window. In the window there is none.
 - **Still** holds for "less motion" in her settings and for GTK's own switch for animations. Every state then has a picture of its own, drawn once. Her state always stands beside her in words too.
 - **Colour** is the brain's, as today: green, blue, red; a change fades over 400 ms.
 

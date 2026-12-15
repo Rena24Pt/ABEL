@@ -142,6 +142,7 @@ impl Abel {
         window.set_exclusive_zone(-1);
 
         let orb = orb::Orb::new(overlay::ORB);
+        orb.set_shaded();
         let readout = rings::Dots::new(overlay::gauges(overlay::Load::default()).map(|ring| ring.0));
         readout.root.set_visible(false);
         let column = gtk::Box::new(gtk::Orientation::Vertical, 0);

@@ -804,10 +804,13 @@ The mist is replaced by the points of [`app-mode-design.md`](app-mode-design.md)
 - **The clock follows what she does:** 30 pictures a second while she moves, 10 calm, none when she stands still or is hidden.
 - **While she waits for a yes or no she is calm:** it is the owner's turn, not hers. **She arrives and drifts apart on the overlay
   only:** in the window every change of page would play it again.
+- **A soft dark shade behind her, on the overlay only** (the owner's choice): over a white window the pale points almost vanished. It comes,
+  goes and sinks with her. It is drawn once and kept: worked out for every picture it took the overlay from 1.1% to 3.1% while she
+  thinks, kept it adds about half a percent.
 - **Trouble is shown for its six seconds.** The core says "idle" right after an error, and that used to end the picture before it could be
   seen. Anything else she begins to do still ends it.
 
-The whole avatar process, release build, 20 seconds each, as a share of one core, and its private memory:
+The whole avatar process before the shade was added, release build, 20 seconds each, as a share of one core, and its private memory:
 
 | | Mist | Points |
 |---|---|---|

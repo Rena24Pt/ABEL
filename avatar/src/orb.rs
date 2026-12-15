@@ -33,6 +33,10 @@ pub struct Orb {
     clock: RefCell<Option<glib::SourceId>>,
     /// This one is coming (true) or going, since then.
     began: Cell<Option<(bool, Instant)>>,
+    /// This one lies over whatever is on the desktop: a soft dark shade behind it keeps the pale points in sight.
+    shaded: Cell<bool>,
+    /// That shade, drawn once: working it out for every picture cost more than all her points.
+    shade: RefCell<Option<cairo::ImageSurface>>,
 }
 
 impl Her {
@@ -91,7 +95,7 @@ impl Orb {
         area.set_content_width(size);
         area.set_content_height(size);
         area.set_can_target(false); // she takes no clicks
-        let orb = Rc::new(Orb { area, her, clock: RefCell::new(None), began: Cell::new(None) });
+        let orb = Rc::new(Orb { area, her, clock: RefCell::new(None), began: Cell::new(None), shaded: Cell::new(false), shade: RefCell::new(None) });
         orb.her.orbs.borrow_mut().push(Rc::downgrade(&orb));
         let weak = Rc::downgrade(&orb);
         orb.area.set_draw_func(move |_, cr, width, _| {
@@ -147,6 +151,11 @@ impl Orb {
         self.tell(Figure::typed);
     }
 
+    /// Put a soft dark shade behind this one.
+    pub fn set_shaded(&self) {
+        self.shaded.set(true);
+    }
+
     /// This one is about to be shown: its points come together.
     pub fn arrive(&self) {
         let still = self.her.figure.borrow().is_still();
@@ -195,12 +204,15 @@ impl Orb {
     }
 
     fn draw(&self, cr: &cairo::Context, width: i32) {
-        let (dots, colour) = {
-            let figure = self.her.figure.borrow();
-            (figure.dots(width, presence(self.began.get(), Instant::now())), figure.colour())
+        let (dots, colour, (strength, sunk)) = {
+            let (figure, presence) = (self.her.figure.borrow(), presence(self.began.get(), Instant::now()));
+            (figure.dots(width, presence), figure.colour(), figure.shade(presence))
         };
         let (size, scale) = (width.max(0) as usize, self.area.scale_factor().max(1) as usize);
         let side = (size * scale) as i32;
+        if self.shaded.get() {
+            self.draw_shade(cr, side, f64::from(width), strength, sunk);
+        }
         let pixels = paint(&dots, size, scale, colour, overlay::mixed(colour, (1.0, 1.0, 1.0), 0.8));
         if let Ok(surface) = cairo::ImageSurface::create_for_data(pixels, cairo::Format::ARgb32, side, side, side * 4) {
             surface.set_device_scale(scale as f64, scale as f64);
@@ -208,6 +220,36 @@ impl Orb {
             let _ = cr.paint();
         }
     }
+
+    /// The shade, `side` pixels wide, on `width` units. Sunk, it lies low and flat, as she does.
+    fn draw_shade(&self, cr: &cairo::Context, side: i32, width: f64, strength: f64, sunk: f64) {
+        let mut kept = self.shade.borrow_mut();
+        if kept.as_ref().is_none_or(|shade| shade.width() != side) {
+            *kept = shade(side);
+        }
+        let Some(shade) = kept.as_ref() else { return };
+        let unit = width / f64::from(side.max(1));
+        let _ = cr.save();
+        cr.translate(0.0, width * (0.23 + 0.25) * sunk); // its middle goes down by 0.23, its height is halved
+        cr.scale(unit, unit * (1.0 - 0.5 * sunk));
+        let _ = cr.set_source_surface(shade, 0.0, 0.0);
+        let _ = cr.paint_with_alpha(strength);
+        let _ = cr.restore();
+    }
+}
+
+/// The shade behind her: dark in the middle, nothing at the edge. `side` is in pixels.
+fn shade(side: i32) -> Option<cairo::ImageSurface> {
+    let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, side, side).ok()?;
+    let half = f64::from(side) / 2.0;
+    let dark = cairo::RadialGradient::new(half, half, 0.0, half, half, half);
+    for (at, alpha) in [(0.0, 0.78), (0.6, 0.66), (0.85, 0.3), (1.0, 0.0)] {
+        dark.add_color_stop_rgba(at, 0.027, 0.035, 0.047, alpha);
+    }
+    let cr = cairo::Context::new(&surface).ok()?;
+    cr.set_source(&dark).ok()?;
+    cr.paint().ok()?;
+    Some(surface)
 }
 
 /// The dots as a picture (premultiplied ARGB32) of a square of `size`, with `scale` pixels to each of its units.
