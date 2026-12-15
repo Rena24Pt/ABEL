@@ -358,6 +358,8 @@ pub enum Act {
     /// The owner's answer in a session: text of theirs, so a message of its own and never a command.
     Answer { text: String, dont_know: bool },
     Filter(String),
+    /// The knowledge map, or back from it.
+    Map(bool),
 }
 
 pub type Tell = Rc<dyn Fn(Act)>;
@@ -728,6 +730,10 @@ fn list(ws: &Workspace, said: &str, tell: &Tell) -> gtk::Widget {
     let title = label("Your courses", "abel-teach-title", 30);
     title.set_hexpand(true);
     head.append(&title);
+    let map = plain_button("Knowledge map", Kind::Secondary, None);
+    let to_map = tell.clone();
+    map.connect_clicked(move |_| to_map(Act::Map(true)));
+    head.append(&map);
     let new = plain_button("New course", Kind::Primary, Some("list-add-symbolic"));
     let again = tell.clone();
     new.connect_clicked(move |_| again(Act::New));
@@ -811,6 +817,12 @@ fn sidebar(ws: &Workspace, course: &Course, view: &View, tell: &Tell) -> gtk::Bo
     start.append(&lesson);
     start.append(&practice);
     side.append(&start);
+    let map = plain_button("Knowledge map", Kind::Quiet, None);
+    map.set_tooltip_text(Some("Every course's steps, and what she keeps about what you understand, as one map"));
+    map.set_halign(gtk::Align::Start);
+    let to_map = tell.clone();
+    map.connect_clicked(move |_| to_map(Act::Map(true)));
+    side.append(&map);
     let sessions = gtk::Box::new(gtk::Orientation::Vertical, 4);
     sessions.set_vexpand(true);
     sessions.set_margin_top(10);

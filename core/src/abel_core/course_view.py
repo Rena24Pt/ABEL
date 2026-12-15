@@ -244,3 +244,37 @@ def create(agent: Any, title: str, goal: str, language: str, paths: list[str], p
         desk.start(agent.llm, desk.courses.get(course.id), load=course_plans.loader(agent))
     except CourseError as exc:
         desk.problem = str(exc)
+
+
+MAP_COURSES = 40  # courses on one map
+MAP_STEPS = 600  # steps of one course on the map
+
+
+def map_parts(agent: Any) -> list[dict[str, Any]]:
+    """The knowledge map, a message for each course: its steps (with what each needs and where it
+    is in the material) and the records kept about what the owner understands. Reading only, and
+    nothing of the material itself: titles, states, days and the records' own short texts."""
+    desk = course_plans.for_agent(agent)
+    try:
+        found = desk.courses.all()[:MAP_COURSES]
+    except CourseError as exc:
+        return [{"type": "map", "at": 0, "of": 0, "course": None, "problem": clean(str(exc), 300)}]
+    if not found:
+        return [{"type": "map", "at": 0, "of": 0, "course": None, "problem": ""}]
+    out = []
+    for at, course in enumerate(found, 1):
+        try:
+            steps = desk.courses.steps(course.id, None)[:MAP_STEPS]
+            records = desk.courses.records(course.id)
+        except CourseError:
+            steps, records = [], []
+        keys = {step.key for step in steps}
+        out.append({"type": "map", "at": at, "of": len(found), "problem": "", "course": {
+            "id": course.id, "title": clean(course.title, 120), "open": desk.opened == course.id, "units": store.has_units(course),
+            "steps": [{"key": step.key, "parent": step.parent, "title": clean(step.title, 140), "state": step.state, "stamp": step.stamp,
+                       "needs": [need for need in step.needs if need in keys],
+                       "places": [{"file": clean(place.file, 120), "heading": clean(place.heading, 120)} for place in step.places[:6]]} for step in steps],
+            "records": [{"id": record.id, "step": record.step, "kind": record.kind, "text": clean(record.text, 300), "repaired": record.repaired,
+                         "day": record.created[:10], "members": list(record.members)} for record in records if record.step in keys and record.kind != "owner"],
+        }})  # fmt: skip
+    return out

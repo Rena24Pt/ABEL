@@ -46,7 +46,7 @@ from abel_core.tools.base import ConfirmRequest, PermissionLevel
 from abel_core.text import sanitize
 from abel_core.tools import system as system_tools
 
-PROTOCOL = 16
+PROTOCOL = 17
 MAX_TYPED_CHARS = 200  # how much typed text a suggestion request may carry
 CONTEXT_SIZE_TTL_S = 30.0
 MAX_LINE_BYTES = 64 * 1024
@@ -290,6 +290,12 @@ class _TeachGet(_Strict):
     type: Literal["teach_get"]
 
 
+class _MapGet(_Strict):
+    """The knowledge map asks for every course's steps and records. Reading only."""
+
+    type: Literal["map_get"]
+
+
 class _TeachAnswer(_Strict):
     """The owner's answer in a course session (or "I don't know"): text of theirs, so never a command line."""
 
@@ -394,9 +400,9 @@ _INCOMING = {"user_message": _UserMessage, "confirm_response": _ConfirmResponse,
              "settings_get": _SettingsGet, "settings_set": _SettingsSet, "key_set": _KeySet,
              "panel": _Panel, "watch": _Watch, "page_get": _PageGet, "attach_part": _AttachPart, "overlay": _Overlay,
              "direct_message": _Direct, "quick_get": _QuickGet, "voice_levels": _Levels, "meter": _Meter,
-             "teach_get": _TeachGet, "teach_new": _TeachNew, "teach_answer": _TeachAnswer}  # fmt: skip
+             "teach_get": _TeachGet, "map_get": _MapGet, "teach_new": _TeachNew, "teach_answer": _TeachAnswer}  # fmt: skip
 # What only the avatar's own connection may send; the notice socket refuses these.
-_MAIN_ONLY = (_SettingsGet, _SettingsSet, _KeySet, _PageGet, _AttachPart, _Direct, _QuickGet, _Meter, _TeachGet, _TeachNew, _TeachAnswer)
+_MAIN_ONLY = (_SettingsGet, _SettingsSet, _KeySet, _PageGet, _AttachPart, _Direct, _QuickGet, _Meter, _TeachGet, _TeachNew, _TeachAnswer, _MapGet)
 
 
 def _parse(line: bytes) -> _Strict | None:
@@ -802,6 +808,8 @@ class IpcServer:
                 self._quick(link)
             elif isinstance(message, (_TeachGet, _TeachNew, _TeachAnswer)):
                 self._teach(link, message)
+            elif isinstance(message, _MapGet):
+                self._map(link)
             elif isinstance(message, _AttachPart):
                 self._attach_part(link, message)
             elif isinstance(message, _Direct):
@@ -886,6 +894,16 @@ class IpcServer:
             link.send(course_view.workspace(self.agent))
         except Exception:
             link.send(_error("internal_error", "The courses could not be read."))
+
+    def _map(self, link: _Link) -> None:
+        """The knowledge map, a course to a message. Shown only; nothing of it is logged."""
+        from abel_core import course_view  # noqa: PLC0415
+
+        try:
+            for part in course_view.map_parts(self.agent):
+                link.send(part)
+        except Exception:
+            link.send(_error("internal_error", "The map could not be read."))
 
     def _model_context(self) -> int | None:
         """The loaded model's context size in tokens, asked from the model server now and then."""

@@ -85,9 +85,63 @@ pub fn save(remembered: &Remembered) {
     let _ = std::fs::write(path, remembered.to_json());
 }
 
+/// Where the knowledge map's points were left: a file of its own beside her small state.
+pub fn map_file() -> Option<PathBuf> {
+    file().map(|path| path.with_file_name("map.json"))
+}
+
+/// The most places kept, and the largest file read back.
+pub const MAP_PLACES: usize = 20_000;
+const MAP_BYTES: u64 = 4 * 1024 * 1024;
+
+/// What was written down, read back: anything odd in it is simply left out.
+pub fn places_from(json: &str) -> crate::map::Places {
+    let found: serde_json::Value = serde_json::from_str(json).unwrap_or(serde_json::Value::Null);
+    let Some(listed) = found.as_object() else { return crate::map::Places::new() };
+    listed.iter().take(MAP_PLACES).filter_map(|(id, place)| {
+        let (x, y) = (place.get(0)?.as_f64()?, place.get(1)?.as_f64()?);
+        (id.len() <= 120 && x.is_finite() && y.is_finite() && x.abs() < 1e6 && y.abs() < 1e6).then(|| (id.clone(), (x, y)))
+    }).collect()
+}
+
+pub fn places_json(places: &crate::map::Places) -> String {
+    let listed: serde_json::Map<String, serde_json::Value> = places.iter().take(MAP_PLACES).map(|(id, (x, y))| (id.clone(), serde_json::json!([x, y]))).collect();
+    serde_json::Value::Object(listed).to_string()
+}
+
+pub fn map_places() -> crate::map::Places {
+    let Some(path) = map_file() else { return crate::map::Places::new() };
+    match std::fs::metadata(&path) {
+        Ok(about) if about.is_file() && about.len() <= MAP_BYTES => std::fs::read_to_string(path).map(|json| places_from(&json)).unwrap_or_default(),
+        _ => crate::map::Places::new(),
+    }
+}
+
+/// If it cannot be written the map simply settles anew next time.
+pub fn keep_map_places(places: &crate::map::Places) {
+    let Some(path) = map_file() else { return };
+    if let Some(folder) = path.parent() {
+        let _ = std::fs::create_dir_all(folder);
+    }
+    let _ = std::fs::write(path, places_json(places));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_map_s_places_survive_a_round_trip_and_odd_files() {
+        let mut places = crate::map::Places::new();
+        places.insert("3:s:keys".to_string(), (12.5, -40.0));
+        places.insert("3:r:7".to_string(), (0.0, 1.0));
+        assert_eq!(places_from(&places_json(&places)), places);
+        assert!(places_from("not json").is_empty() && places_from("[1, 2]").is_empty());
+        let odd = r#"{"a": [1, 2], "b": [1], "c": "x", "d": [1e9, 0], "e": [null, 2], "f": [3, 4, 5]}"#;
+        let mut kept: Vec<String> = places_from(odd).into_keys().collect();
+        kept.sort();
+        assert_eq!(kept, ["a", "f"]);
+    }
 
     #[test]
     fn what_is_remembered_survives_a_round_trip_and_odd_files() {

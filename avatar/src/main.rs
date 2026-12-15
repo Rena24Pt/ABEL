@@ -33,6 +33,8 @@ mod rings;
 mod state;
 mod steps;
 mod lesson;
+mod map;
+mod map_view;
 mod teach;
 mod text;
 
@@ -186,7 +188,11 @@ impl Abel {
             let chat = abel.chat.clone();
             glib::timeout_add_local_once(Duration::from_millis(1500), move || {
                 chat.request(panel::Request::Open);
-                if let Some(tab) = pages::Tab::ALL.into_iter().find(|tab| tab.name() == page) {
+                if page == "map" {
+                    // The knowledge map is a view of the teaching workspace, not a page of its own.
+                    chat.show_tab(pages::Tab::Courses);
+                    chat.show_map(true);
+                } else if let Some(tab) = pages::Tab::ALL.into_iter().find(|tab| tab.name() == page) {
                     chat.show_tab(tab);
                 }
             });

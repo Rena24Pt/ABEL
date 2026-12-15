@@ -146,9 +146,9 @@ def run(agent: Any, line: str, out: TextIO) -> None:
             print(desk.said, file=out)
         elif verb == "discard" and not rest:
             print("The proposed plan is thrown away." if desk.drop() else "There is no proposed plan.", file=out)
-        elif verb in ("measure", "lesson", "practice") and not rest:
+        elif verb in ("measure", "lesson", "practice") and (not rest or verb != "measure"):
             teacher = teaching.for_desk(desk)
-            teacher.start(agent, desk.current(), verb)
+            teacher.start(agent, desk.current(), verb, rest.strip().casefold()[:80])
             if teacher.resumed:
                 print({"measure": "Back in the measuring that is still open.", "lesson": "Back in the lesson that is still open.",
                        "practice": "Back in the practice that is still open."}[verb] + " End it to start a new one.", file=out)  # fmt: skip

@@ -765,3 +765,114 @@ def test_a_course_stays_local_only_when_its_local_only_file_is_taken_out(store: 
     assert store.get(course.id).local_only
     store.remove(course.id, store.files(course.id)[0].id)
     assert store.get(course.id).local_only  # what was made from it is still here
+
+
+# --- chains, a chosen step, and the map ------------------------------------------------------------------------
+
+
+def checked(store: Courses, policy: Policy, note: dict):  # noqa: F811, ANN201
+    course = course_of(store, predict=False)
+    teacher, agent, events = teacher_of(store, policy, Scripted(notes=[note]))
+    session = teacher.start(agent, course, "lesson")
+    teacher.wait()
+    teacher.act(agent, session, "go")
+    teacher.wait()
+    teacher.answer(agent, session, "an answer")
+    teacher.wait()
+    return course, teacher, agent, session, events
+
+
+def test_a_check_may_keep_its_statements_as_a_chain_in_their_order(store: Courses, policy: Policy) -> None:  # noqa: F811
+    note = {"outcome": "understood", "say": "Yes.", "records": ["The KDC shares a key with each party.", "So only the KDC can seal a ticket.", "So a ticket can be trusted."],
+            "chain": "Why a ticket can be trusted"}  # fmt: skip
+    course, teacher, agent, session, events = checked(store, policy, note)
+    records = store.records(course.id)
+    chain = records[-1]
+    assert [r.kind for r in records] == ["proposition"] * 3 + ["chain"]
+    assert (chain.text, chain.members, chain.step) == ("Why a ticket can be trusted", tuple(r.id for r in records[:3]), "keys")
+    assert ("course_record", {"course": course.id, "kind": "chain", "length": 3}) in events  # how many, never the words
+    store.forget_record(course.id, records[1].id)  # a statement forgotten: the chain goes on without it
+    assert store.records(course.id)[-1].members == (records[0].id, records[2].id)
+    store.forget_record(course.id, records[0].id)  # one statement is no chain
+    assert [r.kind for r in store.records(course.id)] == ["proposition"]
+
+
+def test_a_chain_needs_two_real_statements_of_its_step_and_a_name(store: Courses, policy: Policy) -> None:  # noqa: F811
+    course, *_ = checked(store, policy, {"outcome": "understood", "say": "Yes.", "records": ["Only one statement."], "chain": "A chain of one"})
+    assert [r.kind for r in store.records(course.id)] == ["proposition"]
+    one = store.records(course.id)[0].id
+    store.add_record(course.id, "tickets", "proposition", "Of another step.")
+    other = store.records(course.id)[-1].id
+    assert not store.add_chain(course.id, "keys", "Across steps", [one, other])  # the other is not this step's
+    assert not store.add_chain(course.id, "keys", "Made up", [one, 9999]) and not store.add_chain(course.id, "keys", "", [one, other])
+    store.add_record(course.id, "keys", "proposition", "A second statement.")
+    two = store.records(course.id)[-1].id
+    assert store.add_chain(course.id, "keys", "Two of them", [one, two, one]) and not store.add_chain(course.id, "keys", "Two of them", [two, one])
+    assert store.records(course.id)[-1].members == (one, two)
+
+
+def test_saying_the_check_was_wrong_takes_its_chain_back_too(store: Courses, policy: Policy) -> None:  # noqa: F811
+    note = {"outcome": "understood", "say": "Yes.", "records": ["First.", "Then second."], "chain": "First to second"}
+    course, teacher, agent, session, _ = checked(store, policy, note)
+    teacher.act(agent, session, "wrong")
+    assert [r.kind for r in store.records(course.id)] == ["owner"]
+
+
+def test_a_lesson_or_practice_starts_at_the_step_the_owner_chose_when_it_may(store: Courses, policy: Policy) -> None:  # noqa: F811
+    course = course_of(store, predict=False, states={"keys": "checked"})
+    teacher, agent, _ = teacher_of(store, policy, Scripted())
+    with pytest.raises(CourseError) as waits:
+        teacher.start(agent, course, "lesson", "exchanges")
+    assert "Tickets" in str(waits.value) and "come first" in str(waits.value)  # it says what it builds on
+    with pytest.raises(CourseError):
+        teacher.start(agent, course, "lesson", "no-such-step")
+    with pytest.raises(CourseError) as not_yet:
+        teacher.start(agent, course, "practice", "tickets")
+    assert "checked in a lesson" in str(not_yet.value)
+    practice = teacher.start(agent, course, "practice", "keys")
+    teacher.wait()
+    assert store.session(practice).state["step"] == "keys"
+    lesson = teacher.start(agent, course, "lesson", "tickets")
+    teacher.wait()
+    assert store.session(lesson).state["step"] == "tickets" and states(store, course.id)["tickets"] == "teaching"
+    with pytest.raises(CourseError) as still_open:
+        teacher.start(agent, course, "lesson", "keys")
+    assert still_open.value.code == "exists"
+    assert teacher.start(agent, course, "lesson") == lesson  # without a step it is the open one again
+
+
+def test_a_chosen_unit_starts_at_its_first_open_step() -> None:
+    from abel_core import lessons
+
+    plan = [Step("a", "A", "", (), ()), Step("b", "B", "", ("a",), ()), Step("b.one", "One", "", (), (), "b", "checked"), Step("b.two", "Two", "", ("b.one",), (), "b"),
+            Step("c", "C", "", ("b",), ())]  # fmt: skip
+    assert lessons.step_at(plan, True, "b").waits == ("A",)
+    plan[0] = Step("a", "A", "", (), (), "", "known")
+    assert (lessons.step_at(plan, True, "b").step.key, lessons.step_at(plan, True, "b.two").step.key) == ("b.two", "b.two")
+    assert lessons.step_at(plan, True, "c").waits == ("B",) and lessons.step_at(plan, True, "a").kind == "plan"
+    assert lessons.can_practise(plan, True, "b.one").key == "b.one" and lessons.can_practise(plan, True, "b") is None
+
+
+def test_the_map_has_every_course_with_its_steps_and_records_and_no_owner_lines(store: Courses, policy: Policy) -> None:  # noqa: F811
+    from abel_core import course_plans, course_view
+
+    note = {"outcome": "understood", "say": "Yes.", "records": ["First.", "Then second."], "chain": "First to second"}
+    course, teacher, agent, session, _ = checked(store, policy, note)
+    store.add_record(course.id, "tickets", "confusion", "Thinks a ticket is a password.")
+    store.add_record(course.id, "tickets", "owner", "You marked this step as known.")
+    store.new("Empty", "nothing yet", "en")
+    agent._courses = course_plans.Desk(store)
+    agent._courses.opened = course.id
+    parts = course_view.map_parts(agent)
+    assert [(part["at"], part["of"]) for part in parts] == [(1, 2), (2, 2)]
+    empty = next(part["course"] for part in parts if part["course"]["title"] == "Empty")
+    assert (empty["steps"], empty["records"], empty["open"]) == ([], [], False)
+    got = next(part["course"] for part in parts if part["course"]["title"] == "Kerberos")
+    assert (got["title"], got["open"], got["units"]) == ("Kerberos", True, False)
+    assert [(s["key"], s["state"], s["needs"]) for s in got["steps"]] == [("keys", "checked", []), ("tickets", "not reached", ["keys"]), ("exchanges", "not reached", ["tickets"])]
+    assert got["steps"][0]["places"] == [{"file": "kerberos.md", "heading": "Keys"}] and got["steps"][0]["stamp"]
+    ids = [r["id"] for r in got["records"]]
+    assert [(r["kind"], r["step"], r["members"]) for r in got["records"]] == [("proposition", "keys", []), ("proposition", "keys", []), ("chain", "keys", ids[:2]), ("confusion", "tickets", [])]
+    nobody = Agent(policy, Scripted())
+    nobody._courses = course_plans.Desk(Courses(store.path.parent / "none.db"))
+    assert [(part["of"], part["course"]) for part in course_view.map_parts(nobody)] == [(0, None)]

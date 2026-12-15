@@ -571,6 +571,13 @@ the end every step she decided is listed with one line on why, and a button to s
 A hint is a nudge, then where to look, then the first step worked out; after a third the step goes back to
 be repaired.
 
+**A step of your choice.** `/course lesson STEP` starts a lesson at that step, when the steps it builds on
+are behind you (she names them when they are not); `/course practice STEP` practises a step that was checked.
+An open lesson or practice is ended first.
+
+**Chains.** When the statements of a check build on each other, she keeps them as a chain of reasoning under
+a short name, the base first. Forgetting a statement takes it out of its chain.
+
 **One at a time.** A course has one open lesson, one open practice and one open measuring: the buttons take
 you back into it, and a new one starts when it finished or you ended it. A session can be read from its
 first line; "Show earlier" loads the older part of a long one.

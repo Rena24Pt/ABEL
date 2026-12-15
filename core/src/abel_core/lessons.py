@@ -24,6 +24,7 @@ class Next:
     kind: str
     unit: Step | None = None
     step: Step | None = None
+    waits: tuple[str, ...] = ()  # for blocked at a chosen step: the titles of the steps it waits for
 
 
 def _ready(step: Step, by_key: dict[str, Step]) -> bool:
@@ -50,6 +51,37 @@ def next_step(steps: list[Step], units: bool) -> Next:
         if all(step.state in DONE for step in own):
             return Next("step", unit=top, step=None)  # every step of it is done: the caller closes the unit
     return Next("blocked" if left else "done")
+
+
+def step_at(steps: list[Step], units: bool, key: str) -> Next:
+    """A lesson that starts at the step the owner chose. The same kinds as ``next_step``, and
+    ``blocked`` with the steps it still waits for in ``waits`` (their titles), nearest first."""
+    by_key = {step.key: step for step in steps}
+    step = by_key.get(key)
+    if step is None:
+        return Next("done")
+    top = by_key.get(step.parent) if step.parent else step
+    if top is None:
+        return Next("done")
+    waits = [by_key[need].title for need in top.needs if need in by_key and by_key[need].state not in DONE]
+    if step.parent:
+        waits += [by_key[need].title for need in step.needs if need in by_key and by_key[need].state not in DONE]
+        return Next("blocked", unit=top, step=step, waits=tuple(waits)) if waits else Next("step", unit=top, step=step)
+    own = [one for one in steps if one.parent == top.key]
+    if waits:
+        return Next("blocked", unit=top, waits=tuple(waits))
+    if not own:
+        return Next("plan", unit=top) if units else Next("step", step=top)
+    for one in own:
+        if one.state not in DONE and _ready(one, by_key):
+            return Next("step", unit=top, step=one)
+    return Next("step", unit=top, step=own[0])  # all of it is behind the owner: from its first step again
+
+
+def can_practise(steps: list[Step], units: bool, key: str) -> Step | None:
+    """The step, when it is one that practice may take: checked, and taught itself (not through steps of its own)."""
+    have_own = {step.parent for step in steps if step.parent}
+    return next((step for step in steps if step.key == key and step.state == "checked" and step.key not in have_own and (step.parent or not units)), None)
 
 
 def finished_units(steps: list[Step]) -> list[str]:

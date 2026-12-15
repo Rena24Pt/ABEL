@@ -64,7 +64,7 @@ def test_a_hostile_chat_title_arrives_plain_and_cut(world) -> None:  # noqa: F81
 def test_hello_says_protocol_11(world) -> None:  # noqa: F811
     from abel_core.ipc import PROTOCOL
 
-    assert PROTOCOL == 16
+    assert PROTOCOL == 17
 
 
 def test_a_refused_change_says_which_setting_it_was(world) -> None:  # noqa: F811
@@ -132,6 +132,20 @@ def test_the_workspace_is_not_given_over_the_notice_socket(world) -> None:  # no
         sock.sendall(json.dumps({"type": "teach_new", "title": "x"}).encode() + b"\n")
         answer = json.loads(sock.recv(65536).split(b"\n")[0])
     assert answer["type"] == "error"
+
+
+def test_the_map_is_sent_a_course_to_a_message_and_only_on_the_main_socket(world) -> None:  # noqa: F811
+    from abel_core import ipc
+
+    w = world()
+    w.her.send({"type": "map_get"})
+    assert (lambda got: (got["of"], got["course"]))(w.her.until("map")) == (0, None)
+    w.her.send({"type": "teach_new", "title": "Algorithms", "goal": "Sort things", "paths": [], "plan": False})
+    w.her.until("teach")
+    w.her.send({"type": "map_get"})
+    got = w.her.until("map")
+    assert (got["at"], got["of"], got["course"]["title"], got["course"]["steps"]) == (1, 1, "Algorithms", [])
+    assert ipc._MapGet in ipc._MAIN_ONLY
 
 
 def test_a_lesson_runs_over_the_socket_with_its_text_arriving_live(world) -> None:  # noqa: F811

@@ -35,6 +35,14 @@ MAX_COVERS = 400  # the topics a step covers, shown under its title
 MAX_WHY = 240
 LANGUAGES = {"en": "English", "pt": "Portuguese"}
 STATES = ("not reached", "to teach", "known", "assumed", "teaching", "checked", "to repair", "skipped")  # "to teach": found out by measuring, or said by the owner
+def _members(listed: Any) -> tuple[int, ...]:
+    try:
+        found = json.loads(listed) if listed else []
+        return tuple(int(one) for one in found) if isinstance(found, list) else ()
+    except (ValueError, TypeError):
+        return ()
+
+
 def has_units(course: "Course") -> bool:
     """Whether the course's own steps are units. Kept with the plan; for a plan from before that,
     told by the size of the material as it was then."""
@@ -73,8 +81,10 @@ _TABLES = (
     "CREATE TABLE IF NOT EXISTS turns (id INTEGER PRIMARY KEY AUTOINCREMENT, session INTEGER NOT NULL REFERENCES sessions(id), who TEXT NOT NULL, "
     "kind TEXT NOT NULL, text TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS records (id INTEGER PRIMARY KEY AUTOINCREMENT, course INTEGER NOT NULL REFERENCES courses(id), step TEXT NOT NULL, "
-    "kind TEXT NOT NULL, text TEXT NOT NULL, repaired INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL)",
+    "kind TEXT NOT NULL, text TEXT NOT NULL, repaired INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL, members TEXT NOT NULL DEFAULT '')",
 )
+MAX_CHAIN = 8  # statements in one chain of reasoning
+MAX_CHAIN_NAME = 120
 
 
 class CourseError(RuntimeError):
@@ -174,6 +184,7 @@ class Record:
     text: str
     repaired: bool
     created: str
+    members: tuple[int, ...] = ()  # of a chain: the propositions it links, in order
 
 
 @dataclass(frozen=True)
@@ -408,6 +419,8 @@ class Courses:
             for column in ("covers", "stamp"):  # a store from before steps had topics, or a day they were checked
                 if column not in have:
                     db.execute(f"ALTER TABLE steps ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+            if "members" not in [row[1] for row in db.execute("PRAGMA table_info(records)")]:
+                db.execute("ALTER TABLE records ADD COLUMN members TEXT NOT NULL DEFAULT ''")
             if "units" not in [row[1] for row in db.execute("PRAGMA table_info(courses)")]:
                 db.execute("ALTER TABLE courses ADD COLUMN units INTEGER")
             return db
@@ -700,13 +713,44 @@ class Courses:
         return self._do(work)
 
     def records(self, course: int) -> list[Record]:
-        rows = self._read(lambda db: db.execute("SELECT id, step, kind, text, repaired, created FROM records WHERE course = ? ORDER BY id", (course,)).fetchall(), [])
-        return [Record(row[0], row[1], row[2], row[3], bool(row[4]), row[5]) for row in rows]
+        rows = self._read(lambda db: db.execute("SELECT id, step, kind, text, repaired, created, members FROM records WHERE course = ? ORDER BY id", (course,)).fetchall(), [])
+        return [Record(row[0], row[1], row[2], row[3], bool(row[4]), row[5], _members(row[6])) for row in rows]
+
+    def add_chain(self, course: int, step: str, name: Any, members: list[int]) -> bool:
+        """A chain of reasoning: statements already on record for this step, in the order one builds
+        on the other, under a short name. False when it names fewer than two of them, or is there already."""
+        name = _line(name, MAX_CHAIN_NAME)
+        ids = list(dict.fromkeys(int(one) for one in members))[:MAX_CHAIN]
+
+        def work(db: sqlite3.Connection) -> bool:
+            real = {row[0] for row in db.execute("SELECT id FROM records WHERE course = ? AND step = ? AND kind = 'proposition'", (course, step))}
+            kept = [one for one in ids if one in real]
+            if not name or len(kept) < 2:
+                return False
+            listed = json.dumps(kept)
+            if db.execute("SELECT 1 FROM records WHERE course = ? AND step = ? AND kind = 'chain' AND (text = ? OR members = ?)", (course, step, name, listed)).fetchone():
+                return False
+            if db.execute("SELECT COUNT(*) FROM records WHERE course = ?", (course,)).fetchone()[0] >= MAX_RECORDS:
+                return False
+            db.execute("INSERT INTO records (course, step, kind, text, created, members) VALUES (?, ?, 'chain', ?, ?, ?)", (course, step, name, _now(), listed))
+            return True
+
+        return self._do(work)
 
     def forget_record(self, course: int, number: int) -> None:
         def work(db: sqlite3.Connection) -> None:
             if db.execute("DELETE FROM records WHERE course = ? AND id = ?", (course, number)).rowcount != 1:
                 raise CourseError("not_found", "There is no such record.")
+            # A chain that linked it goes on without it, or goes when fewer than two statements are left.
+            for chain, listed in db.execute("SELECT id, members FROM records WHERE course = ? AND kind = 'chain'", (course,)).fetchall():
+                had = _members(listed)
+                left = [one for one in had if one != number]
+                if len(left) == len(had):
+                    continue
+                if len(left) < 2:
+                    db.execute("DELETE FROM records WHERE id = ?", (chain,))
+                else:
+                    db.execute("UPDATE records SET members = ? WHERE id = ?", (json.dumps(left), chain))
 
         self._do(work)
 

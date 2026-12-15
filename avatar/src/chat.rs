@@ -281,6 +281,9 @@ pub struct Chat {
     quick_ok: Cell<bool>,
     /// The teaching workspace: where it is drawn, what the core last said of it, what is open in it.
     teach_place: gtk::Box,
+    /// The knowledge map: in the teaching workspace's place while it is shown. Made when first asked for.
+    map_place: gtk::Box,
+    map: RefCell<Option<Rc<crate::map_view::MapView>>>,
     teach: RefCell<Option<crate::teach::Workspace>>,
     teach_view: RefCell<crate::teach::View>,
     dialog: RefCell<Option<Rc<crate::teach::Dialog>>>,
@@ -550,7 +553,7 @@ impl Chat {
         accent_css.load_from_string(&accent_style(overlay::Colour::default().rgb()));
         let zoom_css = gtk::CssProvider::new();
         let css = gtk::CssProvider::new();
-        css.load_from_string(&format!("{CSS}{}{}{}{}", crate::rings::CSS, crate::page_view::CSS, crate::teach::CSS, crate::lesson::CSS));
+        css.load_from_string(&format!("{CSS}{}{}{}{}{}", crate::rings::CSS, crate::page_view::CSS, crate::teach::CSS, crate::lesson::CSS, crate::map_view::CSS));
         if let Some(display) = gdk::Display::default() {
             for provider in [&accent_css, &css, &zoom_css] {
                 gtk::style_context_add_provider_for_display(&display, provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
@@ -793,6 +796,10 @@ impl Chat {
         teach_place.set_vexpand(true);
         teach_place.set_visible(false);
         panel.append(&teach_place);
+        let map_place = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        map_place.set_vexpand(true);
+        map_place.set_visible(false);
+        panel.append(&map_place);
         let direct_log = gtk::Box::new(gtk::Orientation::Vertical, 10);
         direct_log.add_css_class("abel-log");
         let direct_scroller = gtk::ScrolledWindow::new();
@@ -862,6 +869,8 @@ impl Chat {
             waiting,
             quick,
             teach_place,
+            map_place,
+            map: RefCell::new(None),
             teach: RefCell::new(None),
             teach_view: RefCell::new(crate::teach::View::default()),
             dialog: RefCell::new(None),
@@ -1451,7 +1460,8 @@ impl Chat {
         // The teaching workspace has the whole panel: no page, no entry line under it.
         let teaching = tab == Tab::Courses;
         self.page.set_visible(on_page && !teaching);
-        self.teach_place.set_visible(teaching);
+        self.teach_place.set_visible(teaching && !self.map_on());
+        self.map_place.set_visible(teaching && self.map_on());
         self.footer.set_visible(!teaching);
         self.quick.set_visible(!teaching && self.quick.first_child().is_some());
         self.filter.set_visible(tab.filtered());
@@ -1915,10 +1925,56 @@ impl Chat {
         self.teach_place.append(&built);
     }
 
+    fn map_on(&self) -> bool {
+        self.map.borrow().as_ref().is_some_and(|map| map.shown())
+    }
+
+    /// What a button of the map answered: said over the map.
+    fn map_said(&self) {
+        if let Some(map) = self.map.borrow().as_ref().filter(|map| map.shown()) {
+            map.say(&self.page_said.borrow());
+        }
+    }
+
+    /// The knowledge map in the workspace's place, or the workspace again.
+    pub fn show_map(&self, on: bool) {
+        if on && self.map.borrow().is_none() {
+            let weak = self.me.borrow().clone();
+            let tell: crate::teach::Tell = Rc::new(move |act| {
+                let weak = weak.clone();
+                crate::teach::soon(move || {
+                    if let Some(chat) = weak.upgrade() {
+                        chat.teach_act(act);
+                    }
+                });
+            });
+            let map = crate::map_view::MapView::new(tell);
+            map.set_accent(self.accent.get().0);
+            self.map_place.append(&map.root);
+            self.map.replace(Some(map));
+        }
+        if let Some(map) = self.map.borrow().as_ref() {
+            map.show(on);
+        }
+        let teaching = self.tab.get() == Tab::Courses;
+        self.teach_place.set_visible(teaching && !on);
+        self.map_place.set_visible(teaching && on);
+        if on {
+            self.send(&ToCore::MapGet);
+        } else {
+            self.draw_teach();
+        }
+    }
+
     fn teach_act(&self, act: crate::teach::Act) {
         self.end_key_entry();
         match act {
+            crate::teach::Act::Map(on) => return self.show_map(on),
             crate::teach::Act::Run(line) => {
+                // A lesson or practice started from the map is in the course's workspace: back to it.
+                if self.map_on() && (line.starts_with("/course lesson ") || line.starts_with("/course practice ")) {
+                    self.show_map(false);
+                }
                 self.page_said.replace(String::new());
                 self.from_page.set(true);
                 self.typed(&line);
@@ -2183,6 +2239,9 @@ impl Chat {
             self.accent.set((to, to));
             self.accent_css.load_from_string(&accent_style(to));
             self.rings.set_accent(to);
+            if let Some(map) = self.map.borrow().as_ref() {
+                map.set_accent(to);
+            }
             return;
         }
         let weak = self.me.borrow().clone();
@@ -2197,6 +2256,9 @@ impl Chat {
             chat.accent.set((now, to));
             chat.accent_css.load_from_string(&accent_style(now));
             chat.rings.set_accent(now);
+            if let Some(map) = chat.map.borrow().as_ref() {
+                map.set_accent(now);
+            }
             if step.get() >= ACCENT_STEPS { glib::ControlFlow::Break } else { glib::ControlFlow::Continue }
         });
     }
@@ -2299,6 +2361,9 @@ impl Chat {
 
     /// Hide the box. An unanswered question from the core is answered with no.
     pub fn close(&self) {
+        if let Some(map) = self.map.borrow().as_ref() {
+            map.keep(); // where its points are, for the next time
+        }
         self.settle_page();
         self.drop_palette();
         self.end_key_entry();
@@ -3544,6 +3609,7 @@ impl Chat {
                         self.add(&self.text_label(&text, "abel-command"));
                     }
                 }
+                self.map_said();
                 self.refresh_page();
             }
             FromCore::Menu(menu) => self.take_menu(menu),
@@ -3629,6 +3695,7 @@ impl Chat {
                     self.add(&self.text_label(&message, "abel-error"));
                 }
                 self.page_said.replace(message.chars().take(200).collect());
+                self.map_said();
                 self.change_answered(false, field.as_deref(), &code); // the change that waited for this did not go through
                 // The page shows what is really so, and why nothing changed. Not when asking for the
                 // page is what failed: asking again would go round for ever.
@@ -3689,6 +3756,14 @@ impl Chat {
             FromCore::Teach(ws) => {
                 self.teach.replace(Some(ws));
                 self.draw_teach();
+                if self.map_on() {
+                    self.send(&ToCore::MapGet); // something about a course changed: the map follows
+                }
+            }
+            FromCore::Map(part) => {
+                if let Some(map) = self.map.borrow().as_ref() {
+                    map.part(part);
+                }
             }
             FromCore::TeachPiece { session, text } => {
                 if self.tab.get() == Tab::Courses {

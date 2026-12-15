@@ -1,6 +1,6 @@
 # IPC protocol: avatar ↔ core
 
-Version 16. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
+Version 17. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
 user typed or clicked. They talk over a Unix socket.
 
 - **Socket:** `$XDG_RUNTIME_DIR/abel.sock`, created by the core with mode 600. Start the core with
@@ -463,6 +463,23 @@ Core → avatar, while she writes a turn:
 
 The whole turn so far, a few times a second: shown in place, never logged. The workspace follows when the
 turn is complete.
+
+**The knowledge map** (version 17). Avatar to core, main socket only: `{"type": "map_get"}`. The core
+answers with one `map` message for each course (`at` of `of`; `of` 0 and `course` null when there is none):
+
+```json
+{"type": "map", "at": 1, "of": 2, "problem": "", "course": {"id": 3, "title": "Algorithms", "open": true, "units": false,
+  "steps": [{"key": "merge", "parent": "", "title": "Merge sort", "state": "checked", "stamp": "2026-12-14", "needs": ["split"],
+             "places": [{"file": "week1.md", "heading": "Merge sort"}]}],
+  "records": [{"id": 7, "step": "merge", "kind": "proposition", "text": "Merging keeps both halves sorted.", "repaired": false,
+               "day": "2026-12-14", "members": []},
+              {"id": 9, "step": "merge", "kind": "chain", "text": "Why merge sort is n log n", "repaired": false,
+               "day": "2026-12-14", "members": [7, 8]}]}}
+```
+
+Reading only and shown only. It carries titles, states, days and the records' own short texts, never the
+material. A `chain` is a line of reasoning: `members` are the ids of the statements it links, the base first.
+`needs` are step keys: the steps this one builds on. The owner's own marks (`owner` records) are left out.
 
 ## Notices
 

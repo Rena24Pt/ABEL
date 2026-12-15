@@ -348,6 +348,31 @@ sections above, this section holds.
   only", the line in the chat's top bar, voice answers, attached images, an exam date, the search field over
   sessions.
 
+## The knowledge map (2026-12-14, in progress)
+
+One map across every course: steps and the records kept about them as points, grouped by unit, with arrows
+from what comes first to what builds on it. Built so far, in the core:
+
+- **Chains of reasoning** are a record kind of their own: `lesson_note.chain` names the statements of that
+  check as one line of reasoning, in the order given; the core keeps it only when at least two of them are
+  real statements of that step. Forgetting a statement takes it out of its chain; a chain of one goes.
+- **`map_get` / `map`** (protocol 17): one message for each course, reading only, without the material.
+- **A step of the owner's choice:** `/course lesson STEP` and `/course practice STEP` (the map's "Continue
+  here" and "Practice this"). A lesson is refused when the step builds on steps that are not behind the
+  owner, and names them; practice takes only a checked step.
+
+In the avatar (`map.rs` for the rules, `map_view.rs` for the drawing): one cairo drawing, no web view. A
+force layout stepped a frame at a time until it is still, then nothing is worked out; glows drawn small and
+stretched; pan, zoom about the pointer, drag a point; an arrowhead on every link with a direction (a step
+to the step that builds on it, a statement to the next of its chain); search that dims the rest and glides
+to what was found; the courses list (one can be shown alone) and the chains list (a picked chain is lit and
+its statements numbered, the base first); the panel of the chosen point with its buttons, each a `/course`
+command of the open course. Where the points are is kept in `map.json` beside her small state file. It is
+reached from the workspace's sidebar and the list of courses ("Knowledge map").
+
+Still to build: the mini-map in the lesson's plan column. Not possible yet: opening a place in the notes
+from the map, because a course keeps a file's name and text, not where it came from.
+
 ## Not in this design
 
 - Spaced repetition by a fixed schedule (practice simply prefers what was checked longest ago).

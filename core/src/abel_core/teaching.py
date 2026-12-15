@@ -47,6 +47,7 @@ class LessonNote(BaseModel):
     confusion: str = Field(default="", max_length=1000)
     back_to: str = Field(default="", max_length=80)
     records: list[str] = Field(default_factory=list, max_length=8)
+    chain: str = Field(default="", max_length=300)
 
 
 class MeasureNote(BaseModel):
@@ -88,6 +89,7 @@ LESSON_TOOL = _tool("lesson_note", "Report how the learner's answer to the check
     "confusion": {"type": "string", "description": "for confused: the wrong idea they hold, in one sentence"},
     "back_to": {"type": "string", "description": "for confused: the id of the needed step the confusion points to, or empty"},
     "records": {"type": "array", "maxItems": 3, "items": {"type": "string"}, "description": "for understood: up to three plain statements they showed they understand"},
+    "chain": {"type": "string", "description": "for understood, ONLY when the statements in `records` build on each other in that order (the first is the base of the second, and so on): a short name for that line of reasoning, like 'Why a ticket can be trusted'. Otherwise leave it out"},
 }, ["outcome", "say"])  # fmt: skip
 MEASURE_TOOL = _tool("measure_note", "Report how well the learner answered the question.", {
     "outcome": {"type": "string", "enum": ["well", "partly", "not"]},
@@ -161,12 +163,15 @@ class Teacher:
 
     # --- what the owner does ------------------------------------------------------------------------------
 
-    def start(self, agent: Any, course: Course, kind: str) -> int:
+    def start(self, agent: Any, course: Course, kind: str, at: str = "") -> int:
         """A session of this course: measuring, a lesson, or practice. One of a kind is open at a
-        time: while one is, it is opened again, and a new one starts only after it ended."""
+        time: while one is, it is opened again, and a new one starts only after it ended. ``at``:
+        the step the owner chose for a lesson or for practice (a new session, so an open one is ended first)."""
         self.resumed = False
         for one in self.courses.sessions(course.id):
             if one.kind == kind and not one.ended:
+                if at:
+                    raise CourseError("exists", f"A {'lesson' if kind == 'lesson' else 'practice'} is still open: end it first, then start at this step.")
                 self.opened, self.resumed = one.id, True
                 return one.id
         self._free()
@@ -178,7 +183,11 @@ class Teacher:
         state: dict[str, Any] = {"todo": "", "awaiting": "", "phase": "", "step": "", "count": 0}
         if kind == "lesson":
             self._close_units(course.id)
-            found = lessons.next_step(self.courses.steps(course.id, None), units)
+            found = lessons.step_at(self.courses.steps(course.id, None), units, at) if at else lessons.next_step(self.courses.steps(course.id, None), units)
+            if at and found.kind == "done":
+                raise CourseError("not_found", "The plan has no such step.")
+            if at and found.kind == "blocked":
+                raise CourseError("not_found", "This step builds on what is not behind you yet: " + "; ".join(found.waits[:4]) + ". Those come first (or mark them as known).")
             if found.kind == "done":
                 raise CourseError("not_found", "Every step of the plan is behind you. Practice keeps it fresh.")
             if found.kind == "plan":
@@ -187,6 +196,8 @@ class Teacher:
                 raise CourseError("not_found", "Nothing can be taught right now: the steps that are left wait for others.")
             title = found.step.title
         elif kind == "practice":
+            if at and lessons.can_practise(every, units, at) is None:
+                raise CourseError("not_found", "Practice is for a step that was checked in a lesson: this one is not yet.")
             if lessons.practice_pick(every, self.courses.records(course.id), units) is None:
                 raise CourseError("not_found", "Nothing is checked yet: practice comes after the first lessons.")
             title = TITLES[kind]
@@ -202,7 +213,7 @@ class Teacher:
         if kind == "lesson":
             self._begin(course, state, number, found.step, found.unit)
         elif kind == "practice":
-            state["todo"] = "problem"
+            state["todo"], state["wanted"] = "problem", at
         else:
             state["todo"], state["measure"] = "measure", Measure().as_dict()
         self.courses.save_session(number, state, "Starting")
@@ -363,6 +374,11 @@ class Teacher:
             self.courses.set_state(course, step.key, "checked", store.today())
             self.courses.repaired(course, step.key)
             kept = sum(self._record(course, step.key, "proposition", text) for text in note.records[:3])
+            if note.chain.strip():  # the statements of this check, in the order she gave them, as one line of reasoning
+                by_text = {record.text: record.id for record in self.courses.records(course) if record.step == step.key and record.kind == "proposition"}
+                linked = [by_text[text] for text in (store._line(one, store.MAX_RECORD) for one in note.records[:3]) if text in by_text]
+                if self.courses.add_chain(course, step.key, note.chain, linked):
+                    self._log("course_record", course=course, kind="chain", length=len(linked))
             self.courses.add_turn(number, "note", "understood", "Checked." + (f" {kept} kept on record." if kept else ""))
             self._close_units(course)
             state.update(awaiting="next", todo="", phase="done")
@@ -564,7 +580,8 @@ class Teacher:
             self.courses.add_turn(number, "note", "step", next(one.title for one in steps if one.key == key))
             self._save(number, state)  # chosen once: a turn that is tried again asks about the same step
         elif todo == "problem":
-            step = lessons.practice_pick(steps, self.courses.records(course.id), _units(course), str(state.get("practised", "")))
+            wanted = str(state.pop("wanted", "") or "")  # the step the owner chose, for the first problem
+            step = (lessons.can_practise(steps, _units(course), wanted) if wanted else None) or lessons.practice_pick(steps, self.courses.records(course.id), _units(course), str(state.get("practised", "")))  # fmt: skip
             if step is None:
                 self.courses.add_turn(number, "note", "end", "Nothing is left to practise.")
                 self.courses.save_session(number, state | {"todo": "", "awaiting": ""}, "Finished", ended=True)
