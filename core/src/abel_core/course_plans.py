@@ -2,7 +2,7 @@
 
 The owner starts it (``/course plan``, ``/course unit KEY``); it runs beside the conversation because a
 plan from a large outline takes a minute or two. What comes back is a *proposal*: nothing is kept
-until the owner accepts it. Only the local brain plans for now.
+until the owner accepts it. Which brain plans is the course's teacher (`teachers.py`).
 """
 
 from __future__ import annotations

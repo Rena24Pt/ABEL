@@ -903,7 +903,8 @@ class IpcServer:
             for part in course_view.map_parts(self.agent):
                 link.send(part)
         except Exception:
-            link.send(_error("internal_error", "The map could not be read."))
+            # Not as an error: to one of those the page is asked for again, and this would go round.
+            link.send({"type": "map", "at": 0, "of": 0, "course": None, "problem": "The map could not be read."})
 
     def _model_context(self) -> int | None:
         """The loaded model's context size in tokens, asked from the model server now and then."""

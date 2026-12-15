@@ -10,7 +10,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from abel_core import course_files, course_plans, lessons, material, teaching
+from abel_core import course_files, course_plans, lessons, material, teachers, teaching
 from abel_core import courses as store
 from abel_core.courses import CourseError, Step
 from abel_core.material import MaterialError
@@ -110,7 +110,8 @@ def workspace(agent: Any) -> dict[str, Any]:
         "elapsed": int(time.monotonic() - desk.since) if desk.working else 0,
         "failed": {"unit": desk.failed[1], "why": clean(desk.problem, 300)} if desk.failed and desk.failed[0] == course.id and not desk.working else None,
         "progress": progress(agent) if desk.working and desk.working[0] == course.id else None,
-        "draft": proposed, "teacher": "local",
+        "draft": proposed, "teacher": clean(course.teacher, 40) or "local", "plan_only": course.plan_only,
+        "teachers": [] if course.local_only else [brain.name for brain in teachers.offered(agent)],
         # What measuring found, beside what lessons checked: both are progress, and they are not the same.
         "measured": sum(1 for unit in units if unit["state"] in ("to teach", "known", "assumed")),
         "checked": sum(1 for unit in units if unit["state"] == "checked"),
@@ -129,7 +130,7 @@ def workspace(agent: Any) -> dict[str, Any]:
     out["open"]["can_practise"] = lessons.practice_pick(every, desk.courses.records(course.id), large) is not None
     out["open"]["can_measure"] = bool(every) and lessons.measure_next(every, lessons.Measure()) is not None
     out["open"]["sessions"] = [{"id": s.id, "kind": s.kind, "title": clean(s.title, 100), "status": clean(_status(teacher, s), 100), "when": s.updated, "ended": s.ended}
-                               for s in desk.courses.sessions(course.id)[:60]]  # fmt: skip
+                               for s in desk.courses.sessions(course.id)]  # fmt: skip
     out["open"]["lesson"] = on_screen
     return out
 
@@ -271,7 +272,7 @@ def map_parts(agent: Any) -> list[dict[str, Any]]:
     nothing of the material itself: titles, states, days and the records' own short texts."""
     desk = course_plans.for_agent(agent)
     try:
-        found = desk.courses.all()[:MAP_COURSES]
+        found = sorted(desk.courses.all(), key=lambda course: course.id)[:MAP_COURSES]  # one order for good: a course's place and colour come from it
     except CourseError as exc:
         return [{"type": "map", "at": 0, "of": 0, "course": None, "problem": clean(str(exc), 300)}]
     if not found:
@@ -281,7 +282,7 @@ def map_parts(agent: Any) -> list[dict[str, Any]]:
         try:
             steps = desk.courses.steps(course.id, None)[:MAP_STEPS]
             records = desk.courses.records(course.id)
-        except CourseError:
+        except (CourseError, ValueError):  # a damaged course is shown empty, and the others as they are
             steps, records = [], []
         keys = {step.key for step in steps}
         linked = _linked(desk.courses, course.id)

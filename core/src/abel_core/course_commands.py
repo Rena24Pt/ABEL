@@ -8,13 +8,13 @@ from typing import Any, TextIO
 
 from pathlib import Path
 
-from abel_core import course_files, course_plans, material, teaching
+from abel_core import course_files, course_plans, material, teachers, teaching
 from abel_core import courses as store
 from abel_core.courses import CourseError
 from abel_core.material import MaterialError
 from abel_core.text import sanitize
 
-USAGE = ("Usage: /course | new [--pt] TITLE | GOAL | open N | close | goal TEXT | language en|pt | predict on|off | add PATH | remove N | "
+USAGE = ("Usage: /course | new [--pt] TITLE | GOAL | open N | close | goal TEXT | language en|pt | predict on|off | teacher local|NAME [plan] | add PATH | remove N | "
          "plan | unit STEP | accept | discard | export FOLDER | import FILE | delete N | measure | lesson | practice | stop | leave | session N | drop N | "
          "earlier | answer TEXT | dontknow | go | next | skip | known | nopredict | hint | right | wrong | retry | forget RECORD | mark STEP known|teach")  # fmt: skip
 
@@ -97,6 +97,9 @@ def run(agent: Any, line: str, out: TextIO) -> None:
         elif verb == "predict" and rest in ("on", "off"):
             courses.change(desk.current().id, predict=rest == "on")
             print("Lessons start each step with a prediction." if rest == "on" else "Lessons start each step at the explanation.", file=out)
+        elif verb == "teacher" and (rest.split()[1:] in ([], ["plan"])) and rest:
+            desk.said = teachers.choose(agent, courses, desk.current(), rest.split()[0], len(rest.split()) == 2, teaching.for_desk(desk).asked)
+            print(desk.said, file=out)
         elif verb == "add" and rest:
             course = desk.current()
             try:
@@ -106,7 +109,7 @@ def run(agent: Any, line: str, out: TextIO) -> None:
             if len(place) != 1:
                 raise CourseError("bad_text", "Give one file or folder; put a path with spaces in quotes.")
             try:
-                reads, left = material.gather(agent.policy, place[0], courses.room(course.id))
+                reads, left = material.gather(agent.policy, place[0])  # files already here count for nothing: ``add`` keeps to the room there is
             except MaterialError as exc:
                 log("course_add", course=course.id, outcome=exc.code)
                 raise CourseError(exc.code, str(exc)) from None
@@ -121,7 +124,7 @@ def run(agent: Any, line: str, out: TextIO) -> None:
             for reason in left[:12]:
                 print(f"  {sanitize(reason)[:160]}", file=out)
             if any(read.local_only for read in reads):
-                print("Some of it is from a local-only folder: this course stays with the local brain.", file=out)
+                print("Some of it is from a local-only folder: this course stays with the local brain." + (f" {course.teacher} is not sent anything of it any more: give it back to the local brain in its overview." if course.teacher else ""), file=out)
         elif verb == "remove" and rest:
             name = courses.remove(desk.current().id, _number(rest))
             print(f"{sanitize(name)} is out of the course.", file=out)
@@ -134,11 +137,13 @@ def run(agent: Any, line: str, out: TextIO) -> None:
                     raise CourseError("not_found", "The plan has no such unit.")
             elif rest:
                 raise CourseError("bad_text", USAGE)
-            if getattr(agent, "off_machine", False):
-                raise CourseError("bad_text", "For now a plan is made by the local brain: switch to it first (/brain).")
-            if getattr(getattr(agent, "rest", None), "active", False):
-                raise CourseError("bad_text", "I am resting, and a plan needs the local model: /rest off first.")
-            desk.start(agent.llm, course, unit, course_plans.loader(agent))
+            if desk.working is not None:  # said before anything is asked
+                raise CourseError("exists", "A plan is being made already.")
+            away = teachers.allow(agent, courses, course, "plan", teaching.for_desk(desk).asked)
+            if away is not None:
+                desk.start(teachers.Away(agent, courses, course.id, away, "plan"), course, unit)
+            else:
+                desk.start(agent.llm, course, unit, course_plans.loader(agent))
             print("Working on the plan: with a lot of material it takes a minute or two. It is shown in the Teach section (or with /course) to accept.", file=out)
             desk.said = ""
         elif verb == "accept" and not rest:
@@ -150,7 +155,7 @@ def run(agent: Any, line: str, out: TextIO) -> None:
             print("The proposed plan is thrown away." if desk.drop() else "There is no proposed plan.", file=out)
         elif verb in ("measure", "lesson", "practice") and (not rest or verb != "measure"):
             teacher = teaching.for_desk(desk)
-            teacher.start(agent, desk.current(), verb, rest.strip().casefold()[:80])
+            teacher.start(agent, desk.current(), verb, rest.strip().casefold()[:120])
             if teacher.resumed:
                 print({"measure": "Back in the measuring that is still open.", "lesson": "Back in the lesson that is still open.",
                        "practice": "Back in the practice that is still open."}[verb] + " End it to start a new one.", file=out)  # fmt: skip
@@ -179,8 +184,7 @@ def run(agent: Any, line: str, out: TextIO) -> None:
                 teacher.open(session.id)
                 print(f"Opened: {sanitize(session.title)}.", file=out)
             else:
-                if teacher.working and teacher.working[0] == session.id:
-                    teacher.stop(session.id)
+                teacher.stop(session.id)  # a turn at work is dropped, and the step is left as a stopped lesson leaves it
                 courses.delete_session(session.id)
                 teacher.opened = None if teacher.opened == session.id else teacher.opened
                 log("lesson_drop", course=session.course)
@@ -211,7 +215,7 @@ def run(agent: Any, line: str, out: TextIO) -> None:
                 raise CourseError("not_kept", f"{shown} was added before a course kept where its files came from. Add its folder again (Add folder): nothing is read twice, and its places open after that.")
             try:
                 real = agent.policy.check_read(source)
-                usable = real.is_file()
+                usable = real.is_file() and material.usable(real)  # what it is now: a link may have been put in its place
             except PathDenied:
                 log("course_place", course=course_id, outcome="denied")
                 raise CourseError("denied", f"{shown} is now in a place I may not read.") from None

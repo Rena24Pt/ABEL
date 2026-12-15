@@ -573,7 +573,7 @@ be repaired.
 
 **A step of your choice.** `/course lesson STEP` starts a lesson at that step, when the steps it builds on
 are behind you (she names them when they are not); `/course practice STEP` practises a step that was checked.
-An open lesson or practice is ended first.
+End an open lesson or practice first: she refuses until you did.
 
 **Chains.** When the statements of a check build on each other, she keeps them as a chain of reasoning under
 a short name, the base first. Forgetting a statement takes it out of its chain.
@@ -585,6 +585,15 @@ first line; "Show earlier" loads the older part of a long one.
 **Records.** What you showed you understand, and what confused you, is kept as short plain statements on
 the step: select a step in the plan to read them, forget one, or mark the step yourself. Sessions and
 records stay on this machine, in her own store; the log keeps counts, never their text.
+
+**Who teaches.** The brain on this machine, unless you choose another under "How it is taught": one of your
+cloud brains for everything, or for the plans only (`/course teacher NAME`, `/course teacher NAME plan`,
+`/course teacher local`). A card says what it will be sent before anything goes; after that it asks as often
+as that brain's profile says (`ask`): for each plan and each session, once since ABEL started, or never. Your
+records stay here. A course with local-only material cannot be given away, and its teacher is checked again at
+every turn. The budget holds as for any cloud request.
+
+**Finding a session.** The field over the sessions narrows the list as you type: a title, a day, "practice".
 
 **Start one.** `/course new TITLE | GOAL`, for example `/course new Kerberos | Explain how a login works
 without the password crossing the network`. Put `--pt` before the title for a course in Portuguese
@@ -598,7 +607,7 @@ file does not reach the course until you remove and add it again. A private plac
 files) is never read. Material from a local-only folder marks the course local-only: it stays with the
 local brain. Without material a course is taught from the model's own knowledge, and the page says so.
 
-**The plan.** `/course plan` has the local brain propose the steps: each with a line on why the goal
+**The plan.** `/course plan` has the course's teacher propose the steps: each with a line on why the goal
 needs it, the steps it needs first, and where in your material it is taught. It is made beside the
 conversation (a minute or two with a lot of material) and then waits on the page: nothing is kept until
 `/course accept`; `/course discard` throws it away. The core checks what the model proposes: a step

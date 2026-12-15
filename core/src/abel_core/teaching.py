@@ -19,7 +19,7 @@ from typing import Any, Callable, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from abel_core import courses as store
-from abel_core import lessons
+from abel_core import lessons, teachers
 from abel_core.courses import Course, CourseError, Courses, Session, Step
 from abel_core.lessons import Measure
 
@@ -151,6 +151,7 @@ class Teacher:
     tell: Callable[[], None] | None = None  # the workspace changed
     live: Callable[[int, str], None] | None = None  # more of the turn's text has arrived
     log: Callable[..., Any] | None = None
+    asked: set[str] = field(default_factory=set)  # brains elsewhere the owner said yes to since she started (teachers.py)
     resumed: bool = False  # the last start opened a session that was still open
     shown: dict[int, int] = field(default_factory=dict)  # session -> how many of its turns the page gets
     _thread: threading.Thread | None = field(default=None, repr=False)
@@ -175,7 +176,6 @@ class Teacher:
                 self.opened, self.resumed = one.id, True
                 return one.id
         self._free()
-        _may_teach(agent)
         every = self.courses.steps(course.id, None)
         if not every:
             raise CourseError("not_found", "This course has no plan yet: a plan comes first.")
@@ -207,7 +207,10 @@ class Teacher:
             title = TITLES[kind]
         else:
             raise CourseError("bad_text", "That is not a kind of session.")
+        away = teachers.allow(agent, self.courses, course, "teach", self.asked)  # last: nothing is asked for a session that cannot start
         number = self.courses.new_session(course.id, kind, title)
+        if away is not None:
+            self.asked.add(teachers.granted(away, number))
         self.opened, self.failed = number, None
         self._log("lesson_start", course=course.id, kind=kind)
         if kind == "lesson":
@@ -245,6 +248,9 @@ class Teacher:
         if session.kind == "measure":
             self._finish_measure(session.course, number, state, stopped=True)
             return
+        # A finished step the owner chose to go over again is as finished as it was, when nothing was decided.
+        if state.get("was") and any(one.key == state.get("step") and one.state == "teaching" for one in self.courses.steps(session.course, None)):
+            self.courses.set_state(session.course, str(state["step"]), str(state["was"]))
         state["todo"], state["awaiting"] = "", ""
         self.courses.save_session(number, state, "Stopped", ended=True)
 
@@ -261,7 +267,7 @@ class Teacher:
         awaiting = state.get("awaiting")
         if awaiting not in ("answer", "go"):
             raise CourseError("bad_text", "She is not waiting for an answer right now.")
-        _may_teach(agent)
+        teachers.allow(agent, self.courses, self.courses.get(session.course), "teach", self.asked, number)
         self.courses.add_turn(number, "you", "answer" if awaiting == "answer" else "question", text)
         state["awaiting"] = ""
         if awaiting == "go":
@@ -295,6 +301,8 @@ class Teacher:
         state = dict(session.state)
         course = self.courses.get(session.course)
         awaiting, phase = state.get("awaiting"), state.get("phase")
+        if verb not in ("right", "wrong") and teachers.brain_for(agent, course, "teach") is not None:  # before anything is changed
+            teachers.allow(agent, self.courses, course, "teach", self.asked, number)
         if verb == "again":  # a turn that failed, or one that was cut off (she was restarted in the middle of it)
             if not state.get("todo"):
                 raise CourseError("bad_text", "Nothing failed that could be tried again.")
@@ -326,7 +334,7 @@ class Teacher:
             raise CourseError("bad_text", "That cannot be done at this point of the session.")
         self._save(number, state)
         if state.get("todo") and not self.courses.session(number).ended:
-            _may_teach(agent)
+            teachers.allow(agent, self.courses, course, "teach", self.asked, number)
             self._go(agent, number)
         elif self.tell is not None:
             self.tell()
@@ -334,7 +342,7 @@ class Teacher:
     # --- the rules, applied -------------------------------------------------------------------------------
 
     def _begin(self, course: Course, state: dict[str, Any], number: int, step: Step, unit: Step | None) -> None:
-        state.update(step=step.key, unit=unit.key if unit else "", tries=0, last=None, awaiting="", from_turn=self.courses.last_turn(number),
+        state.update(step=step.key, unit=unit.key if unit else "", was=step.state if step.state in store.DONE else "", tries=0, last=None, awaiting="", from_turn=self.courses.last_turn(number),
                      phase="predict" if course.predict else "explain", todo="predict" if course.predict else "explain")  # fmt: skip
         self.courses.set_state(course.id, step.key, "teaching")
         self.courses.add_turn(number, "note", "step", step.title)
@@ -405,7 +413,7 @@ class Teacher:
         # What this judgement wrote down, so that the owner's "that was wrong" can take it back.
         now = self.courses.records(course)
         state["last"] = {"step": step.key, "outcome": does, "before": before, "kind": "lesson",
-                         "kept": [record.id for record in now if record.id not in had and record.kind == "proposition"],
+                         "kept": [record.id for record in now if record.id not in had and record.kind in ("proposition", "chain")],
                          "repaired": [record.id for record in now if record.kind == "confusion" and record.repaired and record.id in had and not had[record.id].repaired]}  # fmt: skip
         self._log("lesson_check", course=course, outcome=does)
         self.courses.save_session(number, state, status)
@@ -527,8 +535,11 @@ class Teacher:
         """Do what the session has to do next, beside the conversation, until it waits for the owner."""
         from abel_core import course_plans  # noqa: PLC0415
 
-        load = course_plans.loader(agent)
-        llm, address = agent.llm, getattr(agent.policy, "address", None) or "Creator"
+        course = self.courses.get(self.courses.session(number).course)
+        away = teachers.brain_for(agent, course, "teach")
+        load = None if away is not None else course_plans.loader(agent)
+        llm = agent.llm if away is None else teachers.Away(agent, self.courses, course.id, away, "teach")
+        address = getattr(agent.policy, "address", None) or "Creator"
         with self._lock:
             self._run += 1
             run = self._run
@@ -546,7 +557,8 @@ class Teacher:
                     todo = str(state.get("todo") or "")
                     if not todo or session.ended:
                         break
-                    _may_teach(agent)  # every round: rest mode may have begun since the last one
+                    if away is None:  # (one elsewhere is checked as each turn is sent)
+                        teachers.local_ready(agent, "teach")  # every round: rest mode may have begun since the last one
                     with self._lock:
                         if run != self._run:
                             return
@@ -724,13 +736,6 @@ def _back_words(step: Step, steps: list[Step]) -> str:
     by_key = {one.key: one for one in steps}
     needs = [f"{need.rsplit('.', 1)[-1]} ({by_key[need].title})" for need in step.needs if need in by_key]
     return ", and in `back_to` the id of the needed step it points to, if it is one of: " + "; ".join(needs) if needs else ""
-
-
-def _may_teach(agent: Any) -> None:
-    if getattr(agent, "off_machine", False):
-        raise CourseError("bad_text", "For now the local brain teaches: switch to it first (/brain).")
-    if getattr(getattr(agent, "rest", None), "active", False):
-        raise CourseError("bad_text", "I am resting, and a lesson needs the local model: /rest off first.")
 
 
 def for_desk(desk: Any) -> Teacher:

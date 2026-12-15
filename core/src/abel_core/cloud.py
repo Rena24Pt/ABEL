@@ -617,7 +617,8 @@ class CloudService:
         ]
         return "Send this task to the cloud?", details
 
-    def execute(self, request: CloudRequest, request_id: str | None = None) -> CloudResult:
+    def execute(self, request: CloudRequest, request_id: str | None = None, keep: bool = True) -> CloudResult:
+        """``keep=False``: a run of its own, which the next request to that brain neither continues nor counts as asked for."""
         if request.mode == FULL:
             # Every step of the run goes through the user (``approver``) and into the audit log.
             def log(event: str, **fields: Any) -> None:
@@ -648,9 +649,9 @@ class CloudService:
             tokens_out=result.tokens_out,
             answer_chars=len(result.text),
         )
-        if result.ok and result.session_id:
+        if keep and result.ok and result.session_id:
             self._sessions[self._session_key(request)] = result.session_id
-        if request.brain is not None:
+        if keep and request.brain is not None:
             self._asked.add(request.brain)  # it ran: the user said yes, or the profile did
         return result
 

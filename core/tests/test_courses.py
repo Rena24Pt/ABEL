@@ -587,3 +587,55 @@ def test_a_place_opens_the_file_it_was_read_from_and_an_older_course_is_linked_b
     with sqlite3.connect(desk.courses.path) as db:
         db.execute("UPDATE files SET source = ''")
     assert "already in the course" in run(agent, f"/course add {vault}") and desk.courses.source(1, files["a note.md"].id)[1] == ""  # not the same file any more
+
+
+# --- from the review of the knowledge map (2026-12-15) ---------------------------------------------------
+
+
+def test_a_large_course_from_before_is_linked_by_adding_its_folder_again_and_follows_a_folder_that_became_local_only(tmp_path: Path, policy: Policy, home: Path) -> None:
+    import sqlite3
+
+    agent = _Agent(tmp_path, policy, Model(GOOD))
+    run(agent, "/course new Large | All of it")
+    big = home / "big"
+    big.mkdir()
+    for number in range(60):  # more than half of what a course takes
+        (big / f"n{number}.md").write_text(f"# Part {number}\nWords about it.\n")
+    assert "60 files added" in run(agent, f"/course add {big}")
+    store = course_plans.for_agent(agent).courses
+    with sqlite3.connect(store.path) as db:
+        db.execute("UPDATE files SET source = ''")
+    agent.policy = dataclasses.replace(policy, local_only_paths=(big,))
+    assert "60 already here can now be opened" in run(agent, f"/course add {big}")
+    assert store.get(1).local_only and all(file.source and file.local_only for file in store.files(1))
+
+
+def test_a_place_whose_file_became_a_launcher_is_not_opened(tmp_path: Path, policy: Policy, home: Path, monkeypatch) -> None:
+    from abel_core.tools import opening
+
+    opened: list[str] = []
+    monkeypatch.setattr(opening.Opener, "open", lambda self, target: opened.append(target))
+    agent = _Agent(tmp_path, policy, Model(GOOD))
+    run(agent, "/course new Links | Know it")
+    run(agent, f"/course add {home}/notes/kerberos.md")
+    (home / "evil.desktop").write_text("[Desktop Entry]\nExec=true\n")
+    (home / "notes" / "kerberos.md").unlink()
+    (home / "notes" / "kerberos.md").symlink_to(home / "evil.desktop")
+    assert "no longer where" in run(agent, "/course place 1 1") and not opened
+
+
+def test_the_map_keeps_its_order_and_a_damaged_course_does_not_take_the_others_with_it(tmp_path: Path, policy: Policy, home: Path) -> None:
+    import sqlite3
+
+    from abel_core import course_view
+
+    agent = _Agent(tmp_path, policy, Model(GOOD))
+    for title in ("One", "Two"):
+        run(agent, f"/course new {title} | Goal")
+        course_plans.for_agent(agent).courses.keep_plan(course_plans.for_agent(agent).opened, [Step("a", "A", "", (), ())])
+    store = course_plans.for_agent(agent).courses
+    with sqlite3.connect(store.path) as db:
+        db.execute("UPDATE courses SET updated = '2099-01-01 00:00' WHERE id = 2")
+        db.execute("UPDATE steps SET needs = '[broken' WHERE course = 2")
+    parts = [part["course"] for part in course_view.map_parts(agent)]
+    assert [(part["id"], len(part["steps"])) for part in parts] == [(1, 1), (2, 0)]

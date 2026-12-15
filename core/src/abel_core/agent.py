@@ -819,13 +819,7 @@ class Agent:
             self._context_tokens = reply.prompt_tokens + (reply.completion_tokens or 0)
         cost: dict[str, Any] = {}
         if self._priced:
-            prompt, completion, estimated = reply.prompt_tokens, reply.completion_tokens, False
-            if prompt is None or completion is None:
-                # The server did not say: count from the text, generously, never as free.
-                prompt = len(json.dumps(messages, ensure_ascii=False)) // 3 + 1
-                completion = len(reply.content or "") // 3 + sum(len(c.arguments) for c in reply.tool_calls) // 3 + 1
-                estimated = True
-            spent = (prompt * self.brain.usd_per_mtok_in + completion * self.brain.usd_per_mtok_out) / 1_000_000
+            spent, estimated = call_cost(self.brain, messages, reply)
             self._cost += spent
             cost = {"brain": self.brain.name, "cost_usd": spent, "cost_estimated": estimated}
         self.model_reported = reply.model or self.model_reported  # what the backend itself says answered
@@ -865,22 +859,9 @@ class Agent:
         """Before every call to a priced brain: is there budget left today, and for this request?"""
         if not self._priced or self.cloud is None:
             return
-        config = self.cloud.config
-        day_cap = config.budget_per_day_usd
-        if self._day_spent + self._cost >= day_cap:
-            raise _OverBudget(
-                f"Today's budget is used up ({config.money(self._day_spent + self._cost)} of {config.money(day_cap)}), "
-                f"so I did not ask {self.brain.name}. It starts again tomorrow; a brain on this machine costs "
-                "nothing (/brain)."
-            )
-        own = self.brain.budget_per_request
-        cap = config.to_usd(own) if own is not None else config.budget_per_request_usd
-        if self._cost >= cap:
-            raise _OverBudget(
-                f"That request reached its budget of {config.money(cap)} (it has cost about "
-                f"{config.money(self._cost)}), so I stopped. Ask for something more specific, or raise "
-                f"budget_per_request for {self.brain.name}."
-            )
+        why = over_budget(self.brain, self.cloud.config, self._day_spent + self._cost, self._cost)
+        if why:
+            raise _OverBudget(why)
 
     def _finish(
         self, request_id: str, user_text: str, result: ToolResult, tool_calls: int, rounds: int
@@ -991,6 +972,29 @@ def _assistant_message(reply: ChatReply) -> dict[str, Any]:
             for c in reply.tool_calls
         ],
     }
+
+
+def call_cost(brain: Brain, messages: list[dict[str, Any]], reply: ChatReply) -> tuple[float, bool]:
+    """What one call to a priced brain cost, in US dollars, and whether that is an estimate."""
+    prompt, completion, estimated = reply.prompt_tokens, reply.completion_tokens, False
+    if prompt is None or completion is None:
+        # The server did not say: count from the text, generously, never as free.
+        prompt = len(json.dumps(messages, ensure_ascii=False)) // 3 + 1
+        completion = len(reply.content or "") // 3 + sum(len(c.arguments) for c in reply.tool_calls) // 3 + 1
+        estimated = True
+    return (prompt * brain.usd_per_mtok_in + completion * brain.usd_per_mtok_out) / 1_000_000, estimated
+
+
+def over_budget(brain: Brain, config: Any, today: float, request: float) -> str:
+    """Why a priced brain may not be asked (again); empty when it may. ``today`` and ``request``: spent so far, in dollars."""
+    if today >= config.budget_per_day_usd:
+        return (f"Today's budget is used up ({config.money(today)} of {config.money(config.budget_per_day_usd)}), "
+                f"so I did not ask {brain.name}. It starts again tomorrow; a brain on this machine costs nothing (/brain).")  # fmt: skip
+    cap = config.to_usd(brain.budget_per_request) if brain.budget_per_request is not None else config.budget_per_request_usd
+    if request >= cap:
+        return (f"That request reached its budget of {config.money(cap)} (it has cost about {config.money(request)}), so I stopped. "
+                f"Ask for something more specific, or raise budget_per_request for {brain.name}.")  # fmt: skip
+    return ""
 
 
 class _OverBudget(Exception):

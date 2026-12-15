@@ -443,6 +443,9 @@ Added since, without a new version number (a client that does not know them lose
 
 - on the open course, `measured` and `checked`: how many of the plan's own steps measuring has decided, and
   how many a lesson has checked;
+- on the open course, `teacher` (`local` or the name of a brain elsewhere), `plan_only` (that brain makes the
+  plans only) and `teachers` (the names it can be given to; empty for a course with local-only material). The
+  choice is sent as `/course teacher NAME [plan]`, and the core asks first;
 - on `lesson`, `measure` (`{asked, left, decided}` while finding out what is known; `left` is an upper
   estimate) and `summary` (once that has ended: each decided step as `{key, title, found, state, why}`,
   where `found` is what measuring made of it and `state` what the plan says now);
@@ -474,12 +477,15 @@ answers with one `map` message for each course (`at` of `of`; `of` 0 and `course
 ```json
 {"type": "map", "at": 1, "of": 2, "problem": "", "course": {"id": 3, "title": "Algorithms", "open": true, "units": false,
   "steps": [{"key": "merge", "parent": "", "title": "Merge sort", "state": "checked", "stamp": "2026-12-14", "needs": ["split"],
-             "places": [{"file": "week1.md", "heading": "Merge sort"}]}],
+             "places": [{"file": "week1.md", "heading": "Merge sort", "open": 4}]}],
   "records": [{"id": 7, "step": "merge", "kind": "proposition", "text": "Merging keeps both halves sorted.", "repaired": false,
                "day": "2026-12-14", "members": []},
               {"id": 9, "step": "merge", "kind": "chain", "text": "Why merge sort is n log n", "repaired": false,
                "day": "2026-12-14", "members": [7, 8]}]}}
 ```
+
+`problem` says, in words for the owner, that the courses could not be read (`of` is 0 then): the avatar keeps
+the map it has and shows the words. Courses come in the order they were made, so a map keeps its places.
 
 Reading only and shown only. It carries titles, states, days and the records' own short texts, never the
 material. A `chain` is a line of reasoning: `members` are the ids of the statements it links, the base first.

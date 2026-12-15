@@ -876,3 +876,66 @@ def test_the_map_has_every_course_with_its_steps_and_records_and_no_owner_lines(
     nobody = Agent(policy, Scripted())
     nobody._courses = course_plans.Desk(Courses(store.path.parent / "none.db"))
     assert [(part["of"], part["course"]) for part in course_view.map_parts(nobody)] == [(0, None)]
+
+
+# --- from the review of the knowledge map (2026-12-15) ---------------------------------------------------
+
+
+@pytest.mark.parametrize("state", ["checked", "known"])
+def test_going_over_a_finished_step_and_stopping_leaves_it_finished(store: Courses, policy: Policy, state: str) -> None:  # noqa: F811
+    course = course_of(store, states={"keys": state})
+    teacher, agent, _ = teacher_of(store, policy, Scripted())
+    session = teacher.start(agent, course, "lesson", at="keys")
+    teacher.wait()
+    assert states(store, course.id)["keys"] == "teaching"
+    teacher.stop(session)
+    assert states(store, course.id)["keys"] == state and store.steps(course.id)[0].stamp == ("2026-12-01" if state == "checked" else "")
+    # A step that was not finished stays where the lesson had it; and what a check decided is not undone.
+    session = teacher.start(agent, course, "lesson", at="tickets")
+    teacher.wait()
+    teacher.stop(session)
+    assert states(store, course.id)["tickets"] == "teaching"
+    teacher, agent, _ = teacher_of(store, policy, Scripted(notes=[{"outcome": "confused", "say": "No.", "confusion": "Mixed up."}] * 2))
+    session = teacher.start(agent, course, "lesson", at="keys")
+    for does in (lambda: teacher.answer(agent, session, "a guess"), lambda: teacher.act(agent, session, "go"), lambda: teacher.answer(agent, session, "wrong")):
+        teacher.wait()
+        does()
+    teacher.wait()
+    teacher.stop(session)
+    assert states(store, course.id)["keys"] == "to repair"
+
+
+def test_saying_wrong_takes_back_a_chain_of_statements_that_were_there_already(store: Courses, policy: Policy) -> None:  # noqa: F811
+    course = course_of(store, predict=False)
+    for text in ("One.", "Two."):
+        store.add_record(course.id, "keys", "proposition", text)
+    teacher, agent, _ = teacher_of(store, policy, Scripted(notes=[{"outcome": "understood", "say": "Yes.", "records": ["One.", "Two."], "chain": "Why"}]))
+    session = teacher.start(agent, course, "lesson")
+    teacher.wait()
+    teacher.act(agent, session, "go")
+    teacher.wait()
+    teacher.answer(agent, session, "my words")
+    teacher.wait()
+    assert [record.kind for record in store.records(course.id)] == ["proposition", "proposition", "chain"]
+    teacher.act(agent, session, "wrong")
+    assert [record.kind for record in store.records(course.id)] == ["proposition", "proposition", "owner"]
+
+
+def test_the_longest_step_key_can_be_chosen(store: Courses, policy: Policy) -> None:  # noqa: F811
+    unit, step = "u" * 40, "s" * 40
+    course = store.new("Long", "Goal")
+    store.keep_plan(course.id, [Step(unit, "Unit", "", (), ())])
+    store.keep_plan(course.id, [Step(step, "Own", "", (), ())], parent=unit)
+    from types import SimpleNamespace
+
+    from abel_core import course_commands, course_plans
+
+    agent = Agent(policy, Scripted())
+    agent.audit = SimpleNamespace(log=lambda *_a, **_k: None, path=store.path)
+    agent._courses = course_plans.Desk(store, opened=course.id)
+    import io
+
+    out = io.StringIO()
+    course_commands.run(agent, f"/course lesson {unit}.{step}", out)
+    teaching.for_desk(agent._courses).wait()
+    assert "The lesson is starting" in out.getvalue()

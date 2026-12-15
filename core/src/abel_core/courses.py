@@ -214,6 +214,8 @@ class Course:
     files: int = 0
     chars: int = 0
     steps: int = 0
+    teacher: str = ""  # the brain elsewhere the owner gave it to (teachers.py); "": the one on this machine
+    plan_only: bool = False  # that brain makes the plans only
     units: bool | None = None  # whether its plan's own steps are units; None for a plan from before this was kept
 
 
@@ -429,6 +431,9 @@ class Courses:
                 db.execute("ALTER TABLE files ADD COLUMN source TEXT NOT NULL DEFAULT ''")
             if "units" not in [row[1] for row in db.execute("PRAGMA table_info(courses)")]:
                 db.execute("ALTER TABLE courses ADD COLUMN units INTEGER")
+            if "teacher" not in [row[1] for row in db.execute("PRAGMA table_info(courses)")]:
+                db.execute("ALTER TABLE courses ADD COLUMN plan_only INTEGER NOT NULL DEFAULT 0")
+                db.execute("ALTER TABLE courses ADD COLUMN teacher TEXT NOT NULL DEFAULT ''")
             return db
         except (OSError, sqlite3.Error):
             raise CourseError("io_error", "The file of courses could not be opened.") from None
@@ -449,11 +454,11 @@ class Courses:
 
     _LIST = ("SELECT c.id, c.title, c.goal, c.language, c.predict, c.local_only, c.created, c.updated, "
              "(SELECT COUNT(*) FROM files f WHERE f.course = c.id), (SELECT COALESCE(SUM(f.chars), 0) FROM files f WHERE f.course = c.id), "
-             "(SELECT COUNT(*) FROM steps s WHERE s.course = c.id AND s.parent = ''), c.units FROM courses c")  # fmt: skip
+             "(SELECT COUNT(*) FROM steps s WHERE s.course = c.id AND s.parent = ''), c.units, c.teacher, c.plan_only FROM courses c")  # fmt: skip
 
     @staticmethod
     def _course(row: tuple) -> Course:
-        return Course(row[0], row[1], row[2], row[3], bool(row[4]), bool(row[5]), row[6], row[7], row[8], row[9], row[10], None if row[11] is None else bool(row[11]))
+        return Course(row[0], row[1], row[2], row[3], bool(row[4]), bool(row[5]), row[6], row[7], row[8], row[9], row[10], row[12], bool(row[13]), None if row[11] is None else bool(row[11]))
 
     def all(self) -> list[Course]:
         return self._read(lambda db: [self._course(row) for row in db.execute(self._LIST + " ORDER BY c.updated DESC, c.id DESC")], [])
@@ -485,6 +490,9 @@ class Courses:
         """Whether the plan's own steps are units, each taught through steps of its own. Said when a
         plan is kept, so that material added or removed later does not change what the plan is."""
         self._do(lambda db: db.execute("UPDATE courses SET units = ? WHERE id = ?", (int(units), course)))
+
+    def set_teacher(self, course: int, teacher: str, plan_only: bool) -> None:
+        self._do(lambda db: db.execute("UPDATE courses SET teacher = ?, plan_only = ?, updated = ? WHERE id = ?", (teacher, int(plan_only), _now(), course)))
 
     def change(self, course: int, goal: Any = None, language: str | None = None, predict: bool | None = None) -> Course:
         self.get(course)
@@ -571,6 +579,9 @@ class Courses:
                                   (read.source[:MAX_SOURCE], course, read.name[:300], read.chars)).rowcount  # fmt: skip
                 if done:
                     linked.add(read.name)
+                    if read.local_only:  # its folder became local-only since it was added
+                        db.execute("UPDATE files SET local_only = 1 WHERE course = ? AND name = ? COLLATE NOCASE", (course, read.name[:300]))
+                        db.execute("UPDATE courses SET local_only = 1 WHERE id = ?", (course,))
             return linked
 
         return self._do(work)
