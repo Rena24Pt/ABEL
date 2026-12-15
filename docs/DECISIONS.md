@@ -773,3 +773,22 @@ The owner wanted to see their words appear while they speak, inside the listenin
   over a finished step and stopping left it unfinished; a place whose file had become a link to a launcher
   would have been opened. A large course could not be linked to its files by adding its folder again.
 - **The map is laid out from a fixed edge**, in the order the courses were made: a new course moves no other.
+
+## 2026-12-15: App mode, project terminals and the plan (designed, not built)
+
+The design is [`app-mode-design.md`](app-mode-design.md). The owner's choices:
+
+- **A real window beside the overlay**, one process for both. The overlay stays the default at login. The window takes the
+  place of the full-size chat.
+- **Built around projects and their terminals**, shells and agents alike, because the owner loses track of terminals across many
+  projects. Chosen over a chat-first and a plan-first layout.
+- **tmux under it, as a service of its own**, so that terminals outlive a restart of the core. **VTE draws them**, fed by the core:
+  the avatar still starts nothing.
+- **ABEL never sends anything to a shell.** To an agent she sends only a text the owner said yes to in full, and never an answer to its
+  permission question. Her model gets no tool for any of it.
+- **Agent state comes from the hooks, not from reading screens.** A screen is read only when the owner asks, by the local brain, as untrusted text.
+- **Agents work in a git worktree** unless the owner picks the real folder; three at once at most. A worktree is not a sandbox, and
+  hiding ABEL's sockets from an agent stops accidents, not intent: both are said where the owner decides.
+- **A plan with revisions and checked hand-offs.** The owner approves it, hands over each objective, and alone marks one done.
+- **Points replace the mist**, everywhere, drawn with cairo: a loose, wandering cloud when she is calm, which gathers into a sphere
+  with turning layers only while she thinks. Measured: about 2% of one core while it moves at its largest, under 1% calm.
