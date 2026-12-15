@@ -28,7 +28,8 @@ const KEY: f64 = 0.55;
 /// The longest step she takes at once: after a long pause she goes on from where she was.
 const STEP: f64 = 0.2;
 
-const MOVING: Duration = Duration::from_millis(33);
+/// Between two pictures while she moves.
+pub const MOVING: Duration = Duration::from_millis(33);
 const CALM: Duration = Duration::from_millis(100);
 
 const COUNTS: [usize; 4] = [60, 130, 280, 420];
@@ -278,6 +279,10 @@ impl Figure {
     /// Less motion: one standing picture for each state.
     pub fn set_still(&mut self, still: bool) {
         self.still = still;
+    }
+
+    pub fn is_still(&self) -> bool {
+        self.still
     }
 
     /// How strongly the user's voice stands out, 0 to 1. Shown only while she listens.

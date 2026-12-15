@@ -103,6 +103,8 @@ struct Abel {
     /// The microphone was opened and nothing has been heard yet.
     unheard: Cell<bool>,
     trouble: RefCell<Option<glib::SourceId>>,
+    /// She is drifting apart: the overlay is hidden when this ends.
+    leaving: RefCell<Option<glib::SourceId>>,
     /// The desktop's own setting allows animations (read once, before ours is laid over it).
     system_moves: bool,
     /// She is in the chat window too, above the conversation and beside her name; what `orb` is told, they show.
@@ -155,6 +157,7 @@ impl Abel {
             pill: listen::Pill::new(app),
             unheard: Cell::new(false),
             trouble: RefCell::new(None),
+            leaving: RefCell::new(None),
             system_moves,
             _inside: [inside, small],
         });
@@ -217,11 +220,12 @@ impl Abel {
         self.shown.set(now);
         if now.visible && !before.visible {
             self.place();
+            self.orb.arrive();
             self.window.present();
             self.click_through();
             self.chat.watch_for_overlay(true);
         } else if !now.visible && before.visible {
-            self.window.set_visible(false);
+            self.leave();
             self.bubble.hide();
             if self.chat.is_open() && !self.chat.asking() {
                 self.chat.close(); // put away with her (a question still open stays: closing it would be a "no")
@@ -232,6 +236,31 @@ impl Abel {
         if event == Event::Chat {
             self.place_chat();
             self.chat.open(); // the one time she takes the keyboard: the user asked for the line to type in
+        }
+    }
+
+    /// Her points drift apart, then the overlay is hidden.
+    fn leave(self: &Rc<Self>) {
+        let wait = self.orb.leave();
+        if wait.is_zero() {
+            self.window.set_visible(false);
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        let timer = glib::timeout_add_local_once(wait, move || {
+            if let Some(abel) = weak.upgrade() {
+                abel.leaving.take();
+                abel.window.set_visible(false);
+            }
+        });
+        self.leaving.replace(Some(timer));
+    }
+
+    /// If she is still drifting apart, that is over now: she is hidden.
+    fn gone_now(&self) {
+        if let Some(timer) = self.leaving.take() {
+            timer.remove();
+            self.window.set_visible(false);
         }
     }
 
@@ -254,6 +283,7 @@ impl Abel {
     /// Put her in her corner of the monitor in use (while hidden: a surface's monitor is never
     /// changed while it is shown or dragged).
     fn place(&self) {
+        self.gone_now(); // called back while she was leaving: hidden first, so that her monitor may change
         let left = self.remembered.borrow().corner_left;
         if let Some((monitor, size)) = self.monitor() {
             if !self.window.is_visible() {

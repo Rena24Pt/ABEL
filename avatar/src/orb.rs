@@ -8,14 +8,14 @@
 use std::cell::{Cell, RefCell};
 use std::f64::consts::TAU;
 use std::rc::{Rc, Weak};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
 use gtk::{cairo, glib};
 use gtk4 as gtk;
 
 use crate::overlay::{self, Colour};
-use crate::points::{Figure, Presence};
+use crate::points::{ARRIVE, Figure, LEAVE, MOVING, Presence};
 
 pub use crate::points::Mood;
 
@@ -32,6 +32,8 @@ pub struct Orb {
     her: Rc<Her>,
     /// The one picture that is due next; none while she is not on the screen or stands still.
     clock: RefCell<Option<glib::SourceId>>,
+    /// This one is coming (true) or going, since then.
+    began: Cell<Option<(bool, Instant)>>,
 }
 
 impl Her {
@@ -55,6 +57,17 @@ fn passed(last: &Cell<Option<Instant>>, now: Instant) -> f64 {
     last.replace(Some(now)).map_or(0.0, |before| now.duration_since(before).as_secs_f64())
 }
 
+/// Where an orb is in coming or going. Coming ends by itself; gone she stays until she is called again.
+fn presence(began: Option<(bool, Instant)>, now: Instant) -> Presence {
+    let Some((coming, since)) = began else { return Presence::Here };
+    let seconds = now.duration_since(since).as_secs_f64();
+    match coming {
+        true if seconds >= ARRIVE => Presence::Here,
+        true => Presence::Arriving(seconds),
+        false => Presence::Leaving(seconds.min(LEAVE)),
+    }
+}
+
 impl Orb {
     pub fn new(size: i32) -> Rc<Orb> {
         Orb::of(Rc::new(Her::new()), size)
@@ -70,7 +83,7 @@ impl Orb {
         area.set_content_width(size);
         area.set_content_height(size);
         area.set_can_target(false); // she takes no clicks
-        let orb = Rc::new(Orb { area, her, clock: RefCell::new(None) });
+        let orb = Rc::new(Orb { area, her, clock: RefCell::new(None), began: Cell::new(None) });
         orb.her.orbs.borrow_mut().push(Rc::downgrade(&orb));
         let weak = Rc::downgrade(&orb);
         orb.area.set_draw_func(move |_, cr, width, _| {
@@ -126,6 +139,22 @@ impl Orb {
         self.tell(Figure::typed);
     }
 
+    /// This one is about to be shown: its points come together.
+    pub fn arrive(&self) {
+        let still = self.her.figure.borrow().is_still();
+        self.began.set((!still).then(|| (true, Instant::now())));
+    }
+
+    /// This one is about to be hidden: its points drift apart. How long to wait before hiding it.
+    pub fn leave(self: &Rc<Self>) -> Duration {
+        if self.her.figure.borrow().is_still() {
+            return Duration::ZERO;
+        }
+        self.began.set(Some((false, Instant::now())));
+        self.tick();
+        Duration::from_secs_f64(LEAVE)
+    }
+
     /// Tell her something. Every orb of hers draws at once: the clock may be slow, or not running.
     fn tell(&self, what: impl FnOnce(&mut Figure)) {
         self.her.change(Instant::now(), what);
@@ -144,7 +173,9 @@ impl Orb {
         self.stop();
         self.her.move_to(Instant::now());
         self.area.queue_draw();
-        let due = self.her.figure.borrow().pace();
+        let pace = self.her.figure.borrow().pace();
+        let passing = presence(self.began.get(), Instant::now()) != Presence::Here;
+        let due = if passing { Some(MOVING) } else { pace };
         if let Some(due) = due {
             let weak = Rc::downgrade(self);
             let clock = glib::timeout_add_local_once(due, move || {
@@ -160,7 +191,7 @@ impl Orb {
     fn draw(&self, cr: &cairo::Context, width: i32) {
         let (dots, colour) = {
             let figure = self.her.figure.borrow();
-            (figure.dots(width, Presence::Here), figure.colour())
+            (figure.dots(width, presence(self.began.get(), Instant::now())), figure.colour())
         };
         let light = overlay::mixed(colour, (1.0, 1.0, 1.0), 0.8);
         for dot in dots {
@@ -175,7 +206,6 @@ impl Orb {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     #[test]
     fn two_of_her_on_the_screen_do_not_make_her_faster() {
@@ -200,5 +230,14 @@ mod tests {
         told_at_once.change(start + Duration::from_millis(100), Figure::word);
         let picture = |her: &Her| her.figure.borrow().dots(190, Presence::Here);
         assert_eq!(picture(&told_late), picture(&told_at_once));
+    }
+
+    #[test]
+    fn arriving_ends_by_itself_and_leaving_stays_gone() {
+        let start = Instant::now();
+        assert_eq!(presence(None, start), Presence::Here);
+        assert_eq!(presence(Some((true, start)), start + Duration::from_millis(500)), Presence::Arriving(0.5));
+        assert_eq!(presence(Some((true, start)), start + Duration::from_secs(1)), Presence::Here);
+        assert_eq!(presence(Some((false, start)), start + Duration::from_secs(9)), Presence::Leaving(LEAVE));
     }
 }
