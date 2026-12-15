@@ -1,12 +1,11 @@
 //! ABEL's figure on the screen: the widget that draws her points (points.rs) and the clock that moves them.
 //!
-//! Drawn with cairo on the CPU: that needs no video memory (which the local model fills) and no new
-//! library. The clock follows what she does: 30 pictures a second while she moves, 10 while she is
+//! Drawn on the CPU: that needs no video memory (which the local model fills) and no new library. The
+//! dots are written into a picture by hand, which costs a tenth of filling as many circles with cairo. The clock follows what she does: 30 pictures a second while she moves, 10 while she is
 //! calm, none when nothing changes, and none while she is not on the screen. Measured numbers are in
 //! docs/DECISIONS.md.
 
 use std::cell::{Cell, RefCell};
-use std::f64::consts::TAU;
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
@@ -15,7 +14,7 @@ use gtk::{cairo, glib};
 use gtk4 as gtk;
 
 use crate::overlay::{self, Colour};
-use crate::points::{ARRIVE, Figure, LEAVE, MOVING, Presence};
+use crate::points::{ARRIVE, Dot, Figure, LEAVE, MOVING, Presence};
 
 pub use crate::points::Mood;
 
@@ -193,14 +192,41 @@ impl Orb {
             let figure = self.her.figure.borrow();
             (figure.dots(width, presence(self.began.get(), Instant::now())), figure.colour())
         };
-        let light = overlay::mixed(colour, (1.0, 1.0, 1.0), 0.8);
-        for dot in dots {
-            let (r, g, b) = if dot.light { light } else { colour };
-            cr.set_source_rgba(r.into(), g.into(), b.into(), dot.alpha);
-            cr.arc(dot.x, dot.y, dot.radius, 0.0, TAU);
-            let _ = cr.fill();
+        let (size, scale) = (width.max(0) as usize, self.area.scale_factor().max(1) as usize);
+        let side = (size * scale) as i32;
+        let pixels = paint(&dots, size, scale, colour, overlay::mixed(colour, (1.0, 1.0, 1.0), 0.8));
+        if let Ok(surface) = cairo::ImageSurface::create_for_data(pixels, cairo::Format::ARgb32, side, side, side * 4) {
+            surface.set_device_scale(scale as f64, scale as f64);
+            let _ = cr.set_source_surface(&surface, 0.0, 0.0);
+            let _ = cr.paint();
         }
     }
+}
+
+/// The dots as a picture (premultiplied ARGB32) of a square of `size`, with `scale` pixels to each of its units.
+pub fn paint(dots: &[Dot], size: usize, scale: usize, colour: (f32, f32, f32), light: (f32, f32, f32)) -> Vec<u8> {
+    let side = size * scale;
+    let mut pixels = vec![0u8; side * side * 4];
+    // The pixels a dot may touch along one axis; outside the picture, or not a number, there are none.
+    let reach = |middle: f32, radius: f32| (middle - radius - 1.0).max(0.0) as usize..((middle + radius + 2.0).max(0.0) as usize).min(side);
+    for dot in dots {
+        let unit = scale as f64;
+        let (cx, cy, radius) = ((dot.x * unit) as f32, (dot.y * unit) as f32, (dot.radius * unit) as f32);
+        let (r, g, b) = if dot.light { light } else { colour };
+        for y in reach(cy, radius) {
+            for x in reach(cx, radius) {
+                let far = (x as f32 + 0.5 - cx).hypot(y as f32 + 0.5 - cy);
+                let alpha = (radius + 0.5 - far).clamp(0.0, 1.0) * dot.alpha as f32; // a soft edge, one pixel wide
+                if alpha > 0.0 {
+                    let at = (y * side + x) * 4;
+                    for (under, over) in pixels[at..at + 4].iter_mut().zip([b, g, r, 1.0]) {
+                        *under = (over * alpha * 255.0 + f32::from(*under) * (1.0 - alpha)).round() as u8;
+                    }
+                }
+            }
+        }
+    }
+    pixels
 }
 
 #[cfg(test)]
@@ -239,5 +265,26 @@ mod tests {
         assert_eq!(presence(Some((true, start)), start + Duration::from_millis(500)), Presence::Arriving(0.5));
         assert_eq!(presence(Some((true, start)), start + Duration::from_secs(1)), Presence::Here);
         assert_eq!(presence(Some((false, start)), start + Duration::from_secs(9)), Presence::Leaving(LEAVE));
+    }
+
+    #[test]
+    fn a_dot_is_as_large_and_as_strong_as_it_says_wherever_it_lies() {
+        let (colour, light) = ((0.2, 1.0, 0.5), (1.0, 1.0, 1.0));
+        let one = |x: f64, y: f64, radius: f64, scale: usize| paint(&[Dot { x, y, radius, alpha: 0.5, light: false }], 20, scale, colour, light);
+        for (x, y, radius, scale) in [(10.0, 10.0, 3.0, 1), (7.3, 11.8, 1.2, 1), (10.5, 9.25, 2.0, 2)] {
+            let pixels = one(x, y, radius, scale);
+            assert_eq!(pixels.len(), 20 * scale * 20 * scale * 4);
+            let covered = pixels.chunks(4).map(|p| f64::from(p[3]) / 255.0).sum::<f64>() / (0.5 * (scale * scale) as f64);
+            let area = std::f64::consts::PI * radius * radius;
+            assert!((covered / area - 1.0).abs() < 0.12, "{covered} {area}");
+            // Premultiplied, blue green red alpha in memory: no colour is brighter than its alpha allows, green leads.
+            assert!(pixels.chunks(4).all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3]));
+            assert!(pixels.chunks(4).any(|p| p[1] > p[0] && p[0] > p[2]));
+        }
+        // Over the edge, outside, or not a number at all: nothing breaks.
+        for (x, y) in [(0.0, 0.0), (20.0, 20.0), (-50.0, 5.0), (5.0, 900.0), (f64::NAN, 5.0)] {
+            assert_eq!(one(x, y, 3.0, 1).len(), 1600);
+        }
+        assert!(paint(&[], 0, 1, colour, light).is_empty());
     }
 }

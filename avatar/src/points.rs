@@ -608,12 +608,10 @@ mod tests {
         use gtk4::cairo;
         let path = std::env::var("ABEL_SHEET").expect("ABEL_SHEET: where the picture goes");
         let paint = |cr: &cairo::Context, dots: &[Dot], colour: (f32, f32, f32)| {
-            for dot in dots {
-                let (r, g, b) = if dot.light { overlay::mixed(colour, (1.0, 1.0, 1.0), 0.8) } else { colour };
-                cr.set_source_rgba(r.into(), g.into(), b.into(), dot.alpha);
-                cr.arc(dot.x, dot.y, dot.radius, 0.0, TAU);
-                cr.fill().unwrap();
-            }
+            let pixels = crate::orb::paint(dots, 190, 1, colour, overlay::mixed(colour, (1.0, 1.0, 1.0), 0.8));
+            let surface = cairo::ImageSurface::create_for_data(pixels, cairo::Format::ARgb32, 190, 190, 760).unwrap();
+            cr.set_source_surface(&surface, 0.0, 0.0).unwrap();
+            cr.paint().unwrap();
         };
         let rows = [
             (Mood::Calm, [0.0, 3.0, 6.0, 9.0, 12.0, 15.0]),
