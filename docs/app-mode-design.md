@@ -381,7 +381,7 @@ drawn as an arrow), which the mockup's browser shows, are not promised.
 **A cloud that becomes a sphere to think.** Calm, she has no shape: points that wander, a mix of flat and deep (the owner's choice, over a
 sphere at all times). Thinking gathers the same points into a sphere, so that the form itself says she is at work.
 
-Drawn with cairo on the CPU: for each picture the points are moved, sorted by depth and filled. No GL, no video, no new library.
+Drawn on the CPU: for each picture the points are moved, sorted by depth and written into a picture that cairo puts on the screen. No GL, no video, no new library.
 
 | State | What she does | Time | Pictures a second | Still version |
 |---|---|---|---|---|
@@ -408,7 +408,8 @@ Drawn with cairo on the CPU: for each picture the points are moved, sorted by de
 | 72 px | above the list | 130 | 0.16 ms | 0.5% | 0.2% |
 | 36 px | a small window | 60 | 0.06 ms | 0.2% | 0.1% |
 
-Measured with cairo alone on the owner's machine; what GTK adds to put the picture on the screen is not in it and has to be measured when it is built. For comparison: the mist costs about 2% all the time she is shown.
+These are the figures of the design, with every dot filled by cairo. As built the dots are written by hand, at a tenth of that; what the whole
+program costs is in `DECISIONS.md`. Measured with cairo alone on the owner's machine; what GTK adds to put the picture on the screen is not in it and has to be measured when it is built. For comparison: the mist costs about 2% all the time she is shown.
 
 ## To be checked before building, with the owner
 

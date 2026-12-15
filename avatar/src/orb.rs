@@ -67,6 +67,15 @@ fn presence(began: Option<(bool, Instant)>, now: Instant) -> Presence {
     }
 }
 
+/// When the next picture is due: by her own pace, or at once while this orb comes or goes. Gone, never.
+fn due(presence: Presence, pace: Option<Duration>) -> Option<Duration> {
+    match presence {
+        Presence::Here => pace,
+        Presence::Leaving(seconds) if seconds >= LEAVE => None,
+        _ => Some(MOVING),
+    }
+}
+
 impl Orb {
     pub fn new(size: i32) -> Rc<Orb> {
         Orb::of(Rc::new(Her::new()), size)
@@ -173,9 +182,7 @@ impl Orb {
         self.her.move_to(Instant::now());
         self.area.queue_draw();
         let pace = self.her.figure.borrow().pace();
-        let passing = presence(self.began.get(), Instant::now()) != Presence::Here;
-        let due = if passing { Some(MOVING) } else { pace };
-        if let Some(due) = due {
+        if let Some(due) = due(presence(self.began.get(), Instant::now()), pace) {
             let weak = Rc::downgrade(self);
             let clock = glib::timeout_add_local_once(due, move || {
                 if let Some(orb) = weak.upgrade() {
@@ -265,6 +272,11 @@ mod tests {
         assert_eq!(presence(Some((true, start)), start + Duration::from_millis(500)), Presence::Arriving(0.5));
         assert_eq!(presence(Some((true, start)), start + Duration::from_secs(1)), Presence::Here);
         assert_eq!(presence(Some((false, start)), start + Duration::from_secs(9)), Presence::Leaving(LEAVE));
+        // Gone, there is nothing left to draw: no clock goes on, whether or not the window was taken down.
+        assert_eq!(due(Presence::Leaving(0.1), None), Some(MOVING));
+        assert_eq!(due(Presence::Leaving(LEAVE), Some(MOVING)), None);
+        assert_eq!(due(Presence::Arriving(0.1), None), Some(MOVING));
+        assert_eq!(due(Presence::Here, None), None);
     }
 
     #[test]

@@ -268,17 +268,29 @@ impl Figure {
 
     pub fn set_mood(&mut self, mood: Mood) {
         self.mood = mood;
+        self.settle();
     }
 
     pub fn set_colour(&mut self, colour: Colour) {
         if colour.rgb() != self.wanted {
             (self.from, self.wanted, self.arrived) = (self.colour(), colour.rgb(), 0.0);
         }
+        self.settle();
     }
 
     /// Less motion: one standing picture for each state.
     pub fn set_still(&mut self, still: bool) {
         self.still = still;
+        self.settle();
+    }
+
+    /// While she stands still nothing is on its way: full motion goes on from how things are then.
+    fn settle(&mut self) {
+        if self.still {
+            self.form = if self.mood == Mood::Thinking { 1.0 } else { 0.0 };
+            self.sink = if self.mood == Mood::Trouble { 1.0 } else { 0.0 };
+            (self.turning, self.pulse, self.arrived) = (None, 0.0, 1.0);
+        }
     }
 
     pub fn is_still(&self) -> bool {
@@ -571,6 +583,29 @@ mod tests {
         }
         figure.set_colour(Colour::Red);
         assert_eq!(figure.colour(), Colour::Red.rgb());
+    }
+
+    #[test]
+    fn full_motion_comes_back_to_how_things_are_now() {
+        let mut figure = Figure::new();
+        figure.set_mood(Mood::Trouble);
+        run(&mut figure, 1.0);
+        figure.word();
+        figure.set_still(true);
+        figure.set_colour(Colour::Blue);
+        figure.set_mood(Mood::Calm);
+        figure.set_still(false);
+        assert_eq!(figure.colour(), Colour::Blue.rgb());
+        assert_eq!((figure.form, figure.sink, figure.pulse), (0.0, 0.0, 0.0));
+        figure.set_mood(Mood::Thinking);
+        run(&mut figure, 0.7); // in the middle of a turn
+        figure.set_still(true);
+        figure.set_still(false);
+        assert!(figure.form == 1.0 && figure.turning.is_none());
+        figure.set_still(true);
+        figure.set_mood(Mood::Trouble);
+        figure.set_still(false);
+        assert_eq!((figure.form, figure.sink, figure.pace()), (0.0, 1.0, None));
     }
 
     #[test]

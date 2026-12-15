@@ -103,12 +103,27 @@ struct Abel {
     /// The microphone was opened and nothing has been heard yet.
     unheard: Cell<bool>,
     trouble: RefCell<Option<glib::SourceId>>,
+    /// What she goes back to when the trouble has been shown: what she did last beside it.
+    otherwise: Cell<orb::Mood>,
     /// She is drifting apart: the overlay is hidden when this ends.
     leaving: RefCell<Option<glib::SourceId>>,
     /// The desktop's own setting allows animations (read once, before ours is laid over it).
     system_moves: bool,
     /// She is in the chat window too, above the conversation and beside her name; what `orb` is told, they show.
     _inside: [Rc<orb::Orb>; 2],
+}
+
+/// What her figure does when her mood changes. None: trouble is still showing, and the request that
+/// failed being over (the core says so at once) does not end it.
+fn figure_for(mood: chat::Mood, troubled: bool) -> Option<orb::Mood> {
+    match mood {
+        chat::Mood::Idle if troubled => None,
+        chat::Mood::Thinking => Some(orb::Mood::Thinking),
+        chat::Mood::Listening => Some(orb::Mood::Listening),
+        chat::Mood::Talking => Some(orb::Mood::Speaking),
+        chat::Mood::Trouble | chat::Mood::NoSignal => Some(orb::Mood::Trouble),
+        _ => Some(orb::Mood::Calm), // waiting for a yes or no too: it is the user's turn
+    }
 }
 
 impl Abel {
@@ -157,6 +172,7 @@ impl Abel {
             pill: listen::Pill::new(app),
             unheard: Cell::new(false),
             trouble: RefCell::new(None),
+            otherwise: Cell::new(orb::Mood::Calm),
             leaving: RefCell::new(None),
             system_moves,
             _inside: [inside, small],
@@ -434,24 +450,25 @@ impl Abel {
                     self.happened(Event::VoiceOver); // nothing was said: she goes as she came
                 }
                 self.mood.set(mood);
-                let look = match mood {
-                    chat::Mood::Thinking => orb::Mood::Thinking,
-                    chat::Mood::Listening => orb::Mood::Listening,
-                    chat::Mood::Talking => orb::Mood::Speaking,
-                    chat::Mood::Trouble | chat::Mood::NoSignal => orb::Mood::Trouble,
-                    _ => orb::Mood::Calm, // waiting for a yes or no too: it is the user's turn
+                let troubled = self.trouble.borrow().is_some();
+                let Some(look) = figure_for(mood, troubled) else {
+                    self.otherwise.set(orb::Mood::Calm);
+                    return;
                 };
                 self.orb.set_mood(look);
+                if mood != chat::Mood::Trouble {
+                    self.otherwise.set(look);
+                }
                 if let Some(timer) = self.trouble.take() {
                     timer.remove();
                 }
                 if mood == chat::Mood::Trouble {
-                    // Trouble shows for a while, then she is calm again.
+                    // Trouble shows for a while, then she is as she was.
                     let weak = Rc::downgrade(self);
                     let timer = glib::timeout_add_local_once(TROUBLE_FOR, move || {
                         if let Some(abel) = weak.upgrade() {
                             abel.trouble.take();
-                            abel.orb.set_mood(orb::Mood::Calm);
+                            abel.orb.set_mood(abel.otherwise.get());
                         }
                     });
                     self.trouble.replace(Some(timer));
@@ -494,6 +511,16 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trouble_stays_for_its_time_when_the_request_ends_and_gives_way_to_anything_else() {
+        assert_eq!(figure_for(chat::Mood::Trouble, false), Some(orb::Mood::Trouble));
+        assert_eq!(figure_for(chat::Mood::Idle, true), None); // the core says idle right after an error
+        assert_eq!(figure_for(chat::Mood::Idle, false), Some(orb::Mood::Calm));
+        assert_eq!(figure_for(chat::Mood::Thinking, true), Some(orb::Mood::Thinking));
+        assert_eq!(figure_for(chat::Mood::Listening, true), Some(orb::Mood::Listening));
+        assert_eq!(figure_for(chat::Mood::Asking, false), Some(orb::Mood::Calm)); // the user's turn, not hers
+    }
 
     #[test]
     fn the_options_are_few_and_anything_else_is_refused() {
