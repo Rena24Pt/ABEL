@@ -236,7 +236,8 @@ HOSTILE = [
     ("an absolute path", json.dumps(file_of([step("a", where=(("/etc/passwd", ""),))])), "does not say where"),
     ("a number for a title", json.dumps(file_of([step("a", title=7)])), "title"),
     ("a title of a megabyte", json.dumps(file_of([step("a", title="x" * 500)])), "title"),
-    ("nested beyond reason", "[" * 100_000 + "]" * 100_000, "not JSON"),
+    # Refused either way: older Pythons give up on reading it, newer ones read it and it is not a plan.
+    ("nested beyond reason", "[" * 100_000 + "]" * 100_000, "not a plan"),
 ]
 
 

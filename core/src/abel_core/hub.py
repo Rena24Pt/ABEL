@@ -241,10 +241,13 @@ def best(repo: Repo, machine: Machine) -> str:
     if not repo.packs:
         return "no model pack in it"
     words = {"fits": "fits", "tight": "tight", "too_large": "too large", "unknown": "size unknown"}
-    import os  # noqa: PLC0415
-
     # A pack is named by its precision, or by what tells its file name from the others in the repository.
-    common = os.path.commonprefix([pack.name for pack in repo.packs]) if len(repo.packs) > 1 else ""
+    names = [pack.name for pack in repo.packs]
+    common = ""
+    if len(names) > 1:  # what all the names begin with, letter by letter
+        first, last = min(names), max(names)
+        same = next((at for at, (a, b) in enumerate(zip(first, last)) if a != b), min(len(first), len(last)))
+        common = first[:same]
     shared = max(common.rfind(mark) for mark in "-_.") + 1  # back to the start of a word
     name = lambda pack: pack.precision or pack.name[shared : -len(ENDING)].strip("-_.")[:24] or "pack"  # noqa: E731
     return ", ".join(f"{name(pack)} {pack.size / 1000**3:.0f} GB: {words[fit(pack.size, machine).verdict]}" for pack in repo.packs[:4])
