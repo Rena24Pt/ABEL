@@ -30,6 +30,8 @@ pub const CSS: &str = "
 .abel-outer label.abel-map-title { color: #eceff4; font-size: 16px; font-weight: 650; }
 .abel-outer label.abel-map-text { color: #b4bac6; font-size: 13.5px; }
 .abel-outer label.abel-map-chip { color: #b4bac6; font-size: 12px; background-color: rgba(255, 255, 255, 0.05); border-radius: 999px; padding: 3px 10px; }
+.abel-teach button.abel-place { padding: 0; margin: 0; min-height: 0; min-width: 0; background: none; border: none; box-shadow: none; }
+.abel-teach button.abel-place:hover label { color: @abel_accent; }
 .abel-map-card { background-color: rgba(12, 15, 19, 0.92); border-radius: 14px; padding: 10px 18px; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07); }
 .abel-map-said { background-color: rgba(12, 15, 19, 0.92); border-radius: 10px; padding: 6px 12px; }
 .abel-map-legend { background-color: rgba(10, 13, 16, 0.86); border-radius: 999px; padding: 4px 14px; }
@@ -775,7 +777,7 @@ impl MapView {
                 let chip = label(&short(&if place.heading.is_empty() { place.file.clone() } else { format!("{} › {}", place.file, place.heading) }, 44), "abel-map-chip", 44);
                 chip.set_halign(gtk::Align::Start);
                 chip.set_tooltip_text(Some(&format!("In your material: {}{}", place.file, if place.heading.is_empty() { String::new() } else { format!(", under \"{}\"", place.heading) })));
-                chips.append(&chip);
+                chips.append(&crate::teach::place_chip(chip, course.map_or(0, |course| course.id), &place.file, place.open, &self.tell));
             }
             self.panel.append(&chips);
         }

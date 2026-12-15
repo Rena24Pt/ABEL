@@ -373,8 +373,14 @@ command of the open course. Where the points are is kept in `map.json` beside he
 reached from the workspace's sidebar and the list of courses ("Knowledge map").
 
 The plan column has a switch between its list and a small map of the same rings: a dot a step in the
-list's states, the one being asked white, a click chooses a step as a click on its row does. Not possible yet: opening a place in the notes
-from the map, because a course keeps a file's name and text, not where it came from.
+list's states, the one being asked white, a click chooses a step as a click on its row does.
+
+A place opens its file. A course keeps where each file was read from (`files.source`, in the store only:
+never sent to a brain, the avatar or a plan file). A place's chip in the plan, a lesson or the map is a
+button when that is known; it runs `/course place COURSE FILE`, which checks the path again with the
+permission engine and opens the file: a note of an Obsidian vault in Obsidian, anything else with the
+desktop's opener. The file opens at its top, not at the heading. A course from before this was kept is
+linked by adding its folder again: a file of the same name and size gets its origin, nothing is read twice.
 
 ## Not in this design
 

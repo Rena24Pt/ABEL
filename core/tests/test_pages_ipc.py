@@ -183,7 +183,7 @@ def test_a_lesson_runs_over_the_socket_with_its_text_arriving_live(world) -> Non
         raise AssertionError(f"the session never waited for {awaiting!r}")
 
     now = lesson("answer")["lesson"]
-    assert (now["kind"], now["step_title"], now["phase"], now["awaiting"], now["places"]) == ("lesson", "Merge sort", "predict", "answer", [{"file": "week1.md", "heading": "Merge sort"}])
+    assert (now["kind"], now["step_title"], now["phase"], now["awaiting"], now["places"]) == ("lesson", "Merge sort", "predict", "answer", [{"file": "week1.md", "heading": "Merge sort", "open": 1}])
     assert [t["kind"] for t in now["turns"]] == ["step", "question"]
     w.her.send({"type": "teach_answer", "text": "Joining two lists?"})
     lesson("go")

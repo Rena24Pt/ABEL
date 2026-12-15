@@ -22,10 +22,24 @@ DONE = store.DONE  # states that count as behind the owner
 WAITS = {"answer": "Waiting for your answer", "go": "Explained: ask, or go on", "next": "Judged", "": ""}
 
 
-def _step(step: Step, titles: dict[str, str], outline: Any) -> dict[str, Any]:
+def _linked(courses: Any, course: int) -> dict[str, int]:
+    """The files of a course that can be opened again, by name: those it knows the origin of."""
+    try:
+        return {file.name.casefold(): file.id for file in courses.files(course) if file.source}
+    except CourseError:
+        return {}
+
+
+def _places(places: Any, linked: dict[str, int]) -> list[dict[str, Any]]:
+    """Places as they are shown. ``open`` is the file's number when its origin is known (the
+    avatar's chip then opens it), else 0; the path itself is never sent."""
+    return [{"file": clean(place.file, 120), "heading": clean(place.heading, 120), "open": linked.get(place.file.casefold(), 0)} for place in places]
+
+
+def _step(step: Step, titles: dict[str, str], outline: Any, linked: dict[str, int]) -> dict[str, Any]:
     return {"key": step.key, "title": clean(step.title, 140), "covers": clean(step.covers, 400), "why": clean(step.why, 240), "state": step.state,
             "needs": [clean(titles.get(need, need), 80) for need in step.needs],
-            "places": [{"file": clean(place.file, 120), "heading": clean(place.heading, 120)} for place in step.places],
+            "places": _places(step.places, linked),
             "size": sum(outline.size(place) for place in step.places)}  # fmt: skip
 
 
@@ -48,6 +62,7 @@ def workspace(agent: Any) -> dict[str, Any]:
     if course is None:
         return out
     outline = desk.courses.outline(course.id)
+    linked = _linked(desk.courses, course.id)
     # The session first, the plan after: a turn that ends in between then shows in the plan too, never
     # a session that says "checked" beside a plan that does not yet.
     on_screen = lesson(agent, course, desk.courses.steps(course.id, None))
@@ -55,8 +70,8 @@ def workspace(agent: Any) -> dict[str, Any]:
     titles = {step.key: step.title for step in every}
     units = []
     for unit in (step for step in every if not step.parent):
-        one = _step(unit, titles, outline)
-        one["steps"] = [_step(step, titles, outline) for step in every if step.parent == unit.key]
+        one = _step(unit, titles, outline, linked)
+        one["steps"] = [_step(step, titles, outline, linked) for step in every if step.parent == unit.key]
         units.append(one)
     large = store.has_units(course) if every else outline.chars > store.WHOLE
     listed = desk.courses.files(course.id)
@@ -79,7 +94,7 @@ def workspace(agent: Any) -> dict[str, Any]:
             found = course_files.difference(every, None if draft.parent else draft.steps, {draft.parent: draft.steps} if draft.parent else draft.units)
             diff = {name: [clean(title, 100) for title in found[name]] for name in ("added", "removed", "changed", "lost")} | {"same": found["same"]}
         proposed = {"unit": draft.parent, "unit_title": clean(titles.get(draft.parent, ""), 100), "notes": ", ".join(notes),
-                    "source": draft.source, "diff": diff, "steps": [_step(step, own, outline) for step in draft.steps]}  # fmt: skip
+                    "source": draft.source, "diff": diff, "steps": [_step(step, own, outline, linked) for step in draft.steps]}  # fmt: skip
     out["open"] = {
         "id": course.id, "title": clean(course.title, 80), "goal": clean(course.goal, 400), "language": course.language,
         "language_name": store.LANGUAGES[course.language], "predict": course.predict, "local_only": course.local_only,
@@ -166,7 +181,7 @@ def lesson(agent: Any, course: Any, every: list[Step]) -> dict[str, Any] | None:
     return {
         "id": session.id, "kind": session.kind, "title": clean(session.title, 100), "ended": session.ended,
         "step": step.key if step else "", "step_title": clean(step.title, 100) if step else "", "unit_title": clean(unit.title, 100) if unit else "",
-        "places": [{"file": clean(place.file, 120), "heading": clean(place.heading, 120)} for place in (step.places if step else ())],
+        "places": _places(step.places if step else (), _linked(desk.courses, course.id)),
         "phase": str(state.get("phase") or ""), "predicts": bool(course.predict), "count": int(state.get("count") or 0), "hints": int(state.get("hints") or 0),
         "turns": [{"who": turn.who, "kind": turn.kind, "text": turn.text} for turn in turns[-shown:]], "earlier": max(0, len(turns) - shown),
         "measure": measure, "summary": summary,
@@ -269,11 +284,12 @@ def map_parts(agent: Any) -> list[dict[str, Any]]:
         except CourseError:
             steps, records = [], []
         keys = {step.key for step in steps}
+        linked = _linked(desk.courses, course.id)
         out.append({"type": "map", "at": at, "of": len(found), "problem": "", "course": {
             "id": course.id, "title": clean(course.title, 120), "open": desk.opened == course.id, "units": store.has_units(course),
             "steps": [{"key": step.key, "parent": step.parent, "title": clean(step.title, 140), "state": step.state, "stamp": step.stamp,
                        "needs": [need for need in step.needs if need in keys],
-                       "places": [{"file": clean(place.file, 120), "heading": clean(place.heading, 120)} for place in step.places[:6]]} for step in steps],
+                       "places": _places(step.places[:6], linked)} for step in steps],
             "records": [{"id": record.id, "step": record.step, "kind": record.kind, "text": clean(record.text, 300), "repaired": record.repaired,
                          "day": record.created[:10], "members": list(record.members)} for record in records if record.step in keys and record.kind != "owner"],
         }})  # fmt: skip

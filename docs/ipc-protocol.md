@@ -390,10 +390,14 @@ Core to avatar, in answer to either, after any `/course` command, and when a pla
           "files_count": 4, "chars": 51200, "large": false, "counted": "steps", "total": 7, "done": 2,
           "files": [{"id": 3, "name": "week1.md", "kind": "markdown", "note": "Markdown, 5 sections", "local_only": false}],
           "units": [{"key": "sorting", "title": "Sorting", "why": "...", "state": "checked", "needs": [], "size": 1800,
-                     "places": [{"file": "week1.md", "heading": "Merge sort"}], "steps": []}],
+                     "places": [{"file": "week1.md", "heading": "Merge sort", "open": 4}], "steps": []}],
           "working": false, "draft": null, "teacher": "local"}}
 {"type": "teach_ready", "text": "The plan is ready to look at."}
 ```
+
+A place's `open` is the number of its file when the core knows where that file was read from, else 0. The
+avatar's chip is then a button that sends the command `/course place COURSE FILE`; the path itself is never
+sent. (Additive: the protocol number did not change.)
 
 `open` is null while no course is open. `counted` says what `done` and `total` count (`units` for a course
 planned in two levels, else `steps`): the same things `units` lists. A unit's own steps are in its `steps`.

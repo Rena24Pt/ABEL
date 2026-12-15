@@ -50,6 +50,7 @@ class Read:
     kind: str  # markdown, text, pdf, image
     sections: tuple[Section, ...]
     local_only: bool
+    source: str = ""  # where it was read from, so that the owner can open it again; never sent to a brain
 
     @property
     def chars(self) -> int:
@@ -126,7 +127,7 @@ def read_file(policy: Any, path: Path, name: str, run: Any = subprocess.run) -> 
     suffix = real.suffix.lower()
     local = bool(policy.is_local_only(real))
     if suffix in IMAGE_KINDS:
-        return Read(name, "image", (), local)
+        return Read(name, "image", (), local, str(real))
     if suffix not in TEXT_KINDS and suffix != ".pdf":
         raise MaterialError("not_usable", f"{real.name} is not a PDF, Markdown, text or picture file.")
     if size > MAX_FILE_BYTES:
@@ -135,7 +136,7 @@ def read_file(policy: Any, path: Path, name: str, run: Any = subprocess.run) -> 
         sections = by_pages(_pdf_text(real, run))
         if sum(len(section.text.strip()) for section in sections) < 200:
             raise MaterialError("no_text", f"{real.name} has no text in it (a scan?): it cannot be used.")
-        return Read(name, "pdf", sections, local)
+        return Read(name, "pdf", sections, local, str(real))
     try:
         fd = os.open(real, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
         with os.fdopen(fd, "rb") as handle:
@@ -148,7 +149,7 @@ def read_file(policy: Any, path: Path, name: str, run: Any = subprocess.run) -> 
     sections = by_headings(text) if TEXT_KINDS[suffix] == "markdown" else ((Section(0, "", _clean(text).strip("\n")),) if text.strip() else ())
     if not sections:
         raise MaterialError("no_text", f"{real.name} is empty.")
-    return Read(name, TEXT_KINDS[suffix], sections, local)
+    return Read(name, TEXT_KINDS[suffix], sections, local, str(real))
 
 
 def usable(path: Path) -> bool:

@@ -540,3 +540,50 @@ def test_the_loader_is_only_for_a_server_that_can_load_a_model_not_in_memory() -
     assert course_plans.loader(agent) is None
     agent.llm.loaded, agent.models.can_load = False, False
     assert course_plans.loader(agent) is None
+
+
+def test_a_place_opens_the_file_it_was_read_from_and_an_older_course_is_linked_by_adding_again(tmp_path: Path, policy: Policy, home: Path, monkeypatch) -> None:
+    import sqlite3
+
+    from abel_core import course_view
+    from abel_core.tools import opening
+
+    opened: list[str] = []
+    monkeypatch.setattr(opening.Opener, "open", lambda self, target: opened.append(target))
+    agent = _Agent(tmp_path, policy, Model(GOOD))
+    run(agent, "/course new Vault | Know it")
+    vault = home / "vault"
+    (vault / ".obsidian").mkdir(parents=True)
+    (vault / "a note.md").write_text("# Keys\nA key is shared.\n")
+    (vault / "plain.txt").write_text("Plain words, enough of them.\n")
+    assert "2 files added" in run(agent, f"/course add {vault}")
+    desk = course_plans.for_agent(agent)
+    files = {file.name: file for file in desk.courses.files(1)}
+    assert files["a note.md"].source == str(vault / "a note.md")
+    # A note of a vault opens in Obsidian by its own address; another file by the desktop's opener.
+    assert "in Obsidian" in run(agent, f"/course place 1 {files['a note.md'].id}")
+    assert "Opened plain.txt." in run(agent, f"/course place 1 {files['plain.txt'].id}")
+    assert opened == [opening.note_address(vault / "a note.md"), str(vault / "plain.txt")]
+    assert agent.audit.events[-1] == ("course_place", {"course": 1, "outcome": "ok", "obsidian": False})  # no path in the log
+    assert course_view._linked(desk.courses, 1) == {"a note.md": files["a note.md"].id, "plain.txt": files["plain.txt"].id}
+    # Gone since, an unknown file, another course, a path that became private: each refused, nothing opened.
+    (vault / "plain.txt").unlink()
+    assert "no longer where" in run(agent, f"/course place 1 {files['plain.txt'].id}")
+    assert "no such file" in run(agent, "/course place 1 999") and "course" in run(agent, f"/course place 7 {files['a note.md'].id}").lower()
+    with sqlite3.connect(desk.courses.path) as db:
+        db.execute("UPDATE files SET source = ? WHERE name = 'a note.md'", (str(home / ".ssh" / "id_ed25519"),))
+    assert "may not read" in run(agent, f"/course place 1 {files['a note.md'].id}")
+    assert len(opened) == 2
+    # A course from before the origin was kept: the place says what to do, and adding the folder again
+    # links the files it already has (same name, same size) without reading anything twice.
+    with sqlite3.connect(desk.courses.path) as db:
+        db.execute("UPDATE files SET source = ''")
+    assert "Add its folder again" in run(agent, f"/course place 1 {files['a note.md'].id}")
+    assert course_view._linked(desk.courses, 1) == {}
+    said = run(agent, f"/course add {vault}")
+    assert "0 files added" in said and "1 already here can now be opened" in said
+    assert desk.courses.source(1, files["a note.md"].id) == ("a note.md", str(vault / "a note.md")) and len(desk.courses.files(1)) == 2
+    (vault / "a note.md").write_text("# Keys\nChanged since, and longer than it was.\n")
+    with sqlite3.connect(desk.courses.path) as db:
+        db.execute("UPDATE files SET source = ''")
+    assert "already in the course" in run(agent, f"/course add {vault}") and desk.courses.source(1, files["a note.md"].id)[1] == ""  # not the same file any more

@@ -69,7 +69,7 @@ _TABLES = (
     "language TEXT NOT NULL DEFAULT 'en', predict INTEGER NOT NULL DEFAULT 1, local_only INTEGER NOT NULL DEFAULT 0, "
     "created TEXT NOT NULL, updated TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS files (id INTEGER PRIMARY KEY AUTOINCREMENT, course INTEGER NOT NULL REFERENCES courses(id), name TEXT NOT NULL, "
-    "kind TEXT NOT NULL, chars INTEGER NOT NULL, local_only INTEGER NOT NULL DEFAULT 0)",
+    "kind TEXT NOT NULL, chars INTEGER NOT NULL, local_only INTEGER NOT NULL DEFAULT 0, source TEXT NOT NULL DEFAULT '')",
     "CREATE TABLE IF NOT EXISTS sections (id INTEGER PRIMARY KEY AUTOINCREMENT, file INTEGER NOT NULL REFERENCES files(id), at INTEGER NOT NULL, "
     "level INTEGER NOT NULL, heading TEXT NOT NULL, text TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS steps (id INTEGER PRIMARY KEY AUTOINCREMENT, course INTEGER NOT NULL REFERENCES courses(id), key TEXT NOT NULL, "
@@ -85,6 +85,9 @@ _TABLES = (
 )
 MAX_CHAIN = 8  # statements in one chain of reasoning
 MAX_CHAIN_NAME = 120
+
+
+MAX_SOURCE = 2000  # characters of a file's own path
 
 
 class CourseError(RuntimeError):
@@ -195,6 +198,7 @@ class File:
     chars: int
     local_only: bool
     sections: int
+    source: str = ""  # the file it was read from ("" for one added before this was kept)
 
 
 @dataclass(frozen=True)
@@ -421,6 +425,8 @@ class Courses:
                     db.execute(f"ALTER TABLE steps ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
             if "members" not in [row[1] for row in db.execute("PRAGMA table_info(records)")]:
                 db.execute("ALTER TABLE records ADD COLUMN members TEXT NOT NULL DEFAULT ''")
+            if "source" not in [row[1] for row in db.execute("PRAGMA table_info(files)")]:  # a store from before a file knew where it came from
+                db.execute("ALTER TABLE files ADD COLUMN source TEXT NOT NULL DEFAULT ''")
             if "units" not in [row[1] for row in db.execute("PRAGMA table_info(courses)")]:
                 db.execute("ALTER TABLE courses ADD COLUMN units INTEGER")
             return db
@@ -514,8 +520,8 @@ class Courses:
     # --- material ---------------------------------------------------------------------------------
 
     def files(self, course: int) -> list[File]:
-        return self._do(lambda db: [File(row[0], row[1], row[2], row[3], bool(row[4]), row[5]) for row in db.execute(
-            "SELECT f.id, f.name, f.kind, f.chars, f.local_only, (SELECT COUNT(*) FROM sections s WHERE s.file = f.id) FROM files f WHERE f.course = ? ORDER BY f.name COLLATE NOCASE", (course,))])  # fmt: skip
+        return self._do(lambda db: [File(row[0], row[1], row[2], row[3], bool(row[4]), row[5], row[6]) for row in db.execute(
+            "SELECT f.id, f.name, f.kind, f.chars, f.local_only, (SELECT COUNT(*) FROM sections s WHERE s.file = f.id), f.source FROM files f WHERE f.course = ? ORDER BY f.name COLLATE NOCASE", (course,))])  # fmt: skip
 
     def room(self, course: int) -> int:
         return material.MAX_FILES - len(self.files(course))
@@ -536,8 +542,8 @@ class Courses:
                 elif total + read.chars > material.MAX_CHARS:
                     left.append(f"{read.name}: the course would hold more than {material.MAX_CHARS // 1_000_000} million characters")
                 else:
-                    file = db.execute("INSERT INTO files (course, name, kind, chars, local_only) VALUES (?, ?, ?, ?, ?)",
-                                      (course, read.name[:300], read.kind, read.chars, int(read.local_only))).lastrowid  # fmt: skip
+                    file = db.execute("INSERT INTO files (course, name, kind, chars, local_only, source) VALUES (?, ?, ?, ?, ?, ?)",
+                                      (course, read.name[:300], read.kind, read.chars, int(read.local_only), read.source[:MAX_SOURCE])).lastrowid  # fmt: skip
                     db.executemany("INSERT INTO sections (file, at, level, heading, text) VALUES (?, ?, ?, ?, ?)",
                                    [(file, at, section.level, section.heading, section.text) for at, section in enumerate(read.sections)])  # fmt: skip
                     names.add(read.name.casefold())
@@ -549,6 +555,32 @@ class Courses:
             return kept, left
 
         return self._do(work)
+
+    def link(self, course: int, reads: list[Read]) -> set[str]:
+        """For files the course already holds from before it kept where a file came from: note where
+        these were read from, when the name and the size are the same. Nothing else about them changes.
+        Returns the names that were linked."""
+        self.get(course)
+
+        def work(db: sqlite3.Connection) -> set[str]:
+            linked = set()
+            for read in reads:
+                if not read.source:
+                    continue
+                done = db.execute("UPDATE files SET source = ? WHERE course = ? AND name = ? COLLATE NOCASE AND source = '' AND chars = ?",
+                                  (read.source[:MAX_SOURCE], course, read.name[:300], read.chars)).rowcount  # fmt: skip
+                if done:
+                    linked.add(read.name)
+            return linked
+
+        return self._do(work)
+
+    def source(self, course: int, file: int) -> tuple[str, str]:
+        """A file's name and where it was read from ("" when that was not kept)."""
+        row = self._do(lambda db: db.execute("SELECT name, source FROM files WHERE id = ? AND course = ?", (file, course)).fetchone())
+        if row is None:
+            raise CourseError("not_found", "The course has no such file.")
+        return row[0], row[1]
 
     def remove(self, course: int, file: int) -> str:
         """Take one file out. A step that was taught only there keeps its title and loses that place."""

@@ -285,6 +285,9 @@ pub struct Place {
     pub file: String,
     #[serde(default)]
     pub heading: String,
+    /// The file's number when the core knows where it was read from: the chip then opens it. 0: it cannot.
+    #[serde(default)]
+    pub open: u64,
 }
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
@@ -369,6 +372,32 @@ pub enum Act {
 pub type Tell = Rc<dyn Fn(Act)>;
 
 // --- rules --------------------------------------------------------------------------------------------
+
+/// What a place's chip does when pressed: the core's command that opens that file where it was read
+/// from, or None when the core does not know where that was (a file added before it kept that).
+pub fn place_command(course: u64, open: u64) -> Option<String> {
+    (course > 0 && open > 0).then(|| format!("/course place {course} {open}"))
+}
+
+/// A place of the material as a chip: pressed, it opens the file (a note of a vault in Obsidian).
+/// One whose origin is not known stays a plain chip and says how to change that.
+pub fn place_chip(words: gtk::Label, course: u64, file: &str, open: u64, tell: &Tell) -> gtk::Widget {
+    let Some(command) = place_command(course, open) else {
+        let before = words.tooltip_text().map(|text| format!("{text}\n")).unwrap_or_default();
+        words.set_tooltip_text(Some(&format!("{before}It cannot be opened from here yet: add its folder to the course again (nothing is read twice).")));
+        return words.upcast();
+    };
+    let button = gtk::Button::new();
+    button.set_has_frame(false);
+    button.add_css_class("abel-place");
+    button.set_halign(words.halign());
+    button.set_tooltip_text(Some(&format!("Open {file} (a note of your vault opens in Obsidian)")));
+    words.set_tooltip_text(None);
+    button.set_child(Some(&words));
+    let tell = tell.clone();
+    button.connect_clicked(move |_| tell(Act::Run(command.clone())));
+    button.upcast()
+}
 
 /// A path as one word of a command line, or None for one no command line can carry.
 pub fn quoted(path: &str) -> Option<String> {
@@ -1517,7 +1546,7 @@ fn plan(course: &Course, view: &View, tell: &Tell) -> gtk::Box {
             chip.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
             chip.set_halign(gtk::Align::Start);
             chip.set_tooltip_text(Some(&format!("{}: {}", place.file, place.heading)));
-            detail.append(&chip);
+            detail.append(&place_chip(chip, course.id, &place.file, place.open, tell));
         }
         if !step.records.is_empty() {
             detail.append(&label("On record", "abel-teach-dim", 30));
@@ -1867,6 +1896,14 @@ mod tests {
         assert_eq!(again_line(failed.failed.as_ref().unwrap()), "/course plan");
         assert_eq!(again_line(&Failed { unit: "cloud".into(), why: String::new() }), "/course unit cloud");
         assert_eq!(next(&course(r#"{"id": 1, "working": true, "stage": "loading", "elapsed": 3}"#)), Next::Wait);
+    }
+
+    #[test]
+    fn a_place_opens_only_when_the_core_knows_where_its_file_is() {
+        let place: Place = serde_json::from_str(r#"{"file": "a.md", "heading": "H", "open": 12}"#).unwrap();
+        assert_eq!(place_command(3, place.open).as_deref(), Some("/course place 3 12"));
+        let old: Place = serde_json::from_str(r#"{"file": "a.md", "heading": "H"}"#).unwrap(); // an older core, or a file from before
+        assert_eq!((place_command(3, old.open), place_command(0, 12)), (None, None));
     }
 
     #[test]

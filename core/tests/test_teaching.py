@@ -870,7 +870,7 @@ def test_the_map_has_every_course_with_its_steps_and_records_and_no_owner_lines(
     got = next(part["course"] for part in parts if part["course"]["title"] == "Kerberos")
     assert (got["title"], got["open"], got["units"]) == ("Kerberos", True, False)
     assert [(s["key"], s["state"], s["needs"]) for s in got["steps"]] == [("keys", "checked", []), ("tickets", "not reached", ["keys"]), ("exchanges", "not reached", ["tickets"])]
-    assert got["steps"][0]["places"] == [{"file": "kerberos.md", "heading": "Keys"}] and got["steps"][0]["stamp"]
+    assert [(p["file"], p["heading"]) for p in got["steps"][0]["places"]] == [("kerberos.md", "Keys")] and got["steps"][0]["stamp"]
     ids = [r["id"] for r in got["records"]]
     assert [(r["kind"], r["step"], r["members"]) for r in got["records"]] == [("proposition", "keys", []), ("proposition", "keys", []), ("chain", "keys", ids[:2]), ("confusion", "tickets", [])]
     nobody = Agent(policy, Scripted())

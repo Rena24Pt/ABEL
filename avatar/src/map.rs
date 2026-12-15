@@ -61,6 +61,9 @@ pub struct Place {
     pub file: String,
     #[serde(default)]
     pub heading: String,
+    /// The file's number when the core knows where it was read from: the chip then opens it. 0: it cannot.
+    #[serde(default)]
+    pub open: u64,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]

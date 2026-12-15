@@ -110,11 +110,13 @@ def run(agent: Any, line: str, out: TextIO) -> None:
             except MaterialError as exc:
                 log("course_add", course=course.id, outcome=exc.code)
                 raise CourseError(exc.code, str(exc)) from None
-            kept, more = courses.add(course.id, reads)
+            linked = courses.link(course.id, reads)  # files from before a course kept where they came from
+            kept, more = courses.add(course.id, [read for read in reads if read.name not in linked])
             left += more
             log("course_add", course=course.id, outcome="ok", files=kept, left_out=len(left), chars=sum(read.chars for read in reads),
                 local_only=any(read.local_only for read in reads))  # fmt: skip
-            desk.said = f"{kept} file{'' if kept == 1 else 's'} added." + (f" {len(left)} left out." if left else "")
+            desk.said = f"{kept} file{'' if kept == 1 else 's'} added." + (f" {len(left)} left out." if left else "") + (
+                f" {len(linked)} already here can now be opened from their places." if linked else "")
             print(desk.said, file=out)
             for reason in left[:12]:
                 print(f"  {sanitize(reason)[:160]}", file=out)
@@ -195,6 +197,38 @@ def run(agent: Any, line: str, out: TextIO) -> None:
                 raise CourseError("bad_text", USAGE)
             else:
                 teacher.act(agent, teacher.opened, "again" if verb == "retry" else verb)
+        elif verb == "place" and len(rest.split()) == 2:
+            # The owner's own click on a place of the material: that file, opened where it was read from.
+            # A note of an Obsidian vault opens in Obsidian. The path is the one kept at adding, checked again now.
+            from abel_core.permissions import PathDenied  # noqa: PLC0415
+            from abel_core.tools import opening  # noqa: PLC0415
+            from abel_core.tools.base import ToolError  # noqa: PLC0415
+
+            course_id, file_id = (_number(part) for part in rest.split())
+            name, source = courses.source(courses.get(course_id).id, file_id)
+            shown = sanitize(name)[:120]
+            if not source:
+                raise CourseError("not_kept", f"{shown} was added before a course kept where its files came from. Add its folder again (Add folder): nothing is read twice, and its places open after that.")
+            try:
+                real = agent.policy.check_read(source)
+                usable = real.is_file()
+            except PathDenied:
+                log("course_place", course=course_id, outcome="denied")
+                raise CourseError("denied", f"{shown} is now in a place I may not read.") from None
+            except OSError:
+                usable = False
+            if not usable:
+                log("course_place", course=course_id, outcome="not_found")
+                raise CourseError("not_found", f"{shown} is no longer where it was added from.")
+            note = real.suffix.lower() == ".md" and opening.vault_of(real) is not None
+            try:
+                opening.Opener(agent.policy).open(opening.note_address(real) if note else str(real))
+            except ToolError as exc:
+                log("course_place", course=course_id, outcome=exc.code)
+                raise CourseError(exc.code, str(exc)) from None
+            log("course_place", course=course_id, outcome="ok", obsidian=note)
+            desk.said = f"Opened {shown} in Obsidian." if note else f"Opened {shown}."
+            print(desk.said, file=out)
         elif verb == "forget" and rest:
             courses.forget_record(desk.current().id, _number(rest))
             log("course_forget", course=desk.current().id)
