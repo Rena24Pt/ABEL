@@ -372,7 +372,8 @@ its statements numbered, the base first); the panel of the chosen point with its
 command of the open course. Where the points are is kept in `map.json` beside her small state file. It is
 reached from the workspace's sidebar and the list of courses ("Knowledge map").
 
-Still to build: the mini-map in the lesson's plan column. Not possible yet: opening a place in the notes
+The plan column has a switch between its list and a small map of the same rings: a dot a step in the
+list's states, the one being asked white, a click chooses a step as a click on its row does. Not possible yet: opening a place in the notes
 from the map, because a course keeps a file's name and text, not where it came from.
 
 ## Not in this design

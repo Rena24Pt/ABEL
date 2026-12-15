@@ -1998,6 +1998,10 @@ impl Chat {
                 let mut view = self.teach_view.borrow_mut();
                 view.plan_folded = !view.plan_folded;
             }
+            crate::teach::Act::PlanMap => {
+                let mut view = self.teach_view.borrow_mut();
+                view.plan_map = !view.plan_map;
+            }
             crate::teach::Act::AllFiles => self.teach_view.borrow_mut().all_files = true,
             crate::teach::Act::Answer { text, dont_know } => {
                 self.page_said.replace(String::new());

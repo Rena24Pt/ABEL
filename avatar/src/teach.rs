@@ -334,6 +334,8 @@ pub struct View {
     /// The plan step whose details are shown.
     pub selected: Option<String>,
     pub plan_folded: bool,
+    /// The plan as a small map in place of the list.
+    pub plan_map: bool,
     /// Units whose own steps are listed.
     pub unfolded: HashSet<String>,
     pub all_files: bool,
@@ -351,6 +353,8 @@ pub enum Act {
     Select(Option<String>),
     Unit(String),
     FoldPlan,
+    /// The plan column: the list or the small map.
+    PlanMap,
     AllFiles,
     /// The file window: a folder to write the plan into, or a plan file to read.
     Export,
@@ -1268,6 +1272,156 @@ fn plan_row(step: &StepLine, sub: bool, open: Option<bool>, asking: &str, view: 
     row
 }
 
+/// One point of the small map, in the plan's own measure (a unit apart is 1): a unit, or one of a
+/// unit's own steps, which stand closely round it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MiniDot {
+    pub x: f64,
+    pub y: f64,
+    pub radius: f64,
+    pub key: String,
+    pub title: String,
+    pub state: String,
+}
+
+/// The plan's points for the small map: the units in the rings of the knowledge map (clockwise
+/// from the top, the first innermost), each unit's own steps round it.
+pub fn mini_dots(course: &Course) -> Vec<MiniDot> {
+    let keys: Vec<&str> = course.units.iter().map(|unit| unit.key.as_str()).collect();
+    let spots = crate::map::rings(&keys, &std::collections::HashMap::new(), 1.0, 1.0);
+    let mut dots = Vec::new();
+    for (unit, spot) in course.units.iter().zip(spots) {
+        dots.push(MiniDot { x: spot.0, y: spot.1, radius: 0.17, key: unit.key.clone(), title: unit.title.clone(), state: unit.state.clone() });
+        let many = unit.steps.len() as f64;
+        for (nth, step) in unit.steps.iter().enumerate() {
+            let turn = nth as f64 / many * std::f64::consts::TAU - std::f64::consts::FRAC_PI_2;
+            dots.push(MiniDot { x: spot.0 + 0.36 * turn.cos(), y: spot.1 + 0.36 * turn.sin(), radius: 0.06, key: step.key.clone(), title: step.title.clone(), state: step.state.clone() });
+        }
+    }
+    dots
+}
+
+/// The dot of a state on the small map: its colour, whether it is filled (else a ring), and whether it has a halo.
+pub fn mini_paint(state: &str, asking: bool) -> ((f64, f64, f64), bool, bool) {
+    if asking {
+        return ((1.0, 1.0, 1.0), true, true);
+    }
+    match state {
+        "known" => ((0.80, 0.86, 0.83), true, false),
+        "checked" => ((0.88, 0.94, 0.91), true, true),
+        "assumed" => ((0.52, 0.57, 0.55), true, false),
+        "to teach" => ((0.70, 0.76, 0.73), false, false),
+        "to repair" => ((0.96, 0.72, 0.26), true, false),
+        "teaching" => ((1.0, 1.0, 1.0), true, false),
+        "skipped" => ((0.38, 0.41, 0.40), false, false),
+        _ => ((0.27, 0.30, 0.29), true, false),
+    }
+}
+
+/// The plan as a small map: a dot a step in the colours of the list, the one being asked white, the
+/// chosen one ringed. A click chooses a step, as a click on its row does; resting on one names it.
+fn mini_map(course: &Course, asking: &str, view: &View, tell: &Tell) -> gtk::DrawingArea {
+    let area = gtk::DrawingArea::new();
+    area.set_content_height((PLAN_WIDTH.get() - 24).clamp(180, 420));
+    area.set_vexpand(false);
+    let dots = Rc::new(mini_dots(course));
+    // Where each was last drawn, for the pointer.
+    let placed: Rc<RefCell<Vec<(f64, f64, f64)>>> = Rc::new(RefCell::new(Vec::new()));
+    let (asking, selected) = (asking.to_string(), view.selected.clone());
+    {
+        let (dots, placed) = (dots.clone(), placed.clone());
+        area.set_draw_func(move |_, cr, wide, high| {
+            let (wide, high) = (wide as f64, high as f64);
+            let (mut left, mut top, mut right, mut bottom) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+            for dot in dots.iter() {
+                left = left.min(dot.x - dot.radius);
+                right = right.max(dot.x + dot.radius);
+                top = top.min(dot.y - dot.radius);
+                bottom = bottom.max(dot.y + dot.radius);
+            }
+            if dots.is_empty() {
+                return;
+            }
+            let scale = ((wide - 28.0) / (right - left).max(0.5)).min((high - 28.0) / (bottom - top).max(0.5)).min(70.0);
+            let at = |dot: &MiniDot| ((dot.x - (left + right) / 2.0) * scale + wide / 2.0, (dot.y - (top + bottom) / 2.0) * scale + high / 2.0);
+            // The order of the units, as one faint line through them.
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.08);
+            cr.set_line_width(1.0);
+            let mut first = true;
+            for dot in dots.iter().filter(|dot| dot.radius > 0.1) {
+                let (x, y) = at(dot);
+                if first { cr.move_to(x, y) } else { cr.line_to(x, y) }
+                first = false;
+            }
+            let _ = cr.stroke();
+            let mut spots = Vec::with_capacity(dots.len());
+            for dot in dots.iter() {
+                let (x, y) = at(dot);
+                let radius = (dot.radius * scale).clamp(if dot.radius > 0.1 { 3.5 } else { 1.6 }, 9.0);
+                spots.push((x, y, radius));
+                let ((red, green, blue), filled, halo) = mini_paint(&dot.state, !asking.is_empty() && dot.key == asking);
+                if halo {
+                    cr.set_source_rgba(red, green, blue, 0.22);
+                    cr.arc(x, y, radius + 3.5, 0.0, std::f64::consts::TAU);
+                    let _ = cr.fill();
+                }
+                cr.set_source_rgb(red, green, blue);
+                cr.arc(x, y, if filled { radius } else { radius - 0.7 }, 0.0, std::f64::consts::TAU);
+                if filled {
+                    let _ = cr.fill();
+                } else {
+                    cr.set_line_width(1.4);
+                    let _ = cr.stroke();
+                }
+                if selected.as_deref() == Some(dot.key.as_str()) {
+                    cr.set_source_rgba(1.0, 1.0, 1.0, 0.9);
+                    cr.set_line_width(1.2);
+                    cr.arc(x, y, radius + 4.0, 0.0, std::f64::consts::TAU);
+                    let _ = cr.stroke();
+                }
+            }
+            *placed.borrow_mut() = spots;
+        });
+    }
+    let nearest = |placed: &RefCell<Vec<(f64, f64, f64)>>, x: f64, y: f64| -> Option<usize> {
+        let placed = placed.borrow();
+        let mut best: Option<(usize, f64)> = None;
+        for (n, spot) in placed.iter().enumerate() {
+            let far = (spot.0 - x).hypot(spot.1 - y);
+            if far <= spot.2 + 7.0 && best.is_none_or(|(_, least)| far < least) {
+                best = Some((n, far));
+            }
+        }
+        best.map(|(n, _)| n)
+    };
+    let click = gtk::GestureClick::new();
+    {
+        let (dots, placed, tell) = (dots.clone(), placed.clone(), tell.clone());
+        click.connect_released(move |_, _, x, y| {
+            // Found first and let go of: telling redraws the workspace, this map with it.
+            let found = nearest(&placed, x, y);
+            if let Some(key) = found.and_then(|n| dots.get(n)).map(|dot| dot.key.clone()) {
+                tell(Act::Select(Some(key)));
+            }
+        });
+    }
+    area.add_controller(click);
+    let motion = gtk::EventControllerMotion::new();
+    {
+        let (dots, placed) = (dots.clone(), placed.clone());
+        let weak = area.downgrade();
+        motion.connect_motion(move |_, x, y| {
+            let Some(area) = weak.upgrade() else { return };
+            let found = nearest(&placed, x, y);
+            let name = found.and_then(|n| dots.get(n)).map(|dot| dot.title.clone());
+            area.set_tooltip_text(name.as_deref());
+            area.set_cursor_from_name(name.is_some().then_some("pointer"));
+        });
+    }
+    area.add_controller(motion);
+    area
+}
+
 fn plan(course: &Course, view: &View, tell: &Tell) -> gtk::Box {
     let side = gtk::Box::new(gtk::Orientation::Vertical, 6);
     side.add_css_class("abel-teach-plan");
@@ -1316,6 +1470,11 @@ fn plan(course: &Course, view: &View, tell: &Tell) -> gtk::Box {
     legend.set_valign(gtk::Align::Center);
     legend.set_tooltip_text(Some("Grey: nothing known about it yet. Ring: to be taught. Filled: known. Pale: taken as known. Filled with a halo: checked in a lesson. Amber: to repair. White: being taught. The marked row is the step the open session is about."));
     head.append(&legend);
+    let shape = plain_button("", Kind::Quiet, Some(if view.plan_map { "view-list-symbolic" } else { "view-grid-symbolic" }));
+    shape.set_tooltip_text(Some(if view.plan_map { "Show the plan as a list" } else { "Show the plan as a small map" }));
+    let shaping = tell.clone();
+    shape.connect_clicked(move |_| shaping(Act::PlanMap));
+    head.append(&shape);
     head.append(&fold);
     side.append(&head);
     if course.units.is_empty() {
@@ -1333,7 +1492,11 @@ fn plan(course: &Course, view: &View, tell: &Tell) -> gtk::Box {
             }
         }
     }
-    side.append(&scrolled(&rows));
+    if view.plan_map {
+        side.append(&mini_map(course, asking, view, tell));
+    } else {
+        side.append(&scrolled(&rows));
+    }
     // The chosen step: what it is, what it needs, where it is in the material.
     if let Some(step) = view.selected.as_deref().and_then(|key| found(course, key)) {
         let detail = gtk::Box::new(gtk::Orientation::Vertical, 6);
@@ -1704,6 +1867,26 @@ mod tests {
         assert_eq!(again_line(failed.failed.as_ref().unwrap()), "/course plan");
         assert_eq!(again_line(&Failed { unit: "cloud".into(), why: String::new() }), "/course unit cloud");
         assert_eq!(next(&course(r#"{"id": 1, "working": true, "stage": "loading", "elapsed": 3}"#)), Next::Wait);
+    }
+
+    #[test]
+    fn the_small_map_has_a_dot_a_step_with_a_unit_s_own_steps_round_it() {
+        let step = |key: &str, state: &str, steps: Vec<StepLine>| StepLine { key: key.into(), title: key.to_uppercase(), state: state.into(), steps, ..Default::default() };
+        let course = Course { id: 1, units: vec![step("a", "known", vec![step("a.1", "checked", vec![]), step("a.2", "", vec![])]), step("b", "to teach", vec![]), step("c", "", vec![])], ..Default::default() };
+        let dots = mini_dots(&course);
+        assert_eq!(dots.iter().map(|dot| dot.key.as_str()).collect::<Vec<_>>(), ["a", "a.1", "a.2", "b", "c"]);
+        assert!(dots[1].radius < dots[0].radius && (dots[1].x - dots[0].x).hypot(dots[1].y - dots[0].y) < 0.5 && dots[1] != dots[2]);
+        assert!((dots[0].x - dots[3].x).hypot(dots[0].y - dots[3].y) > 0.5); // units stand apart
+        // Every state looks its own; the one being asked is white with a halo whatever its state.
+        let all = ["not reached", "to teach", "known", "assumed", "teaching", "checked", "to repair", "skipped"];
+        let mut seen = Vec::new();
+        for state in all {
+            let paint = mini_paint(state, false);
+            assert!(!seen.contains(&paint), "{state}");
+            seen.push(paint);
+        }
+        assert_eq!(mini_paint("to teach", true), ((1.0, 1.0, 1.0), true, true));
+        assert!(mini_dots(&Course::default()).is_empty());
     }
 
     #[test]
