@@ -30,6 +30,8 @@ pub struct Remembered {
     pub vitals_folded: bool,
     /// Less motion: no fades, a slow mist, no pulses.
     pub less_motion: bool,
+    /// How wide the plan column of the Teach section is.
+    pub plan_width: i32,
 }
 
 /// The conversation's text size, in percent: its limits, and the step of one key press or scroll notch.
@@ -43,7 +45,7 @@ pub fn zoomed(now: i32, steps: i32) -> i32 {
 
 impl Default for Remembered {
     fn default() -> Self {
-        Remembered { chat_width: 380, chat_height: 340, corner_left: false, zoom: 100, vitals_folded: false, less_motion: false }
+        Remembered { chat_width: 380, chat_height: 340, corner_left: false, zoom: 100, vitals_folded: false, less_motion: false, plan_width: crate::teach::PLAN }
     }
 }
 
@@ -57,11 +59,12 @@ impl Remembered {
         let (chat_width, chat_height) = chat_size(number("chat_width", usual.chat_width), number("chat_height", usual.chat_height));
         Remembered { chat_width, chat_height, corner_left: found.get("corner_left").and_then(serde_json::Value::as_bool).unwrap_or(false), zoom: zoomed(number("zoom", usual.zoom), 0),
                      vitals_folded: found.get("vitals_folded").and_then(serde_json::Value::as_bool).unwrap_or(false),
-                     less_motion: found.get("less_motion").and_then(serde_json::Value::as_bool).unwrap_or(false) }
+                     less_motion: found.get("less_motion").and_then(serde_json::Value::as_bool).unwrap_or(false),
+                     plan_width: crate::teach::plan_width(number("plan_width", usual.plan_width) as f64, 0.0) }
     }
 
     pub fn to_json(&self) -> String {
-        serde_json::json!({ "chat_width": self.chat_width, "chat_height": self.chat_height, "corner_left": self.corner_left, "zoom": self.zoom, "vitals_folded": self.vitals_folded, "less_motion": self.less_motion }).to_string()
+        serde_json::json!({ "chat_width": self.chat_width, "chat_height": self.chat_height, "corner_left": self.corner_left, "zoom": self.zoom, "vitals_folded": self.vitals_folded, "less_motion": self.less_motion, "plan_width": self.plan_width }).to_string()
     }
 }
 
@@ -87,8 +90,8 @@ pub fn save(remembered: &Remembered) {
 
 /// Where the knowledge map's points were left: a file of its own beside her small state.
 pub fn map_file() -> Option<PathBuf> {
-    // "3": the places of the earlier layouts are not this one's (rings) and are left unread.
-    file().map(|path| path.with_file_name("map3.json"))
+    // "4": the places of the earlier layouts are not this one's (rings, from a fixed edge) and are left unread.
+    file().map(|path| path.with_file_name("map4.json"))
 }
 
 /// The most places kept, and the largest file read back.
@@ -146,14 +149,15 @@ mod tests {
 
     #[test]
     fn what_is_remembered_survives_a_round_trip_and_odd_files() {
-        let mine = Remembered { chat_width: 500, chat_height: 300, corner_left: true, zoom: 130, vitals_folded: true, less_motion: true };
+        let mine = Remembered { chat_width: 500, chat_height: 300, corner_left: true, zoom: 130, vitals_folded: true, less_motion: true, plan_width: 500 };
         assert_eq!(Remembered::parse(&mine.to_json()), mine);
         assert_eq!(Remembered::parse("not json"), Remembered::default());
-        assert_eq!(Remembered::parse(r#"{"chat_width": 99999, "chat_height": -4, "corner_left": "yes"}"#), Remembered { chat_width: CHAT_WIDTH.1, chat_height: CHAT_HEIGHT.0, corner_left: false, zoom: 100, vitals_folded: false, less_motion: false });
+        assert_eq!(Remembered::parse(r#"{"chat_width": 99999, "chat_height": -4, "corner_left": "yes"}"#), Remembered { chat_width: CHAT_WIDTH.1, chat_height: CHAT_HEIGHT.0, corner_left: false, zoom: 100, ..Default::default() });
         assert_eq!(Remembered::parse(r#"{"zoom": 5000}"#).zoom, ZOOM.1);
+        assert_eq!((Remembered::parse(r#"{"plan_width": 9000}"#).plan_width, Remembered::parse(r#"{"plan_width": -3}"#).plan_width), (720, crate::teach::PLAN - 60));
         // A file from when she was a drawn character: its other fields are simply not hers any more.
         let old = r#"{"head_mode":true,"head_x":40,"hidden":true,"monitor":"DP-2","chat_width":420,"chat_height":360,"quiet":true,"body_x":900}"#;
-        assert_eq!(Remembered::parse(old), Remembered { chat_width: 420, chat_height: 360, corner_left: false, zoom: 100, vitals_folded: false, less_motion: false });
+        assert_eq!(Remembered::parse(old), Remembered { chat_width: 420, chat_height: 360, corner_left: false, zoom: 100, ..Default::default() });
     }
 
     #[test]

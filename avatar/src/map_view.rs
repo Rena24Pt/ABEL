@@ -94,6 +94,8 @@ pub struct MapView {
     search: gtk::Entry,
     state: RefCell<State>,
     ticking: Cell<bool>,
+    /// What is said over the map is a problem of the core's: gone with its next good answer.
+    troubled: Cell<bool>,
     tell: Tell,
     me: RefCell<std::rc::Weak<MapView>>,
 }
@@ -244,7 +246,7 @@ impl MapView {
             size: (0.0, 0.0), glow: None, accent: (0.27, 0.88, 0.63), fitted: false, still: false, moved: false, untouched: true,
         };
         let map = Rc::new(MapView {
-            root, area, list, heading, count, panel, card, card_words, said, search, state: RefCell::new(state), ticking: Cell::new(false), tell, me: RefCell::new(std::rc::Weak::new()),
+            root, area, list, heading, count, panel, card, card_words, said, search, state: RefCell::new(state), ticking: Cell::new(false), troubled: Cell::new(false), tell, me: RefCell::new(std::rc::Weak::new()),
         });
         *map.me.borrow_mut() = Rc::downgrade(&map);
 
@@ -440,8 +442,16 @@ impl MapView {
     }
 
     /// One course of the map, as the core sends them; with the last, the map is made anew. Points
-    /// that were there keep their places.
+    /// that were there keep their places. When the core could not read them, the map stays as it is and says so.
     pub fn part(&self, part: Part) {
+        if !part.problem.is_empty() {
+            self.troubled.set(true);
+            self.say(&part.problem);
+            return;
+        }
+        if self.troubled.replace(false) {
+            self.say("");
+        }
         let done = {
             let mut state = self.state.borrow_mut();
             if part.at <= 1 {
@@ -461,7 +471,10 @@ impl MapView {
             places.extend(state.graph.places());
             let courses = std::mem::take(&mut state.coming);
             let only = state.only.and_then(|was| state.courses.get(was).map(|course| course.id)).and_then(|id| courses.iter().position(|course| course.id == id));
+            let heat = state.graph.heat;
             state.graph = Graph::build(&courses, &places);
+            state.graph.wake(heat); // an answer that comes while it settles does not freeze it half laid out
+            state.drag = Drag::None; // it holds a point by its number, and the numbers are new
             state.places = places;
             state.courses = courses;
             state.only = only;

@@ -333,8 +333,7 @@ impl Graph {
             let high = spot.iter().map(|s| s.1).fold(0.0, f64::max) - top + down;
             Laid { grouped, tops, spot, wide: wide.max(360.0), high: high.max(300.0) }
         }).collect();
-        let all_wide: f64 = laid.iter().map(|one| one.wide).sum::<f64>() + 260.0 * laid.len().saturating_sub(1) as f64;
-        let mut left = -all_wide / 2.0;
+        let mut left = 0.0; // from a fixed edge: a new course comes after the others and moves none of them
         for (at, course) in courses.iter().enumerate() {
             graph.courses.push((course.id, course.title.clone()));
             let one = &laid[at];
@@ -782,6 +781,13 @@ mod tests {
         let (new, its_step) = (grown.nodes.last().unwrap(), &grown.nodes[1]);
         assert!(!grown.still() && grown.heat < 1.0);
         assert!((new.x - its_step.x).abs() <= 13.0 && (new.y - its_step.y).abs() <= 13.0); // it starts beside its step
+    }
+
+    #[test]
+    fn a_new_course_moves_none_of_those_there() {
+        let other = Course { id: 8, title: "Other".into(), steps: vec![step("x", "", "", &[])], ..Course::default() };
+        let (one, two) = (Graph::build(&[course()], &Places::new()), Graph::build(&[course(), other], &Places::new()));
+        assert!(one.nodes.iter().zip(&two.nodes).all(|(was, now)| was.home == now.home) && one.groups[0].hue == two.groups[0].hue);
     }
 
     #[test]

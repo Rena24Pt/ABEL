@@ -20,6 +20,8 @@ use crate::protocol::PageAction;
 pub const SIDEBAR: i32 = 248;
 pub const PLAN: i32 = 312;
 pub const COLUMN: i32 = 700;
+/// The widget name of the field over the sessions: a redraw puts the typing back into it.
+pub const FIND: &str = "abel-teach-find";
 /// Files of a course listed before "Show all".
 pub const FILES_SHOWN: usize = 6;
 
@@ -180,8 +182,15 @@ pub struct Course {
     pub checked: u64,
     #[serde(default)]
     pub draft: Option<Draft>,
+    /// Who plans and teaches it: "local", or the name of a brain elsewhere.
     #[serde(default)]
     pub teacher: String,
+    /// That brain makes the plans only; the one here teaches.
+    #[serde(default)]
+    pub plan_only: bool,
+    /// The brains elsewhere it can be given to; none for a course that stays on this machine.
+    #[serde(default)]
+    pub teachers: Vec<String>,
 }
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
@@ -344,6 +353,8 @@ pub struct View {
     pub all_files: bool,
     /// Which sessions the sidebar lists: "" (all), "teaching" or "practice".
     pub filter: String,
+    /// What is typed in the field over the sessions.
+    pub find: String,
 }
 
 pub enum Act {
@@ -365,6 +376,10 @@ pub enum Act {
     /// The owner's answer in a session: text of theirs, so a message of its own and never a command.
     Answer { text: String, dont_know: bool },
     Filter(String),
+    /// What is typed over the sessions (kept for the next redraw).
+    Find(String),
+    /// The plan column was dragged to this width.
+    PlanWidth(i32),
     /// The knowledge map, or back from it.
     Map(bool),
 }
@@ -515,6 +530,25 @@ pub fn filtered<'a>(sessions: &'a [SessionLine], filter: &str) -> Vec<&'a Sessio
         "teaching" => one.kind != "practice",
         _ => true,
     }).collect()
+}
+
+/// Whether a session is one that is looked for: every word typed is in its title, its state, its kind or its day.
+pub fn matches(one: &SessionLine, typed: &str) -> bool {
+    let said = format!("{} {} {} {}", one.title, one.status, kind_words(&one.kind), one.when).to_lowercase();
+    typed.to_lowercase().split_whitespace().all(|word| said.contains(word))
+}
+
+fn kind_words(kind: &str) -> &'static str {
+    match kind {
+        "practice" => "Practice",
+        "measure" => "What you know",
+        _ => "Lesson",
+    }
+}
+
+/// The command that gives the course to a brain: `local`, or one elsewhere for everything or for the plans only.
+pub fn teacher_line(name: &str, plan_only: bool) -> String {
+    format!("/course teacher {name}{}", if plan_only && name != "local" { " plan" } else { "" })
 }
 
 /// Why no lesson can start, for the button's tooltip; None when one can.
@@ -873,6 +907,8 @@ fn sidebar(ws: &Workspace, course: &Course, view: &View, tell: &Tell) -> gtk::Bo
         if shown.is_empty() {
             rows.append(&label("None of that kind yet.", "abel-teach-small", 30));
         }
+        let none = label("No session matches.", "abel-teach-small", 30);
+        let mut listed = Vec::new();
         for one in shown {
             let row = gtk::Button::new();
             row.add_css_class("abel-teach-session");
@@ -892,12 +928,40 @@ fn sidebar(ws: &Workspace, course: &Course, view: &View, tell: &Tell) -> gtk::Bo
                 status.add_css_class("live");
             }
             words.append(&status);
-            words.append(&label(&format!("{}, {}", match one.kind.as_str() { "practice" => "Practice", "measure" => "What you know", _ => "Lesson" }, one.when), "abel-teach-small", 30));
+            words.append(&label(&format!("{}, {}", kind_words(&one.kind), one.when), "abel-teach-small", 30));
             row.set_child(Some(&words));
             row.set_tooltip_text(Some(&format!("{}: {}", one.title, one.status)));
             let (telling, line) = (tell.clone(), format!("/course session {}", one.id));
             row.connect_clicked(move |_| telling(Act::Run(line.clone())));
             rows.append(&row);
+            listed.push((one.clone(), row));
+        }
+        rows.append(&none);
+        // Looked for in place: rows come and go as it is typed, and the field stays the same field.
+        let some = !listed.is_empty();
+        let show = move |typed: &str| {
+            let mut any = false;
+            for (one, row) in &listed {
+                let on = matches(one, typed);
+                row.set_visible(on);
+                any |= on;
+            }
+            none.set_visible(some && !any);
+        };
+        show(&view.find);
+        if course.sessions.len() > 1 {
+            let find = gtk::Entry::new();
+            find.set_widget_name(FIND);
+            find.set_placeholder_text(Some("Search the sessions…"));
+            find.set_icon_from_icon_name(gtk::EntryIconPosition::Primary, Some("system-search-symbolic"));
+            find.set_max_length(100);
+            find.set_text(&view.find);
+            let telling = tell.clone();
+            find.connect_changed(move |find| {
+                show(&find.text());
+                telling(Act::Find(find.text().to_string()));
+            });
+            sessions.append(&find);
         }
         let list = scrolled(&rows);
         list.set_margin_top(6);
@@ -945,6 +1009,11 @@ fn overview(ws: &Workspace, course: &Course, view: &View, said: &str, tell: &Tel
     let title = label(&course.title, "abel-teach-title", 40);
     head.append(&title);
     head.append(&tag(if course.language == "pt" { "Português" } else { "English" }, false));
+    if !course.teacher.is_empty() && course.teacher != "local" {
+        let by = tag(&if course.plan_only { format!("planned by {}", course.teacher) } else { format!("taught by {}", course.teacher) }, true);
+        by.set_tooltip_text(Some("A brain that is not on this machine: what it needs for that is sent to it."));
+        head.append(&by);
+    }
     if course.local_only {
         let local = tag("stays on this machine", true);
         local.set_tooltip_text(Some("Some of its material is in a local-only folder: nothing of this course goes to a brain elsewhere."));
@@ -1075,6 +1144,8 @@ fn overview(ws: &Workspace, course: &Course, view: &View, said: &str, tell: &Tel
             }
         }
     }
+    // What is about the plan itself goes in a row of its own: in one row they are wider than a screen has room for.
+    let plans = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     if stage != Next::Wait {
         for (words, folder) in [("Add files", false), ("Add folder", true)] {
             let add = plain_button(words, Kind::Secondary, Some(if folder { "folder-symbolic" } else { "list-add-symbolic" }));
@@ -1085,20 +1156,24 @@ fn overview(ws: &Workspace, course: &Course, view: &View, said: &str, tell: &Tel
         if stage == Next::Learn {
             let again = sure_as("Make a new plan", "/course plan", "quiet", tell);
             again.set_tooltip_text(Some("She plans the course again from its goal and material; you accept it or keep this one."));
-            actions.append(&again);
+            plans.append(&again);
             let out = plain_button("Export the plan", Kind::Quiet, Some("document-save-symbolic"));
             out.set_tooltip_text(Some("Write it as a readable Markdown file and an exact JSON file, into a folder you choose: to read, or to have reviewed elsewhere."));
             let telling = tell.clone();
             out.connect_clicked(move |_| telling(Act::Export));
-            actions.append(&out);
+            plans.append(&out);
         }
         let read = plain_button("Import a plan", Kind::Quiet, Some("document-open-symbolic"));
         read.set_tooltip_text(Some("Read a plan from a JSON file (an exported one, edited). It is checked like a plan of hers and shown for you to accept or discard."));
         let telling = tell.clone();
         read.connect_clicked(move |_| telling(Act::Import));
-        actions.append(&read);
+        plans.append(&read);
     }
     column.append(&actions);
+    if plans.first_child().is_some() {
+        plans.set_margin_top(6);
+        column.append(&plans);
+    }
 
     // A plan she proposes: kept only when accepted.
     if let Some(draft) = &course.draft {
@@ -1206,7 +1281,33 @@ fn overview(ws: &Workspace, course: &Course, view: &View, said: &str, tell: &Tel
     let guess = tell.clone();
     predict.connect_active_notify(move |switch| guess(Act::Run(format!("/course predict {}", if switch.is_active() { "on" } else { "off" }))));
     setting("Begin each step with a prediction", "She asks what you expect before she explains", predict.upcast_ref(), false);
-    setting("Teacher", "The brain that plans and teaches this course", gtk::Label::builder().label("local brain").css_classes(["abel-teach-dim"]).build().upcast_ref(), false);
+    let away = !course.teacher.is_empty() && course.teacher != "local";
+    if course.teachers.is_empty() && !away {
+        let why = if course.local_only { "Its material is local-only, so it stays with the brain on this machine" } else { "No other brain is set up: add one on the Brains page to give a course to it" };
+        setting("Teacher", why, gtk::Label::builder().label("This machine").css_classes(["abel-teach-dim"]).build().upcast_ref(), false);
+    } else {
+        // "This machine" first, then the brains elsewhere; one that is gone is still named while it is the course's.
+        let mut names = vec!["local".to_string()];
+        names.extend(course.teachers.iter().cloned());
+        if away && !names.contains(&course.teacher) {
+            names.push(course.teacher.clone());
+        }
+        let words: Vec<&str> = names.iter().map(|name| if name == "local" { "This machine" } else { name.as_str() }).collect();
+        let who = gtk::DropDown::from_strings(&words);
+        who.set_selected(names.iter().position(|name| *name == course.teacher).unwrap_or(0) as u32);
+        let (telling, plan_only) = (tell.clone(), course.plan_only);
+        who.connect_selected_notify(move |who| {
+            if let Some(name) = names.get(who.selected() as usize) {
+                telling(Act::Run(teacher_line(name, plan_only)));
+            }
+        });
+        setting("Teacher", "The brain that plans and teaches this course. One elsewhere asks first, and says what it is sent", who.upcast_ref(), false);
+        if away {
+            let (telling, name) = (tell.clone(), course.teacher.clone());
+            let what = segment(&[("all", "Plans and lessons"), ("plan", "Plans only")], if course.plan_only { "plan" } else { "all" }, move |value| telling(Act::Run(teacher_line(&name, value == "plan"))));
+            setting(&format!("What {} does", course.teacher), "With plans only, the brain on this machine teaches every lesson", what.upcast_ref(), false);
+        }
+    }
     let delete = run("Delete this course", Kind::Danger, Some("user-trash-symbolic"), format!("/course delete {}", course.id), tell);
     delete.set_halign(gtk::Align::Start);
     delete.set_margin_top(10);
@@ -1216,8 +1317,13 @@ fn overview(ws: &Workspace, course: &Course, view: &View, said: &str, tell: &Tel
 }
 
 thread_local! {
-    /// How wide the owner has dragged the plan column, for as long as she runs.
+    /// How wide the owner has dragged the plan column (remembered between starts, see `state.rs`).
     static PLAN_WIDTH: std::cell::Cell<i32> = const { std::cell::Cell::new(PLAN) };
+}
+
+/// The width it was left at, at the start.
+pub fn set_plan_width(width: i32) {
+    PLAN_WIDTH.set(width);
 }
 
 /// The plan column's width for where the pointer is: between a readable minimum and most of a screen.
@@ -1226,7 +1332,7 @@ pub fn plan_width(right_edge: f64, pointer: f64) -> i32 {
 }
 
 /// The strip between the lesson and the plan: dragged, it makes the plan wider or narrower.
-fn grip(column: &gtk::Box) -> gtk::Box {
+fn grip(column: &gtk::Box, tell: &Tell) -> gtk::Box {
     let grip = gtk::Box::new(gtk::Orientation::Vertical, 0);
     grip.add_css_class("abel-teach-grip");
     grip.set_cursor_from_name(Some("col-resize"));
@@ -1245,6 +1351,8 @@ fn grip(column: &gtk::Box) -> gtk::Box {
             column.set_size_request(width, -1);
         }
     });
+    let tell = tell.clone();
+    drag.connect_drag_end(move |_, _, _| tell(Act::PlanWidth(PLAN_WIDTH.get())));
     grip.add_controller(drag);
     grip
 }
@@ -1634,7 +1742,7 @@ pub fn build(ws: &Workspace, view: &View, said: &str, tell: &Tell) -> gtk::Widge
     }
     let column = plan(course, view, tell);
     if !view.plan_folded {
-        root.append(&grip(&column));
+        root.append(&grip(&column, tell));
     }
     root.append(&column);
     root.upcast()
@@ -1860,6 +1968,21 @@ impl Dialog {
     }
 }
 
+/// The field over the sessions inside a drawn workspace, if it has one.
+pub fn find_field(root: &gtk::Widget) -> Option<gtk::Entry> {
+    if root.widget_name() == FIND {
+        return root.clone().downcast().ok();
+    }
+    let mut child = root.first_child();
+    while let Some(one) = child {
+        if let Some(found) = find_field(&one) {
+            return Some(found);
+        }
+        child = one.next_sibling();
+    }
+    None
+}
+
 /// Run something once the widget tree has settled (a file window closing, a rebuild).
 pub fn soon(work: impl FnOnce() + 'static) {
     glib::idle_add_local_once(work);
@@ -1946,6 +2069,9 @@ mod tests {
         let all = vec![line(3, "practice"), line(2, "lesson"), line(1, "measure")];
         let ids = |filter: &str| filtered(&all, filter).iter().map(|one| one.id).collect::<Vec<_>>();
         assert_eq!((ids(""), ids("teaching"), ids("practice")), (vec![3, 2, 1], vec![2, 1], vec![3]));
+        let keys = SessionLine { id: 4, kind: "lesson".into(), title: "Who holds keys".into(), status: "Checked: Keys".into(), when: "2026-12-14 21:00".into(), ended: true };
+        assert!(matches(&keys, "") && matches(&keys, "  KEYS lesson") && matches(&keys, "12-14") && !matches(&keys, "keys practice"));
+        assert_eq!((teacher_line("far", false).as_str(), teacher_line("far", true).as_str(), teacher_line("local", true).as_str()), ("/course teacher far", "/course teacher far plan", "/course teacher local"));
         let next = |kind: &str| Course { id: 1, next: Some(NextUp { kind: kind.into(), title: "Tickets".into(), unit: "tickets".into() }), ..Default::default() };
         assert_eq!(no_lesson(&next("step")), None);
         assert!(no_lesson(&next("plan")).unwrap().contains("\"Tickets\" has no steps of its own yet"));

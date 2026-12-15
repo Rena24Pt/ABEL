@@ -201,6 +201,8 @@ pub enum Body {
     Zoom(i32),
     /// The rings under her were folded to dots, or opened again: to be remembered.
     Vitals(bool),
+    /// The plan column of the Teach section was dragged to this width: to be remembered.
+    PlanWidth(i32),
     /// Less motion, or full motion again: the other of what it is now.
     Motion,
     /// What she is doing changed (for her face and her tie).
@@ -1153,7 +1155,7 @@ impl Chat {
                 return glib::Propagation::Stop;
             }
             // Typing in a field of a page: the arrows, Tab and the rest are that field's own.
-            let in_page = gtk::prelude::GtkWindowExt::focus(&chat.window).is_some_and(|focused| focused.is_ancestor(&chat.page) || focused.is_ancestor(&chat.teach_place));
+            let in_page = gtk::prelude::GtkWindowExt::focus(&chat.window).is_some_and(|focused| focused.is_ancestor(&chat.page) || focused.is_ancestor(&chat.teach_place) || focused.is_ancestor(&chat.map_place));
             if in_page && key != gdk::Key::Escape && !modifiers.contains(gdk::ModifierType::CONTROL_MASK) {
                 return glib::Propagation::Proceed;
             }
@@ -1919,10 +1921,16 @@ impl Chat {
                 });
             }
         }
+        // Somebody typing in the field over the sessions goes on typing in the new one.
+        let typing = self.teach_place.first_child().and_then(|old| crate::teach::find_field(&old)).filter(|field| field.focus_child().is_some()).map(|field| field.position());
         while let Some(child) = self.teach_place.first_child() {
             self.teach_place.remove(&child);
         }
         self.teach_place.append(&built);
+        if let (Some(at), Some(field)) = (typing, crate::teach::find_field(&built)) {
+            field.grab_focus_without_selecting();
+            field.set_position(at);
+        }
     }
 
     fn map_on(&self) -> bool {
@@ -2006,6 +2014,11 @@ impl Chat {
             crate::teach::Act::Answer { text, dont_know } => {
                 self.page_said.replace(String::new());
                 self.send(&ToCore::TeachAnswer { text, dont_know });
+                return;
+            }
+            crate::teach::Act::PlanWidth(width) => return self.tell_body(Body::PlanWidth(width)), // it has that width already
+            crate::teach::Act::Find(text) => {
+                self.teach_view.borrow_mut().find = text; // the list follows by itself: a redraw would take the field away
                 return;
             }
             crate::teach::Act::Filter(kind) => self.teach_view.borrow_mut().filter = kind,

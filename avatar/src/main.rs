@@ -133,6 +133,7 @@ impl Abel {
         let chat = chat::Chat::new(app, options.say.clone(), options.type_first.clone(), (remembered.chat_width, remembered.chat_height));
         chat.set_zoom(remembered.zoom);
         chat.set_vitals_folded(remembered.vitals_folded);
+        teach::set_plan_width(remembered.plan_width);
         let bubble = bubble::Bubble::new(app);
         // In the full panel she is there too: a second orb, above the conversation.
         let inside = orb.another(panel::CROWN_ORB); // the same mist as the overlay's: worked out once
@@ -380,6 +381,11 @@ impl Abel {
             chat::Body::Vitals(folded) => {
                 let mut remembered = self.remembered.borrow_mut();
                 remembered.vitals_folded = folded;
+                state::save(&remembered);
+            }
+            chat::Body::PlanWidth(width) => {
+                let mut remembered = self.remembered.borrow_mut();
+                remembered.plan_width = width;
                 state::save(&remembered);
             }
             chat::Body::Mood(mood) => {
