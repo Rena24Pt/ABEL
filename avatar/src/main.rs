@@ -28,7 +28,6 @@ mod pages;
 mod palette;
 mod panel;
 mod picker;
-#[allow(dead_code)] // until the orb draws them
 mod points;
 mod protocol;
 mod rings;
@@ -106,6 +105,8 @@ struct Abel {
     trouble: RefCell<Option<glib::SourceId>>,
     /// The desktop's own setting allows animations (read once, before ours is laid over it).
     system_moves: bool,
+    /// She is in the chat window too, above the conversation and beside her name; what `orb` is told, they show.
+    _inside: [Rc<orb::Orb>; 2],
 }
 
 impl Abel {
@@ -138,13 +139,12 @@ impl Abel {
         teach::set_plan_width(remembered.plan_width);
         let bubble = bubble::Bubble::new(app);
         // In the full panel she is there too: a second orb, above the conversation.
-        let inside = orb.another(panel::CROWN_ORB); // the same mist as the overlay's: worked out once
+        let inside = orb.another(panel::CROWN_ORB);
         inside.widget().set_halign(gtk::Align::Center);
         chat.studio().append(inside.widget());
         // And on the pages, small, beside her name.
         let small = orb.another(panel::CORNER_ORB);
         chat.corner().append(small.widget());
-        let inside = Rc::new(orb::Orbs(vec![inside, small]));
         let system_moves = gtk::Settings::default().is_none_or(|settings| settings.is_gtk_enable_animations());
 
         let abel = Rc::new(Abel {
@@ -156,14 +156,15 @@ impl Abel {
             unheard: Cell::new(false),
             trouble: RefCell::new(None),
             system_moves,
+            _inside: [inside, small],
         });
-        abel.apply_motion(&inside);
+        abel.apply_motion();
         abel.chat.set_corner(abel.remembered.borrow().corner_left);
 
         let weak = Rc::downgrade(&abel);
         abel.chat.on_body(move |what| {
             if let Some(abel) = weak.upgrade() {
-                abel.told(what, &inside);
+                abel.told(what);
             }
         });
         let weak = Rc::downgrade(&abel.chat);
@@ -291,18 +292,17 @@ impl Abel {
     }
 
     /// Something the chat box (which holds the connection to the core) tells her.
-    /// Less motion or full motion, as remembered: fades and slides off or on, the mist slow or not.
-    fn apply_motion(&self, inside: &orb::Orbs) {
+    /// Less motion or full motion, as remembered: fades and slides off or on, she standing still or not.
+    fn apply_motion(&self) {
         let less = self.remembered.borrow().less_motion;
         if let Some(settings) = gtk::Settings::default() {
             settings.set_gtk_enable_animations(self.system_moves && !less);
         }
-        self.orb.set_still(less);
-        inside.set_still(less);
+        self.orb.set_still(less || !self.system_moves);
         self.chat.set_less_motion(less);
     }
 
-    fn told(self: &Rc<Self>, what: chat::Body, inside: &Rc<orb::Orbs>) {
+    fn told(self: &Rc<Self>, what: chat::Body) {
         match what {
             chat::Body::Motion => {
                 {
@@ -310,7 +310,7 @@ impl Abel {
                     remembered.less_motion = !remembered.less_motion;
                     state::save(&remembered);
                 }
-                self.apply_motion(inside);
+                self.apply_motion();
             }
             chat::Body::Overlay(event) => self.happened(event),
             chat::Body::Hide => self.happened(Event::Hide),
@@ -330,20 +330,19 @@ impl Abel {
                     self.place_chat();
                 }
             }
-            chat::Body::Level(value, over) => self.pill.level(value, over),
+            chat::Body::Level(value, over) => {
+                self.pill.level(value, over);
+                self.orb.set_level(if over { 0.0 } else { value });
+            }
             chat::Body::Words => self.pill.words(&self.chat.words()),
             chat::Body::Heard => self.unheard.set(false),
             chat::Body::Colour(colour) => {
                 self.pill.set_colour(colour);
                 self.orb.set_colour(colour);
                 self.readout.set_accent(colour.rgb());
-                inside.set_colour(colour);
             }
-            chat::Body::Word => {
-                self.orb.pulse();
-                inside.pulse();
-            }
-            chat::Body::Typing => inside.nudge(),
+            chat::Body::Word => self.orb.pulse(),
+            chat::Body::Typing => self.orb.nudge(),
             chat::Body::Load(load) => {
                 let rings = overlay::gauges(load);
                 self.readout.show(rings.map(|ring| (ring.1, ring.2)));
@@ -406,25 +405,23 @@ impl Abel {
                 }
                 self.mood.set(mood);
                 let look = match mood {
-                    chat::Mood::Thinking | chat::Mood::Asking => orb::Mood::Thinking,
+                    chat::Mood::Thinking => orb::Mood::Thinking,
                     chat::Mood::Listening => orb::Mood::Listening,
                     chat::Mood::Talking => orb::Mood::Speaking,
                     chat::Mood::Trouble | chat::Mood::NoSignal => orb::Mood::Trouble,
-                    _ => orb::Mood::Calm,
+                    _ => orb::Mood::Calm, // waiting for a yes or no too: it is the user's turn
                 };
                 self.orb.set_mood(look);
-                inside.set_mood(look);
                 if let Some(timer) = self.trouble.take() {
                     timer.remove();
                 }
                 if mood == chat::Mood::Trouble {
                     // Trouble shows for a while, then she is calm again.
-                    let (weak, inside) = (Rc::downgrade(self), inside.clone());
+                    let weak = Rc::downgrade(self);
                     let timer = glib::timeout_add_local_once(TROUBLE_FOR, move || {
                         if let Some(abel) = weak.upgrade() {
                             abel.trouble.take();
                             abel.orb.set_mood(orb::Mood::Calm);
-                            inside.set_mood(orb::Mood::Calm);
                         }
                     });
                     self.trouble.replace(Some(timer));
