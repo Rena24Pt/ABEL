@@ -30,7 +30,7 @@ pub const CSS: &str = "
 .abel-outer label.abel-map-title { color: #eceff4; font-size: 16px; font-weight: 650; }
 .abel-outer label.abel-map-text { color: #b4bac6; font-size: 13.5px; }
 .abel-outer label.abel-map-chip { color: #b4bac6; font-size: 12px; background-color: rgba(255, 255, 255, 0.05); border-radius: 999px; padding: 3px 10px; }
-.abel-map-card { background-color: rgba(12, 15, 19, 0.92); border-radius: 16px; padding: 20px 24px; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07); }
+.abel-map-card { background-color: rgba(12, 15, 19, 0.92); border-radius: 14px; padding: 10px 18px; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07); }
 .abel-map-said { background-color: rgba(12, 15, 19, 0.92); border-radius: 10px; padding: 6px 12px; }
 .abel-map-legend { background-color: rgba(10, 13, 16, 0.86); border-radius: 999px; padding: 4px 14px; }
 .abel-teach .abel-map-keys button { min-width: 30px; min-height: 30px; padding: 0; border: none; border-radius: 9px; background-image: none; background-color: rgba(20, 24, 29, 0.9); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08); color: #b4bac6; font-size: 15px; -gtk-icon-size: 14px; transition: color 150ms ease, background-color 150ms ease; }
@@ -120,7 +120,11 @@ fn rounded(cr: &cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
 
 /// The view that shows these corners in a map of this size, clear of the legend along its top.
 fn fitted(bounds: (f64, f64, f64, f64), size: (f64, f64), closest: f64) -> View {
+    // The legend along the top, and room for the note that lies along the bottom of a plan with nothing on record yet.
     const TOP: f64 = 44.0;
+    let size = (size.0, size.1 - 70.0);
+    // Room at the sides for the names, which reach further out than their points.
+    let bounds = (bounds.0 - 170.0, bounds.1, bounds.2 + 170.0, bounds.3);
     let mut view = View::fit(bounds, size.0.max(200.0), (size.1 - TOP).max(200.0), closest);
     view.y += TOP;
     view
@@ -193,12 +197,13 @@ impl MapView {
         let card = gtk::Box::new(gtk::Orientation::Vertical, 8);
         card.add_css_class("abel-map-card");
         card.set_halign(gtk::Align::Center);
-        card.set_valign(gtk::Align::Center);
-        card.set_size_request(400, -1);
+        card.set_valign(gtk::Align::End); // under the map, never over it
+        card.set_margin_bottom(14);
+        card.set_size_request(560, -1);
         card.set_can_target(false);
         let card_title = label("The map grows with your lessons", "abel-map-title", 40);
         card_title.set_xalign(0.5);
-        let card_words = label("", "abel-map-text", 46);
+        let card_words = label("", "abel-map-text", 80);
         card_words.set_xalign(0.5);
         card_words.set_justify(gtk::Justification::Center);
         card.append(&card_title);
@@ -474,7 +479,7 @@ impl MapView {
         self.card_words.set_text(if none {
             "There is no course yet. A course's plan is its first points here."
         } else {
-            "Every step you check, and every statement she keeps about what you understand, becomes a point here. For now it shows the plans' steps, dim, waiting."
+            "What you check in lessons, and what she keeps about what you understand, becomes points here. For now: the plan, what comes first on the left."
         });
         if first && has_size {
             self.fit_now();
@@ -900,6 +905,9 @@ impl MapView {
             let (alpha, wide) = match (on, faded, edge.link) {
                 (true, _, _) => (1.0, 2.0),
                 (_, true, _) => (0.03, 0.8),
+                // A long line from one unit to another is faint until one of its ends is asked about: the rows
+                // already say what comes first, and forty of them at full strength hide everything else.
+                (_, _, Link::Needs) if graph.nodes[edge.from].home != graph.nodes[edge.to].home => (if touches { 0.8 } else { 0.10 }, if touches { 1.4 } else { 1.0 }),
                 (_, _, Link::Needs) => (if touches { 0.55 } else { 0.22 }, 1.0),
                 (_, _, Link::Chain) => (if touches { 0.6 } else { 0.30 }, 1.0),
                 (_, _, Link::Record) => (if touches { 0.25 } else { 0.07 }, 0.7),
@@ -951,7 +959,7 @@ impl MapView {
                 let _ = cr.fill();
             }
             let bright = matches!(look, Look::Bright | Look::Current);
-            let (red, green, blue) = if look == Look::Current { (1.0, 1.0, 1.0) } else { hsl(hue, if bright { 0.62 } else { 0.22 }, if bright { if node.kind == Kind::Step { 0.76 } else { 0.66 } } else { 0.36 }) };
+            let (red, green, blue) = if look == Look::Current { (1.0, 1.0, 1.0) } else { hsl(hue, if bright { 0.62 } else { 0.30 }, if bright { if node.kind == Kind::Step { 0.76 } else { 0.66 } } else if node.unit { 0.50 } else { 0.40 }) };
             cr.set_source_rgba(red, green, blue, if dim { 0.12 } else if bright { 1.0 } else { 0.8 });
             cr.arc(x, y, r, 0.0, TAU);
             let _ = cr.fill();
@@ -972,7 +980,14 @@ impl MapView {
         // Words: a group's name always; a point's by how near the view is, or when it is asked about.
         cr.select_font_face(FONT, cairo::FontSlant::Normal, cairo::FontWeight::Bold);
         cr.set_font_size((11.0 + view.k * 4.0).clamp(9.5, 15.0));
-        for (at, group) in graph.groups.iter().enumerate() {
+        // A name that would run into one already written is left out until the view is nearer; the
+        // group of the point under the pointer or chosen is written first, so it is never the one left out.
+        let wanted = state.hover.or(chosen).and_then(|at| graph.nodes.get(at)).map(|node| node.group);
+        let mut taken: Vec<(f64, f64, f64, f64)> = Vec::new();
+        let mut order: Vec<usize> = (0..graph.groups.len()).collect();
+        order.sort_by_key(|&at| Some(at) != wanted);
+        for at in order {
+            let group = &graph.groups[at];
             if only.is_some_and(|only| group.course != only) || (graph.groups.iter().filter(|g| g.course == group.course).count() == 1 && only.is_some()) {
                 continue;
             }
@@ -981,8 +996,13 @@ impl MapView {
             if !on_screen(sx, sy, 120.0) {
                 continue;
             }
-            let name = short(&group.name, 34);
+            let name = short(&group.name, if view.k < 0.9 && Some(at) != wanted { 24 } else { 40 });
             let wide = cr.text_extents(&name).map_or(0.0, |extents| extents.width());
+            let rect = (sx - wide / 2.0 - 6.0, sy - 14.0, sx + wide / 2.0 + 6.0, sy + 5.0);
+            if taken.iter().any(|other| rect.0 < other.2 && other.0 < rect.2 && rect.1 < other.3 && other.1 < rect.3) {
+                continue;
+            }
+            taken.push(rect);
             let (red, green, blue) = hsl(group.hue, 0.45, 0.8);
             cr.set_source_rgba(red, green, blue, if view.k > 1.6 { 0.35 } else { 0.8 });
             cr.move_to(sx - wide / 2.0, sy);

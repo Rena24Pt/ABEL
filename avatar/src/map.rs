@@ -130,6 +130,10 @@ pub struct Node {
     pub state: String,
     pub day: String,
     pub places: Vec<Place>,
+    /// A step that is taught through steps of its own: drawn larger, the middle of its group.
+    pub unit: bool,
+    /// Where it is pulled to: its unit's place, or (in a plan without units) its own place in the rows.
+    pub home: (f64, f64),
     pub x: f64,
     pub y: f64,
     pub vx: f64,
@@ -138,7 +142,11 @@ pub struct Node {
 
 impl Node {
     pub fn radius(&self) -> f64 {
-        if self.kind == Kind::Step { 5.2 } else { 2.6 }
+        match (self.kind, self.unit) {
+            (Kind::Step, true) => 7.5,
+            (Kind::Step, false) => 5.2,
+            _ => 2.6,
+        }
     }
 }
 
@@ -186,7 +194,119 @@ pub type Places = HashMap<String, (f64, f64)>;
 
 /// Under this the layout counts as still, and nothing is worked out any more.
 pub const STILL: f64 = 0.02;
-const GOLDEN: f64 = 2.399_963;
+
+/// Levels of a plan: a step with nothing under it is in the first, and every other one is a level
+/// after the last step it builds on, so that every arrow points onwards. Within a row the steps
+/// stand under the middle of what they build on, which keeps the lines from crossing more than they
+/// must. For each key, in the order given: its row, and its place in the row counted from the row's
+/// middle (0 is the middle; a row of two has -0.5 and 0.5).
+pub fn rows(keys: &[&str], needs: &HashMap<&str, Vec<&str>>) -> Vec<(usize, f64)> {
+    let at: HashMap<&str, usize> = keys.iter().enumerate().map(|(n, key)| (*key, n)).collect();
+    let under: Vec<Vec<usize>> = keys.iter().map(|key| needs.get(key).map_or(Vec::new(), |list| list.iter().filter_map(|need| at.get(need).copied()).collect())).collect();
+    let mut row = vec![0usize; keys.len()];
+    for _ in 0..keys.len() {
+        // Until nothing moves any more: at most as many rounds as there are steps (a plan has no circles).
+        let mut moved = false;
+        for n in 0..keys.len() {
+            let wanted = under[n].iter().filter(|&&need| need != n).map(|&need| row[need] + 1).max().unwrap_or(0);
+            if wanted > row[n] && wanted < keys.len() {
+                row[n] = wanted;
+                moved = true;
+            }
+        }
+        if !moved {
+            break;
+        }
+    }
+    let deepest = row.iter().copied().max().unwrap_or(0);
+    let mut lines: Vec<Vec<usize>> = (0..=deepest).map(|line| (0..keys.len()).filter(|&n| row[n] == line).collect()).collect();
+    let mut over: Vec<Vec<usize>> = vec![Vec::new(); keys.len()];
+    for (n, list) in under.iter().enumerate() {
+        for &need in list {
+            over[need].push(n);
+        }
+    }
+    let mut place = vec![0.0f64; keys.len()];
+    let settle = |line: &Vec<usize>, place: &mut Vec<f64>| {
+        for (slot, &n) in line.iter().enumerate() {
+            place[n] = slot as f64 - (line.len() as f64 - 1.0) / 2.0;
+        }
+    };
+    lines.iter().for_each(|line| settle(line, &mut place));
+    for sweep in 0..6 {
+        // Downwards by what each builds on, then upwards by what builds on each, a few times.
+        let down = sweep % 2 == 0;
+        let order: Vec<usize> = if down { (1..lines.len()).collect() } else { (0..lines.len().saturating_sub(1)).rev().collect() };
+        for line in order {
+            let middle = |n: usize| {
+                let others = if down { &under[n] } else { &over[n] };
+                if others.is_empty() { place[n] } else { others.iter().map(|&o| place[o]).sum::<f64>() / others.len() as f64 }
+            };
+            let mut sorted: Vec<(f64, usize)> = lines[line].iter().map(|&n| (middle(n), n)).collect();
+            sorted.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.cmp(&b.1)));
+            lines[line] = sorted.into_iter().map(|(_, n)| n).collect();
+            settle(&lines[line], &mut place);
+        }
+    }
+    (0..keys.len()).map(|n| (row[n], place[n])).collect()
+}
+
+/// Where each step of a plan stands, from its level and its place in it (see `rows`). It reads
+/// like text: what comes first is on the left, each level a column `across` to the right of the one
+/// before, its steps `down` apart one under the other; every other column stands half a step lower,
+/// so that names side by side do not run into each other. How tall a column may be (a longer level
+/// is broken into columns of its own) and into how many bands the columns wrap, one under the
+/// other, is chosen so that the whole is about as wide to its height as a window is: a plan fills
+/// the map instead of a strip of it.
+pub fn spots(found: &[(usize, f64)], across: f64, down: f64) -> Vec<(f64, f64)> {
+    const SHAPE: f64 = 1.7;
+    let deepest = found.iter().map(|one| one.0).max().unwrap_or(0);
+    let levels: Vec<Vec<usize>> = (0..=deepest)
+        .map(|level| {
+            let mut here: Vec<usize> = (0..found.len()).filter(|&n| found[n].0 == level).collect();
+            here.sort_by(|&a, &b| found[a].1.partial_cmp(&found[b].1).unwrap_or(std::cmp::Ordering::Equal).then(a.cmp(&b)));
+            here
+        })
+        .filter(|here| !here.is_empty())
+        .collect();
+    let columns_of = |most: usize| -> Vec<Vec<usize>> {
+        levels.iter().flat_map(|here| {
+            let parts = here.len().div_ceil(most);
+            here.chunks(here.len().div_ceil(parts)).map(<[usize]>::to_vec).collect::<Vec<_>>()
+        }).collect()
+    };
+    let band_high = |tallest: usize| (tallest as f64 + 0.5) * down + down * 0.9;
+    let mut best: Option<(f64, usize, usize)> = None;
+    for most in 2..=10usize {
+        let columns = columns_of(most);
+        for bands in 1..=6usize {
+            let each = columns.len().div_ceil(bands);
+            let high: f64 = columns.chunks(each.max(1)).map(|band| band_high(band.iter().map(Vec::len).max().unwrap_or(1))).sum();
+            let off = ((each as f64 * across) / high / SHAPE).ln().abs() + bands as f64 * 0.02; // of two as good, the one with fewer bands
+            if best.is_none_or(|(least, _, _)| off < least - 1e-9) {
+                best = Some((off, most, bands));
+            }
+        }
+    }
+    let mut spot = vec![(0.0, 0.0); found.len()];
+    let Some((_, most, bands)) = best else { return spot };
+    let columns = columns_of(most);
+    let each = columns.len().div_ceil(bands).max(1);
+    let mut y = 0.0;
+    for band in columns.chunks(each) {
+        let tallest = band.iter().map(Vec::len).max().unwrap_or(1);
+        let middle = y + (tallest as f64 - 1.0) * down / 2.0;
+        for (nth, column) in band.iter().enumerate() {
+            let x = (nth as f64 - (band.len() as f64 - 1.0) / 2.0) * across;
+            let lower = if nth % 2 == 1 { down * 0.5 } else { 0.0 };
+            for (place, &n) in column.iter().enumerate() {
+                spot[n] = (x, middle + (place as f64 - (column.len() as f64 - 1.0) / 2.0) * down + lower);
+            }
+        }
+        y += band_high(tallest);
+    }
+    spot
+}
 
 fn look_of_step(state: &str) -> Look {
     match state {
@@ -211,27 +331,49 @@ impl Graph {
     /// near their group, and the layout is warm only when some had no place.
     pub fn build(courses: &[Course], remembered: &Places) -> Graph {
         let mut graph = Graph::default();
-        let many = courses.len().max(1) as f64;
+        // Each course's plan in rows, the basics on top; the courses stand side by side.
+        struct Laid<'a> {
+            grouped: bool,
+            tops: Vec<&'a Step>,
+            spot: Vec<(f64, f64)>,
+            wide: f64,
+            high: f64,
+        }
+        let laid: Vec<Laid> = courses.iter().map(|course| {
+            let tops: Vec<&Step> = course.steps.iter().filter(|step| step.parent.is_empty()).collect();
+            let grouped = course.units || course.steps.iter().any(|step| !step.parent.is_empty());
+            let keys: Vec<&str> = tops.iter().map(|step| step.key.as_str()).collect();
+            let needs: HashMap<&str, Vec<&str>> = tops.iter().map(|step| (step.key.as_str(), step.needs.iter().map(String::as_str).collect())).collect();
+            // A unit needs room for its own steps and records; a plain step only for its records.
+            let (across, down) = if grouped { (300.0, 230.0) } else { (150.0, 110.0) };
+            let found = rows(&keys, &needs);
+            let spot = spots(&found, across, down);
+            let wide = spot.iter().map(|s| s.0.abs()).fold(0.0, f64::max) * 2.0 + across;
+            let top = spot.iter().map(|s| s.1).fold(f64::MAX, f64::min).min(0.0);
+            let high = spot.iter().map(|s| s.1).fold(0.0, f64::max) - top + down;
+            Laid { grouped, tops, spot, wide: wide.max(360.0), high: high.max(300.0) }
+        }).collect();
+        let all_wide: f64 = laid.iter().map(|one| one.wide).sum::<f64>() + 260.0 * laid.len().saturating_sub(1) as f64;
+        let mut left = -all_wide / 2.0;
         for (at, course) in courses.iter().enumerate() {
             graph.courses.push((course.id, course.title.clone()));
-            // Courses in a ring (one alone in the middle), each with its groups around its own middle.
-            let spread = if courses.len() > 1 { 620.0 + 90.0 * many } else { 0.0 };
-            let turn = at as f64 / many * std::f64::consts::TAU;
-            let (cx, cy) = (turn.cos() * spread, turn.sin() * spread);
-            let with_own: Vec<&str> = course.steps.iter().filter(|step| !step.parent.is_empty()).map(|step| step.parent.as_str()).collect();
-            let tops: Vec<&Step> = course.steps.iter().filter(|step| step.parent.is_empty()).collect();
-            let grouped = course.units || !with_own.is_empty();
+            let one = &laid[at];
+            let (cx, cy) = (left + one.wide / 2.0, -one.high / 2.0);
+            left += one.wide + 260.0;
+            let (tops, grouped) = (&one.tops, one.grouped);
             let mut group_of: HashMap<&str, usize> = HashMap::new();
-            if grouped {
-                for (n, top) in tops.iter().enumerate() {
-                    let (angle, far) = (n as f64 * GOLDEN, 150.0 + 150.0 * (n as f64).sqrt());
+            let mut home_of: HashMap<&str, (f64, f64)> = HashMap::new();
+            for (n, top) in tops.iter().enumerate() {
+                let home = (cx + one.spot[n].0, cy + one.spot[n].1);
+                home_of.insert(top.key.as_str(), home);
+                if grouped {
                     group_of.insert(top.key.as_str(), graph.groups.len());
-                    graph.groups.push(Group { course: at, name: top.title.clone(), hue: (at as f64 * 97.0 + n as f64 * 137.5) % 360.0, x: cx + angle.cos() * far, y: cy + angle.sin() * far });
+                    graph.groups.push(Group { course: at, name: top.title.clone(), hue: (at as f64 * 97.0 + n as f64 * 137.5) % 360.0, x: home.0, y: home.1 });
                 }
             }
             let whole = graph.groups.len();
             if !grouped || tops.is_empty() {
-                graph.groups.push(Group { course: at, name: course.title.clone(), hue: (at as f64 * 97.0 + 30.0) % 360.0, x: cx, y: cy });
+                graph.groups.push(Group { course: at, name: course.title.clone(), hue: (at as f64 * 97.0 + 30.0) % 360.0, x: cx, y: cy + one.high / 2.0 });
             }
             let mut step_at: HashMap<&str, usize> = HashMap::new();
             for step in &course.steps {
@@ -241,7 +383,7 @@ impl Graph {
                 graph.nodes.push(Node {
                     id: format!("{}:s:{}", course.id, step.key), kind: Kind::Step, look: look_of_step(&step.state), course: at, group, step: None,
                     label: step.title.clone(), key: step.key.clone(), record: 0, state: step.state.clone(), day: step.stamp.clone(), places: step.places.clone(),
-                    x: 0.0, y: 0.0, vx: 0.0, vy: 0.0,
+                    unit: grouped && step.parent.is_empty(), home: home_of.get(top).copied().unwrap_or((graph.groups[group].x, graph.groups[group].y)), x: 0.0, y: 0.0, vx: 0.0, vy: 0.0,
                 });
             }
             for step in &course.steps {
@@ -268,7 +410,7 @@ impl Graph {
                     id: format!("{}:r:{}", course.id, record.id), kind: if confusion { Kind::Confusion } else { Kind::Statement },
                     look: if confusion && !record.repaired { Look::Repair } else { Look::Bright }, course: at, group: graph.nodes[step].group, step: Some(step),
                     label: record.text.clone(), key: record.step.clone(), record: record.id, state: if confusion && record.repaired { "repaired".to_string() } else { String::new() },
-                    day: record.day.clone(), places: Vec::new(), x: 0.0, y: 0.0, vx: 0.0, vy: 0.0,
+                    day: record.day.clone(), places: Vec::new(), unit: false, home: graph.nodes[step].home, x: 0.0, y: 0.0, vx: 0.0, vy: 0.0,
                 });
             }
             for record in course.records.iter().filter(|record| record.kind == "chain") {
@@ -292,7 +434,7 @@ impl Graph {
             // Beside its step when that has a place, else somewhere in its group.
             let (near_x, near_y, reach) = match graph.nodes[at].step {
                 Some(step) if remembered.contains_key(&graph.nodes[step].id) => (graph.nodes[step].x, graph.nodes[step].y, 26.0),
-                _ => (graph.groups[graph.nodes[at].group].x, graph.groups[graph.nodes[at].group].y, 130.0),
+                _ => (graph.nodes[at].home.0, graph.nodes[at].home.1, if graph.nodes[at].kind == Kind::Step && graph.nodes[at].key.contains('.') { 110.0 } else { 60.0 }),
             };
             graph.nodes[at].x = near_x + (scatter(at as u64 * 2 + 1) - 0.5) * reach;
             graph.nodes[at].y = near_y + (scatter(at as u64 * 2 + 2) - 0.5) * reach;
@@ -351,10 +493,11 @@ impl Graph {
                     }
                 }
             }
-            let group = &self.groups[self.nodes[at].group];
-            let pull = if step { 0.012 } else { 0.004 };
-            self.nodes[at].vx += fx + (group.x - x) * pull;
-            self.nodes[at].vy += fy + (group.y - y) * pull;
+            // Towards its own place: this is what keeps the rows in rows, whatever the links pull at.
+            let home = self.nodes[at].home;
+            let pull = if step { 0.03 } else { 0.004 };
+            self.nodes[at].vx += fx + (home.0 - x) * pull;
+            self.nodes[at].vy += fy + (home.1 - y) * pull;
         }
         for edge in 0..self.edges.len() {
             let Edge { from, to, link } = self.edges[edge];
@@ -366,6 +509,10 @@ impl Graph {
                 Link::Chain => (24.0, 0.05),
                 Link::Needs => (58.0, 0.05),
             };
+            // Two steps that each have a place of their own are held there: the line between them only shows the order.
+            if link == Link::Needs && self.nodes[from].home != self.nodes[to].home {
+                continue;
+            }
             let (ex, ey) = (self.nodes[to].x - self.nodes[from].x, self.nodes[to].y - self.nodes[from].y);
             let far = (ex * ex + ey * ey).sqrt() + 0.01;
             let pull = (far - length) / far * strength;
@@ -588,6 +735,32 @@ mod tests {
         assert_eq!(graph.nodes.iter().map(|n| n.group).collect::<Vec<_>>(), [0, 1, 1, 1]);
         assert!(graph.edges.contains(&Edge { from: 1, to: 2, link: Link::Record })); // the unit holds its first step
         assert!(graph.bare());
+    }
+
+    #[test]
+    fn a_plan_stands_in_rows_with_every_arrow_pointing_down() {
+        let needs: HashMap<&str, Vec<&str>> = [("a", vec![]), ("b", vec![]), ("c", vec!["a"]), ("d", vec!["b", "c"]), ("e", vec!["a", "gone", "e"]), ("f", vec!["d"])].into_iter().collect();
+        let found = rows(&["a", "b", "c", "d", "e", "f"], &needs);
+        assert_eq!(found.iter().map(|one| one.0).collect::<Vec<_>>(), [0, 0, 1, 2, 1, 3]); // a row below the lowest it builds on
+        assert_eq!((found[0].1 + found[1].1, found[5].1), (0.0, 0.0)); // a row is centred; one alone is in the middle
+        let plan = Course { id: 1, units: true, steps: vec![step("a", "", "", &[]), step("b", "", "", &["a"]), step("c", "", "", &["a"]), step("d", "", "", &["b", "c"])], ..Course::default() };
+        let graph = Graph::build(&[plan], &Places::new());
+        for edge in graph.edges.iter().filter(|edge| edge.link == Link::Needs) {
+            assert!(graph.nodes[edge.from].home.0 < graph.nodes[edge.to].home.0, "{edge:?}"); // what comes first is on the left
+        }
+        assert!(graph.nodes[1].home.0 == graph.nodes[2].home.0 && graph.nodes[1].home.1 < graph.nodes[2].home.1); // one level: one under the other
+        // A long level is broken into columns, and the next level is to the right of all of them; no two share a place.
+        let wide: Vec<(usize, f64)> = (0..14).map(|n| (0, n as f64 - 6.5)).chain([(1, 0.0)]).collect();
+        let found = spots(&wide, 100.0, 100.0);
+        let columns: std::collections::BTreeSet<i64> = found[..14].iter().map(|one| one.0.round() as i64).collect();
+        assert!(columns.len() >= 2 && found[..14].iter().all(|one| one.0 < found[14].0), "{found:?}");
+        assert!((0..15).all(|a| (a + 1..15).all(|b| found[a] != found[b])));
+        // A plan that is one long line wraps into bands, like text, in place of a strip.
+        let line: Vec<(usize, f64)> = (0..12).map(|n| (n, 0.0)).collect();
+        let found = spots(&line, 100.0, 100.0);
+        assert!(found[0].0 < found[1].0 && found[11].1 > found[0].1 + 150.0 && found[6].0 == found[0].0, "{found:?}"); // the second band starts under the first
+        assert!(graph.nodes[0].unit && graph.nodes[0].radius() > 5.2);
+        assert!(rows(&[], &HashMap::new()).is_empty());
     }
 
     #[test]
