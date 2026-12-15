@@ -479,7 +479,7 @@ impl MapView {
         self.card_words.set_text(if none {
             "There is no course yet. A course's plan is its first points here."
         } else {
-            "What you check in lessons, and what she keeps about what you understand, becomes points here. For now: the plan, what comes first on the left."
+            "What you check in lessons, and what she keeps about what you understand, becomes points here. For now: the plan, clockwise from the top, the basics innermost."
         });
         if first && has_size {
             self.fit_now();

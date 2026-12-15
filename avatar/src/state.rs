@@ -87,8 +87,8 @@ pub fn save(remembered: &Remembered) {
 
 /// Where the knowledge map's points were left: a file of its own beside her small state.
 pub fn map_file() -> Option<PathBuf> {
-    // "2": the places of the first layout (a spiral) are not this one's (rows) and are left unread.
-    file().map(|path| path.with_file_name("map2.json"))
+    // "3": the places of the earlier layouts are not this one's (rings) and are left unread.
+    file().map(|path| path.with_file_name("map3.json"))
 }
 
 /// The most places kept, and the largest file read back.

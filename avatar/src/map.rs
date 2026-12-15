@@ -251,59 +251,37 @@ pub fn rows(keys: &[&str], needs: &HashMap<&str, Vec<&str>>) -> Vec<(usize, f64)
     (0..keys.len()).map(|n| (row[n], place[n])).collect()
 }
 
-/// Where each step of a plan stands, from its level and its place in it (see `rows`). It reads
-/// like text: what comes first is on the left, each level a column `across` to the right of the one
-/// before, its steps `down` apart one under the other; every other column stands half a step lower,
-/// so that names side by side do not run into each other. How tall a column may be (a longer level
-/// is broken into columns of its own) and into how many bands the columns wrap, one under the
-/// other, is chosen so that the whole is about as wide to its height as a window is: a plan fills
-/// the map instead of a strip of it.
-pub fn spots(found: &[(usize, f64)], across: f64, down: f64) -> Vec<(f64, f64)> {
-    const SHAPE: f64 = 1.7;
-    let deepest = found.iter().map(|one| one.0).max().unwrap_or(0);
-    let levels: Vec<Vec<usize>> = (0..=deepest)
-        .map(|level| {
-            let mut here: Vec<usize> = (0..found.len()).filter(|&n| found[n].0 == level).collect();
-            here.sort_by(|&a, &b| found[a].1.partial_cmp(&found[b].1).unwrap_or(std::cmp::Ordering::Equal).then(a.cmp(&b)));
-            here
-        })
-        .filter(|here| !here.is_empty())
-        .collect();
-    let columns_of = |most: usize| -> Vec<Vec<usize>> {
-        levels.iter().flat_map(|here| {
-            let parts = here.len().div_ceil(most);
-            here.chunks(here.len().div_ceil(parts)).map(<[usize]>::to_vec).collect::<Vec<_>>()
-        }).collect()
-    };
-    let band_high = |tallest: usize| (tallest as f64 + 0.5) * down + down * 0.9;
-    let mut best: Option<(f64, usize, usize)> = None;
-    for most in 2..=10usize {
-        let columns = columns_of(most);
-        for bands in 1..=6usize {
-            let each = columns.len().div_ceil(bands);
-            let high: f64 = columns.chunks(each.max(1)).map(|band| band_high(band.iter().map(Vec::len).max().unwrap_or(1))).sum();
-            let off = ((each as f64 * across) / high / SHAPE).ln().abs() + bands as f64 * 0.02; // of two as good, the one with fewer bands
-            if best.is_none_or(|(least, _, _)| off < least - 1e-9) {
-                best = Some((off, most, bands));
-            }
+/// Where each step of a plan stands: in rings, read clockwise from the top and from the inside
+/// out. The steps go in the order of their levels (see `rows`: what nothing else is needed for
+/// comes first), so a plan that is one line of steps is a circle, and a larger one is a few rings
+/// with its basics innermost. A ring is `gap` beyond the one before, and holds as many steps as can
+/// stand `apart` on it. The topmost place is at y = 0, the middle of the rings at x = 0.
+pub fn rings(keys: &[&str], needs: &HashMap<&str, Vec<&str>>, gap: f64, apart: f64) -> Vec<(f64, f64)> {
+    use std::f64::consts::{FRAC_PI_2, TAU};
+    let found = rows(keys, needs);
+    let mut order: Vec<usize> = (0..keys.len()).collect();
+    order.sort_by(|&a, &b| found[a].0.cmp(&found[b].0).then(found[a].1.partial_cmp(&found[b].1).unwrap_or(std::cmp::Ordering::Equal)).then(a.cmp(&b)));
+    let mut spot = vec![(0.0, 0.0); keys.len()];
+    const ONE_RING: usize = 14; // up to here a plan is one circle, as wide as it needs
+    let (mut done, mut ring) = (0, 0);
+    while done < order.len() {
+        let left = order.len() - done;
+        let mut round = apart * 1.3 + ring as f64 * gap;
+        let mut here = left.min(((TAU * round / apart).floor() as usize).max(1));
+        if ring == 0 && left <= ONE_RING {
+            here = left;
+            round = if here == 1 { 0.0 } else { (here as f64 * apart * 1.1 / TAU).max(apart * 0.6) };
         }
+        for slot in 0..here {
+            let turn = slot as f64 / here as f64 * TAU - FRAC_PI_2;
+            spot[order[done + slot]] = (round * turn.cos(), round * turn.sin());
+        }
+        done += here;
+        ring += 1;
     }
-    let mut spot = vec![(0.0, 0.0); found.len()];
-    let Some((_, most, bands)) = best else { return spot };
-    let columns = columns_of(most);
-    let each = columns.len().div_ceil(bands).max(1);
-    let mut y = 0.0;
-    for band in columns.chunks(each) {
-        let tallest = band.iter().map(Vec::len).max().unwrap_or(1);
-        let middle = y + (tallest as f64 - 1.0) * down / 2.0;
-        for (nth, column) in band.iter().enumerate() {
-            let x = (nth as f64 - (band.len() as f64 - 1.0) / 2.0) * across;
-            let lower = if nth % 2 == 1 { down * 0.5 } else { 0.0 };
-            for (place, &n) in column.iter().enumerate() {
-                spot[n] = (x, middle + (place as f64 - (column.len() as f64 - 1.0) / 2.0) * down + lower);
-            }
-        }
-        y += band_high(tallest);
+    let top = spot.iter().map(|one| one.1).fold(f64::MAX, f64::min);
+    if top != f64::MAX {
+        spot.iter_mut().for_each(|one| one.1 -= top);
     }
     spot
 }
@@ -345,9 +323,8 @@ impl Graph {
             let keys: Vec<&str> = tops.iter().map(|step| step.key.as_str()).collect();
             let needs: HashMap<&str, Vec<&str>> = tops.iter().map(|step| (step.key.as_str(), step.needs.iter().map(String::as_str).collect())).collect();
             // A unit needs room for its own steps and records; a plain step only for its records.
-            let (across, down) = if grouped { (300.0, 230.0) } else { (150.0, 110.0) };
-            let found = rows(&keys, &needs);
-            let spot = spots(&found, across, down);
+            let (across, down) = if grouped { (230.0, 210.0) } else { (90.0, 95.0) };
+            let spot = rings(&keys, &needs, down, across);
             let wide = spot.iter().map(|s| s.0.abs()).fold(0.0, f64::max) * 2.0 + across;
             let top = spot.iter().map(|s| s.1).fold(f64::MAX, f64::min).min(0.0);
             let high = spot.iter().map(|s| s.1).fold(0.0, f64::max) - top + down;
@@ -745,20 +722,22 @@ mod tests {
         assert_eq!((found[0].1 + found[1].1, found[5].1), (0.0, 0.0)); // a row is centred; one alone is in the middle
         let plan = Course { id: 1, units: true, steps: vec![step("a", "", "", &[]), step("b", "", "", &["a"]), step("c", "", "", &["a"]), step("d", "", "", &["b", "c"])], ..Course::default() };
         let graph = Graph::build(&[plan], &Places::new());
-        for edge in graph.edges.iter().filter(|edge| edge.link == Link::Needs) {
-            assert!(graph.nodes[edge.from].home.0 < graph.nodes[edge.to].home.0, "{edge:?}"); // what comes first is on the left
-        }
-        assert!(graph.nodes[1].home.0 == graph.nodes[2].home.0 && graph.nodes[1].home.1 < graph.nodes[2].home.1); // one level: one under the other
-        // A long level is broken into columns, and the next level is to the right of all of them; no two share a place.
-        let wide: Vec<(usize, f64)> = (0..14).map(|n| (0, n as f64 - 6.5)).chain([(1, 0.0)]).collect();
-        let found = spots(&wide, 100.0, 100.0);
-        let columns: std::collections::BTreeSet<i64> = found[..14].iter().map(|one| one.0.round() as i64).collect();
-        assert!(columns.len() >= 2 && found[..14].iter().all(|one| one.0 < found[14].0), "{found:?}");
-        assert!((0..15).all(|a| (a + 1..15).all(|b| found[a] != found[b])));
-        // A plan that is one long line wraps into bands, like text, in place of a strip.
-        let line: Vec<(usize, f64)> = (0..12).map(|n| (n, 0.0)).collect();
-        let found = spots(&line, 100.0, 100.0);
-        assert!(found[0].0 < found[1].0 && found[11].1 > found[0].1 + 150.0 && found[6].0 == found[0].0, "{found:?}"); // the second band starts under the first
+        // A small plan is one circle, read clockwise from the top: the first step on top, the last to its left.
+        let homes: Vec<(f64, f64)> = (0..4).map(|n| graph.nodes[n].home).collect();
+        let middle = (homes.iter().map(|h| h.0).sum::<f64>() / 4.0, homes.iter().map(|h| h.1).sum::<f64>() / 4.0);
+        let far: Vec<f64> = homes.iter().map(|h| (h.0 - middle.0).hypot(h.1 - middle.1)).collect();
+        assert!(far.iter().all(|one| (one - far[0]).abs() < 1e-6 && *one > 50.0), "{far:?}");
+        assert!(homes[0].1 < homes[1].1 && homes[1].0 > homes[0].0 && homes[3].0 < homes[0].0, "{homes:?}");
+        // A larger one is rings, the first steps innermost; no two share a place, and the top is at 0.
+        let keys: Vec<String> = (0..30).map(|n| format!("k{n:02}")).collect();
+        let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+        let needs: HashMap<&str, Vec<&str>> = keys.iter().enumerate().map(|(n, key)| (*key, if n > 0 { vec![keys[n - 1]] } else { vec![] })).collect();
+        let found = rings(&keys, &needs, 100.0, 100.0);
+        assert!((0..30).all(|a| (a + 1..30).all(|b| (found[a].0 - found[b].0).hypot(found[a].1 - found[b].1) > 90.0)), "{found:?}");
+        let out = |n: usize| found[n].0.hypot(found[n].1 - (found[0].1 + 100.0));
+        assert!(out(0) < out(10) && out(10) < out(29), "{found:?}");
+        assert!(found.iter().map(|one| one.1).fold(f64::MAX, f64::min).abs() < 1e-9 && rings(&[], &HashMap::new(), 1.0, 1.0).is_empty());
+        assert_eq!(rings(&["only"], &HashMap::new(), 100.0, 100.0), [(0.0, 0.0)]);
         assert!(graph.nodes[0].unit && graph.nodes[0].radius() > 5.2);
         assert!(rows(&[], &HashMap::new()).is_empty());
     }

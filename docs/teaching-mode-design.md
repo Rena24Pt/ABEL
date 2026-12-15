@@ -362,8 +362,8 @@ from what comes first to what builds on it. Built so far, in the core:
   owner, and names them; practice takes only a checked step.
 
 In the avatar (`map.rs` for the rules, `map_view.rs` for the drawing): one cairo drawing, no web view. A
-plan is laid out like text: each step has a place of its own, what comes first on the left, a step to the
-right of everything it builds on, long plans wrapping into bands, courses side by side; links from one unit
+plan is laid out in rings: each step has a place of its own, read clockwise from the top and from the
+inside out in the order of what builds on what (a short plan is one circle), courses side by side; links from one unit
 to another are faint until one of their ends is pointed at. Around those places, a force layout stepped a frame at a time until it is still, then nothing is worked out; glows drawn small and
 stretched; pan, zoom about the pointer, drag a point; an arrowhead on every link with a direction (a step
 to the step that builds on it, a statement to the next of its chain); search that dims the rest and glides
