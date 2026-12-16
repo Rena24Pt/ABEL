@@ -282,6 +282,7 @@ class _SessionEvent(_Strict):
     event: Literal["working", "waiting", "done", "error", "gone"]
     id: str = Field(min_length=1, max_length=80)
     project: str | None = Field(default=None, max_length=200)
+    terminal: str | None = Field(default=None, pattern=r"^t[1-9][0-9]{0,8}\z")  # one of ABEL's, when it runs in one
 
 
 class _SettingsGet(_Strict):
@@ -1097,11 +1098,28 @@ class IpcServer:
         """A coding agent reports its state. The avatar is told who is at work and who waits; what is
         worth a word (it needs the user, it finished a real piece of work, it failed) becomes a notice."""
         now = time.monotonic()
+        desk, name = self.desk, message.terminal
+        if desk is not None and name and desk.states.repeats(name, message.id, message.event):
+            return {"type": "session_done", "shown": True}
         with self._notice_lock:
             self._session_times = [t for t in self._session_times if now - t < 60.0]
             if len(self._session_times) >= SESSION_EVENTS_PER_MINUTE:
+                if desk is not None and name:
+                    desk.states.lost(name)
+                    desk.changed()
                 return _error("too_many", "Too many session events in a minute: this one was dropped.")
             self._session_times.append(now)
+        mine = desk.report(name, message.source, message.id, message.event) if desk is not None and name else None
+        if mine is not None:  # one of the desk's agents: its list shows the state, and only what is worth a word is said
+            title, say = mine
+            avatar = self._avatar
+            if avatar is not None and say:
+                try:
+                    avatar.send({"type": "notice", "text": say, "title": title, "terminal": name})
+                except OSError:
+                    pass
+            return {"type": "session_done", "shown": avatar is not None}
+        with self._notice_lock:
             say = self.sessions.update(message.source, message.id, message.event, message.project, now)
             status = self._sessions_status(now)
         avatar = self._avatar

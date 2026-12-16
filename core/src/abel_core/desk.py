@@ -18,10 +18,11 @@ from pathlib import Path
 from typing import Any
 
 from abel_core import agents, fullmode
-from abel_core.agents import AgentKind
+from abel_core.agents import AgentKind, States
 from abel_core.audit import AuditLog
 from abel_core.compose import checked
 from abel_core.desk_store import MAX_AGENTS, DeskError, DeskStore, Project, Terminal
+from abel_core.sessions import Sessions
 from abel_core.terminal_stream import Line, TerminalStream
 from abel_core.tmux import Late, Pane, Tmux, plain_env
 from abel_core.windows import Windows
@@ -62,6 +63,9 @@ class Desk:
         self.trees = Worktrees(store.path.parent / "worktrees")
         self._kinds = kinds or (lambda: agents.load(agents.default_path(Path.home())))
         self.host: Callable[[], Any] = lambda: None  # ABEL's agent as it is now, with the owner's rules for folders (set by the server)
+        self.states = States()
+        self._notices = Sessions()  # only for what is worth a word, and in which words
+        self.watchers: set[threading.Event] = set()  # set when an agent's state changes: the next look is now
         self._lock = threading.RLock()  # held by whatever changes rows or sessions
         self._streams: set[TerminalStream] = set()
         self._seen: dict[str, Pane] = {}  # as tmux last told it
@@ -79,6 +83,7 @@ class Desk:
             if row.ended is None and (pane is None or pane.dead):
                 code = pane.code if pane else None
                 self.store.ended(row.name, code)
+                self.states.forget(row.name)
                 self.audit.log("terminal_end", terminal=row.name, code=code)
         self._seen = found
         return found
@@ -86,6 +91,8 @@ class Desk:
     def _state(self, row: Terminal, pane: Pane | None) -> str:
         if row.ended is not None:
             return "ended"
+        if row.kind == "agent":
+            return self.states.of(row.name)[0]
         at_prompt = pane is not None and pane.own and not row.command and pane.program == os.path.basename(self.shell)
         return "prompt" if at_prompt else "running"
 
@@ -108,13 +115,20 @@ class Desk:
             rows = self.store.terminals()
             projects = self.store.projects()
             seen = self._seen
+        try:
+            kinds = self._kinds()
+        except DeskError:
+            kinds = {}
         known = {row.name for row in rows}
 
         def told(row: Terminal) -> dict[str, Any]:
             pane = seen.get(row.name)
+            more = {}
+            if row.kind == "agent":
+                kind = kinds.get(row.agent)
+                more = {"agent": row.agent, "branch": row.branch, "since": int(self.states.of(row.name)[1]), "reports": bool(kind and kind.source)}
             return {"id": row.name, "kind": row.kind, "title": row.title, "folder": row.folder, "command": row.command, "state": self._state(row, pane),
-                    "program": self._program(row, pane) if pane and row.ended is None else "", "started": row.started, "ended": row.ended, "code": row.code,
-                    "agent": row.agent, "branch": row.branch}  # fmt: skip
+                    "program": self._program(row, pane) if pane and row.ended is None else "", "started": row.started, "ended": row.ended, "code": row.code, **more}  # fmt: skip
 
         return {
             "type": "desk", "away": panes is None,
@@ -149,6 +163,11 @@ class Desk:
         self.audit.log("terminal_start", terminal=row.name, kind=row.kind)  # first: nothing runs that is not logged
         self.tmux.ensure()
         shell = [self.shell, "-i", "-c", row.command] if row.command else [self.shell, "-l"]
+        if row.kind == "agent":
+            self.states.started(row.name)  # before it can report
+            kind = self._kinds().get(row.agent)
+            if kind is None or kind.source is None:
+                self.states.silent(row.name)
         self.tmux.start(row.name, row.folder, program or shell, path=path)
 
     def terminal_new(self, project: int, title: str = "", command: str = "", folder: str | None = None) -> Terminal:
@@ -209,7 +228,7 @@ class Desk:
             if panes is None:
                 raise DeskError("no_tmux", "The terminals' server (tmux) did not answer.")
             pane = panes.get(name)
-            if self._state(row, pane) == "running" and not sure:
+            if not sure and self._state(row, pane) not in ("prompt", "ended"):
                 raise DeskError("still_running", f"{self._program(row, pane)} still runs in it.")
             self.tmux.kill(name)
             self.store.drop(name)
@@ -329,6 +348,33 @@ class Desk:
             self.store.drop(row.name)
             raise
         return row
+
+    def report(self, name: str, source: str, session: str, event: str) -> tuple[str, str | None] | None:
+        """A hook of the agent in this terminal says what it is doing: (its title, what to tell the owner). None: it is no
+        agent of the desk's, so the report is about a session the owner started by hand."""
+        try:
+            row = self.store.terminal(name)
+            kind = self._kinds().get(row.agent) if row.kind == "agent" and row.ended is None else None
+        except DeskError:
+            return None
+        if row.kind != "agent":
+            return None
+        if kind is None or kind.source != source:
+            return row.title, None
+        before = self.states.of(name)[0]
+        state = self.states.report(name, session, event)
+        if state is None:
+            return row.title, None
+        if session != row.session and event != "gone" and agents.SESSION.fullmatch(session) and session != "default":
+            self.store.in_session(name, session)
+        say = self._notices.update(source, name, event, self._project(row.project).name, time.monotonic())
+        if state != before:
+            self.changed()
+        return row.title, say
+
+    def changed(self) -> None:
+        for watcher in list(self.watchers):
+            watcher.set()
 
     def worktree_remove(self, name: str) -> None:
         """An ended agent's folder, and with it its row: there is nothing left to open again. Its branch stays."""

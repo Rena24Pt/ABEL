@@ -285,6 +285,19 @@ def test_term_is_not_for_the_avatars_line(up, desk):
 # --- no model ------------------------------------------------------------------------------------
 
 
+def test_a_report_is_told_at_once(up, desk, monkeypatch):
+    from abel_core import desk_line
+
+    monkeypatch.setattr(desk_line, "WATCH_EVERY_S", 60)
+    _, _, _, line = up()
+    line.ask(type="desk_watch", on=True)
+    monkeypatch.setattr(desk, "view", lambda: {"type": "desk", "new": "state"})
+    desk.changed()
+    assert line.read() == {"type": "desk", "new": "state"}
+    line.ask(type="desk_watch", on=False)
+    assert not desk.watchers
+
+
 def test_no_model_can_reach_the_desk(policy):  # noqa: F811
     from abel_core import commands
     from abel_core.agent import build_registry

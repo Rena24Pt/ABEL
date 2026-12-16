@@ -12,6 +12,8 @@ import os
 import re
 import shutil
 import subprocess
+import threading
+import time
 import tomllib
 from dataclasses import dataclass, fields, replace
 from pathlib import Path
@@ -90,6 +92,75 @@ def _value(key: str, name: str, value: Any) -> Any:
     if name == "source" and value not in SOURCES:
         raise wrong(f"is one of {', '.join(SOURCES)}, or false")
     return value.strip()
+
+
+class States:
+    """What each agent is doing, as its own hooks say. Kept in memory only: after a restart of the core nothing is
+    known until the next report, because an old "done" could stand over an open question by then."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._of: dict[str, tuple[str, float]] = {}
+        self._session: dict[str, str] = {}  # whose reports count
+        self._typed: set[str] = set()
+
+    def started(self, name: str) -> None:
+        with self._lock:
+            self._of[name] = ("starting", time.time())
+            self._session.pop(name, None)
+            self._typed.discard(name)
+
+    def silent(self, name: str) -> None:
+        """It has no hooks to report with: all that is known is that it runs."""
+        with self._lock:
+            self._of[name] = ("running", time.time())
+
+    def report(self, name: str, session: str, event: str) -> str | None:
+        """Take one report; returns the new state, or None when it does not count.
+
+        A terminal belongs to the first conversation that reports, until that one is gone: an agent started
+        by another one inherits the terminal's name, and its "done" says nothing about the one the owner sees."""
+        with self._lock:
+            if self._session.setdefault(name, session) != session:
+                return None
+            if event == "gone":  # and its terminal lives: the owner began another conversation in it
+                del self._session[name]
+                event = "starting"
+            if event == "working":
+                self._typed.discard(name)
+            if self._of.get(name, ("", 0.0))[0] != event:
+                self._of[name] = (event, time.time())
+            return event
+
+    def repeats(self, name: str, session: str, event: str) -> bool:
+        """It says "working" again, as after each tool: nothing to do and nothing to count."""
+        with self._lock:
+            return event == "working" and self._of.get(name, ("",))[0] == event and self._session.get(name) == session and name not in self._typed
+
+    def lost(self, name: str) -> None:
+        """A report was dropped, so what stands here may be wrong."""
+        with self._lock:
+            if name in self._of:
+                self._of[name] = ("unknown", time.time())
+
+    def of(self, name: str) -> tuple[str, float]:
+        with self._lock:
+            return self._of.get(name, ("unknown", 0.0))
+
+    def forget(self, name: str) -> None:
+        with self._lock:
+            self._of.pop(name, None)
+            self._session.pop(name, None)
+            self._typed.discard(name)
+
+    def typed(self, name: str) -> None:
+        with self._lock:
+            self._typed.add(name)
+
+    def half_typed(self, name: str) -> bool:
+        """The owner typed in it since it last began to work."""
+        with self._lock:
+            return name in self._typed
 
 
 def login_path(shell: str) -> str:

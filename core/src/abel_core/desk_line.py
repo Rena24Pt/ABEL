@@ -146,7 +146,7 @@ class DeskLine:
         self.desk, self.line = desk, line
         self._told: dict[str, Any] | None = None  # the desk as it was last sent
         self._sending = threading.Lock()
-        self._watch: threading.Event | None = None
+        self._watch: tuple[threading.Event, threading.Event] | None = None  # (stop, look now)
 
     def run(self, first: _Strict) -> None:
         asked: _Strict | None = first
@@ -218,16 +218,24 @@ class DeskLine:
             self._send(error("failed", "That did not work: see the core's log.", asked))
 
     def _watching(self, on: bool) -> None:
-        """Look at the desk every two seconds and send it when it changed. Nothing is looked at while nobody watches."""
+        """Look at the desk every two seconds, and at once when an agent reports, and send it when it changed. Nothing is looked at while nobody watches."""
         if self._watch is not None:
-            self._watch.set()
+            stop, now = self._watch
+            stop.set()
+            now.set()
+            self.desk.watchers.discard(now)
             self._watch = None
         if not on:
             return
-        stop = self._watch = threading.Event()
+        stop, now = self._watch = threading.Event(), threading.Event()
+        self.desk.watchers.add(now)
 
         def look() -> None:
-            while not stop.wait(WATCH_EVERY_S):
+            while True:
+                now.wait(WATCH_EVERY_S)
+                now.clear()
+                if stop.is_set():
+                    return
                 try:
                     self._tell(always=False)
                 except DeskError:

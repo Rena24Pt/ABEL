@@ -42,6 +42,9 @@ def session(args: list[str], stdin=None) -> int:
         if project is None and folder:
             project = folder.rstrip("/").rsplit("/", 1)[-1]
         message = {"type": "session", "source": source, "event": event, "id": session_id[:80], "project": (project or "")[:200] or None}
+        terminal = os.environ.get("ABEL_TERMINAL", "")
+        if terminal[:1] == "t" and terminal[1:].isascii() and terminal[1:].isdigit() and len(terminal) <= 10:
+            message["terminal"] = terminal  # it runs in one of ABEL's terminals: which one
         runtime = os.environ.get("XDG_RUNTIME_DIR", "")
         if not os.path.isabs(runtime):
             return 0

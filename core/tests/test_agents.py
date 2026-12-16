@@ -217,6 +217,81 @@ def test_the_log_has_no_prompt_folder_or_branch(desk, lab, audit, log):  # noqa:
     assert not any(word in audit.path.read_text() for word in ("secret", "abel/lab", "worktrees"))
 
 
+# --- what it is doing ----------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def one(desk, lab, log):
+    """An agent that runs, and what its hooks would say: ``say("working")``."""
+    name = desk.agent_start(lab, "claude", "folder").name
+    started(log)
+
+    def say(event, session="s1", source="claude-code"):
+        return desk.report(name, source, session, event)
+
+    say.name, say.state = name, lambda: rows(desk)[name]["state"]
+    return say
+
+
+def test_each_report_is_its_state(desk, one):
+    assert one.state() == "starting"
+    for event in ("working", "waiting", "working", "done", "error"):
+        one(event)
+        assert one.state() == event and rows(desk)[one.name]["reports"] is True
+    one("gone")
+    assert one.state() == "starting"  # and its terminal lives
+    end(desk, one.name)
+    one("working")
+    assert one.state() == "ended"
+
+
+def test_an_agent_inside_an_agent_does_not_speak_for_it(desk, one):
+    one("working")
+    one("done", session="inner")
+    one("gone", session="inner")
+    one("done", source="codex")
+    assert one.state() == "working" and desk.store.terminal(one.name).session == "s1"
+
+
+def test_after_clear_the_new_conversation_is_taken(desk, one):
+    one("done")
+    one("gone")
+    one("working", session="s2")
+    assert one.state() == "working" and desk.store.terminal(one.name).session == "s2"
+
+
+def test_an_id_that_could_be_an_option_is_not_kept(desk, one):
+    one("working", session="--help")
+    assert one.state() == "working" and desk.store.terminal(one.name).session == ""
+
+
+def test_after_a_restart_nothing_is_known_until_the_next_report(desk, one, tmux, audit):  # noqa: F811
+    one("done")
+    again = Desk(desk.store, tmux, audit, shell="/bin/sh", kinds=desk._kinds)
+    assert rows(again)[one.name]["state"] == "unknown"
+    again.report(one.name, "claude-code", "s1", "waiting")
+    assert rows(again)[one.name]["state"] == "waiting"
+
+
+def test_a_kind_without_hooks_only_runs(desk, lab, log):
+    name = desk.agent_start(lab, "mute", "folder").name
+    started(log)
+    assert (rows(desk)[name]["state"], rows(desk)[name]["reports"]) == ("running", False)
+    refused("still_running", desk.terminal_close, name)
+
+
+def test_what_is_worth_a_word(desk, lab, one):
+    one("working")
+    assert one("waiting") == ("Claude Code 1", "Claude Code in lab needs your OK.")
+    assert one("working") == ("Claude Code 1", None)
+    assert one("done") == ("Claude Code 1", None)  # after a moment's work
+
+
+def test_a_shell_is_no_agent(desk, lab):
+    assert desk.report(desk.terminal_new(lab).name, "claude-code", "s1", "working") is None
+    assert desk.report("t99", "claude-code", "s1", "working") is None
+
+
 # --- what is kept -----------------------------------------------------------------------------------
 
 

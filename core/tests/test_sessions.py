@@ -223,3 +223,59 @@ def test_the_hook_command_is_light_and_agrees_with_the_core_on_the_socket() -> N
     loaded = subprocess.run([_sys.executable, "-c", code], capture_output=True, text=True, timeout=30).stdout
     assert loaded.strip() == "['abel_core.session_hook']"  # nothing heavy comes along
     assert cli.main(["session", "working"]) == 0
+
+
+# --- an agent in one of ABEL's terminals --------------------------------------------------------------
+
+
+class OneAgent:
+    """As much of a desk as a report needs."""
+
+    def __init__(self) -> None:
+        from abel_core.agents import States
+
+        self.states, self.seen, self.host, self.bells = States(), [], None, 0
+        self.states.started("t7")
+
+    def report(self, name, source, session, event):
+        if name != "t7":
+            return None
+        self.states.report(name, session, event)
+        self.seen.append(event)
+        return "Codex 1", "Codex in lab needs your OK." if event == "waiting" else None
+
+    def changed(self) -> None:
+        self.bells += 1
+
+
+def test_a_report_from_a_terminal_goes_to_the_desk_and_its_notice_says_which(running) -> None:
+    server, her = running[0], Client(running[0].path)
+    her.until("hello")
+    server.desk = OneAgent()
+    report(server, source="codex", event="waiting", id="a", project="x", terminal="t7")
+    assert her.until("notice") == {"type": "notice", "text": "Codex in lab needs your OK.", "title": "Codex 1", "terminal": "t7"}
+    assert server.sessions.line(0.0) == ""  # it is on the list, and not "at work elsewhere" too
+    report(server, source="codex", event="working", id="b", project="x", terminal="t8")  # started by hand in a shell of ABEL's
+    assert "Codex is working in x" in server.sessions.line(0.0)
+
+
+def test_a_flood_of_tools_never_hides_a_question(running, monkeypatch) -> None:
+    server = running[0]
+    server.desk = desk = OneAgent()
+    monkeypatch.setattr(ipc, "SESSION_EVENTS_PER_MINUTE", 3)
+    for _ in range(200):
+        assert report(server, source="codex", event="working", id="a", terminal="t7")["type"] == "session_done"
+    report(server, source="codex", event="waiting", id="a", terminal="t7")
+    assert desk.states.of("t7")[0] == "waiting" and desk.seen == ["working", "waiting"]
+    report(server, source="codex", event="working", id="a", terminal="t7")
+    assert report(server, source="codex", event="waiting", id="a", terminal="t7")["code"] == "too_many"
+    assert desk.states.of("t7")[0] == "unknown" and desk.bells == 1  # a report was lost: what stood there may be wrong
+
+
+@pytest.mark.parametrize(("value", "sent"), [("t7", "t7"), ("", None), ("7", None), ("t", None), ("t7;x", None), ("t" + "1" * 30, None)])
+def test_the_hook_says_in_which_terminal_it_runs(running, monkeypatch, value, sent) -> None:
+    seen = []
+    monkeypatch.setattr(running[0], "_session_event", lambda message: seen.append(message) or {"type": "session_done", "shown": False})
+    monkeypatch.setenv("ABEL_TERMINAL", value)
+    session_hook.session(["working"], io.StringIO('{"session_id": "a"}'))
+    assert seen[0].terminal == sent
