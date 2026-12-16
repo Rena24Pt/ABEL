@@ -326,3 +326,13 @@ def test_private_plugin_data_inside_a_local_only_folder_stays_denied(fs) -> None
 def test_bad_local_only_config_fails_closed(fs, text: str) -> None:
     with pytest.raises(PolicyError):
         Policy.load(home=fs["home"], etc=fs["etc"], config_path=write_config(fs["tmp"], text))
+
+
+def test_the_owners_terminal_program_is_a_plain_list(tmp_path) -> None:
+    config = tmp_path / "policy.toml"
+    config.write_text('[assistant]\nterminal = ["ghostty", "-e"]\n')
+    assert Policy.load(home=tmp_path, config_path=config).terminal == ("ghostty", "-e")
+    for bad in ('"ghostty -e"', "[]", "[1]", '[""]', '["a\\nb"]', "[" + ",".join(['"x"'] * 9) + "]"):
+        config.write_text(f"[assistant]\nterminal = {bad}\n")
+        with pytest.raises(PolicyError):
+            Policy.load(home=tmp_path, config_path=config)

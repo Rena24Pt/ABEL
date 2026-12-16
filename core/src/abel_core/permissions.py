@@ -163,6 +163,7 @@ class Policy:
     editable_paths: tuple[Path, ...] = ()  # folders where the note-editing tools may write (after asking)
     address: str | None = None  # how ABEL addresses the user ("Creator" when not set)
     tunnel: str | None = None  # the name of the one VPN connection she may switch (see tools/tunnel.py)
+    terminal: tuple[str, ...] | None = None  # the owner's terminal program and its option to run something (see desk.py)
     show_steps: bool = True  # does the chat window show how she got to an answer (thinking, tool steps)?
     dont_ask: frozenset[str] = frozenset()  # tools that may run without the question (see DONT_ASK_TOOLS)
     max_results: int = DEFAULT_MAX_RESULTS
@@ -361,9 +362,9 @@ def _parse_config(
     assistant = data.get("assistant", {})
     if not all(isinstance(section, dict) for section in (deny, local_only, assistant)):
         raise fail("[deny], [local_only] and [assistant] must be tables")
-    unknown = set(assistant) - {"system_map", "notes_file", "models_folder", "model_config", "model_unit", "editable", "address", "tunnel", "show_steps"}
+    unknown = set(assistant) - {"system_map", "notes_file", "models_folder", "model_config", "model_unit", "editable", "address", "tunnel", "show_steps", "terminal"}
     if unknown:
-        raise fail(f"unknown key(s) {sorted(unknown)} in [assistant]; use 'system_map', 'notes_file', 'models_folder', 'model_config', 'model_unit', 'editable', 'address', 'tunnel' and 'show_steps'")
+        raise fail(f"unknown key(s) {sorted(unknown)} in [assistant]; use 'system_map', 'notes_file', 'models_folder', 'model_config', 'model_unit', 'editable', 'address', 'tunnel', 'show_steps' and 'terminal'")
     if "show_steps" in assistant and not isinstance(assistant["show_steps"], bool):
         raise fail("assistant.show_steps must be true or false")
 
@@ -394,6 +395,11 @@ def _parse_config(
             places["model_unit"] = check_unit(assistant["model_unit"])
         except ValueError as exc:
             raise fail(f"assistant.model_unit {exc}") from None
+    if "terminal" in assistant:
+        given = assistant["terminal"]
+        if not isinstance(given, list) or not 1 <= len(given) <= 8 or not all(isinstance(part, str) and part and part.isprintable() for part in given):
+            raise fail('assistant.terminal must be a list like ["ghostty", "-e"]: the program, then its option to run something')
+        places["terminal"] = tuple(given)
     if "show_steps" in assistant:
         places["show_steps"] = assistant["show_steps"]
     if "editable" in assistant:
