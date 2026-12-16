@@ -27,6 +27,8 @@ use crate::terminal_view::{self, TerminalView, Told as Screen};
 const AWAY: &str = "ABEL's core is away. Your terminals go on.";
 
 const CSS: &str = "
+.abel-outer label.abel-strip { background-color: #10141b; color: #b4bac6; font-size: 12.5px; padding: 7px 14px; }
+.abel-outer label.abel-strip.error { color: #ff9d95; }
 window.abel-app { background-color: #07090c; }
 .abel-outer.abel-app { border-radius: 0; box-shadow: none; }
 .abel-bar { min-height: 38px; padding: 0 8px 0 14px; box-shadow: inset 0 -1px 0 rgba(255,255,255,0.07); }
@@ -103,6 +105,13 @@ pub struct AppWindow {
     open: Cell<bool>,
     width: Cell<i32>,
     pane_width: Cell<i32>,
+    /// Two are really side by side: it was asked for, and there is room.
+    split_now: Cell<bool>,
+    /// What was up when it was last laid out.
+    tab: Cell<Tab>,
+    online: Cell<bool>,
+    /// What the list says, where the list is not shown.
+    strip: gtk::Label,
     wish: Cell<Wish>,
     told: Box<dyn Fn(Told)>,
     me: Weak<AppWindow>,
@@ -221,7 +230,12 @@ impl AppWindow {
         paper_place.add_overlay(&paper_ruler);
         let middle = gtk::Box::new(gtk::Orientation::Vertical, 0);
         middle.set_hexpand(true);
+        let strip = words("", "abel-strip");
+        strip.set_wrap(true);
+        strip.set_ellipsize(gtk::pango::EllipsizeMode::None);
+        strip.set_visible(false);
         middle.append(&bar);
+        middle.append(&strip);
         middle.append(&desk_place);
         middle.append(&paper_place);
 
@@ -267,6 +281,7 @@ impl AppWindow {
             // in here the row asks for little, so the window can be pulled to any width. It never scrolls.
             let frame = gtk::ScrolledWindow::new();
             frame.set_policy(gtk::PolicyType::External, gtk::PolicyType::External);
+            frame.set_focusable(false); // GTK gives it the focus when what had it is hidden
             frame.set_child(Some(&row));
             if let Some(view) = frame.child().and_downcast::<gtk::Viewport>() {
                 view.set_scroll_to_focus(false);
@@ -290,7 +305,10 @@ impl AppWindow {
                     }
                 });
             };
-            press(&chooser, |app| app.wish(|wish| (wish.list, wish.chat) = (!wish.list, None)));
+            press(&chooser, |app| {
+                let asks = app.chat.asking() && app.chat.home() == Home::Window;
+                app.wish(|wish| (wish.list, wish.chat) = if asks { (false, Some(true)) } else { (!wish.list, None) });
+            });
             press(&split, AppWindow::toggle_split);
             press(&talk_button, AppWindow::toggle_talk);
             press(&fold, AppWindow::toggle_talk);
@@ -354,7 +372,7 @@ impl AppWindow {
                 window, chat, link, list, sheet, middle, chooser, title, split, talk_button, desk_place, paper_place, pair, panes,
                 active: Cell::new(0), empty, empty_words, talk, elsewhere, desk: RefCell::default(), known: Cell::new(false), away: Cell::new(false), others: RefCell::default(),
                 folded: RefCell::new(kept.folded.iter().copied().collect()), news: RefCell::default(), expects: RefCell::default(), app: Cell::new(App::default()), open: Cell::new(false),
-                width: Cell::new(kept.app_width), pane_width: Cell::new(terminal_view::width_of(80)), wish: Cell::new(Wish { chat: kept.chat_folded.then_some(false), ..Wish::default() }),
+                width: Cell::new(kept.app_width), pane_width: Cell::new(terminal_view::width_of(80)), split_now: Cell::new(false), tab: Cell::new(Tab::Chat), online: Cell::new(false), strip, wish: Cell::new(Wish { chat: kept.chat_folded.then_some(false), ..Wish::default() }),
                 told: Box::new(told), me: me.clone(),
             }
         })
@@ -376,7 +394,10 @@ impl AppWindow {
                 self.focus_terminal();
             }
             // Hyprland gives no window the focus because it asks for it: the core asks for us.
-            Key::Focus => self.link.ask(&Ask::WindowGo("app".to_string())),
+            Key::Focus => {
+                self.window.present();
+                self.link.ask(&Ask::WindowGo("app".to_string()));
+            }
             Key::Leave => self.leave(),
         }
     }
@@ -424,7 +445,23 @@ impl AppWindow {
 
     /// The core is there, or has gone.
     pub fn online(&self, on: bool) {
+        self.online.set(on);
         self.link.online(on);
+        self.panes.iter().filter_map(Pane::view).for_each(|view| view.online(on));
+    }
+
+    /// Said in the list until the next click; where the list is not shown, under the bar.
+    fn note(&self, text: &str, error: bool) {
+        self.list.note(text, error);
+        desk_list::retext(&self.strip, text);
+        if error { self.strip.add_css_class("error") } else { self.strip.remove_css_class("error") }
+        self.strip.set_visible(!text.is_empty() && !self.list.root.is_visible());
+    }
+
+    /// Ask the core for something the owner clicked: what was said about the last thing goes.
+    fn ask(&self, ask: &Ask) {
+        self.note(if self.away.get() { AWAY } else { "" }, false);
+        self.link.ask(ask);
     }
 
     // --- what is shown -------------------------------------------------------------------------
@@ -458,11 +495,20 @@ impl AppWindow {
         let wish = Wish { teach: tab == Tab::Courses, asking, ..self.wish.get() };
         let shape = rules::layout(self.width.get(), self.pane_width.get(), wish);
         let here = self.chat.home() == Home::Window;
+        self.split_now.set(shape.split);
+        if !shape.split && tab == Tab::Chat && self.active.get() == 1 {
+            self.one_of_two(); // no room for both any more
+            self.settle_typing();
+        }
+        if self.tab.replace(tab) != tab && tab == Tab::Chat {
+            self.settle_typing(); // back from a page
+        }
         // Shown before anything is hidden, so that the focus has somewhere to stay.
         self.list.root.set_visible(shape.list);
         self.list.root.set_hexpand(shape.chooser);
         self.list.root.set_size_request(if shape.chooser { -1 } else { rules::LIST }, -1);
         self.chooser.set_visible(shape.chooser);
+        self.strip.set_visible(!shape.list && !self.strip.text().is_empty());
         let says = if asking { "She asks you something" } else if self.list.says() { "Projects · 1 new" } else { "Projects" };
         self.chooser.set_label(says);
         if asking { self.chooser.add_css_class("needs") } else { self.chooser.remove_css_class("needs") }
@@ -529,6 +575,7 @@ impl AppWindow {
                         app.screen(at, &of, told);
                     }
                 });
+                view.online(self.online.get());
                 pane.body.append(view.widget());
                 pane.view.replace(Some(view));
                 self.news.borrow_mut().remove(id);
@@ -556,10 +603,10 @@ impl AppWindow {
                 }) as Box<dyn Fn()>
             };
             let outside = flat("Open in my own terminal", "The same terminal, in a window of your terminal program");
-            let open = act(|app, id| app.link.ask(&Ask::Outside(id.to_string())));
+            let open = act(|app, id| app.ask(&Ask::Outside(id.to_string())));
             outside.connect_clicked(move |_| open());
             pane.more.append(&outside);
-            pane.more.append(&desk_list::menu("⋯", "More", vec![("Open in my own terminal".into(), true, act(|app, id| app.link.ask(&Ask::Outside(id.to_string())))), ("Rename".into(), true, act(AppWindow::rename)), ("Close".into(), true, act(|app, id| app.close(id, false)))]));
+            pane.more.append(&desk_list::menu("⋯", "More", vec![("Open in my own terminal".into(), true, act(|app, id| app.ask(&Ask::Outside(id.to_string())))), ("Rename".into(), true, act(AppWindow::rename)), ("Close".into(), true, act(|app, id| app.close(id, false)))]));
         }
         // Where it is tight the name comes first; the menu has the same.
         let room = self.width.get() - if self.talk.is_visible() { rules::CHAT } else { 0 } - if self.list.root.is_visible() { rules::LIST } else { 0 };
@@ -581,7 +628,7 @@ impl AppWindow {
             again.connect_clicked(move |_| {
                 let Some(app) = weak.upgrade() else { return };
                 app.panes[at].refused.take();
-                if ended { app.link.ask(&Ask::Again(id.clone())) } else { app.lay_out() }
+                if ended { app.ask(&Ask::Again(id.clone())) } else { app.lay_out() }
             });
             let (weak, id) = (self.me.clone(), one.id.clone());
             close.connect_clicked(move |_| {
@@ -601,12 +648,21 @@ impl AppWindow {
         place.set_valign(gtk::Align::Center);
         place.set_halign(gtk::Align::Center);
         place.set_vexpand(true);
+        place.set_margin_start(16);
+        place.set_margin_end(16);
         place.append(&words("Which one beside it?", "abel-empty-title"));
+        let choice = |text: &str, tip: &str| {
+            let button = flat(text, tip);
+            if let Some(label) = button.child().and_downcast::<gtk::Label>() {
+                label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            }
+            button
+        };
         let first = self.panes[0].shows();
         let desk = self.desk.borrow().clone();
         for project in &desk.projects {
             for one in project.terminals.iter().filter(|one| Some(&one.id) != first.as_ref()).take(12) {
-                let button = flat(&format!("{} · {}", one.title, project.name), &one.folder);
+                let button = choice(&format!("{} · {}", one.title, project.name), &one.folder);
                 let (weak, id) = (self.me.clone(), one.id.clone());
                 button.connect_clicked(move |_| {
                     if let Some(app) = weak.upgrade() {
@@ -618,17 +674,21 @@ impl AppWindow {
             }
         }
         if let Some(project) = first.and_then(|id| desk.project_of(&id).cloned()).filter(|project| project.there) {
-            let button = flat(&format!("+  New shell in {}", project.name), "");
+            let button = choice(&format!("+  New shell in {}", project.name), "");
             let weak = self.me.clone();
             button.connect_clicked(move |_| {
                 if let Some(app) = weak.upgrade() {
                     app.active.set(1);
-                    app.link.ask(&Ask::New { project: project.id, title: String::new(), command: String::new() });
+                    app.ask(&Ask::New { project: project.id, title: String::new(), command: String::new() });
                 }
             });
             place.append(&button);
         }
-        pane.body.append(&place);
+        let scroller = gtk::ScrolledWindow::new(); // thirty projects are more than a window is high
+        scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        scroller.set_vexpand(true);
+        scroller.set_child(Some(&place));
+        pane.body.append(&scroller);
     }
 
     /// Nothing to show: she herself, large, and the one thing that can be done.
@@ -670,7 +730,7 @@ impl AppWindow {
     // --- what is done --------------------------------------------------------------------------
 
     fn act(&self, act: Act) {
-        self.list.note(if self.away.get() { AWAY } else { "" }, false); // an error stands until the next click
+        self.note(if self.away.get() { AWAY } else { "" }, false); // an error stands until the next click
         match act {
             Act::Terminal(id) => self.show_terminal(&id),
             Act::Fold(id) => {
@@ -731,13 +791,18 @@ impl AppWindow {
         if self.width.get() < rules::NARROW {
             self.wish_quietly(|wish| wish.chat = None);
         }
-        let split = self.wish.get().split;
-        let at = if !split { 0 } else { self.panes.iter().position(|pane| pane.shows().as_deref() == Some(id)).unwrap_or(self.active.get()) };
+        let there = self.panes.iter().position(|pane| pane.shows().as_deref() == Some(id));
+        let at = rules::place_for(self.split_now.get(), there, self.panes[1].shown.borrow().is_none(), self.active.get());
         self.active.set(at);
         let pane = &self.panes[at];
         if pane.shows().as_deref() != Some(id) {
             pane.refused.take();
-            pane.shown.replace(Some(id.to_string()));
+            let before = pane.shown.replace(Some(id.to_string()));
+            let other = &self.panes[1 - at];
+            if other.shows().as_deref() == Some(id) {
+                other.refused.take();
+                other.shown.replace(before); // never the same one twice
+            }
             if self.panes[0].shown.borrow().is_none() {
                 self.panes[0].shown.replace(self.panes[1].shown.take()); // never only the second
                 self.active.set(0);
@@ -759,6 +824,26 @@ impl AppWindow {
         });
     }
 
+    /// Type in the terminal again, unless something is being written in the conversation.
+    fn settle_typing(&self) {
+        let weak = self.me.clone();
+        glib::idle_add_local_once(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let writing = gtk::prelude::GtkWindowExt::focus(&app.window).is_some_and(|focused| app.chat.in_talk(&focused));
+            if !writing && !app.chat.scrim().is_visible() && app.chat.tab() == Tab::Chat {
+                app.focus_terminal();
+            }
+        });
+    }
+
+    /// One place is left for two terminals: the one that was typed in stays.
+    fn one_of_two(&self) {
+        if self.active.replace(0) == 1 && self.panes[1].shown.borrow().is_some() {
+            self.panes[0].shown.swap(&self.panes[1].shown);
+            self.panes[0].refused.swap(&self.panes[1].refused);
+        }
+    }
+
     /// The terminal that has the typing.
     fn typed_in(&self) -> Option<Rc<TerminalView>> {
         self.panes.iter().filter_map(Pane::view).find(|view| view.has_focus())
@@ -773,7 +858,7 @@ impl AppWindow {
 
     /// Close a terminal: the core says when something runs in it, and then the owner is asked.
     fn close(&self, id: &str, sure: bool) {
-        self.link.ask(&Ask::Close { terminal: id.to_string(), sure });
+        self.ask(&Ask::Close { terminal: id.to_string(), sure });
     }
 
     fn pick_project(&self) {
@@ -785,12 +870,12 @@ impl AppWindow {
             match chosen {
                 Ok(file) => match file.path().and_then(|path| path.to_str().map(str::to_string)) {
                     Some(path) => app.add_project(path),
-                    None => app.list.note("That folder's name cannot be read.", true),
+                    None => app.note("That folder's name cannot be read.", true),
                 },
                 Err(why) if why.matches(gtk::DialogError::Dismissed) || why.matches(gtk::DialogError::Cancelled) => {}
                 Err(why) => {
                     eprintln!("abel-avatar: file dialog: {why}");
-                    app.list.note("The file window could not be opened. `abel term` in the folder adds it too.", true);
+                    app.note("The file window could not be opened. `abel term` in the folder adds it too.", true);
                 }
             }
         });
@@ -805,28 +890,22 @@ impl AppWindow {
     fn toggle_split(&self) {
         let on = !self.wish.get().split;
         if on && self.width.get() - rules::LIST < 2 * self.pane_width.get() {
-            return self.list.note("This window is too narrow for two terminals of 80 columns.", true);
+            return self.note("This window is too narrow for two terminals of 80 columns.", true);
         }
         if !on {
-            // The one that is typed in stays.
-            if self.active.get() == 1 && self.panes[1].shown.borrow().is_some() {
-                let (kept, gone) = (self.panes[1].shown.take(), self.panes[0].shown.take());
-                self.panes[0].shown.replace(kept);
-                self.panes[1].shown.replace(gone);
-            }
-            self.active.set(0);
+            self.one_of_two();
         }
         self.wish(|wish| wish.split = on);
         self.focus_terminal();
     }
 
     fn toggle_talk(&self) {
-        let shown = self.talk.is_visible();
+        let (shown, narrow) = (self.talk.is_visible(), self.width.get() < rules::NARROW);
         let typing = gtk::prelude::GtkWindowExt::focus(&self.window).is_some_and(|focused| self.chat.in_talk(&focused));
         if !shown && self.chat.tab() == Tab::Courses {
             self.chat.show_tab(Tab::Chat); // Teach has the width for itself
         }
-        self.wish(|wish| (wish.list, wish.chat) = (false, Some(!shown)));
+        self.wish(|wish| (wish.list, wish.chat) = (false, if shown && narrow { None } else { Some(!shown) })); // narrow: gone back from, not folded
         if shown && typing {
             self.focus_terminal();
         }
@@ -896,7 +975,7 @@ impl AppWindow {
         };
         match found {
             Some(id) => self.show_terminal(&id),
-            None => self.list.note("No terminal has ended since you looked.", false),
+            None => self.note("No terminal has ended since you looked.", false),
         }
     }
 
@@ -907,7 +986,7 @@ impl AppWindow {
             desk_link::Told::Away => {
                 self.expects.take();
                 self.away.set(true);
-                self.list.note(AWAY, false);
+                self.note(AWAY, false);
             }
             desk_link::Told::Message(Message::Desk(now)) => return self.take(now),
             desk_link::Told::Message(Message::Windows { windows }) => {
@@ -925,7 +1004,7 @@ impl AppWindow {
                         }
                     });
                 }
-                return self.list.note(&message, true);
+                return self.note(&message, true);
             }
         }
         self.lay_out();
@@ -937,7 +1016,7 @@ impl AppWindow {
         let was = self.desk.replace(now.clone());
         self.known.set(true);
         if self.away.replace(now.away) != now.away {
-            self.list.note(if now.away { "The terminals' server did not answer. They are shown as they were." } else { "" }, false);
+            self.note(if now.away { "The terminals' server did not answer. They are shown as they were." } else { "" }, false);
         }
         for pane in &self.panes {
             let Some(id) = pane.shows() else { continue };
@@ -948,6 +1027,7 @@ impl AppWindow {
                     let taken = next.as_ref().is_some_and(|next| self.panes.iter().any(|one| one.shows().as_ref() == Some(next)));
                     pane.shown.replace(next.filter(|_| !taken));
                     pane.refused.take();
+                    self.settle_typing();
                 }
                 (Some(before), Some(one)) if before.state == State::Ended && one.state != State::Ended => {
                     pane.refused.take();

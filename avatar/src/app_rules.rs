@@ -92,6 +92,12 @@ pub fn layout(width: i32, pane: i32, wish: Wish) -> Layout {
     Layout { list: true, middle: true, chat, chooser: false, split }
 }
 
+/// Which of the two places a terminal goes to that was chosen. `split`: both are really on the screen;
+/// `there`: the place that shows it already; `free`: the second one is empty; `active`: typed in last.
+pub fn place_for(split: bool, there: Option<usize>, free: bool, active: usize) -> usize {
+    if !split { 0 } else { there.unwrap_or(if free { 1 } else { active }) }
+}
+
 /// The keys a terminal's program never sees.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Chord {
@@ -125,6 +131,12 @@ pub fn chord(key: gdk::Key, modifiers: ModifierType) -> Option<Chord> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chosen_terminal_never_goes_where_it_is_not_seen() {
+        assert_eq!((place_for(false, Some(1), false, 1), place_for(false, None, true, 1)), (0, 0));
+        assert_eq!((place_for(true, Some(0), false, 1), place_for(true, None, true, 0), place_for(true, None, false, 1)), (0, 1, 1));
+    }
 
     const CLOSED: App = App { open: false, focused: false };
     const BESIDE: App = App { open: true, focused: false };

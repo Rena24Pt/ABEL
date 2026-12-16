@@ -49,6 +49,8 @@ pub struct TerminalView {
     on: Box<dyn Fn(Told)>,
     wire: RefCell<Option<Rc<Wire>>>,
     closed: Cell<bool>,
+    /// The conversation's connection is there: only then is a stream opened, as the core takes its first caller for the avatar.
+    online: Cell<bool>,
     size: Cell<(i64, i64)>,
     sized: Cell<u32>,
     f3: Cell<Option<Instant>>,
@@ -79,7 +81,7 @@ impl TerminalView {
         root.set_child(Some(&scroller));
         root.add_overlay(&ruler);
 
-        let view = Rc::new_cyclic(|me| TerminalView { vte, root, name: name.to_string(), on: Box::new(on), wire: RefCell::default(), closed: Cell::new(false), size: Cell::new((0, 0)), sized: Cell::new(0), f3: Cell::new(None), me: me.clone() });
+        let view = Rc::new_cyclic(|me| TerminalView { vte, root, name: name.to_string(), on: Box::new(on), wire: RefCell::default(), closed: Cell::new(false), online: Cell::new(false), size: Cell::new((0, 0)), sized: Cell::new(0), f3: Cell::new(None), me: me.clone() });
         let weak = Rc::downgrade(&view);
         ruler.connect_resize(move |_, _, _| {
             if let Some(view) = weak.upgrade() {
@@ -99,9 +101,13 @@ impl TerminalView {
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(&view);
-        keys.connect_key_pressed(move |_, key, _, _| {
-            if let Some(view) = weak.upgrade() {
-                view.f3.set((key == gdk::Key::F3).then(Instant::now));
+        keys.connect_key_pressed(move |_, key, _, held| {
+            let Some(view) = weak.upgrade() else { return glib::Propagation::Proceed };
+            view.f3.set((key == gdk::Key::F3).then(Instant::now));
+            if matches!(key, gdk::Key::Insert | gdk::Key::KP_Insert) && held.contains(gdk::ModifierType::SHIFT_MASK) {
+                // VTE would paste by itself, without the question about several lines.
+                view.paste_from(&if held.contains(gdk::ModifierType::CONTROL_MASK) { view.vte.clipboard() } else { view.vte.primary_clipboard() });
+                return glib::Propagation::Stop;
             }
             glib::Propagation::Proceed
         });
@@ -120,6 +126,10 @@ impl TerminalView {
         view.vte.add_controller(middle);
         glib::spawn_future_local(Self::run(Rc::downgrade(&view)));
         view
+    }
+
+    pub fn online(&self, on: bool) {
+        self.online.set(on);
     }
 
     pub fn name(&self) -> &str {
@@ -208,7 +218,7 @@ impl TerminalView {
             let opening = loop {
                 let Some(view) = weak.upgrade().filter(|view| !view.closed.get()) else { return };
                 let size = view.columns_and_rows();
-                if let Some(opening) = rules::opening(&view.name, size).filter(|_| view.root.is_mapped()) {
+                if let Some(opening) = rules::opening(&view.name, size).filter(|_| view.online.get() && view.root.is_mapped()) {
                     view.size.set(size);
                     break opening;
                 }

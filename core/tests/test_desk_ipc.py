@@ -106,13 +106,28 @@ def test_a_second_avatar_is_still_told_busy(up):
         assert second.read() is None
 
 
+def test_a_terminal_that_is_first_after_a_restart_does_not_take_her_place(start, desk, lab_shell):  # noqa: F811
+    _, _, path = start(desk=desk)
+    for first in ({"type": "terminal_stream", "terminal": lab_shell, "columns": 80, "rows": 24}, {"type": "desk_watch", "on": True}):
+        early = Second(path)
+        early.send(first)
+        while (message := early.read()) is not None:  # it is closed, and not left waiting
+            assert message["type"] in ("hello", "brain", "error")
+    her = Client(path)
+    wait_for(lambda: her.until("hello"))
+    stream = open_stream(path, lab_shell)
+    stream.send(typed("echo W''ORD\r"))
+    read_until(stream, b"WORD")
+
+
 def test_no_stream_and_no_desk_without_an_avatar(start, desk):  # noqa: F811
     _, _, path = start(desk=desk)
-    alone = Client(path)
-    alone.until("hello")
     for message in ({"type": "terminal_stream", "terminal": "t1", "columns": 80, "rows": 24}, {"type": "desk_get"}, {"type": "project_new", "folder": "/tmp", "name": ""}):
+        alone = Client(path)
+        alone.until("hello")
         alone.send(message)
         assert alone.until("error")["code"] == "bad_message"
+        alone.close()
     assert desk.store.projects() == []
 
 

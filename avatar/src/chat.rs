@@ -338,6 +338,8 @@ pub struct Chat {
     heard: RefCell<Option<String>>,
     /// The question her speech bubble is showing (its id, and how it was asked).
     bubble_asks: RefCell<Option<(String, crate::bubble::Say)>>,
+    /// The open question was asked on the desktop: there it is again when the window is left.
+    outside: Cell<bool>,
     said: RefCell<Option<crate::bubble::Say>>,
     /// The small size puts itself away when nothing happens in it: the timer for that, and what it goes by.
     hide_timer: RefCell<Option<glib::SourceId>>,
@@ -933,6 +935,7 @@ impl Chat {
             me: RefCell::new(std::rc::Weak::new()),
             heard: RefCell::new(None),
             bubble_asks: RefCell::new(None),
+            outside: Cell::new(false),
             said: RefCell::new(None),
             hide_timer: RefCell::new(None),
             used: Cell::new(false),
@@ -1348,7 +1351,8 @@ impl Chat {
         self.rehome();
         self.sync_watch();
         self.sync_meter();
-        if was.open && !now.open && !self.is_open() {
+        let left = was.focused && !now.focused && self.outside.get();
+        if ((was.open && !now.open) || left) && !self.is_open() {
             self.present_question();
         }
     }
@@ -1376,7 +1380,7 @@ impl Chat {
 
     /// The line to type in, or away from it.
     pub fn focus_line(&self) {
-        self.entry.grab_focus();
+        self.entry.grab_focus_without_selecting();
     }
 
     pub fn in_talk(&self, widget: &gtk::Widget) -> bool {
@@ -1420,14 +1424,16 @@ impl Chat {
     /// The conversation from the box into the window, which asked for it.
     pub fn bring_here(&self) {
         self.put_away();
-        self.entry.grab_focus();
+        self.entry.grab_focus_without_selecting();
     }
 
     /// The window, from the box: the conversation goes with it.
     fn open_app(&self) {
-        self.tell_body(Body::App(Some(app_rules::Key::Open)));
+        // Open already, it may stand on another workspace: then it has to be gone to.
+        self.tell_body(Body::App(Some(if self.app.get().open { app_rules::Key::Focus } else { app_rules::Key::Open })));
         if self.app.get().open && self.box_open.get() {
             self.put_away();
+            self.tell_body(Body::Talk(true)); // its line was typed in: so it is there
         }
     }
 
@@ -1838,7 +1844,7 @@ impl Chat {
         if self.dialog_open() {
             return; // the new-course dialog stands there: that comes first
         }
-        if !self.app.get().open {
+        if !self.app.get().focused {
             self.open_app();
             if !self.app.get().open {
                 return;
@@ -2203,6 +2209,8 @@ impl Chat {
         let mut known = self.known.borrow_mut();
         known.retain(|place| place.terminal.is_none());
         known.splice(0..0, terminals);
+        drop(known);
+        self.list_places(); // if it is open: its lines are places in that list
     }
 
     fn choose_place(&self, line: usize) {
@@ -3475,6 +3483,21 @@ impl Chat {
         }
     }
 
+    /// She goes on without an answer: the core waited long enough and took it for a no.
+    fn expired(&self) {
+        if self.pending.take().is_none() {
+            return; // it was answered
+        }
+        self.bubble_asks.take();
+        self.asked.take();
+        self.no.take();
+        self.clear_question();
+        self.note("No answer in time: taken as a no.");
+        if !self.seen() {
+            self.bubble(crate::bubble::Say { text: Some("No answer in time: taken as a no.".to_string()), ..Default::default() });
+        }
+    }
+
     /// The answer given in her speech bubble.
     pub fn answer_from_bubble(&self, id: &str, approved: bool) {
         if self.pending.borrow().as_deref() == Some(id) {
@@ -3535,6 +3558,7 @@ impl Chat {
         }
         card.append(&buttons);
         self.question.append(&card);
+        self.outside.set(false);
         self.pending.replace(Some(id));
         self.asked.replace(Some(Question { level: level.to_string(), summary: summary.to_string(), details: details.to_vec() }));
         self.present_question();
@@ -3544,9 +3568,10 @@ impl Chat {
     /// decided what brings it into view.
     fn present_question(self: &Rc<Self>) {
         let Some(Question { level, summary, details }) = self.asked.borrow().clone() else { return };
-        if self.app.get().focused && !self.is_open() {
-            return self.tell_body(Body::Talk(false)); // the window unfolds the conversation; the typing stays where it is
-        }
+        let spoken = |chat: &Self, say: &crate::bubble::Say| {
+            // So that a spoken yes or no can answer it.
+            chat.bubble_asks.replace(say.ask_id.clone().map(|id| (id, say.clone())));
+        };
         // Asked while answering something said aloud, the box closed: the question goes into her
         // speech bubble, short, with its two buttons (the whole card is here when the box is
         // opened). Anything that sends data off the machine is always asked here, in full.
@@ -3558,13 +3583,23 @@ impl Chat {
         // in the box in full, which then comes up WITHOUT taking the keyboard.
         if level != "cloud" && whole && !self.is_open() {
             let (you, ask_id) = (self.heard.borrow().clone(), self.pending.borrow().clone());
-            let say = crate::bubble::Say { you, text: Some(summary), ask: Some(lines), ask_id: ask_id.clone(), ..Default::default() };
-            if let Some(id) = ask_id {
-                self.bubble_asks.replace(Some((id, say.clone()))); // so that a spoken yes or no can answer it
+            let say = crate::bubble::Say { you, text: Some(summary), ask: Some(lines), ask_id, ..Default::default() };
+            if self.app.get().focused {
+                self.tell_body(Body::Talk(false));
+                if self.seen() {
+                    spoken(self, &say); // only what is on the screen
+                }
+                return;
             }
+            self.outside.set(true);
+            spoken(self, &say);
             return self.bubble(say);
         }
+        if self.app.get().focused && !self.is_open() {
+            return self.tell_body(Body::Talk(false)); // the window unfolds the conversation; the typing stays where it is
+        }
         if !self.is_open() {
+            self.outside.set(true);
             self.tell_body(Body::Overlay(overlay::Event::Notice)); // she is there for it, and the box is placed by her
             self.show_without_focus();
         }
@@ -3630,6 +3665,7 @@ impl Chat {
                 self.stay();
                 match value.as_str() {
                 "thinking" => {
+                    self.expired();
                     self.set_tag(Tag::OnAir, "");
                     self.tell_body(Body::Mood(Mood::Thinking));
                 }
@@ -3785,13 +3821,16 @@ impl Chat {
                 // leaves it open (it is never sent on as a new request, which could not be taken
                 // while the question waits).
                 let asked = self.bubble_asks.borrow().clone();
-                if let Some((id, say)) = asked.filter(|(id, _)| !self.seen() && self.pending.borrow().as_deref() == Some(id.as_str())) {
+                if let Some((id, say)) = asked.filter(|(id, _)| self.pending.borrow().as_deref() == Some(id.as_str())) {
                     match answer {
                         Some(approved) => {
                             self.bubble_asks.take();
                             self.answer_from_bubble(&id, approved);
-                            self.bubble(crate::bubble::Say { you: Some(text.trim().to_string()), ..Default::default() });
+                            if !self.seen() {
+                                self.bubble(crate::bubble::Say { you: Some(text.trim().to_string()), ..Default::default() });
+                            }
                         }
+                        None if self.seen() => self.note(&format!("I heard \"{}\". Say yes or no, or click.", text.trim())),
                         None => self.bubble(crate::bubble::Say { you: Some(format!("{} (say yes or no)", text.trim())), ..say }),
                     }
                     return;

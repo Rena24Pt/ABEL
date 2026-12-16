@@ -863,6 +863,8 @@ class IpcServer:
             message = _parse(line)
             if message is None or isinstance(message, (_Notify, _Voice, _SessionEvent, _Levels, _Term)):  # those have a socket of their own
                 link.send(_error("bad_message", "That message is not valid."))
+                if message is None and desk_line.parse(line) is not None:
+                    return  # the desk or a terminal, back before her after a restart: it must not hold her place
             elif isinstance(message, _ConfirmResponse):
                 link.send(_error("nothing_to_confirm", "There is no open confirmation."))
             elif isinstance(message, _Reset):

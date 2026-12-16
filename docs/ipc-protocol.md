@@ -551,6 +551,9 @@ Codes: `bad_message`, `bad_text`, `bad_folder`, `not_found`, `exists`, `full`, `
 `/proc` are read, and only windows of known terminal programs are named. An `id` is taken only if it is on the list at that moment
 (`not_found` otherwise). The `id` `app` is ABEL's own window: a compositor may refuse the focus to a window that asks for it itself.
 
+Both kinds of connection exist only beside the conversation's. One that comes first (after a restart of the core, say) is told
+`bad_message` and closed, so that the conversation finds its place free: open them after its `hello`, and again after each new one.
+
 **A terminal's connection** begins with `{"type": "terminal_stream", "terminal": "t7", "columns": 120, "rows": 34}` (20 to
 500 columns, 5 to 200 rows). It is answered with an `error`, or with the screen as it is and then whatever is printed:
 
