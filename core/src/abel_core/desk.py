@@ -14,6 +14,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable, Sequence
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -401,7 +402,7 @@ class Desk:
                 raise DeskError("not_ready", "It does not take a text just now. If you scrolled in it in a terminal of your own, go back to its end; else type in it yourself.")
             typed = self.states.half_typed(name, self.tmux.typed_outside(name))
             if typed and not sure:
-                raise DeskError("half_typed", "You typed in it since its last turn, so something may stand in its line. Your text would come after it.")
+                raise DeskError("half_typed", "Something was typed in it since its last turn, so its line may not be empty. Your text would come after it.")
             self.tmux.paste(name, text)
             time.sleep(BEFORE_ENTER_S)
             same = self.states.of(name) == before and self.tmux.takes_a_block(name) and (typed or not self.states.half_typed(name, self.tmux.typed_outside(name)))
@@ -412,6 +413,16 @@ class Desk:
 
     def compose_improve(self, name: str, number: int, text: str, tell: Callable[[dict[str, Any]], None]) -> None:
         self.improver.ask(number, text, self._project(self.store.terminal(name).project).name, tell)
+
+    def desk_files(self, name: str) -> dict[str, Any]:
+        """What an agent changed since it was started, as git tells it. In the project's own folder the owner's changes are among them."""
+        row = self.store.terminal(name)
+        if row.kind != "agent":
+            raise DeskError("bad_message", "That terminal is no agent.")
+        if not row.since:
+            raise DeskError("git", "This folder was not in a git repository with a commit when the agent began, so what it changed is not known.")
+        files, count = self.trees.changed(row.folder, row.since)
+        return {"type": "desk_files", "terminal": name, "branch": row.branch, "files": [asdict(one) for one in files], "count": count}
 
     def changed(self) -> None:
         for watcher in list(self.watchers):

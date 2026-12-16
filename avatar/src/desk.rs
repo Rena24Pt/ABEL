@@ -110,6 +110,27 @@ pub struct Desk {
     pub new: Option<String>,
 }
 
+/// What an agent changed since it was started.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct Changes {
+    pub terminal: String,
+    pub branch: String,
+    pub files: Vec<Change>,
+    pub count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct Change {
+    pub path: String,
+    /// Lines; None when it is not text.
+    pub added: Option<i64>,
+    pub removed: Option<i64>,
+    /// git does not know it yet.
+    pub new: bool,
+}
+
 /// What can be started in a project, and how.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(default)]
@@ -145,6 +166,11 @@ pub struct Offered {
 pub enum Message {
     Desk(Desk),
     AgentCard(Card),
+    DeskFiles(Changes),
+    /// `sent`: Enter was pressed after it.
+    ComposeSent { terminal: String, sent: bool, #[serde(default)] why: String },
+    /// Her answer to question `n`.
+    ComposeText { n: u32, #[serde(default)] text: String, #[serde(default)] problem: String },
     Windows { windows: Vec<Other> },
     Error {
         #[serde(default)]
@@ -180,6 +206,10 @@ pub enum Ask {
     AgentCard(i64),
     AgentStart { project: i64, agent: String, own_branch: bool, prompt: String },
     WorktreeRemove(String),
+    Files(String),
+    Send { terminal: String, text: String, sure: bool, helped: bool },
+    Improve { terminal: String, number: u32, text: String },
+    ImproveStop,
     WindowsGet,
     WindowGo(String),
     WindowHere(String),
@@ -202,6 +232,10 @@ pub fn line(ask: &Ask) -> String {
         Ask::AgentCard(project) => json!({ "type": "agent_card", "project": project }),
         Ask::AgentStart { project, agent, own_branch, prompt } => json!({ "type": "agent_start", "project": project, "agent": agent, "place": if *own_branch { "worktree" } else { "folder" }, "prompt": prompt }),
         Ask::WorktreeRemove(terminal) => json!({ "type": "worktree_remove", "terminal": terminal }),
+        Ask::Files(terminal) => json!({ "type": "desk_files", "terminal": terminal }),
+        Ask::Send { terminal, text, sure, helped } => json!({ "type": "compose_send", "terminal": terminal, "text": text, "sure": sure, "helped": helped }),
+        Ask::Improve { terminal, number, text } => json!({ "type": "compose_improve", "terminal": terminal, "n": number, "text": text }),
+        Ask::ImproveStop => json!({ "type": "compose_stop" }),
         Ask::WindowsGet => json!({ "type": "windows_get" }),
         Ask::WindowHere(window) => json!({ "type": "window_here", "window": window }),
         Ask::WindowGo(window) => json!({ "type": "window_go", "window": window }),
@@ -281,7 +315,7 @@ pub fn rows(desk: &Desk, others: &[Other], folded: &HashSet<i64>) -> Vec<Row> {
 }
 
 /// At most this many characters are sent to an agent at once (compose.py decides; this only says it earlier).
-const SENT: usize = 8000;
+pub const SENT: usize = 8000;
 
 /// Why this text cannot be sent to an agent, if so.
 pub fn too_much(text: &str) -> Option<String> {
@@ -354,6 +388,16 @@ mod tests {
     }
 
     #[test]
+    fn the_answers_about_an_agent_are_read() {
+        assert_eq!(parse(r#"{"type":"compose_sent","terminal":"t7","sent":false,"why":"x"}"#), Some(Message::ComposeSent { terminal: "t7".into(), sent: false, why: "x".into() }));
+        assert_eq!(parse(r#"{"type":"compose_text","n":4,"text":"b","problem":""}"#), Some(Message::ComposeText { n: 4, text: "b".into(), problem: String::new() }));
+        let files = parse(r#"{"type":"desk_files","terminal":"t7","branch":"abel/x","files":[{"path":"a","added":1,"removed":null,"new":false}],"count":9}"#);
+        assert!(matches!(files, Some(Message::DeskFiles(Changes { count: 9, files, .. })) if files[0].added == Some(1) && files[0].removed.is_none()));
+        let card = parse(r#"{"type":"agent_card","project":1,"folder":"/x","agents":[{"key":"codex","name":"Codex","prompt":true,"why":""}],"own_branch":true,"repository":true,"from":"main","missing":[],"unsaved":0,"taken":"","room":3}"#);
+        assert!(matches!(card, Some(Message::AgentCard(Card { room: 3, own_branch: true, agents, .. })) if agents[0].prompt));
+    }
+
+    #[test]
     fn an_unknown_word_is_not_known() {
         let found = parse(r#"{"type":"desk","later":1,"projects":[{"id":1,"terminals":[{"id":"t1","state":"dreaming","agent":"x"},{"id":"t2","state":"ended","code":3}]}]}"#);
         let Some(Message::Desk(desk)) = found else { panic!("{found:?}") };
@@ -374,6 +418,9 @@ mod tests {
             (Ask::Outside(t()), r#"{"type":"terminal_outside","terminal":"t7"}"#), (Ask::Close { terminal: t(), sure: true }, r#"{"type":"terminal_close","terminal":"t7","sure":true}"#),
             (Ask::Move(t(), 2), r#"{"type":"terminal_move","terminal":"t7","project":2}"#), (Ask::Like(t()), r#"{"type":"terminal_like","terminal":"t7"}"#),
             (Ask::Folder(t()), r#"{"type":"terminal_folder","terminal":"t7"}"#),
+            (Ask::Files(t()), r#"{"type":"desk_files","terminal":"t7"}"#), (Ask::ImproveStop, r#"{"type":"compose_stop"}"#),
+            (Ask::Send { terminal: t(), text: "a".into(), sure: false, helped: true }, r#"{"type":"compose_send","terminal":"t7","text":"a","sure":false,"helped":true}"#),
+            (Ask::Improve { terminal: t(), number: 4, text: "a".into() }, r#"{"type":"compose_improve","terminal":"t7","n":4,"text":"a"}"#),
             (Ask::AgentCard(2), r#"{"type":"agent_card","project":2}"#), (Ask::WorktreeRemove(t()), r#"{"type":"worktree_remove","terminal":"t7"}"#),
             (Ask::AgentStart { project: 2, agent: "codex".into(), own_branch: true, prompt: "a\nb".into() }, r#"{"type":"agent_start","project":2,"agent":"codex","place":"worktree","prompt":"a\nb"}"#),
             (Ask::WindowsGet, r#"{"type":"windows_get"}"#), (Ask::WindowGo("0x1".into()), r#"{"type":"window_go","window":"0x1"}"#),

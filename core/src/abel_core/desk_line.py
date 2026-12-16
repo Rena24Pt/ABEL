@@ -68,7 +68,7 @@ class AgentStart(_Strict):
 
 
 class TerminalAct(_Strict):
-    type: Literal["terminal_again", "terminal_outside", "terminal_like", "terminal_folder", "worktree_remove"]
+    type: Literal["terminal_again", "terminal_outside", "terminal_like", "terminal_folder", "worktree_remove", "desk_files"]
     terminal: str = _TERMINAL
 
 
@@ -127,7 +127,7 @@ class StreamOpen(_Strict):
 
 _KINDS: dict[str, type[_Strict]] = {
     "desk_get": DeskGet, "desk_watch": DeskWatch, "project_new": ProjectNew, "project_forget": ProjectForget, "terminal_new": TerminalNew,
-    "terminal_again": TerminalAct, "terminal_outside": TerminalAct, "terminal_like": TerminalAct, "terminal_folder": TerminalAct, "worktree_remove": TerminalAct, "terminal_move": TerminalMove,
+    "terminal_again": TerminalAct, "terminal_outside": TerminalAct, "terminal_like": TerminalAct, "terminal_folder": TerminalAct, "worktree_remove": TerminalAct, "desk_files": TerminalAct, "terminal_move": TerminalMove,
     "agent_card": AgentCard, "agent_start": AgentStart, "terminal_rename": TerminalRename, "terminal_close": TerminalClose,
     "compose_send": ComposeSend, "compose_improve": ComposeImprove, "compose_stop": ComposeStop,
     "terminal_stream": StreamOpen, "windows_get": WindowsGet, "window_go": WindowGo, "window_here": WindowGo,
@@ -237,6 +237,9 @@ class DeskLine:
                 self.desk.terminal_close(asked.terminal, asked.sure)
             elif isinstance(asked, TerminalAct):
                 done = getattr(self.desk, asked.type)(asked.terminal)  # one of the few names the message may have
+                if asked.type == "desk_files":
+                    self._send(done)
+                    return
                 if asked.type == "terminal_like":
                     more["new"] = done.name
             self._tell(**more)

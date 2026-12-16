@@ -210,6 +210,34 @@ def test_the_card(desk, lab, home):
     assert not vault["own_branch"] and "local-only" in vault["agents"][0]["why"] and vault["agents"][1]["why"] == ""
 
 
+def changes(desk, name):
+    told = desk.desk_files(name)
+    return told["branch"], {one["path"]: (one["added"], one["removed"], one["new"]) for one in told["files"]}, told["count"]
+
+
+def test_desk_files_are_what_it_changed_since_it_began(desk, lab, log):
+    row = desk.agent_start(lab, "claude", "worktree")
+    assert changes(desk, row.name) == ("abel/lab-claude-code-1", {}, 0)
+    Path(row.folder, "a").write_text("one\ntwo\n")
+    commit(row.folder)
+    Path(row.folder, "b").write_text("x\n")
+    assert changes(desk, row.name)[1:] == ({"a": (1, 0, False), "b": (None, None, True)}, 2)
+
+
+def test_desk_files_in_the_real_folder_too(desk, lab, home, log):
+    row = desk.agent_start(lab, "claude", "folder")
+    (home / "lab" / "a").write_text("two\n")
+    assert changes(desk, row.name) == ("", {"a": (1, 1, False)}, 1)
+
+
+def test_desk_files_where_there_are_none_to_tell(desk, lab, home):
+    refused("bad_message", desk.desk_files, desk.terminal_new(lab).name)
+    refused("not_found", desk.desk_files, "t99")
+    (home / "plain").mkdir()
+    row = desk.agent_start(desk.project_new(str(home / "plain")).id, "claude", "folder")
+    assert "not in a git repository" in refused("git", desk.desk_files, row.name)
+
+
 def test_the_log_has_no_prompt_folder_or_branch(desk, lab, audit, log):  # noqa: F811
     name = desk.agent_start(lab, "claude", "worktree", "a secret plan").name
     started(log)

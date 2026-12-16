@@ -8,6 +8,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::{Rc, Weak};
+use std::time::Duration;
 
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
@@ -16,9 +17,11 @@ use gtk4 as gtk;
 use crate::agent_card::{self, AgentCard};
 use crate::app_rules::{self as rules, App, Chord, Home, Key, Wish};
 use crate::chat::Chat;
+use crate::composer::{self, why_send_is_off, Composer};
 use crate::desk::{self, Ask, Desk, Message, Other, State};
 use crate::desk_link::{self, DeskLink};
 use crate::desk_list::{self, dressed, flat, picture, Act, DeskList};
+use crate::files::{self, Files};
 use crate::menu::{self, one as one_of, Item};
 use crate::orb::Orb;
 use crate::pages::{Section, Tab};
@@ -29,6 +32,8 @@ use crate::terminal_view::{self, TerminalView, Told as Screen};
 
 /// Under this height she is drawn half as large in the list.
 const LOW: i32 = 640;
+/// An agent that got a text and has not begun after this long: something is in the way.
+const BEGINS_WITHIN: Duration = Duration::from_secs(10);
 const AWAY: &str = "ABEL's core is away. Your terminals go on.";
 
 const CSS: &str = "
@@ -95,6 +100,8 @@ pub struct AppWindow {
     sheet: Rc<Sheet>,
     /// The card for a new agent, while it is open.
     starts: RefCell<Option<Rc<AgentCard>>>,
+    composer: Rc<Composer>,
+    files: Rc<Files>,
     middle: gtk::Box,
     chooser: gtk::Button,
     title: gtk::Label,
@@ -104,7 +111,7 @@ pub struct AppWindow {
     away_button: gtk::Button,
     stage: gtk::DrawingArea,
     talk_button: gtk::Button,
-    desk_place: gtk::Box,
+    desk_place: gtk::Overlay,
     paper_place: gtk::Overlay,
     pair: gtk::Box,
     panes: [Pane; 2],
@@ -196,7 +203,7 @@ impl Pane {
 impl AppWindow {
     pub fn new(app: &gtk::Application, chat: Rc<Chat>, orb: &Rc<Orb>, stage: &gtk::DrawingArea, kept: &Remembered, told: impl Fn(Told) + 'static) -> Rc<AppWindow> {
         let css = gtk::CssProvider::new();
-        css.load_from_string(&[CSS, desk_list::CSS, sheet::CSS, menu::CSS, agent_card::CSS].concat());
+        css.load_from_string(&[CSS, desk_list::CSS, sheet::CSS, menu::CSS, agent_card::CSS, composer::CSS, files::CSS].concat());
         if let Some(display) = gdk::Display::default() {
             gtk::style_context_add_provider_for_display(&display, &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
         }
@@ -239,10 +246,12 @@ impl AppWindow {
         let empty_words = gtk::Box::new(gtk::Orientation::Vertical, 10);
         empty.append(orb.widget());
         empty.append(&empty_words);
-        let desk_place = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        let terminals = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        terminals.append(&empty);
+        terminals.append(&pair);
+        let desk_place = gtk::Overlay::new(); // the composer lies over the terminals
         desk_place.set_vexpand(true);
-        desk_place.append(&empty);
-        desk_place.append(&pair);
+        desk_place.set_child(Some(&terminals));
         let ruler = || {
             let ruler = gtk::DrawingArea::new(); // draws nothing: the one widget that says when its size changes
             ruler.set_can_target(false);
@@ -303,6 +312,23 @@ impl AppWindow {
                     app.act(act);
                 }
             });
+            let weak = me.clone();
+            let composer = Composer::new(move |act| {
+                if let Some(app) = weak.upgrade() {
+                    app.composed(act);
+                }
+            });
+            desk_place.add_overlay(&composer.root);
+            let weak = me.clone();
+            let files = Files::new(move |act| {
+                if let Some(app) = weak.upgrade() {
+                    match act {
+                        files::Act::Look(id) => app.link.ask(&Ask::Files(id)),
+                        files::Act::Folder(id) => app.ask(&Ask::Folder(id)),
+                    }
+                }
+            });
+            middle.append(&files.root);
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
             row.append(&list.root);
             row.append(&middle);
@@ -412,7 +438,7 @@ impl AppWindow {
             });
             panes[0].shown.replace(kept.terminal.clone());
             AppWindow {
-                window, chat, link, list, sheet, starts: RefCell::default(), middle, chooser, title, bar, split, back, away_button: away, stage: stage.clone(), talk_button, desk_place, paper_place, pair, panes,
+                window, chat, link, list, sheet, starts: RefCell::default(), composer, files, middle, chooser, title, bar, split, back, away_button: away, stage: stage.clone(), talk_button, desk_place, paper_place, pair, panes,
                 active: Cell::new(0), empty, empty_words, talk, elsewhere, desk: RefCell::default(), known: Cell::new(false), away: Cell::new(false), others: RefCell::default(),
                 folded: RefCell::new(kept.folded.iter().copied().collect()), news: RefCell::default(), expects: RefCell::default(), app: Cell::new(App::default()), open: Cell::new(false),
                 width: Cell::new(kept.app_width), pane_width: Cell::new(terminal_view::width_of(80)), split_now: Cell::new(false), tab: Cell::new(Tab::Chat), online: Cell::new(false), strip, wish: Cell::new(Wish { chat: kept.chat_folded.then_some(false), ..Wish::default() }),
@@ -565,7 +591,20 @@ impl AppWindow {
         self.chat.set_talk(shape.chat && here, if shape.chooser { self.width.get() } else { rules::CHAT });
 
         let on_page = tab != Tab::Chat;
-        self.paper_place.set_visible(on_page);
+        let on_files = tab == Tab::Files;
+        self.paper_place.set_visible(on_page && !on_files);
+        let first = self.panes[self.active.get()].shows().or_else(|| self.panes[0].shows());
+        if on_files {
+            let desk = self.desk.borrow().clone();
+            let came = !self.files.root.is_visible();
+            self.files.root.set_visible(true);
+            self.files.show(&desk, first.as_deref());
+            if came {
+                self.files.opened(first);
+            }
+        } else {
+            self.files.root.set_visible(false);
+        }
         self.desk_place.set_visible(!on_page);
         self.split.set_visible(tab == Tab::Chat && !shape.chooser);
         self.back.set_visible(Section::of(tab) != Section::Chat);
@@ -587,6 +626,11 @@ impl AppWindow {
         }
         if nothing {
             self.draw_empty();
+        }
+        if let Some(id) = self.composer.terminal() {
+            let seen = self.panes.iter().take(if shape.split { 2 } else { 1 }).any(|pane| pane.shows().as_ref() == Some(&id));
+            let one = self.desk.borrow().terminal(&id).cloned().filter(|_| seen);
+            self.composer.follow(one.as_ref());
         }
         self.draw_list();
     }
@@ -710,9 +754,24 @@ impl AppWindow {
         // Under it: what has become of it, and what can be done about that.
         let refused = pane.refused.borrow().clone();
         empty_out(&pane.foot);
-        pane.foot.set_visible(one.state == State::Ended || refused.is_some());
+        let agent = !one.agent.is_empty();
+        pane.foot.set_visible(one.state == State::Ended || refused.is_some() || agent);
+        if agent && one.state != State::Ended && refused.is_none() {
+            // One row that is always there: the terminal over it never changes its size with the agent's state.
+            let says = words(why_send_is_off(&one).unwrap_or("It waits for your next prompt."), "abel-pane-says");
+            says.set_hexpand(true);
+            let write = dressed("pen", "Write a prompt with ABEL", "");
+            write.set_visible(one.reports);
+            let (weak, id) = (self.me.clone(), one.id.clone());
+            write.connect_clicked(move |_| {
+                let Some(app) = weak.upgrade() else { return };
+                let Some(one) = app.desk.borrow().terminal(&id).cloned() else { return };
+                app.composer.open(&one);
+            });
+            pane.foot.append(&says);
+            pane.foot.append(&write);
+        }
         if one.state == State::Ended || refused.is_some() {
-            let agent = !one.agent.is_empty();
             let runs = match one.command.trim() {
                 _ if agent => "it goes on with its last conversation if it can".to_string(),
                 "" => format!("a shell in {}", one.folder),
@@ -912,6 +971,42 @@ impl AppWindow {
         self.starts.borrow().clone().filter(|card| card.waits() && self.sheet.is_open())
     }
 
+    /// What was pressed in the composer.
+    fn composed(&self, act: composer::Act) {
+        match act {
+            composer::Act::Improve { terminal, number, text } => self.link.ask(&Ask::Improve { terminal, number, text }),
+            composer::Act::Stop => self.link.ask(&Ask::ImproveStop),
+            composer::Act::Send { terminal, text, helped } => self.link.ask(&Ask::Send { terminal, text, sure: false, helped }),
+            composer::Act::Closed => self.settle_typing(),
+        }
+    }
+
+    /// Something may be half typed in its line: the owner says whether the text goes there all the same.
+    fn send_anyway(&self, id: String, says: String) {
+        self.composer.failed(&id, "");
+        let (link, composer) = (self.link.clone(), self.composer.clone());
+        let ask = sheet::Ask { title: "There may be something half typed in its line. Send anyway?".into(), says, yes: "Send anyway".into(), no: "Not yet".into(), careful: true, ..Default::default() };
+        self.sheet.ask(ask, move |_| {
+            if let Some(draft) = composer.again(&id) {
+                link.ask(&Ask::Send { terminal: id, text: draft.text, sure: true, helped: draft.helped });
+            }
+        });
+    }
+
+    /// A text went to an agent. If it does not begin, the owner is told: nothing else would say so.
+    fn sent(&self, id: String) {
+        self.composer.sent(&id);
+        let began = self.desk.borrow().terminal(&id).map(|one| one.since);
+        let weak = self.me.clone();
+        glib::timeout_add_local_once(BEGINS_WITHIN, move || {
+            let Some(app) = weak.upgrade() else { return };
+            let stands = app.desk.borrow().terminal(&id).filter(|one| one.state == State::Done && Some(one.since) == began).map(|one| one.title.clone());
+            if let Some(title) = stands {
+                app.note(&format!("{title} has not begun with your text. Look at its line."), true);
+            }
+        });
+    }
+
     fn remove_folder(&self, id: &str) {
         let Some(one) = self.desk.borrow().terminal(id).cloned() else { return };
         let (link, id) = (self.link.clone(), id.to_string());
@@ -1100,7 +1195,7 @@ impl AppWindow {
         let weak = self.me.clone();
         glib::idle_add_local_once(move || {
             let Some(app) = weak.upgrade() else { return };
-            let writing = gtk::prelude::GtkWindowExt::focus(&app.window).is_some_and(|focused| app.chat.in_talk(&focused));
+            let writing = gtk::prelude::GtkWindowExt::focus(&app.window).is_some_and(|focused| app.chat.in_talk(&focused)) || app.composer.has_focus();
             if !writing && !app.chat.scrim().is_visible() && app.chat.tab() == Tab::Chat {
                 app.focus_terminal();
             }
@@ -1242,7 +1337,7 @@ impl AppWindow {
             Some(Chord::FoldChat) => self.toggle_talk(),
             Some(Chord::Copy) if terminal.is_some() => terminal.iter().for_each(|view| view.copy()),
             Some(Chord::Paste) if terminal.is_some() => terminal.iter().for_each(|view| view.paste_clipboard()),
-            _ if terminal.is_some() => return glib::Propagation::Proceed, // its program's, whatever it is
+            _ if terminal.is_some() || self.composer.has_focus() => return glib::Propagation::Proceed, // its program's, whatever it is
             _ => return self.chat.key(key, modifiers, gtk::prelude::GtkWindowExt::focus(&self.window)),
         }
         glib::Propagation::Stop
@@ -1272,15 +1367,25 @@ impl AppWindow {
                 if let Some(card) = self.starting() {
                     card.failed(AWAY);
                 }
+                self.composer.away();
                 self.note(AWAY, false);
             }
             desk_link::Told::Message(Message::Desk(now)) => return self.take(now),
+            desk_link::Told::Message(Message::DeskFiles(changes)) => return self.files.take(changes),
+            desk_link::Told::Message(Message::ComposeText { n, text, problem }) => return self.composer.improved(n, &text, &problem),
+            desk_link::Told::Message(Message::ComposeSent { terminal, sent, why }) => return if sent { self.sent(terminal) } else { self.composer.failed(&terminal, &why) },
             desk_link::Told::Message(Message::AgentCard(card)) => return self.show_agent_card(card),
             desk_link::Told::Message(Message::Windows { windows }) => {
                 self.others.replace(windows);
             }
             desk_link::Told::Message(Message::Error { code, message, terminal }) => {
                 self.expects.take();
+                if let Some(id) = terminal.as_ref().filter(|id| self.composer.waits(id)) {
+                    return if code == "half_typed" { self.send_anyway(id.clone(), message) } else { self.composer.failed(id, &message) };
+                }
+                if self.chat.tab() == Tab::Files && code == "git" && terminal == self.files.chosen() {
+                    return self.files.failed(&message);
+                }
                 if let (true, Some(id)) = (code == "still_running", terminal) {
                     let program = self.desk.borrow().terminal(&id).filter(|one| !matches!(one.state, State::Prompt | State::Ended)).map(|one| one.program.clone()).unwrap_or_default();
                     let weak = self.me.clone();
@@ -1344,6 +1449,13 @@ impl AppWindow {
         }
         if new.is_some() && self.starting().is_some() {
             self.sheet.close(); // it runs
+        }
+        self.composer.keep(|id| now.terminal(id).is_some());
+        if let Some(id) = self.files.chosen().filter(|_| self.chat.tab() == Tab::Files) {
+            let state = |desk: &Desk| desk.terminal(&id).map(|one| one.state);
+            if state(&now) == Some(State::Done) && state(&was) != Some(State::Done) {
+                self.files.look(&id); // a turn is over: something new may be there
+            }
         }
         let over = |id: &String| now.terminal(id).is_none_or(|one| matches!(one.state, State::Working | State::Ended));
         if self.list.about().as_ref().is_some_and(over) {

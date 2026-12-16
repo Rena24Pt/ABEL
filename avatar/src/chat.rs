@@ -1650,7 +1650,7 @@ impl Chat {
             }
             return;
         }
-        if tab != Tab::Chat && self.app.get().open {
+        if tab != Tab::Chat && tab != Tab::Files && self.app.get().open {
             self.send(&ToCore::PageGet { page: tab.name().to_string(), filter: self.filter.text().trim().chars().take(100).collect() });
         }
     }
