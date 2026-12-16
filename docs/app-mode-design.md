@@ -1,6 +1,6 @@
 # App mode, project terminals, the plan, and a new avatar: design
 
-Status: approved by the owner on 2026-12-15. Nothing is built. The mockups are kept on the owner's
+Status: approved by the owner on 2026-12-15. Part 3 (the avatar) is built; the rest is not. The mockups are kept on the owner's
 machine (not in git): the window in three directions, the chosen one refined, and the avatar's storyboard.
 
 ## Intent
@@ -63,8 +63,8 @@ A terminal: `id` (`t7`, never used again), `project`, `kind`, `agent`, `title`, 
 
 ### Where they run
 
-tmux 3.8a with a socket and a configuration of ABEL's own, as a user service `abel-terminals.service`. It has to
-be a service of its own: systemd stops everything `abel-core` started when `abel-core` restarts
+tmux 3.8a with a socket and a configuration of ABEL's own, as a user service `abel-terminals.service`. It is started by
+`systemd-run` with the first terminal, so no unit file is installed. It has to be a service of its own: systemd stops everything `abel-core` started when `abel-core` restarts
 (`KillMode=control-group`). The service is never restarted by an update; its environment is the plain one of
 the user's session, so no key the core holds reaches a terminal. Measured: 5.5 MB for the server.
 
@@ -115,6 +115,9 @@ Rust binding 0.10 fits our GTK 0.11). It is used without a process: the core's b
 owner types comes out as bytes for the core. The avatar still starts nothing and touches nothing. Writing a
 terminal emulator of our own would be more code than the whole avatar. VTE's links, clipboard-writing and
 title sequences are switched off or ignored: a program's output must not act.
+
+**VTE also answers programs' questions** ("where is the cursor?", "which colours?"), and so does tmux (tried on 2026-12-16). VTE's answers come out
+like typed keys, so the window drops them; otherwise a program's question would end as text in the owner's shell.
 
 ### How typing travels
 
