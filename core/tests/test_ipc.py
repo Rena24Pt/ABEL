@@ -22,6 +22,7 @@ from abel_core.ipc import MAX_LINE_BYTES, PROTOCOL, IpcError, IpcServer, default
 from abel_core.llm import LLMUnavailableError
 from abel_core.permissions import Policy
 
+from conftest import wait_for
 from fakes import FakeLLM, calls, text
 
 
@@ -68,6 +69,20 @@ class Client:
     def close(self) -> None:
         self.file.close()
         self.sock.close()
+
+
+def next_avatar(path: Path) -> Client:
+    """Connect after another avatar left, and read the hello. The core takes a moment to let the old one
+    go and says "busy" until then; the real avatar tries again too."""
+
+    def let_in() -> Client | None:
+        client = Client(path)
+        if client.read()["type"] == "hello":
+            return client
+        client.close()
+        return None
+
+    return wait_for(let_in)
 
 
 @pytest.fixture
@@ -357,9 +372,7 @@ def test_after_the_avatar_leaves_a_new_one_can_connect(start) -> None:
     first = Client(path)
     first.read()
     first.close()
-    time.sleep(0.1)
-    second = Client(path)
-    assert second.read()["type"] == "hello"
+    second = next_avatar(path)
     second.send({"type": "user_message", "text": "hi"})
     assert second.until("assistant_message")["text"] == "welcome back"
 
@@ -385,8 +398,7 @@ def test_a_second_core_does_not_take_over_a_live_socket(start, tmp_path, policy)
     agent = Agent(FakeLLM(), build_registry(policy), AuditLog(tmp_path / "audit2.jsonl"))
     with pytest.raises(IpcError):
         IpcServer(agent, path).start()
-    time.sleep(0.2)  # the probe of the second core counted as a connection for a moment
-    assert Client(path).read()["type"] == "hello"  # the first one is untouched
+    next_avatar(path)  # the first one is untouched (the second core's probe counted as an avatar for a moment)
 
 
 def test_a_file_that_is_not_a_socket_is_never_removed(tmp_path, policy) -> None:
@@ -403,9 +415,12 @@ def test_connections_are_in_the_audit_log(start, tmp_path) -> None:
     client = Client(path)
     client.read()
     client.close()
-    time.sleep(0.1)
-    kinds = [json.loads(line)["event"] for line in (tmp_path / "audit.jsonl").read_text().splitlines()]
-    assert kinds[:2] == ["ipc_connect", "ipc_disconnect"]
+
+    def kinds() -> list[str]:
+        return [json.loads(line)["event"] for line in (tmp_path / "audit.jsonl").read_text().splitlines()]
+
+    wait_for(lambda: len(kinds()) >= 2)
+    assert kinds()[:2] == ["ipc_connect", "ipc_disconnect"]
 
 
 # --- starting it ---------------------------------------------------------------------------------

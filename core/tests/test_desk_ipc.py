@@ -5,7 +5,7 @@ import time
 import pytest
 from conftest import wait_for
 from fakes import calls, text
-from test_ipc import Client, home, policy, start  # noqa: F401
+from test_ipc import Client, home, next_avatar, policy, start  # noqa: F401
 
 from abel_core.audit import AuditLog
 from abel_core.desk import Desk
@@ -136,8 +136,7 @@ def test_a_terminal_that_is_first_after_a_restart_does_not_take_her_place(start,
 def test_no_stream_and_no_desk_without_an_avatar(start, desk):  # noqa: F811
     _, _, path = start(desk=desk)
     for message in ({"type": "terminal_stream", "terminal": "t1", "columns": 80, "rows": 24}, {"type": "desk_get"}, {"type": "project_new", "folder": "/tmp", "name": ""}):
-        alone = Client(path)
-        alone.until("hello")
+        alone = next_avatar(path)
         alone.send(message)
         assert alone.until("error")["code"] == "bad_message"
         alone.close()
@@ -155,8 +154,7 @@ def test_the_avatar_leaving_ends_the_rest_and_not_the_shells(up, desk, tmp_path)
         pass
     assert desk.view()["projects"][0]["terminals"][0]["ended"] is None
     wait_for(lambda: not desk._streams)
-    again = Client(path)  # and she may come back
-    again.until("hello")
+    next_avatar(path)  # and she may come back
 
 
 def test_watching_sends_only_what_changed(up, tmp_path, monkeypatch):
