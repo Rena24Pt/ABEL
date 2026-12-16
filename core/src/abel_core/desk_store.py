@@ -177,6 +177,16 @@ class DeskStore:
 
         return self._do(work)
 
+    def move(self, name: str, project: int) -> Terminal:
+        """To another project. It stays in the folder it was started in."""
+
+        def work(db: sqlite3.Connection) -> Terminal:
+            self._project(db, project)
+            db.execute("UPDATE terminals SET project = ? WHERE id = ?", (project, self._terminal(db, name).id))
+            return self._terminal(db, name)
+
+        return self._do(work)
+
     def ended(self, name: str, code: int | None) -> None:
         """It has ended. Told a second time, the first time and code stay."""
         self._do(lambda db: db.execute("UPDATE terminals SET ended = ?, code = ? WHERE id = ? AND ended IS NULL", (_now(), code, self._terminal(db, name).id)))

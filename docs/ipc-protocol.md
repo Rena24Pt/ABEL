@@ -105,7 +105,7 @@ Since version 6. The window's pages are described by the core and drawn by the a
 
 - `{"type": "page_get", "page": NAME, "filter": TEXT}` (the filter is optional, at most 100 characters) is
   answered with `{"type": "page", "page": NAME, "blocks": [...]}`. The pages are `chats`, `memory`, `courses`, `brains`, `server` (the model server's own figures; the avatar asks for it again every three seconds while it is shown),
-  `models`, `direct`, `hub`, `voice`, `behaviour`, `privacy`, `log` and `about`; any other name answers `error` with code
+  `models`, `direct`, `hub`, `voice`, `behaviour`, `privacy`, `log`, `about` and `activity` (since version 19: what she did); any other name answers `error` with code
   `unknown_page`. It is accepted on this socket only, and also while a confirmation is open.
 - **The `hub` page may arrive unasked.** While a download of a model pack runs, the core sends this page about
   once a second, so that the progress moves. Building it asks the site nothing: searching and opening a
@@ -142,6 +142,11 @@ Since version 6. The window's pages are described by the core and drawn by the a
     `white`, `amber`, `off`), `result` (how it ended, at the right), `more` (details shown when the row is
     clicked) and `keys` (key caps at the right). An action may have `show` instead of a command: pressing it
     asks for the page again with that text as the filter; `on` marks the one that holds.
+  - Since version 19 a row may have an `icon` (one of a fixed set of names; one the avatar does not know is left
+    out) and `press`: the action a click on the row stands for, or null. The row's other `actions` are then in a
+    menu. A block may have an `icon` before its title and a `menu` (actions about the whole block). The look
+    `tools` is the first row's actions as buttons on the page itself. An action whose `run` ends in a space asks
+    for the rest in place; its `kind` (`primary`, `secondary`, `quiet`, `danger`, or empty) says how it is drawn.
   - Since version 11 a field may be `unset` (its `value` is only where the control rests; nothing is set) and
     `resets` (the value `"default"` hands it back). Fields whose id begins with `server.` or `direct.` are
     not in the settings files: a `settings_set` for one does what `/server set` or `/direct set` does with
@@ -528,6 +533,9 @@ an `error` (`code`, `message`, and the `terminal` or `project` it is about).
 | `terminal_new` | `project`, `kind` (`shell`), `title`, `command` (the last two may be empty) | the answer has `new`, its id |
 | `terminal_again` | `terminal` | one that has ended starts as it was |
 | `terminal_rename` | `terminal`, `title` | |
+| `terminal_move` | `terminal`, `project` | to another project's list; it stays in the folder it runs in |
+| `terminal_like` | `terminal` | another one with the same folder and command; the answer has `new` |
+| `terminal_folder` | `terminal` | opens its folder in the owner's file manager |
 | `terminal_outside` | `terminal` | shows it in the owner's own terminal program too |
 | `terminal_close` | `terminal`, `sure` (false) | ends it and takes it off the list. While something runs in it: `still_running`, whose message names the program, until it is sent with `sure` true |
 

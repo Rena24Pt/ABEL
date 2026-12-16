@@ -94,12 +94,46 @@ def test_the_chats_page_groups_by_folder_with_each_folders_brain_and_instruction
     school = block(blocks, "school")
     assert "Answer like a teacher." in school.text
     assert school.rows[0].text == "Subnetting" and "1 turn" in school.rows[0].note
-    assert [a.run for a in school.rows[0].actions] == [f"/chats open {one.id}", f"/chats move {one.id} ", f"/chats delete {one.id}"]
-    assert school.rows[0].actions[2].sure and not school.rows[0].actions[0].sure
+    assert school.rows[0].press == pages.Action("Open", f"/chats open {one.id}") and (school.icon, school.summary) == ("folder", "1")
+    assert [a.run for a in school.rows[0].actions] == [f"/chats move {one.id} unsorted", f"/chats delete {one.id}"] and school.rows[0].actions[1].sure
+    assert [a.run for a in school.menu] == ["/chats new school", "/folder instructions school ", "/folder brain school ", "/folder delete school"] and school.menu[3].sure
     loose = block(blocks, "Unsorted")
-    assert loose.rows[0].actions[0].run == f"/chats open {two.id}" and "2 turns" in loose.rows[0].note
+    assert loose.rows[0].press.run == f"/chats open {two.id}" and loose.rows[0].result == "Today" and "2 turns" in loose.rows[0].note
     assert len(loose.rows[0].text) <= pages.MAX_TEXT and "\x07" not in loose.rows[0].text
-    assert any(b.entry == pages.Action("New folder", "/folder add ") for b in blocks)
+    assert loose.rows[0].actions[0] == pages.Action("Move to school", f"/chats move {two.id} school")
+    assert [a.run for a in blocks[0].rows[0].actions] == ["/folder add ", "/save"] and blocks[0].look == "tools"
+    sent = pages.as_message("chats", blocks)["blocks"]
+    assert (sent[1]["icon"], sent[1]["menu"][0]["run"], sent[1]["rows"][0]["press"]["run"]) == ("folder", "/chats new school", f"/chats open {one.id}")
+
+
+def test_chats_are_found_by_their_title(world) -> None:
+    agent, files, home, _ = world
+    agent.chats.add_folder("school")
+    agent.chats.create("Subnetting", "school", [("q", "a")], False)
+    agent.chats.create("Regex for logs", None, [("q", "a")], False)
+    found = pages.build(agent, files, home, "chats", filter="SUB")
+    assert [(b.title, [r.text for r in b.rows]) for b in found if b.look != "tools"] == [("school", ["Subnetting"])]
+    assert "No chat" in pages.build(agent, files, home, "chats", filter="nothing like it")[-1].text
+
+
+def test_the_activity_page_has_only_what_she_did(world) -> None:
+    agent, files, home, _ = world
+    assert "Nothing yet" in pages.build(agent, files, home, "activity")[0].text
+    agent.audit.log("tool_call", tool="read_file", outcome="ok", arguments={"path": "~/secret-plan.md"})
+    agent.audit.log("setting_changed", field="deny.paths", asked=True)
+    agent.audit.log("tool_call", tool="git_commit", outcome="error", error_code="declined")
+    built = pages.build(agent, files, home, "activity")
+    assert [(b.title, b.look) for b in built] == [("Today", "timeline")]
+    assert [(r.text, r.icon, r.result) for r in built[0].rows] == [("Made a commit", "pen", "failed: declined"), ("Read a file", "file", "")]
+    assert "secret-plan" not in json.dumps(pages.as_message("activity", built))
+
+
+def test_every_tool_has_words_for_the_log(world) -> None:
+    import re
+
+    names = {name for path in Path(pages.__file__).parent.glob("tools/*.py") for name in re.findall(r'^    name = "(\w+)"', path.read_text(), re.M)}
+    assert len(names) >= 30 and names <= set(pages._DID)
+    assert {icon for _, icon in pages._DID.values()} | set(pages._LOG_ICONS.values()) <= set(pages.ICONS)
 
 
 def test_a_store_that_is_not_there_still_gives_a_page(world) -> None:
@@ -162,7 +196,7 @@ def test_the_log_shows_only_allowed_fields_newest_first(world) -> None:
     assert block(built, "Today").look == "timeline"
     assert (rows[0].text, rows[0].note, rows[0].result, rows[0].mark) == ("Setting changed", "deny.paths", "you said yes", "violet")
     assert (rows[1].text, rows[1].note, rows[1].result) == ("Sent to a cloud brain", "claude · read only", "about $0.0200")
-    assert (rows[2].text, rows[2].result) == ("Read file", "ok") and rows[2].more == "tool: read_file · outcome: ok"
+    assert (rows[2].text, rows[2].result) == ("Read a file", "ok") and rows[2].more == "tool: read_file · outcome: ok"
     assert all(len(r.when) == 5 and r.when[2] == ":" for r in rows)
     sent = json.dumps(pages.as_message("log", built))
     for hidden in ("secret-plan", "private words", "~/a", "'x'", "params"):
@@ -302,6 +336,7 @@ def test_the_brains_page_has_a_card_per_brain_and_its_fields_belong_to_it(world)
     files.brains.write_text(TWO_BRAINS)
     blocks = pages.build(agent, files, home, "brains")
     cards = next(b for b in blocks if b.kind == "cards" and b.title == "Brains").cards
+    assert [b.of or b.title for b in blocks][:4] == ["Brains", "local", "haiku", "Which brain does what"]
     assert [c.id for c in cards] == ["local", "haiku"] and [c.colour for c in cards] == ["green", "red"]
     assert not any("model" in b for c in cards for b in c.badges)  # the model is the card's second line already
     assert cards[1].sub == "small-one" and "never asks" in cards[1].badges and "on another machine" in cards[1].badges
@@ -309,7 +344,7 @@ def test_the_brains_page_has_a_card_per_brain_and_its_fields_belong_to_it(world)
         own = [b for b in blocks if b.of == card.id]
         assert len(own) == 1 and own[0].fields and all(f.id.startswith(f"brains.{card.id}.") for f in own[0].fields)
         assert any(a.run == f"/brain key {card.id}" for r in own[0].rows for a in r.actions)
-        assert card.actions == (() if card.current else (pages.Action("Use", f"/brain {card.id}"),))
+        assert card.actions == (() if card.current else (pages.Action("Use this brain", f"/brain {card.id}", kind="primary"),))
     assert sum(c.current for c in cards) <= 1
     assert all(b.of in ("", "local", "haiku") for b in blocks)
     assert any(a.run == "/brain add" for b in blocks for r in b.rows for a in r.actions)

@@ -127,13 +127,14 @@ class Desk:
         self.tmux.ensure()
         self.tmux.start(row.name, row.folder, [self.shell, "-i", "-c", row.command] if row.command else [self.shell, "-l"])
 
-    def terminal_new(self, project: int, title: str = "", command: str = "") -> Terminal:
+    def terminal_new(self, project: int, title: str = "", command: str = "", folder: str | None = None) -> Terminal:
+        """``folder``: the project's own when none is given."""
         with self._lock:
             self._look()  # those that ended make room
-            folder = next((one.folder for one in self.store.projects() if one.id == project), None)
-            if folder is None:
+            own = next((one.folder for one in self.store.projects() if one.id == project), None)
+            if own is None:
                 raise DeskError("not_found", "There is no such project.")
-            row = self.store.add_terminal(project, title, usable(folder), command)
+            row = self.store.add_terminal(project, title, usable(folder or own), command)
             try:
                 self._start(row)
             except Late:
@@ -186,6 +187,28 @@ class Desk:
     def terminal_rename(self, name: str, title: str) -> None:
         self.store.rename(name, title)
 
+    def terminal_move(self, name: str, project: int) -> None:
+        with self._lock:
+            self.store.move(name, project)
+
+    def terminal_like(self, name: str) -> Terminal:
+        """Another one with the same folder and command."""
+        with self._lock:
+            row = self.store.terminal(name)
+            return self.terminal_new(row.project, "", row.command, row.folder)
+
+    def terminal_folder(self, name: str) -> None:
+        """Open its folder in the owner's file manager."""
+        folder = usable(self.store.terminal(name).folder)
+        opener = shutil.which("xdg-open")
+        if opener is None:
+            raise DeskError("failed", "xdg-open is not installed.")
+        self._run_apart([opener, folder])
+
+    def _run_apart(self, argv: list[str]) -> None:
+        apart = shutil.which("uwsm")  # a unit of its own: else it would end with the core
+        self._run([*([apart, "app", "--"] if apart else []), *argv])
+
     def attach_argv(self, name: str) -> list[str]:
         return self.tmux.argv("attach-session", "-t", f"=abel-{name}")
 
@@ -198,8 +221,7 @@ class Desk:
                 break
         else:
             raise DeskError("no_terminal", "Your terminal program was not found. Name it in policy.toml: [assistant] terminal = [\"ghostty\", \"-e\"].")
-        apart = shutil.which("uwsm")  # a unit of its own: else it would end with the core
-        self._run([*([apart, "app", "--"] if apart else []), path, *more, *self.attach_argv(name)])
+        self._run_apart([path, *more, *self.attach_argv(name)])
 
     def shown_by(self) -> list[int]:
         """The processes that show one of these terminals in a window of the owner's own."""

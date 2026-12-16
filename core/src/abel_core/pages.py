@@ -17,14 +17,14 @@ import math
 import os
 import stat
 import time
-from dataclasses import asdict, dataclass, field as _extra_field
+from dataclasses import asdict, dataclass, field as _extra_field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from abel_core import guide, settings
 
-PAGES: tuple[str, ...] = ("chats", "memory", "courses", "brains", "models", "server", "direct", "hub", "voice", "behaviour", "privacy", "log", "about")
+PAGES: tuple[str, ...] = ("chats", "memory", "courses", "brains", "models", "server", "direct", "hub", "voice", "behaviour", "privacy", "log", "about", "activity")
 MAX_ROWS = 200
 MAX_TEXT = 300
 LOG_ROWS = 150
@@ -63,6 +63,7 @@ class Action:
     sure: bool = False  # the avatar asks "sure?" in place first; the command still decides
     show: str | None = None  # not a command: the page is asked for again with this filter (``run`` is empty)
     on: bool = False  # the one of several that holds now
+    kind: str = ""  # how it is drawn, when not by what it does: "primary", "secondary", "quiet" or "danger"
 
 
 @dataclass(frozen=True)
@@ -76,6 +77,8 @@ class Row:
     result: str = ""  # how it ended, shown at the right
     more: str = ""  # details, shown when the row is clicked
     keys: tuple[str, ...] = ()  # keys to press, shown as key caps at the right
+    icon: str = ""  # one of ICONS, before the text
+    press: Action | None = None  # what a click on the row does; its ``actions`` are then in a menu
 
 
 @dataclass(frozen=True)
@@ -106,7 +109,9 @@ LAYOUTS = ("wide", "major", "minor")
 #   side      not on the page: in the drawer beside it, when its button in the bar is pressed
 #   map       ``numbers`` as a field of cells: per cell where it is (0 to 3), how warm (0 to 1), and whether it is in use now
 #   chart     ``numbers`` as bars side by side: one list per colour, a bar per entry, the newest last
-LOOKS = ("", "list", "stats", "filters", "timeline", "chips", "bar", "side", "map", "chart")
+#   tools     the first row's actions as buttons, on the page itself
+LOOKS = ("", "tools", "list", "stats", "filters", "timeline", "chips", "bar", "side", "map", "chart")
+ICONS = ("act", "app", "ask", "brain", "chat", "check", "clock", "cloud", "file", "folder", "git", "link", "memory", "pen", "search", "set", "shield", "term")
 MAX_NUMBERS = 1024  # per list of a map or a chart
 
 
@@ -133,6 +138,8 @@ class Block:
     # rests: nothing is set), "resets" (it can be handed back with the value "default"), "step", "unit".
     extras: dict[str, dict[str, Any]] = _extra_field(default_factory=dict)
     numbers: tuple[tuple[float, ...], ...] = ()  # what a map or a chart draws
+    icon: str = ""  # one of ICONS, before the title
+    menu: tuple[Action, ...] = ()  # what can be done with the whole block, in a menu beside its title
 
 
 # A choice shown as cards to pick from: per value its title, a line of help, and a tone
@@ -232,7 +239,7 @@ def as_message(page: str, blocks: list[Block]) -> dict[str, Any]:
                   "actions": [asdict(a) for a in c.actions], "current": c.current, "group": clean(c.group, 40)} for c in block.cards[:MAX_CARDS]]  # fmt: skip
         out.append({"kind": block.kind, "title": block.title, "text": block.text, "tone": block.tone, "rows": rows, "fields": fields,
                     "entry": asdict(block.entry) if block.entry else None, "folded": block.folded, "summary": clean(block.summary, 160),
-                    "layout": block.layout if block.layout in LAYOUTS else "wide", "of": clean(block.of, 60), "help": clean(block.help, 200),
+                    "icon": block.icon, "menu": [asdict(a) for a in block.menu], "layout": block.layout if block.layout in LAYOUTS else "wide", "of": clean(block.of, 60), "help": clean(block.help, 200),
                     "cards": cards, "look": block.look if block.look in LOOKS else "",
                     "numbers": [[round(n, 3) for n in one[:MAX_NUMBERS] if _num(n) is not None] for one in block.numbers[:4]]})  # fmt: skip
     return {"type": "page", "page": page, "blocks": out}
@@ -270,30 +277,38 @@ def _memory(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     ]
 
 
-def _chat_row(chat: Any) -> Row:
+def _chat_row(chat: Any, folders: list[str], today: datetime) -> Row:
     turns = f"{chat.turns} turn" + ("" if chat.turns == 1 else "s")
-    note = f"{turns} · {clean(chat.updated)}" + (" · local only" if chat.local_only else "")
-    actions = (Action("Open", f"/chats open {chat.id}"), Action("Move to", f"/chats move {chat.id} "), Action("Delete", f"/chats delete {chat.id}", sure=True))
-    return Row(clean(chat.title), note, actions)
+    places = [(f"Move to {name}", name) for name in folders if name != chat.folder] + ([("Move out of the folder", "unsorted")] if chat.folder else [])
+    actions = tuple(Action(label, f"/chats move {chat.id} {place}") for label, place in places)
+    return Row(clean(chat.title), turns + (" · stays on this machine" if chat.local_only else ""), (*actions, Action("Delete", f"/chats delete {chat.id}", sure=True)),
+               result=_day(_when(chat.updated), today), icon="chat", press=Action("Open", f"/chats open {chat.id}"))  # fmt: skip
 
 
 def _chats(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     store = getattr(agent, "chats", None)
     if store is None:
         return [_text("Saved chats are not set up here.", "warn")]
-    blocks = [_text("Conversations you chose to keep. Each has its own context; /save keeps the one you are in.")]
     saved = getattr(agent, "saved", None)
-    if saved is not None:
-        blocks.append(Block("rows", "Open now", rows=(Row(clean(saved.title), "every turn is kept with it", (Action("Rename to", "/save "),)),)))
-    for folder in store.folders():
-        about = f"Brain: {clean(folder.brain)}. " if folder.brain else ""
-        about += f"Instructions: {clean(folder.instructions, 200)}" if folder.instructions else "No instructions."
-        rows = tuple(_chat_row(c) for c in store.chats(folder.name))
-        rows += (Row("This folder", "", (Action("New chat here", f"/chats new {folder.name}"), Action("Instructions", f"/folder instructions {folder.name} "),
-                                         Action("Brain", f"/folder brain {folder.name} "), Action("Delete folder", f"/folder delete {folder.name}", sure=True)), "dim"),)  # fmt: skip
-        blocks.append(Block("rows", clean(folder.name), about, rows))
-    loose = tuple(_chat_row(c) for c in store.chats(unsorted=True))
-    blocks.append(Block("rows", "Unsorted", "" if loose else "No chats outside a folder.", loose, entry=Action("New folder", "/folder add ")))
+    here = Action("Rename this chat", "/save ") if saved is not None else Action("Save this chat", "/save", kind="primary")
+    open_now = f"Open now: {clean(saved.title)}. Every turn is kept with it." if saved is not None else ""
+    blocks = [Block("rows", text=open_now, rows=(Row("", actions=(Action("New folder", "/folder add "), here)),), look="tools")]
+    today, folders = datetime.now().astimezone(), store.folders()
+    names = [folder.name for folder in folders]
+    has = lambda chat: wanted.casefold() in chat.title.casefold()  # noqa: E731
+    for folder in folders:
+        about = [f"Brain: {clean(folder.brain)}." if folder.brain else "", f"Instructions: {clean(folder.instructions, 200)}" if folder.instructions else ""]
+        rows = tuple(_chat_row(c, names, today) for c in store.chats(folder.name) if has(c))
+        menu = (Action("New chat in it", f"/chats new {folder.name}"), Action("Instructions", f"/folder instructions {folder.name} "),
+                Action("Brain", f"/folder brain {folder.name} "), Action("Delete the folder", f"/folder delete {folder.name}", sure=True))  # fmt: skip
+        if rows or not wanted:
+            blocks.append(Block("rows", clean(folder.name), " ".join(part for part in about if part) or ("" if rows else "No chats in it yet."), rows,
+                                summary=str(len(rows)) if rows else "", icon="folder", menu=menu))  # fmt: skip
+    loose = tuple(_chat_row(c, names, today) for c in store.chats(unsorted=True) if has(c))
+    if loose:
+        blocks.append(Block("rows", "Unsorted", rows=loose, summary=str(len(loose)), icon="folder"))
+    if len(blocks) == 1:
+        blocks.append(_text(f"No chat is called anything like {wanted}." if wanted else "No chats are kept yet. Save the one you are in, and you can go on with it another day.", "dim"))
     return blocks
 
 
@@ -364,7 +379,7 @@ def _brain_card(agent: Any, brain: str, fields: tuple[settings.Field, ...]) -> C
     current = getattr(getattr(agent, "brain", None), "name", None) == brain
     badges = tuple(part for part in _brain_summary(fields).split(" · ") if "model" not in part)
     return Card(brain, brain, sub, colour, badges, None,
-                () if current else (Action("Use", f"/brain {brain}"),), current, "Cloud and remote" if remote else "On this machine")  # fmt: skip
+                () if current else (Action("Use this brain", f"/brain {brain}", kind="primary"),), current, "Cloud and remote" if remote else "On this machine")  # fmt: skip
 
 
 def _today(agent: Any) -> Block | None:
@@ -382,8 +397,6 @@ def _brains(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     sections = _sections(files, home)
     if sections is None:
         return [_text(_NO_SETTINGS, "warn")]
-    blocks = [Block("fields", "Which brain does what", fields=sections["defaults"].fields,
-                    help="Loosening what a brain may see or do asks first, with a card.")] if "defaults" in sections else []  # fmt: skip
     cards, own = [], []
     for name, section in sections.items():
         if not name.startswith("brains."):
@@ -392,13 +405,12 @@ def _brains(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
         cards.append(_brain_card(agent, brain, section.fields))
         rows = (Row("This brain", "", (Action("Set key", f"/brain key {brain}"), Action("Remove", f"/brain remove {brain}")), "dim"),)
         own.append(Block("fields", section.title, fields=section.fields, rows=rows, of=brain))
-    blocks.append(Block("cards", "Brains", cards=tuple(cards), help="Choose one to see and change its settings.", look="list"))
-    blocks.extend(own)
-    more = Block("rows", "More", rows=(Row("Another brain", "a local server, a remote one, Claude Code or Codex", (Action("Add a brain", "/brain add"),)),),
-                 layout="major")  # fmt: skip
+    # The list and what is under it; then the chosen one's own settings; then what is about all of them.
+    blocks = [Block("cards", "Brains", cards=tuple(cards), rows=(Row("", actions=(Action("Add a brain", "/brain add"),)),), look="list"), *own]
+    if "defaults" in sections:
+        blocks.append(Block("fields", "Which brain does what", fields=sections["defaults"].fields, help="Loosening what a brain may see or do asks first, with a card."))
     today = _today(agent)
-    blocks.extend([more, today] if today is not None else [more])
-    return blocks
+    return [*blocks, today] if today is not None else blocks
 
 
 _PHRASES = ('"Abel, appear"', '"Abel, disappear"', '"Abel, listen"')
@@ -467,7 +479,7 @@ def _behaviour(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
         blocks.append(Block("fields", "With you", fields=tuple(f for f in sections["assistant"].fields if f.id in _WITH_YOU), layout="major"))
     rest = getattr(agent, "rest", None)
     if rest is not None:
-        blocks.append(Block("rows", "Rest mode", clean(rest.describe()), (Row("Rest now, or wake", "", (Action("Rest", "/rest on"), Action("Wake", "/rest off"))),),
+        blocks.append(Block("rows", "Rest mode", clean(rest.describe()), (Row("Let the model back in" if rest.active else "Free the model's memory", "", (Action("Wake up", "/rest off") if rest.active else Action("Rest now", "/rest on"),)),),
                             layout="minor"))  # fmt: skip
     return blocks or [_text("Nothing to set here on this side.", "dim")]
 
@@ -876,10 +888,32 @@ _LOG_MARKS = {"tool_call": "green", "cloud_run": "blue", "cloud_step": "blue", "
               "setting_changed": "violet", "setting_refused": "violet", "memory_add": "green", "memory_forget": "green"}  # fmt: skip
 
 
+# What each tool did, in words, and its picture.
+_DID = {
+    "read_file": ("Read a file", "file"), "list_dir": ("Looked into a folder", "folder"), "find_files": ("Looked for files", "search"),
+    "search_text": ("Searched in files", "search"), "git_status": ("Looked at a repository", "git"), "git_diff": ("Looked at changes", "git"),
+    "git_log": ("Read a history", "git"), "git_commit": ("Made a commit", "pen"), "git_push": ("Pushed to a remote", "cloud"),
+    "open_path": ("Opened a file or folder", "app"), "open_note": ("Opened a note", "app"), "open_url": ("Opened a link", "link"), "open_app": ("Opened an app", "app"),
+    "list_apps": ("Looked at the apps", "app"), "system_status": ("Checked the machine", "act"), "disk_usage": ("Measured a folder", "act"),
+    "top_apps": ("Looked at what is busy", "act"), "system_map": ("Read the system map", "file"), "add_note": ("Added a note", "pen"),
+    "write_note": ("Wrote a note", "pen"), "replace_in_note": ("Changed a note", "pen"), "remember": ("Remembered a fact", "memory"),
+    "forget": ("Forgot a fact", "memory"), "add_reminder": ("Set a reminder", "clock"), "cancel_reminder": ("Cancelled a reminder", "clock"),
+    "list_reminders": ("Looked at the reminders", "clock"), "tunnel_status": ("Looked at the tunnel", "shield"), "tunnel_switch": ("Switched the tunnel", "shield"),
+    "switch_brain": ("Changed her brain", "brain"), "escalate_to_cloud": ("Asked a cloud brain", "cloud"), "cloud": ("Sent a task to the cloud", "cloud"),
+}  # fmt: skip
+_LOG_ICONS = {"confirm_request": "ask", "confirm_response": "ask", "cloud_run": "cloud", "cloud_step": "cloud", "setting_changed": "set", "setting_refused": "set",
+              "memory_add": "memory", "memory_forget": "memory", "project_new": "folder", "project_forget": "folder", "terminal_start": "term",
+              "terminal_end": "term", "terminal_typed": "term"}  # fmt: skip
+
+
 def _local(event: dict[str, Any]) -> datetime | None:
     """When an event was logged, in this machine's time."""
+    return _when(event.get("ts", ""))
+
+
+def _when(text: object) -> datetime | None:
     try:
-        return datetime.fromisoformat(str(event.get("ts", ""))).astimezone()
+        return datetime.fromisoformat(str(text)).astimezone()
     except ValueError:
         return None
 
@@ -896,7 +930,8 @@ def _log_row(event: dict[str, Any]) -> Row:
     bad = _is_bad(event)
     failed = f"failed: {get('error_code')}" if get("error_code") else "failed"
     if kind == "tool_call":
-        text, about, result = get("tool").replace("_", " ").capitalize() or "A tool", "asked first" if event.get("asked") is True else "", failed if bad else "ok"
+        words = _DID.get(str(event.get("tool")), ("", ""))[0] or get("tool").replace("_", " ").capitalize() or "A tool"
+        text, about, result = words, "asked first" if event.get("asked") is True else "", failed if bad else "ok"
     elif kind == "confirm_request":
         text, about, result = "Asked you", " · ".join(part for part in (get("tool") or get("action"), get("level")) if part), ""
     elif kind == "confirm_response":
@@ -918,9 +953,10 @@ def _log_row(event: dict[str, Any]) -> Row:
     else:
         text, about, result = clean(kind).replace("_", " ").capitalize(), "", ""
     at = _local(event)
+    icon = _DID.get(str(event.get("tool")), ("", "act"))[1] if kind == "tool_call" else _LOG_ICONS.get(kind, "act")
     more = " · ".join(f"{name}: {clean(event[name], 80)}" for name in _LOG_FIELDS.get(kind, ()) if event.get(name) not in (None, ""))
     return Row(text, about, tone="warn" if bad else "", when=at.strftime("%H:%M") if at else "", mark="amber" if bad else _LOG_MARKS.get(kind, "white"),
-               result=result, more=more)  # fmt: skip
+               result=result, more=more, icon=icon)  # fmt: skip
 
 
 def _day(at: datetime | None, today: datetime) -> str:
@@ -1096,6 +1132,21 @@ def _log_stats(agent: Any, today: datetime) -> Block:
 _LOG_CHIPS = (("", "All"), ("tools", "Tools"), ("confirmations", "Questions"), ("cloud", "Cloud"), ("settings", "Settings"), ("failed", "Failed or declined"))
 
 
+def _days(events: list[dict[str, Any]], today: datetime) -> list[Block]:
+    days: dict[str, list[Row]] = {}
+    for event in events:
+        days.setdefault(_day(_local(event), today), []).append(_log_row(event))
+    return [Block("rows", day, rows=tuple(rows), look="timeline") for day, rows in days.items()]
+
+
+def _activity(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
+    """What she did on this machine: her tools' own lines of the log, and nothing else."""
+    found = _days(agent.audit.newest(LOG_ROWS, frozenset({"tool_call"})), datetime.now().astimezone())
+    # That it went well needs no word here: only what did not is marked.
+    return [replace(day, rows=tuple(replace(row, result="" if row.result == "ok" else row.result) for row in day.rows)) for day in found] or [
+        _text("Nothing yet. What she does on this machine (a file read, a commit made, an app opened) is listed here.", "dim")]
+
+
 def _log(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     wanted = wanted if wanted in LOG_FILTERS or wanted == "failed" else ""
     kinds = LOG_FILTERS.get(wanted)
@@ -1105,10 +1156,7 @@ def _log(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     today = datetime.now().astimezone()
     blocks = [_log_stats(agent, today),
               Block("rows", rows=(Row("", actions=tuple(Action(label, "", show=name, on=name == wanted) for name, label in _LOG_CHIPS)),), look="filters")]  # fmt: skip
-    days: dict[str, list[Row]] = {}
-    for event in events:
-        days.setdefault(_day(_local(event), today), []).append(_log_row(event))
-    blocks.extend(Block("rows", day, rows=tuple(rows), look="timeline") for day, rows in days.items())
+    blocks.extend(_days(events, today))
     if not events:
         blocks.append(_text("Nothing of that kind is logged." if wanted else "Nothing logged yet.", "dim"))
     blocks.append(_text("Click a line for its details. The file itself holds more; nothing here can change it.", "dim"))
@@ -1164,4 +1212,4 @@ def _about(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
 
 
 _BUILDERS = {"chats": _chats, "memory": _memory, "courses": _courses, "brains": _brains, "models": _models, "server": _server, "direct": _direct, "hub": _hub, "voice": _voice, "behaviour": _behaviour,
-             "privacy": _privacy, "log": _log, "about": _about}  # fmt: skip
+             "privacy": _privacy, "log": _log, "about": _about, "activity": _activity}  # fmt: skip

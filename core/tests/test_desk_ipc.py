@@ -84,6 +84,19 @@ def test_a_shell_from_start_to_close(up, tmp_path):
     assert line.ask(type="project_forget", project=1)["projects"] == []
 
 
+def test_moving_and_another_one_like_it(up, tmp_path):
+    _, _, _, line = up()
+    name = shell(line, tmp_path)
+    (tmp_path / "web").mkdir()
+    web = line.ask(type="project_new", folder=str(tmp_path / "web"))["projects"][1]["id"]
+    told = line.ask(type="terminal_move", terminal=name, project=web)
+    assert [[one["id"] for one in project["terminals"]] for project in told["projects"]] == [[], [name]]
+    assert (gone := line.ask(type="terminal_move", terminal=name, project=99))["code"] == "not_found" and gone["project"] == 99
+    new = line.ask(type="terminal_like", terminal=name)
+    assert [one["id"] for one in new["projects"][1]["terminals"]] == [name, new["new"]]
+    assert line.ask(type="terminal_move", terminal=name, project="1")["code"] == "bad_message"
+
+
 def test_the_desk_answers_while_she_thinks_and_while_a_card_is_open(up, tmp_path):
     _, path, her, line = up(calls(("add_note", {"text": "dentist on Monday"})), text("Saved."))
     name = shell(line, tmp_path)

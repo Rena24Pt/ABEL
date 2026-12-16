@@ -55,7 +55,7 @@ class TerminalNew(_Strict):
 
 
 class TerminalAct(_Strict):
-    type: Literal["terminal_again", "terminal_outside"]
+    type: Literal["terminal_again", "terminal_outside", "terminal_like", "terminal_folder"]
     terminal: str = _TERMINAL
 
 
@@ -63,6 +63,12 @@ class TerminalRename(_Strict):
     type: Literal["terminal_rename"]
     terminal: str = _TERMINAL
     title: str = Field(max_length=200)
+
+
+class TerminalMove(_Strict):
+    type: Literal["terminal_move"]
+    terminal: str = _TERMINAL
+    project: int
 
 
 class TerminalClose(_Strict):
@@ -89,7 +95,8 @@ class StreamOpen(_Strict):
 
 _KINDS: dict[str, type[_Strict]] = {
     "desk_get": DeskGet, "desk_watch": DeskWatch, "project_new": ProjectNew, "project_forget": ProjectForget, "terminal_new": TerminalNew,
-    "terminal_again": TerminalAct, "terminal_outside": TerminalAct, "terminal_rename": TerminalRename, "terminal_close": TerminalClose,
+    "terminal_again": TerminalAct, "terminal_outside": TerminalAct, "terminal_like": TerminalAct, "terminal_folder": TerminalAct, "terminal_move": TerminalMove,
+    "terminal_rename": TerminalRename, "terminal_close": TerminalClose,
     "terminal_stream": StreamOpen, "windows_get": WindowsGet, "window_go": WindowGo,
 }  # fmt: skip
 
@@ -174,10 +181,14 @@ class DeskLine:
                 more["new"] = self.desk.terminal_new(asked.project, asked.title, asked.command).name
             elif isinstance(asked, TerminalRename):
                 self.desk.terminal_rename(asked.terminal, asked.title)
+            elif isinstance(asked, TerminalMove):
+                self.desk.terminal_move(asked.terminal, asked.project)
             elif isinstance(asked, TerminalClose):
                 self.desk.terminal_close(asked.terminal, asked.sure)
             elif isinstance(asked, TerminalAct):
-                (self.desk.terminal_again if asked.type == "terminal_again" else self.desk.terminal_outside)(asked.terminal)
+                done = getattr(self.desk, asked.type)(asked.terminal)  # one of the four names the message may have
+                if asked.type == "terminal_like":
+                    more["new"] = done.name
             self._tell(**more)
         except DeskError as exc:
             self._send(error(exc.code, str(exc), asked))

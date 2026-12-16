@@ -309,6 +309,34 @@ def test_the_owners_terminal_program(make, tmp_path, monkeypatch):
     refused("no_terminal", make(run=started.append).terminal_outside, name)
 
 
+def test_another_one_like_it(desk, lab, tmp_path):
+    (tmp_path / "web").mkdir()
+    web = desk.project_new(str(tmp_path / "web")).id
+    name = desk.terminal_new(lab, "box", "cat -").name
+    desk.terminal_move(name, web)
+    row = desk.terminal_like(name)
+    assert (row.project, row.folder, row.command, row.title) == (web, str(tmp_path / "lab"), "cat -", "shell 1")
+    wait_for(lambda: rows(desk)[row.name]["program"] == "cat")
+    refused("not_found", desk.terminal_like, "t99")
+
+
+def test_a_folder_is_opened_in_the_file_manager(make, tmp_path, monkeypatch):
+    started = []
+    installed = {"uwsm", "xdg-open"}
+    monkeypatch.setattr(module.shutil, "which", lambda name, path=None: f"/usr/bin/{name}" if name in installed else None)
+    desk = make(run=started.append)
+    folder = str(tmp_path / "lab")
+    name = desk.terminal_in(folder).name
+    desk.terminal_folder(name)
+    assert started == [["/usr/bin/uwsm", "app", "--", "/usr/bin/xdg-open", folder]]
+    installed.clear()
+    refused("failed", desk.terminal_folder, name)
+    (tmp_path / "lab").rename(tmp_path / "moved")
+    refused("bad_folder", desk.terminal_folder, name)
+    refused("not_found", desk.terminal_folder, "t99")
+    assert len(started) == 1
+
+
 def test_one_that_has_ended_is_not_opened_outside(make, tmp_path):
     started = []
     desk = make(run=started.append)

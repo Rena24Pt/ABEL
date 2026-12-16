@@ -93,6 +93,15 @@ def test_an_empty_new_title_is_refused(store, project):
     refused("bad_text", store.rename, store.add_terminal(project.id, "", "/tmp").name, "  ")
 
 
+def test_a_terminal_moves_and_keeps_its_folder(store, project):
+    web, shell = store.add_project("/tmp/web"), store.add_terminal(project.id, "box", "/tmp/lab")
+    moved = store.move(shell.name, web.id)
+    assert (moved.project, moved.folder, moved.title) == (web.id, "/tmp/lab", "box") and store.terminals(project.id) == []
+    refused("not_found", store.move, shell.name, 99)
+    refused("not_found", store.move, "t99", web.id)
+    assert store.terminal(shell.name).project == web.id
+
+
 def test_ended_keeps_the_first_time_and_code(store, project):
     name = store.add_terminal(project.id, "", "/tmp").name
     store.ended(name, 3)
