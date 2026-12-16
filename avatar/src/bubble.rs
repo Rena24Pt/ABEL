@@ -46,6 +46,8 @@ pub struct Say {
     /// A notice: she stays on screen after it until the user puts her away. Its card goes by
     /// itself like any other, only later (`notice_seconds`).
     pub stay: bool,
+    /// The terminal it is about: a button opens the app there.
+    pub terminal: Option<String>,
 }
 
 /// How many detail lines a question shows in the bubble, and how long each may be.
@@ -104,6 +106,7 @@ pub fn shown_text(text: &str) -> String {
 }
 
 type Answer = Box<dyn Fn(&str, bool)>;
+type Open = Box<dyn Fn(&str)>;
 
 pub struct Bubble {
     window: gtk::Window,
@@ -122,6 +125,10 @@ pub struct Bubble {
     /// Told when it has gone by itself (its text was up long enough, or a question ran out).
     gone: RefCell<Option<Box<dyn Fn()>>>,
     answer: RefCell<Option<Answer>>,
+    /// "Open the app", and the terminal that is shown there then.
+    open: gtk::Button,
+    about: RefCell<Option<String>>,
+    opens: RefCell<Option<Open>>,
 }
 
 pub const CSS: &str = "
@@ -131,7 +138,7 @@ window.abel-bubble { background: none; }
 .abel-bubble-heading { color: @abel_accent; font-size: 12px; font-weight: 600; }
 .abel-bubble-text { color: #eceff4; font-size: 13.5px; }
 .abel-bubble-details { color: #b4bac6; font-family: 'JetBrainsMono Nerd Font', 'JetBrains Mono', monospace; font-size: 10.5px; }
-.abel-bubble-buttons button { background: rgba(255,255,255,0.06); color: #eceff4; border: none; border-radius: 999px; padding: 4px 18px; min-height: 0; font-size: 12.5px; font-weight: 500; box-shadow: none; text-shadow: none; }
+.abel-bubble-buttons button { background: rgba(255,255,255,0.06); color: #eceff4; border: none; border-radius: 999px; padding: 4px 18px; min-height: 20px; font-size: 12.5px; font-weight: 500; box-shadow: none; text-shadow: none; }
 .abel-bubble-buttons button.yes { background: @abel_accent; color: #06120c; }
 .abel-bubble-buttons button.yes:hover { background: shade(@abel_accent, 1.12); }
 .abel-bubble-buttons button:hover { background: rgba(255,255,255,0.11); }
@@ -177,6 +184,15 @@ impl Bubble {
         buttons.append(&no);
         buttons.append(&yes);
         inside.append(&buttons);
+        let open = gtk::Button::with_label("Open the app");
+        let open_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        open_row.add_css_class("abel-bubble-buttons");
+        open_row.append(&open);
+        open.set_halign(gtk::Align::End);
+        open.set_hexpand(true);
+        open.set_margin_top(3);
+        open.set_visible(false);
+        inside.append(&open_row);
 
         let tail_at = Rc::new(Cell::new(f64::from(WIDTH) / 2.0));
         let tail = |down: bool| {
@@ -212,7 +228,7 @@ impl Bubble {
 
         let bubble = Rc::new(Bubble {
             window, you, heading, text, tails, tail_at, leaving: RefCell::new(None), typing: RefCell::new(None),
-            details, buttons, asking: RefCell::new(None), answer: RefCell::new(None), stay: Cell::new(false), gone: RefCell::new(None),
+            details, buttons, asking: RefCell::new(None), answer: RefCell::new(None), stay: Cell::new(false), gone: RefCell::new(None), open, about: RefCell::default(), opens: RefCell::default(),
         });
         for (button, approved) in [(no, false), (yes, true)] {
             let weak = Rc::downgrade(&bubble);
@@ -222,10 +238,19 @@ impl Bubble {
                 }
             });
         }
+        let weak = Rc::downgrade(&bubble);
+        bubble.open.connect_clicked(move |_| {
+            let Some(bubble) = weak.upgrade() else { return };
+            let Some(id) = bubble.about.take() else { return };
+            bubble.hide();
+            if let Some(tell) = bubble.opens.borrow().as_ref() {
+                tell(&id);
+            }
+        });
         let click = gtk::GestureClick::new();
         let weak = Rc::downgrade(&bubble);
         click.connect_pressed(move |_, _, _, _| {
-            if let Some(bubble) = weak.upgrade().filter(|bubble| bubble.asking.borrow().is_none()) {
+            if let Some(bubble) = weak.upgrade().filter(|bubble| bubble.asking.borrow().is_none() && bubble.about.borrow().is_none()) {
                 bubble.hide();
             }
         });
@@ -236,6 +261,11 @@ impl Bubble {
     /// Who is told the answer to a question asked in the bubble.
     pub fn on_answer(&self, tell: impl Fn(&str, bool) + 'static) {
         self.answer.replace(Some(Box::new(tell)));
+    }
+
+    /// Who opens the app at a terminal.
+    pub fn on_open(&self, tell: impl Fn(&str) + 'static) {
+        self.opens.replace(Some(Box::new(tell)));
     }
 
     /// The question in the bubble got its answer (a button, or no answer in time, which is a no).
@@ -281,6 +311,18 @@ impl Bubble {
         }
     }
 
+    /// Only the one button takes the pointer, where it stands; the rest of the card lets it through.
+    fn take_clicks_there(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local_once(Duration::from_millis(120), move || { // once it has its place
+            let Some(bubble) = weak.upgrade().filter(|bubble| bubble.about.borrow().is_some()) else { return };
+            if let (Some(surface), Some(at)) = (bubble.window.surface(), bubble.open.compute_bounds(&bubble.window)) {
+                let place = cairo::RectangleInt::new(at.x() as i32, at.y() as i32, at.width().ceil() as i32, at.height().ceil() as i32);
+                surface.set_input_region(Some(&cairo::Region::create_rectangle(&place)));
+            }
+        });
+    }
+
     /// Its text is whole: it goes after a while that fits its length. A notice is given a little
     /// longer (nobody was looking when it came); she herself stays after it, the card does not.
     fn read_and_go(self: &Rc<Self>, chars: usize) {
@@ -290,6 +332,8 @@ impl Bubble {
     pub fn say(self: &Rc<Self>, say: Say) {
         self.stop_timers();
         self.stay.set(say.stay);
+        self.open.set_visible(say.terminal.is_some());
+        self.about.replace(say.terminal);
         self.asking.take(); // a question still open here was answered elsewhere, or is replaced
         self.buttons.set_visible(false);
         self.details.set_visible(false);
@@ -360,11 +404,15 @@ impl Bubble {
         }
         self.window.present();
         self.take_clicks(false);
+        if self.about.borrow().is_some() {
+            self.take_clicks_there();
+        }
     }
 
     /// Put it away. A question open in it is NOT answered by this: the chat box has it too.
     pub fn hide(&self) {
         self.asking.take();
+        self.about.take();
         self.stop_timers();
         self.window.set_visible(false);
     }

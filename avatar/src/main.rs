@@ -18,6 +18,7 @@
 //!
 //! Like everything in the avatar, this only shows: it decides nothing and does nothing on the system.
 
+mod agent_card;
 mod app_rules;
 mod app_window;
 mod bubble;
@@ -219,6 +220,12 @@ impl Abel {
             }
         });
         let weak = Rc::downgrade(&abel);
+        abel.bubble.on_open(move |id| {
+            if let Some(abel) = weak.upgrade() {
+                abel.open_at(id);
+            }
+        });
+        let weak = Rc::downgrade(&abel);
         abel.bubble.on_gone(move || {
             if let Some(abel) = weak.upgrade() {
                 abel.happened(Event::VoiceOver); // what was said has been up long enough
@@ -273,6 +280,15 @@ impl Abel {
             self.place_chat();
             self.chat.open(); // the one time she takes the keyboard: the user asked for the line to type in
         }
+    }
+
+    /// The app, with this terminal in it.
+    fn open_at(&self, id: &str) {
+        let app = self.app.app();
+        if !app.focused {
+            self.app.key(Some(if app.open { app_rules::Key::Focus } else { app_rules::Key::Open }));
+        }
+        self.app.show_terminal(id);
     }
 
     /// She is on the screen when she was called for and the window has not the focus.
@@ -484,7 +500,7 @@ impl Abel {
             chat::Body::App(key) => self.app.key(key),
             chat::Body::Tab => self.app.lay_out(),
             chat::Body::Talk(typing) => self.app.show_talk(typing),
-            chat::Body::Terminal(id) => self.app.show_terminal(&id),
+            chat::Body::Terminal(id) => self.open_at(&id),
             chat::Body::Resized(width, height) => {
                 let mut remembered = self.remembered.borrow_mut();
                 (remembered.chat_width, remembered.chat_height) = (width, height);

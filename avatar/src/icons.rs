@@ -6,7 +6,7 @@ use gtk::prelude::*;
 use gtk4 as gtk;
 
 /// Name and path, as an SVG has it.
-const PATHS: [(&str, &str); 47] = [
+const PATHS: [(&str, &str); 52] = [
     ("term", "M4 5h16v14H4z M7.5 9.5l3 2.5-3 2.5 M12.5 15h4"),
     ("teach", "M3 8l9-4 9 4-9 4z M7 10v5c3 2.5 7 2.5 10 0v-5 M21 8v5"),
     ("library", "M5 4v16 M9 4v16 M13 4l5 15.5"),
@@ -53,6 +53,11 @@ const PATHS: [(&str, &str); 47] = [
     ("running", "M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10"),
     ("prompt", "M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10"),
     ("ended", "M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10"),
+    ("starting", "M12 7a5 5 0 1 1-5 5"),
+    ("waiting", "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17 M12 7.8v4.8 M12 16v.3"),
+    ("done", "M12 6a6 6 0 1 0 0 12 6 6 0 0 0 0-12 M12 10.9a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2"),
+    ("failed", "M7.5 7.5l9 9 M16.5 7.5l-9 9"),
+    ("unknown", "M12 17v.5 M9 9a3 3 0 1 1 4 3c-.8.4-1 1-1 2"),
     ("dot", "M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10"),
 ];
 
@@ -65,7 +70,8 @@ pub fn known(name: &str) -> bool {
 }
 
 /// The picture of this name, `size` wide. The states of a terminal differ in shape, not only in colour:
-/// full while something runs, a ring at the prompt, a broken ring once it has ended.
+/// full while something runs, a ring at the prompt, a broken ring once it has ended; an agent that starts, asks, waits
+/// for its next prompt or failed has one each.
 pub fn icon(name: &str, size: i32) -> gtk::DrawingArea {
     let area = gtk::DrawingArea::new();
     area.set_content_width(size);

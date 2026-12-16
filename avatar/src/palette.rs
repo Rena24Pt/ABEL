@@ -117,7 +117,7 @@ mod tests {
     #[test]
     fn the_palette_finds_terminals_by_part_of_a_name() {
         use crate::desk::{Desk, Project, Terminal};
-        let one = |id: &str, title: &str| Terminal { id: id.into(), title: title.into(), program: "htop".into(), ..Default::default() };
+        let one = |id: &str, title: &str| Terminal { id: id.into(), title: title.into(), program: "htop".into(), state: crate::desk::State::Running, ..Default::default() };
         let desk = Desk { projects: vec![Project { name: "packet-lab".into(), terminals: vec![one("t1", "router"), one("t2", "shell 2")], ..Default::default() }], ..Default::default() };
         let mut places = terminals(&desk);
         places.extend(pages());

@@ -13,6 +13,7 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use gtk4 as gtk;
 
+use crate::agent_card::{self, AgentCard};
 use crate::app_rules::{self as rules, App, Chord, Home, Key, Wish};
 use crate::chat::Chat;
 use crate::desk::{self, Ask, Desk, Message, Other, State};
@@ -46,6 +47,8 @@ window.abel-app { background-color: #07090c; }
 .abel-pane-head { min-height: 40px; padding: 0 8px 0 16px; background-color: #0b0e13; box-shadow: inset 0 -1px 0 rgba(255,255,255,0.07); }
 .abel-outer label.abel-pane-state { color: #8c94a3; font-size: 12.5px; }
 .abel-outer label.abel-pane-state.running { color: @abel_accent; }
+.abel-outer label.abel-pane-state.waiting { color: #f0bd6a; }
+.abel-outer label.abel-pane-state.failed { color: #ff9d95; }
 .abel-outer label.abel-pane-name { font-size: 13.5px; font-weight: 600; }
 .abel-outer label.abel-pane-says { color: #8c94a3; font-size: 12.5px; }
 .abel-screen { padding: 0; border: 1px solid transparent; }
@@ -90,6 +93,8 @@ pub struct AppWindow {
     link: Rc<DeskLink>,
     list: Rc<DeskList>,
     sheet: Rc<Sheet>,
+    /// The card for a new agent, while it is open.
+    starts: RefCell<Option<Rc<AgentCard>>>,
     middle: gtk::Box,
     chooser: gtk::Button,
     title: gtk::Label,
@@ -191,7 +196,7 @@ impl Pane {
 impl AppWindow {
     pub fn new(app: &gtk::Application, chat: Rc<Chat>, orb: &Rc<Orb>, stage: &gtk::DrawingArea, kept: &Remembered, told: impl Fn(Told) + 'static) -> Rc<AppWindow> {
         let css = gtk::CssProvider::new();
-        css.load_from_string(&[CSS, desk_list::CSS, sheet::CSS, menu::CSS].concat());
+        css.load_from_string(&[CSS, desk_list::CSS, sheet::CSS, menu::CSS, agent_card::CSS].concat());
         if let Some(display) = gdk::Display::default() {
             gtk::style_context_add_provider_for_display(&display, &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
         }
@@ -407,7 +412,7 @@ impl AppWindow {
             });
             panes[0].shown.replace(kept.terminal.clone());
             AppWindow {
-                window, chat, link, list, sheet, middle, chooser, title, bar, split, back, away_button: away, stage: stage.clone(), talk_button, desk_place, paper_place, pair, panes,
+                window, chat, link, list, sheet, starts: RefCell::default(), middle, chooser, title, bar, split, back, away_button: away, stage: stage.clone(), talk_button, desk_place, paper_place, pair, panes,
                 active: Cell::new(0), empty, empty_words, talk, elsewhere, desk: RefCell::default(), known: Cell::new(false), away: Cell::new(false), others: RefCell::default(),
                 folded: RefCell::new(kept.folded.iter().copied().collect()), news: RefCell::default(), expects: RefCell::default(), app: Cell::new(App::default()), open: Cell::new(false),
                 width: Cell::new(kept.app_width), pane_width: Cell::new(terminal_view::width_of(80)), split_now: Cell::new(false), tab: Cell::new(Tab::Chat), online: Cell::new(false), strip, wish: Cell::new(Wish { chat: kept.chat_folded.then_some(false), ..Wish::default() }),
@@ -660,15 +665,18 @@ impl AppWindow {
         pane.head.set_tooltip_text(Some(&one.folder));
         let runs = if one.command.trim().is_empty() { one.program.trim() } else { one.command.trim() };
         let folder = desk::short(&one.folder, &glib::home_dir().to_string_lossy());
-        desk_list::retext(&pane.says, &if runs.is_empty() { folder } else { format!("{runs}, in {folder}") });
+        desk_list::retext(&pane.says, &match (runs.is_empty(), one.branch.is_empty()) {
+            (true, false) => format!("on {}", one.branch),
+            (_, false) => format!("{runs}, on {}", one.branch),
+            (true, _) => folder,
+            _ => format!("{runs}, in {folder}"),
+        });
         let doing = match one.state { State::Running => "running".to_string(), _ => one.says() };
         let was = pane.state.last_child().and_downcast::<gtk::Label>().map(|label| label.text().to_string());
         if was.as_deref() != Some(&doing) {
             empty_out(&pane.state);
             let label = words(&doing, "abel-pane-state");
-            if one.state == State::Running {
-                label.add_css_class("running");
-            }
+            label.add_css_class(one.state.mark());
             pane.state.append(&desk_list::mark(one.state));
             pane.state.append(&label);
         }
@@ -704,8 +712,14 @@ impl AppWindow {
         empty_out(&pane.foot);
         pane.foot.set_visible(one.state == State::Ended || refused.is_some());
         if one.state == State::Ended || refused.is_some() {
-            let runs = if one.command.trim().is_empty() { format!("a shell in {}", one.folder) } else { one.command.trim().to_string() };
-            let says = words(&refused.clone().unwrap_or_else(|| format!("It has {}. Opening it again runs {runs}.", one.says())), "abel-pane-says");
+            let agent = !one.agent.is_empty();
+            let runs = match one.command.trim() {
+                _ if agent => "it goes on with its last conversation if it can".to_string(),
+                "" => format!("a shell in {}", one.folder),
+                command => command.to_string(),
+            };
+            let again = if agent { format!("Opened again, {runs}.") } else { format!("Opening it again runs {runs}.") };
+            let says = words(&refused.clone().unwrap_or_else(|| format!("It has {}. {again}", one.says())), "abel-pane-says");
             says.set_hexpand(true);
             says.set_tooltip_text(Some(&runs));
             pane.foot.append(&says);
@@ -828,6 +842,17 @@ impl AppWindow {
                 (self.told)(Told::Keep);
             }
             Act::New(project) => self.link.ask(&Ask::New { project, title: String::new(), command: String::new() }),
+            Act::Show(id) => {
+                self.list.hush();
+                self.show_terminal(&id);
+            }
+            Act::Add(project, x, y) => {
+                let items = vec![
+                    one_of("terminal-new", "New shell", self.later(move |app| app.act(Act::New(project)))).into(),
+                    one_of("brain", "Start an agent", self.later(move |app| app.agent_asked(project))).into(),
+                ];
+                menu::show(&self.list.root, Some((x, y)), items, self.settles());
+            }
             Act::TerminalMenu(id, x, y) => menu::show(&self.list.root, Some((x, y)), self.terminal_items(&id, true), self.settles()),
             Act::ProjectMenu(id, x, y) => menu::show(&self.list.root, Some((x, y)), self.project_items(id), self.settles()),
             Act::ProjectNew => self.pick_project(None),
@@ -863,6 +888,36 @@ impl AppWindow {
             let [title, command] = typed.try_into().unwrap_or_default();
             link.ask(&Ask::New { project, title, command });
         });
+    }
+
+    /// The card for a new agent: the core looks first which there are, and what the folder is.
+    fn agent_asked(&self, project: i64) {
+        self.ask(&Ask::AgentCard(project));
+        if !self.away.get() {
+            self.note("Looking at what can be started there…", false);
+        }
+    }
+
+    fn show_agent_card(&self, card: desk::Card) {
+        self.note("", false);
+        let project = card.project;
+        let Some(name) = self.desk.borrow().projects.iter().find(|one| one.id == project).map(|one| one.name.clone()) else { return };
+        let link = self.link.clone();
+        let shown = AgentCard::show(&self.sheet, &name, card, move |agent, own_branch, prompt| link.ask(&Ask::AgentStart { project, agent, own_branch, prompt }));
+        self.starts.replace(Some(shown));
+    }
+
+    /// The card for a new agent, if Start was pressed on it and it is still open.
+    fn starting(&self) -> Option<Rc<AgentCard>> {
+        self.starts.borrow().clone().filter(|card| card.waits() && self.sheet.is_open())
+    }
+
+    fn remove_folder(&self, id: &str) {
+        let Some(one) = self.desk.borrow().terminal(id).cloned() else { return };
+        let (link, id) = (self.link.clone(), id.to_string());
+        let says = format!("Its branch {} stays, with all that was committed. If a file there was changed and not committed, nothing is removed.", one.branch);
+        let ask = sheet::Ask { title: format!("Remove the folder of {}?", one.title), says, text: one.folder, yes: "Remove it".into(), no: "Keep it".into(), careful: true, ..Default::default() };
+        self.sheet.ask(ask, move |_| link.ask(&Ask::WorktreeRemove(id)));
     }
 
     fn forget(&self, id: i64) {
@@ -920,13 +975,19 @@ impl AppWindow {
         let of = name();
         places.push(one_of("plus", "New project", self.later(move |app| app.pick_project(Some(of.clone())))).into());
         items.push(Item::Under("folder", "Move to project".into(), places));
-        items.push(one_of("copy", "Another one like it", asks(Ask::Like(name()))).into());
+        if one.agent.is_empty() {
+            items.push(one_of("copy", "Another one like it", asks(Ask::Like(name()))).into());
+        }
         items.push(Item::Line);
         let folder = one.folder.clone();
         items.push(one_of("out", "Open in my own terminal", asks(Ask::Outside(name()))).able(!ended).into());
         items.push(one_of("folder", "Open its folder", asks(Ask::Folder(name()))).into());
         items.push(one_of("copy", "Copy the folder's path", self.later(move |app| app.window.clipboard().set_text(&folder))).into());
         items.push(Item::Line);
+        if ended && !one.branch.is_empty() {
+            let of = name();
+            items.push(one_of("bin", "Remove its folder", self.later(move |app| app.remove_folder(&of))).away().into());
+        }
         let of = name();
         items.push(one_of("close", "Close", self.later(move |app| app.close(&of, false))).away().into());
         items
@@ -940,6 +1001,7 @@ impl AppWindow {
         vec![
             one_of("terminal-new", "New shell", self.later(move |app| app.act(Act::New(id)))).able(project.there).into(),
             one_of("pen", "New shell with a name or a command", self.later(move |app| app.new_asked(id))).able(project.there).into(),
+            one_of("brain", "Start an agent", self.later(move |app| app.agent_asked(id))).able(project.there).into(),
             Item::Line,
             one_of("copy", "Copy the folder's path", self.later(move |app| app.window.clipboard().set_text(&folder))).into(),
             Item::Line,
@@ -1150,7 +1212,7 @@ impl AppWindow {
     /// Said in the list, while the conversation is folded away.
     pub fn say(&self, say: crate::bubble::Say) {
         if let Some(text) = say.text.filter(|text| !text.trim().is_empty()) {
-            self.list.say(&say.heading.unwrap_or_default(), &text);
+            self.list.say(&say.heading.unwrap_or_default(), &text, say.terminal);
             self.lay_out();
         }
     }
@@ -1186,15 +1248,17 @@ impl AppWindow {
         glib::Propagation::Stop
     }
 
-    /// The next terminal that has ended since it was looked at.
+    /// The terminal that needs the owner: the agent that asks for the longest time, else one that ended since it was looked at.
     fn next(&self) {
         let found = {
             let (desk, news) = (self.desk.borrow(), self.news.borrow());
-            desk.projects.iter().flat_map(|project| &project.terminals).map(|one| one.id.clone()).find(|id| news.contains(id))
+            let typed_in = self.panes[self.active.get()].shows();
+            let asks = desk.needs().into_iter().find(|id| self.chat.tab() != Tab::Chat || Some(*id) != typed_in.as_deref()).map(str::to_string);
+            asks.or_else(|| desk.projects.iter().flat_map(|project| &project.terminals).map(|one| one.id.clone()).find(|id| news.contains(id)))
         };
         match found {
             Some(id) => self.show_terminal(&id),
-            None => self.note("No terminal has ended since you looked.", false),
+            None => self.note("No agent asks for you, and no terminal has ended since you looked.", false),
         }
     }
 
@@ -1205,16 +1269,20 @@ impl AppWindow {
             desk_link::Told::Away => {
                 self.expects.take();
                 self.away.set(true);
+                if let Some(card) = self.starting() {
+                    card.failed(AWAY);
+                }
                 self.note(AWAY, false);
             }
             desk_link::Told::Message(Message::Desk(now)) => return self.take(now),
+            desk_link::Told::Message(Message::AgentCard(card)) => return self.show_agent_card(card),
             desk_link::Told::Message(Message::Windows { windows }) => {
                 self.others.replace(windows);
             }
             desk_link::Told::Message(Message::Error { code, message, terminal }) => {
                 self.expects.take();
                 if let (true, Some(id)) = (code == "still_running", terminal) {
-                    let program = self.desk.borrow().terminal(&id).filter(|one| one.state == State::Running).map(|one| one.program.clone()).unwrap_or_default();
+                    let program = self.desk.borrow().terminal(&id).filter(|one| !matches!(one.state, State::Prompt | State::Ended)).map(|one| one.program.clone()).unwrap_or_default();
                     let weak = self.me.clone();
                     let ask = sheet::Ask { title: desk::close_question(&program), says: "What it has not saved is lost.".into(), yes: "Close it".into(), no: "Keep it".into(), careful: true, ..Default::default() };
                     return self.sheet.ask(ask, move |_| {
@@ -1222,6 +1290,9 @@ impl AppWindow {
                             app.close(&id, true);
                         }
                     });
+                }
+                if let Some(card) = self.starting() {
+                    return card.failed(&message);
                 }
                 return self.note(&message, true);
             }
@@ -1270,6 +1341,13 @@ impl AppWindow {
             } else if one.state != State::Ended {
                 self.news.borrow_mut().remove(&one.id);
             }
+        }
+        if new.is_some() && self.starting().is_some() {
+            self.sheet.close(); // it runs
+        }
+        let over = |id: &String| now.terminal(id).is_none_or(|one| matches!(one.state, State::Working | State::Ended));
+        if self.list.about().as_ref().is_some_and(over) {
+            self.list.hush(); // it was answered, or is gone
         }
         self.chat.set_terminals(crate::palette::terminals(&now));
         let expected = self.expects.borrow().as_ref().and_then(|(known, _)| now.projects.iter().find(|project| !known.contains(&project.id)).map(|project| project.id));

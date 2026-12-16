@@ -3799,7 +3799,7 @@ impl Chat {
                 self.tell_body(Body::Answered(text.chars().count()));
                 if let Some(you) = self.heard.take().filter(|_| !self.seen()) {
                     // The answer to something said aloud, the box closed: typed out in her bubble.
-                    self.bubble(crate::bubble::Say { you: Some(you), heading: None, text: Some(text.clone()), pace: protocol::typing_pace(typing_ms), ask: None, ask_id: None, stay: false });
+                    self.bubble(crate::bubble::Say { you: Some(you), heading: None, text: Some(text.clone()), pace: protocol::typing_pace(typing_ms), ask: None, ask_id: None, stay: false, terminal: None });
                 }
                 if !actions.is_empty() && !stepped {
                     // (With her steps shown, the tools are in the fold and this line would say them twice.)
@@ -3952,10 +3952,10 @@ impl Chat {
             FromCore::TeachReady { text } => {
                 // With the workspace on screen it already shows the plan; otherwise she says so.
                 if !(self.tab.get() == Tab::Courses && self.app.get().open) {
-                    self.handle(FromCore::Notice { text, title: Some("Courses".to_string()) });
+                    self.handle(FromCore::Notice { text, title: Some("Courses".to_string()), terminal: None });
                 }
             }
-            FromCore::Notice { text, title } => {
+            FromCore::Notice { text, title, terminal } => {
                 // Shown as it came (plain text, no markup), under its heading. The body is told
                 // first, so that she comes over before the box opens beside her.
                 self.tell_body(Body::Notice);
@@ -3969,12 +3969,25 @@ impl Chat {
                 card.add_css_class("abel-notice");
                 card.append(&heading);
                 card.append(&self.text_label(&text, "abel-notice-text"));
+                if let Some(id) = terminal.clone() {
+                    let show = crate::desk_list::flat("Show it", "Go to its terminal");
+                    show.add_css_class("on");
+                    show.set_halign(gtk::Align::Start);
+                    show.set_margin_top(4);
+                    let weak = self.me.borrow().clone();
+                    show.connect_clicked(move |_| {
+                        if let Some(chat) = weak.upgrade() {
+                            chat.tell_body(Body::Terminal(id.clone()));
+                        }
+                    });
+                    card.append(&show);
+                }
                 self.add(&card);
                 if !self.seen() && self.pending.borrow().is_some() && !self.app.get().focused {
                     self.show_without_focus(); // a question waits on her card: it must not be covered, so the box takes both (and no keyboard)
                 } else if !self.seen() {
                     // Said in her speech bubble; the card is in the conversation for later.
-                    self.bubble(crate::bubble::Say { heading: Some(shown_heading), text: Some(text), stay: true, ..Default::default() }); // a notice stays until she is put away
+                    self.bubble(crate::bubble::Say { heading: Some(shown_heading), text: Some(text), stay: true, terminal, ..Default::default() }); // a notice stays until she is put away
                 }
                 self.scroll_down();
             }

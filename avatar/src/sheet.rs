@@ -39,6 +39,25 @@ pub struct Ask {
 
 type Answer = Box<dyn FnOnce(Vec<String>)>;
 
+pub fn card() -> gtk::Box {
+    let card = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    card.add_css_class("abel-sheet-card");
+    card.set_halign(gtk::Align::Center);
+    card.set_valign(gtk::Align::Center);
+    card.set_vexpand(true);
+    card
+}
+
+pub fn label(text: &str, class: &str) -> gtk::Label {
+    let label = gtk::Label::new(Some(text)); // plain text, whatever is in it
+    label.set_xalign(0.0);
+    label.set_wrap(true);
+    label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+    label.set_max_width_chars(56);
+    label.add_css_class(class);
+    label
+}
+
 pub struct Sheet {
     pub root: gtk::Box,
     /// What lies behind it.
@@ -75,27 +94,7 @@ impl Sheet {
 
     /// Show this card; `answer` gets what stands in the fields if the yes is pressed, and is never called otherwise.
     pub fn ask(self: &Rc<Self>, ask: Ask, answer: impl FnOnce(Vec<String>) + 'static) {
-        if !self.open.get() {
-            let focused = self.behind.root().and_then(|root| gtk::prelude::RootExt::focus(&root));
-            self.before.replace(focused.map(|widget| widget.downgrade()));
-        }
-        while let Some(child) = self.root.first_child() {
-            self.root.remove(&child);
-        }
-        let label = |text: &str, class: &str| {
-            let label = gtk::Label::new(Some(text)); // plain text, whatever is in it
-            label.set_xalign(0.0);
-            label.set_wrap(true);
-            label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
-            label.set_max_width_chars(56);
-            label.add_css_class(class);
-            label
-        };
-        let card = gtk::Box::new(gtk::Orientation::Vertical, 10);
-        card.add_css_class("abel-sheet-card");
-        card.set_halign(gtk::Align::Center);
-        card.set_valign(gtk::Align::Center);
-        card.set_vexpand(true);
+        let card = card();
         card.append(&label(&ask.title, "abel-sheet-title"));
         if !ask.says.is_empty() {
             card.append(&label(&ask.says, "abel-sheet-name"));
@@ -151,17 +150,31 @@ impl Sheet {
         buttons.append(&no);
         buttons.append(&yes);
         card.append(&buttons);
-        self.root.append(&card);
+        self.put(&card);
         self.answer.replace(Some(Box::new(answer)));
-        self.open.set(true);
-        self.behind.set_can_focus(false); // Tab stays on the card
-        self.root.set_visible(true);
         match entries.first() {
             Some(entry) => entry.grab_focus(),
             None if ask.careful => no.grab_focus(),
             None => yes.grab_focus(),
         };
         self.entries.replace(entries);
+    }
+
+    /// Show a card that somebody else made, and drew its own buttons on.
+    pub fn put(&self, card: &gtk::Box) {
+        if !self.open.get() {
+            let focused = self.behind.root().and_then(|root| gtk::prelude::RootExt::focus(&root));
+            self.before.replace(focused.map(|widget| widget.downgrade()));
+        }
+        while let Some(child) = self.root.first_child() {
+            self.root.remove(&child);
+        }
+        self.root.append(card);
+        self.answer.take();
+        self.entries.take();
+        self.open.set(true);
+        self.behind.set_can_focus(false); // Tab stays on the card
+        self.root.set_visible(true);
     }
 
     fn agree(&self) {

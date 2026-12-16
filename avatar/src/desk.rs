@@ -10,11 +10,51 @@ use serde::Deserialize;
 #[serde(rename_all = "snake_case")]
 pub enum State {
     Prompt,
+    Running,
     Ended,
-    /// Also for a word this window does not know: it asks before closing.
+    // An agent's, as its own hooks say.
+    Starting,
+    Working,
+    /// It asks the owner something.
+    Waiting,
+    /// It waits for the next prompt.
+    Done,
+    #[serde(rename = "error")]
+    Failed,
+    /// Also for a word this window does not know.
     #[default]
     #[serde(other)]
-    Running,
+    Unknown,
+}
+
+impl State {
+    pub fn word(self) -> &'static str {
+        match self {
+            State::Prompt => "at the prompt",
+            State::Running => "running",
+            State::Ended => "ended",
+            State::Starting => "starting",
+            State::Working => "working",
+            State::Waiting => "needs you",
+            State::Done => "your turn",
+            State::Failed => "failed",
+            State::Unknown => "not known",
+        }
+    }
+
+    /// Its picture (icons.rs), and the class that colours it. Each is another shape.
+    pub fn mark(self) -> &'static str {
+        match self {
+            State::Prompt => "prompt",
+            State::Running | State::Working => "running",
+            State::Ended => "ended",
+            State::Starting => "starting",
+            State::Waiting => "waiting",
+            State::Done => "done",
+            State::Failed => "failed",
+            State::Unknown => "unknown",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
@@ -27,6 +67,14 @@ pub struct Terminal {
     pub state: State,
     pub program: String,
     pub code: Option<i32>,
+    /// Which coding agent it is; empty for a shell.
+    pub agent: String,
+    /// Its own branch, when it works in a folder of its own.
+    pub branch: String,
+    /// When its state began.
+    pub since: i64,
+    /// It tells what it is doing.
+    pub reports: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
@@ -62,10 +110,41 @@ pub struct Desk {
     pub new: Option<String>,
 }
 
+/// What can be started in a project, and how.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct Card {
+    pub project: i64,
+    pub agents: Vec<Offered>,
+    /// A branch and a folder of its own can be made.
+    pub own_branch: bool,
+    pub repository: bool,
+    /// The branch, or the commit, that one would start from.
+    pub from: String,
+    /// Instruction files that are not in git, so not in its folder.
+    pub missing: Vec<String>,
+    pub unsaved: i64,
+    /// Why the project's own folder is not free.
+    pub taken: String,
+    pub room: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct Offered {
+    pub key: String,
+    pub name: String,
+    /// It takes a first prompt.
+    pub prompt: bool,
+    /// Why it cannot be started here. Empty: it can.
+    pub why: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Message {
     Desk(Desk),
+    AgentCard(Card),
     Windows { windows: Vec<Other> },
     Error {
         #[serde(default)]
@@ -97,6 +176,10 @@ pub enum Ask {
     Folder(String),
     Outside(String),
     Close { terminal: String, sure: bool },
+    /// What can be started in this project?
+    AgentCard(i64),
+    AgentStart { project: i64, agent: String, own_branch: bool, prompt: String },
+    WorktreeRemove(String),
     WindowsGet,
     WindowGo(String),
     WindowHere(String),
@@ -116,6 +199,9 @@ pub fn line(ask: &Ask) -> String {
         Ask::Folder(terminal) => json!({ "type": "terminal_folder", "terminal": terminal }),
         Ask::Outside(terminal) => json!({ "type": "terminal_outside", "terminal": terminal }),
         Ask::Close { terminal, sure } => json!({ "type": "terminal_close", "terminal": terminal, "sure": sure }),
+        Ask::AgentCard(project) => json!({ "type": "agent_card", "project": project }),
+        Ask::AgentStart { project, agent, own_branch, prompt } => json!({ "type": "agent_start", "project": project, "agent": agent, "place": if *own_branch { "worktree" } else { "folder" }, "prompt": prompt }),
+        Ask::WorktreeRemove(terminal) => json!({ "type": "worktree_remove", "terminal": terminal }),
         Ask::WindowsGet => json!({ "type": "windows_get" }),
         Ask::WindowHere(window) => json!({ "type": "window_here", "window": window }),
         Ask::WindowGo(window) => json!({ "type": "window_go", "window": window }),
@@ -127,9 +213,9 @@ pub fn line(ask: &Ask) -> String {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Row {
     /// `says` stands at its right: how many run while it is folded, or that its folder is gone.
-    /// `done`: nothing of it runs, so it may be taken off the list.
-    Project { id: i64, name: String, folder: String, folded: bool, there: bool, says: String, done: bool },
-    Shell { id: String, title: String, says: String, state: State },
+    /// `done`: nothing of it runs, so it may be taken off the list. `needs`: how many agents ask the owner something.
+    Project { id: i64, name: String, folder: String, folded: bool, there: bool, says: String, done: bool, needs: usize },
+    Shell { id: String, title: String, says: String, state: State, agent: bool, branch: String },
     OtherHead { folded: bool, count: usize },
     Other { id: String, name: String, says: String, here: bool },
 }
@@ -140,14 +226,10 @@ pub const OTHERS: i64 = -1;
 impl Terminal {
     /// What it does right now, in a word or two.
     pub fn says(&self) -> String {
-        match self.state {
-            State::Prompt => "at the prompt".to_string(),
-            State::Running if self.program.trim().is_empty() => "running".to_string(),
-            State::Running => self.program.trim().to_string(),
-            State::Ended => match self.code {
-                Some(code) if code != 0 => format!("ended, code {code}"),
-                _ => "ended".to_string(),
-            },
+        match (self.state, self.code) {
+            (State::Running, _) if self.agent.is_empty() && !self.program.trim().is_empty() => self.program.trim().to_string(),
+            (State::Ended, Some(code)) if code != 0 => format!("ended, code {code}"),
+            (state, _) => state.word().to_string(),
         }
     }
 }
@@ -155,6 +237,13 @@ impl Terminal {
 impl Desk {
     pub fn terminal(&self, id: &str) -> Option<&Terminal> {
         self.projects.iter().flat_map(|project| &project.terminals).find(|terminal| terminal.id == id)
+    }
+
+    /// The agents that ask the owner something, the oldest question first.
+    pub fn needs(&self) -> Vec<&str> {
+        let mut found: Vec<&Terminal> = self.projects.iter().flat_map(|project| &project.terminals).filter(|one| one.state == State::Waiting).collect();
+        found.sort_by_key(|one| one.since);
+        found.into_iter().map(|one| one.id.as_str()).collect()
     }
 
     pub fn project_of(&self, terminal: &str) -> Option<&Project> {
@@ -172,9 +261,10 @@ pub fn rows(desk: &Desk, others: &[Other], folded: &HashSet<i64>) -> Vec<Row> {
             () if closed && running > 0 => running.to_string(),
             () => String::new(),
         };
-        rows.push(Row::Project { id: project.id, name: project.name.clone(), folder: project.folder.clone(), folded: closed, there: project.there, says, done: running == 0 });
+        let needs = project.terminals.iter().filter(|terminal| terminal.state == State::Waiting).count();
+        rows.push(Row::Project { id: project.id, name: project.name.clone(), folder: project.folder.clone(), folded: closed, there: project.there, says, done: running == 0, needs });
         if !closed {
-            rows.extend(project.terminals.iter().map(|terminal| Row::Shell { id: terminal.id.clone(), title: terminal.title.clone(), says: terminal.says(), state: terminal.state }));
+            rows.extend(project.terminals.iter().map(|terminal| Row::Shell { id: terminal.id.clone(), title: terminal.title.clone(), says: terminal.says(), state: terminal.state, agent: !terminal.agent.is_empty(), branch: terminal.branch.clone() }));
         }
     }
     if !others.is_empty() {
@@ -188,6 +278,20 @@ pub fn rows(desk: &Desk, others: &[Other], folded: &HashSet<i64>) -> Vec<Row> {
         }
     }
     rows
+}
+
+/// At most this many characters are sent to an agent at once (compose.py decides; this only says it earlier).
+const SENT: usize = 8000;
+
+/// Why this text cannot be sent to an agent, if so.
+pub fn too_much(text: &str) -> Option<String> {
+    let text = text.trim();
+    let count = text.chars().count();
+    match text.chars().next() {
+        Some(first @ ('!' | '/' | '#' | '-')) => Some(format!("A text that begins with {first} is a command to these programs. Begin it with a word.")),
+        _ if count > SENT => Some(format!("That is {count} characters; at most {SENT} are sent at once.")),
+        _ => None,
+    }
 }
 
 /// A folder as the owner writes it: from their home on, when it is in there.
@@ -250,10 +354,10 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_state_or_field_does_not_lose_the_rest() {
+    fn an_unknown_word_is_not_known() {
         let found = parse(r#"{"type":"desk","later":1,"projects":[{"id":1,"terminals":[{"id":"t1","state":"dreaming","agent":"x"},{"id":"t2","state":"ended","code":3}]}]}"#);
         let Some(Message::Desk(desk)) = found else { panic!("{found:?}") };
-        assert_eq!((desk.terminal("t1").unwrap().state, desk.terminal("t2").unwrap().says()), (State::Running, "ended, code 3".to_string()));
+        assert_eq!((desk.terminal("t1").unwrap().state, desk.terminal("t2").unwrap().says()), (State::Unknown, "ended, code 3".to_string()));
         for odd in ["", "7", "{}", r#"{"type":"hello"}"#, r#"{"type":"desk","projects":5}"#] {
             assert_eq!(parse(odd), None, "{odd}");
         }
@@ -270,6 +374,8 @@ mod tests {
             (Ask::Outside(t()), r#"{"type":"terminal_outside","terminal":"t7"}"#), (Ask::Close { terminal: t(), sure: true }, r#"{"type":"terminal_close","terminal":"t7","sure":true}"#),
             (Ask::Move(t(), 2), r#"{"type":"terminal_move","terminal":"t7","project":2}"#), (Ask::Like(t()), r#"{"type":"terminal_like","terminal":"t7"}"#),
             (Ask::Folder(t()), r#"{"type":"terminal_folder","terminal":"t7"}"#),
+            (Ask::AgentCard(2), r#"{"type":"agent_card","project":2}"#), (Ask::WorktreeRemove(t()), r#"{"type":"worktree_remove","terminal":"t7"}"#),
+            (Ask::AgentStart { project: 2, agent: "codex".into(), own_branch: true, prompt: "a\nb".into() }, r#"{"type":"agent_start","project":2,"agent":"codex","place":"worktree","prompt":"a\nb"}"#),
             (Ask::WindowsGet, r#"{"type":"windows_get"}"#), (Ask::WindowGo("0x1".into()), r#"{"type":"window_go","window":"0x1"}"#),
             (Ask::WindowHere("0x1".into()), r#"{"type":"window_here","window":"0x1"}"#),
         ] {
@@ -292,6 +398,38 @@ mod tests {
         assert!(matches!(&folded[2], Row::Project { says, .. } if says.is_empty())); // nothing runs there
         assert!(matches!(&folded[3], Row::OtherHead { folded: true, count: 1 }));
         assert_eq!(rows(&Desk::default(), &[], &HashSet::new()), []);
+    }
+
+    #[test]
+    fn every_state_has_words_and_a_shape_of_its_own() {
+        let agents = ["starting", "working", "waiting", "done", "error", "unknown", "ended"].map(|word| serde_json::from_str::<State>(&format!("\"{word}\"")).unwrap());
+        for part in [State::word, State::mark] {
+            let all: HashSet<&str> = agents.iter().map(|state| part(*state)).collect();
+            assert_eq!(all.len(), agents.len());
+        }
+        assert!(agents.iter().all(|state| crate::icons::known(state.mark())));
+        let silent = Terminal { agent: "agy".into(), program: "Antigravity".into(), state: State::Running, ..Default::default() };
+        assert_eq!(silent.says(), "running"); // its name is its title already
+    }
+
+    fn asking(id: &str, since: i64) -> Terminal {
+        Terminal { agent: "codex".into(), since, ..terminal(id, State::Waiting) }
+    }
+
+    #[test]
+    fn the_oldest_question_comes_first() {
+        let desk = Desk { projects: vec![Project { id: 1, terminals: vec![asking("t1", 30), terminal("t2", State::Working), asking("t3", 10)], ..Default::default() },
+                                         Project { id: 2, terminals: vec![asking("t4", 20)], ..Default::default() }], ..Default::default() };
+        assert_eq!(desk.needs(), ["t3", "t4", "t1"]);
+        assert!(super::tests::desk().needs().is_empty());
+    }
+
+    #[test]
+    fn a_folded_project_counts_its_questions() {
+        let desk = Desk { projects: vec![Project { id: 1, there: true, terminals: vec![asking("t1", 1), asking("t2", 2), terminal("t3", State::Done)], ..Default::default() }], ..Default::default() };
+        for folded in [HashSet::new(), HashSet::from([1])] {
+            assert!(matches!(&rows(&desk, &[], &folded)[0], Row::Project { needs: 2, done: false, .. }));
+        }
     }
 
     #[test]
