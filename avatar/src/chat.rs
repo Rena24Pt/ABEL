@@ -437,7 +437,10 @@ pub struct Chat {
     size: Cell<(i32, i32)>,
     resize_from: Cell<Option<ResizeStart>>,
     /// What was typed before, newest last; the up arrow brings it back.
-    inputs: RefCell<Vec<String>>,
+    /// What was typed before, and whether it held text off a screen.
+    inputs: RefCell<Vec<(String, bool)>>,
+    /// The line holds text off a terminal's screen (until it is sent or replaced).
+    quoted: Cell<bool>,
     input_at: Cell<Option<usize>>,
     body: RefCell<Option<BodyHandler>>,
     studio: gtk::Box,
@@ -1004,6 +1007,7 @@ impl Chat {
             size: Cell::new(size),
             resize_from: Cell::new(None),
             inputs: RefCell::new(Vec::new()),
+            quoted: Cell::new(false),
             input_at: Cell::new(None),
             body: RefCell::new(None),
             studio,
@@ -1117,7 +1121,7 @@ impl Chat {
             if let Some(chat) = weak.upgrade() {
                 let text = entry.text().to_string();
                 entry.set_text("");
-                chat.typed(&text);
+                chat.typed_with(&text, chat.quoted.take());
             }
         });
         let weak = Rc::downgrade(&chat);
@@ -1357,6 +1361,7 @@ impl Chat {
         let before = self.entry.text();
         let start = if before.trim().is_empty() { "What does this mean?" } else { before.trim_end() };
         self.entry.set_text(&format!("{start} {}", text.trim()));
+        self.quoted.set(true); // a program wrote it: the core asks before any change
         self.tell_body(Body::Talk(true));
         self.entry.set_position(-1);
     }
@@ -3095,7 +3100,8 @@ impl Chat {
             (Some(i), false) => (i + 1 < inputs.len()).then_some(i + 1),
         };
         self.input_at.set(at);
-        self.entry.set_text(at.map_or("", |i| inputs[i].as_str()));
+        self.entry.set_text(at.map_or("", |i| inputs[i].0.as_str()));
+        self.quoted.set(at.is_some_and(|i| inputs[i].1));
         self.entry.set_position(-1);
     }
 
@@ -3225,6 +3231,10 @@ impl Chat {
     }
 
     fn typed(&self, input: &str) {
+        self.typed_with(input, false);
+    }
+
+    fn typed_with(&self, input: &str, quoted: bool) {
         // A key typed into the masked field: sent to be sealed, and kept nowhere here (not in the
         // log, not in the lines the up arrow brings back).
         // (The name is taken out first: ending the entry changes that very cell, and a value still
@@ -3243,8 +3253,9 @@ impl Chat {
         self.heard.take(); // something typed: what follows is not the answer to something said aloud
         if !text.is_empty() {
             let mut inputs = self.inputs.borrow_mut();
-            if inputs.last().map(String::as_str) != Some(text) {
-                inputs.push(text.to_string());
+            match inputs.last_mut() {
+                Some(last) if last.0 == text => last.1 |= quoted,
+                _ => inputs.push((text.to_string(), quoted)),
             }
             if inputs.len() > MAX_REMEMBERED_INPUTS {
                 inputs.remove(0);
@@ -3279,7 +3290,10 @@ impl Chat {
         match protocol::typed(input) {
             Typed::Nothing => {}
             Typed::Notice(text) => self.note(text),
-            Typed::Send(message) => {
+            Typed::Send(mut message) => {
+                if let ToCore::UserMessage { quoted: marked, .. } = &mut message {
+                    *marked = quoted;
+                }
                 if self.connection.borrow().is_none() {
                     self.note("ABEL's core is not running, so nobody is there to answer.");
                     return;
@@ -3585,6 +3599,13 @@ impl Chat {
             button.set_focus_on_click(false);
             if approved {
                 button.add_css_class("yes");
+                button.set_sensitive(false); // a second click meant for the card before must not answer this one
+                let yes = button.downgrade();
+                glib::timeout_add_local_once(crate::bubble::YES_AFTER, move || {
+                    if let Some(yes) = yes.upgrade() {
+                        yes.set_sensitive(true);
+                    }
+                });
             } else {
                 self.no.replace(Some(button.clone()));
             }
@@ -3896,7 +3917,7 @@ impl Chat {
                 let bubble = self.text_label(&format!("\u{1F399} {text}"), "abel-user");
                 bubble.set_halign(gtk::Align::End);
                 self.add(&bubble);
-                self.send(&ToCore::UserMessage { text: text.to_string(), spoken: true });
+                self.send(&ToCore::UserMessage { text: text.to_string(), spoken: true, quoted: false });
             }
             FromCore::Teach(ws) => {
                 self.teach.replace(Some(ws));

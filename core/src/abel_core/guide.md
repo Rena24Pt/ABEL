@@ -803,6 +803,7 @@ ABEL can keep your shells for you, so that closing a window, or restarting her, 
   a terminal has the same.
 - **The right button in a terminal's screen:** copy, paste, split, rename, close, and "Ask ABEL about this" for the text you selected:
   it goes into the chat line, and nothing is sent before you press Enter. In a program that uses the mouse itself, hold Shift.
+  A program wrote that text, not you, so for that request she asks before any change, also for what you set to "don't ask".
 - **The mark beside a terminal:** a ring is a shell at its prompt, a full dot is a program at work, a dotted ring has ended. The words under
   its name say the same.
 - **A terminal that ended** keeps its last screen. "Open again" starts it as it was and says what that will run.

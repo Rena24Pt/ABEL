@@ -47,11 +47,11 @@ _LOG_FIELDS = {
 
 
 def clean(text: object, limit: int = MAX_TEXT) -> str:
-    """One plain line: no control characters, runs of space as one, cut with a mark."""
+    """One plain line: no control characters, nothing that is no text (a file name's odd bytes), runs of space as one, cut with a mark."""
     if text is None:
         return ""
     plain = "".join(c if c not in "\n\r\t" else " " for c in str(text))
-    plain = "".join(c for c in plain if ord(c) >= 0x20 and ord(c) != 0x7F and not 0x80 <= ord(c) <= 0x9F)
+    plain = "".join(c for c in plain if ord(c) >= 0x20 and ord(c) != 0x7F and not 0x80 <= ord(c) <= 0x9F and not 0xD800 <= ord(c) <= 0xDFFF)
     plain = " ".join(plain.split())
     return plain if len(plain) <= limit else plain[: limit - 1] + "…"
 

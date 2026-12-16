@@ -1,6 +1,7 @@
 """The owner's other terminal windows: listed, and gone to with a click. Nothing is read from them."""
 
 import json
+import os
 
 import pytest
 
@@ -138,3 +139,14 @@ def test_the_folder_of_a_window_is_known_when_it_is_sure(proc, tmp_path):
         with pytest.raises(DeskError) as refused:
             found.folder(window)
         assert refused.value.code == code
+
+
+def test_a_folder_whose_name_is_no_text_breaks_nothing(proc, tmp_path):
+    proc.add(5, 1, "kitty", tty=False)
+    proc.add(6, 5, "bash", cwd=tmp_path / os.fsdecode(b"lab\xff"))
+    found = windows(Hypr(client("0x1", "kitty", pid=5)), proc, tmp_path)
+    (one,) = found.look()
+    assert one.here is False
+    json.dumps(one.name, ensure_ascii=False).encode()
+    with pytest.raises(DeskError):
+        found.folder("0x1")

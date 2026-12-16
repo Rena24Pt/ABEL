@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from abel_core.desk_store import DeskError
+from abel_core.pages import clean
 
 UNIT = "abel-terminals"
 CONF = Path(__file__).with_name("tmux.conf")
@@ -113,7 +114,7 @@ class Tmux:
             if len(parts) != 5:
                 return None  # not an answer we can read, so nothing is concluded from it
             if session := _SESSION.fullmatch(parts[0]):
-                found.append(Pane(session[1], parts[1] == "1", int(parts[2]) if parts[2].isdigit() else None, parts[4], _in_front(parts[3])))
+                found.append(Pane(session[1], parts[1] == "1", int(parts[2]) if parts[2].isdigit() else None, clean(parts[4], 60), _in_front(parts[3])))
         return found
 
     def clients(self) -> list[int]:

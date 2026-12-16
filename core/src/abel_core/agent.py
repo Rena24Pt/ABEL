@@ -355,12 +355,13 @@ class Agent:
         self._thoughts: Thoughts | None = None
         self.history: list[tuple[str, str]] = []  # (question, answer) of successful requests
 
-    def handle(self, user_text: str) -> AgentReply:
+    def handle(self, user_text: str, *, quoted: bool = False) -> AgentReply:
+        """``quoted``: it holds text off a terminal's screen, so the "don't ask" list does not hold (principle 6)."""
         request_id = new_request_id()
         self._model_seconds, self._tokens_out = 0.0, None
         self._thoughts = Thoughts(request_id, self.on_step, thinking=getattr(self.policy, "show_steps", True)) if self.on_step is not None else None
         try:
-            reply = self._handle(request_id, user_text)
+            reply = self._handle(request_id, user_text, quoted)
             return replace(reply, seconds=round(self._model_seconds, 2), tokens_out=self._tokens_out)
         except AuditError as exc:
             # Fail closed: without an audit log, nothing happens (not even a model call).
@@ -684,7 +685,7 @@ class Agent:
 
     # --- the loop ------------------------------------------------------------------
 
-    def _handle(self, request_id: str, user_text: str) -> AgentReply:
+    def _handle(self, request_id: str, user_text: str, quoted: bool = False) -> AgentReply:
         self.audit.request(request_id, user_text)
         now = self.monotonic()
         if self.saved is None and self.history and self._last_turn_at is not None and now - self._last_turn_at >= CONVERSATION_PAUSE_S:
@@ -714,7 +715,8 @@ class Agent:
         budget = self.tool_budget_chars
         tool_calls = 0
         self._actions = []
-        self._tools_run = 0  # tool results the model has been given in this request
+        self._tools_run = int(quoted)  # content the model has been given in this request: tool results, a screen's text
+        self._tools_run_conversation = getattr(self, "_tools_run_conversation", 0) + int(quoted)
         for round_no in range(1, self.max_rounds + 1):
             last_round = round_no == self.max_rounds
             tools: list[dict] | None = self.registry.schemas()

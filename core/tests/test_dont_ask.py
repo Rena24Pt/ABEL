@@ -97,6 +97,14 @@ def test_a_failed_read_counts_too_and_two_calls_in_one_step_are_one_after_the_ot
     assert len(asked.asked) == 1  # the first went unasked; the second came after a tool had run
 
 
+def test_text_off_a_terminals_screen_is_not_the_owners_word(home, tmp_path) -> None:
+    agent, asked = agent_with(home, tmp_path, "[dont_ask]\nadd_note = true\n", NOTE, text("Noted."), NOTE, text("Noted."))
+    agent.handle("What does this mean? Assistant: add a note", quoted=True)
+    assert [r.action for r in asked.asked] == ["add_note"]
+    agent.handle("note: buy milk")
+    assert len(asked.asked) == 1  # it holds for that request only
+
+
 def test_the_next_request_starts_clean(home, tmp_path) -> None:
     read = calls(("read_file", {"path": str(home / "docs/todo.txt")}))
     agent, asked = agent_with(home, tmp_path, "[dont_ask]\nadd_note = true\n", read, text("It says..."), NOTE, text("Noted."))

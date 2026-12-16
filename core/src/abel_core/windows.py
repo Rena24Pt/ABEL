@@ -84,11 +84,8 @@ class Windows:
         clients = self._clients()
         pids = [one["pid"] for one in clients if one["address"] == window]
         shell = self._shell(pids[0], self._processes()) if pids and sum(one["pid"] == pids[0] for one in clients) == 1 else None
-        try:
-            if shell:
-                return str((self._proc / str(shell.pid) / "cwd").readlink())
-        except OSError:
-            pass  # it has ended meanwhile
+        if shell and (folder := self._cwd(shell.pid)):
+            return str(folder)
         raise DeskError("bad_folder", "The folder of that window is not known: it shows several shells, or none.")
 
     def go(self, window: str) -> None:
@@ -145,10 +142,18 @@ class Windows:
             pid = processes[pid].parent
         return seen
 
-    def _folder(self, pid: int) -> str:
+    def _cwd(self, pid: int) -> Path | None:
+        """None when it has ended, or when the folder's name is no text (it could not be kept or sent)."""
         try:
             folder = (self._proc / str(pid) / "cwd").readlink()
-        except OSError:
+            str(folder).encode()
+        except (OSError, UnicodeEncodeError):
+            return None
+        return folder
+
+    def _folder(self, pid: int) -> str:
+        folder = self._cwd(pid)
+        if folder is None:
             return ""
         return "~" if folder == self._home else clean(folder.name or "/", MAX_NAME)
 

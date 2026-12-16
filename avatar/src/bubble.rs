@@ -17,6 +17,9 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use crate::protocol;
 
+/// A question can be answered yes only after this: a double click on the one before must not reach it.
+pub const YES_AFTER: Duration = Duration::from_millis(400);
+
 /// The bubble's width in pixels.
 pub const WIDTH: i32 = 344;
 /// How much of a text it shows; the rest is in the chat.
@@ -310,6 +313,15 @@ impl Bubble {
             set(&self.details, Some(lines.join("\n")).filter(|lines| !lines.is_empty()));
             let Some(id) = say.ask_id else { return self.hide() }; // a question nobody could be told the answer to
             self.buttons.set_visible(true);
+            if let Some(yes) = self.buttons.last_child() {
+                yes.set_sensitive(false);
+                let (weak, asked) = (Rc::downgrade(self), id.clone());
+                glib::timeout_add_local_once(YES_AFTER, move || {
+                    if weak.upgrade().is_some_and(|bubble| bubble.asking.borrow().as_ref() == Some(&asked)) {
+                        yes.set_sensitive(true);
+                    }
+                });
+            }
             self.asking.replace(Some(id));
             self.window.present();
             self.take_clicks(true);

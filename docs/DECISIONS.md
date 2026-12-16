@@ -882,3 +882,8 @@ while a window watches the desk, nothing measurable while none does.
 Measured on one core, 10 to 20 seconds each: the window open with one idle shell 0.8%, empty with her large figure 1.5%, the overlay alone 1.1%,
 hidden 0; a key every 50 ms 1.0%, a full screen redrawn ten times a second 1.4%, a flood of output 27% with a longest wait of 20 ms.
 Private memory 19 MB, against 14 hidden.
+
+A security review before the push (2026-12-16) changed four things. Text sent with "Ask ABEL about this" is marked `quoted`, and the "don't ask" list
+does not hold for that request: a program wrote it, not the owner. (Text pasted by hand is not marked: it cannot be told from typing.) Yes on a
+question works only 0.4 s after it appears, so a double click cannot answer the next one. A program's name is cut at 60 characters. A folder whose
+name is not valid text no longer stops the list of other windows.

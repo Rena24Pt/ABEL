@@ -525,6 +525,9 @@ pub enum ToCore {
         /// Said aloud and heard by the voice service, not typed: the answer may be spoken too.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         spoken: bool,
+        /// It holds text off a terminal's screen, which is not the user's own words.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        quoted: bool,
     },
     ConfirmResponse { id: String, approved: bool },
     Reset,
@@ -722,7 +725,7 @@ pub fn typed(input: &str) -> Typed {
         // Typed commands ask for their menu: one that still needs a choice comes back as choices.
         return Typed::Send(ToCore::Command { text: text.to_string(), menus: true });
     }
-    Typed::Send(ToCore::UserMessage { text: text.to_string(), spoken: false })
+    Typed::Send(ToCore::UserMessage { text: text.to_string(), spoken: false, quoted: false })
 }
 
 #[cfg(test)]
@@ -962,9 +965,10 @@ mod tests {
 
     #[test]
     fn messages_to_the_core_are_single_lines_in_the_protocols_shape() {
-        let aloud = ToCore::UserMessage { text: "hello".into(), spoken: true }.line();
+        let aloud = ToCore::UserMessage { text: "hello".into(), spoken: true, quoted: false }.line();
         assert_eq!(aloud, "{\"type\":\"user_message\",\"text\":\"hello\",\"spoken\":true}\n");
-        let said = ToCore::UserMessage { text: "two\nlines \"quoted\"".into(), spoken: false }.line();
+        let said = ToCore::UserMessage { text: "two\nlines \"quoted\"".into(), spoken: false, quoted: false }.line();
+        assert!(ToCore::UserMessage { text: "x".into(), spoken: false, quoted: true }.line().contains("\"quoted\":true"));
         assert!(!said.contains("spoken")); // typed: the field is simply not there
         assert_eq!(said, "{\"type\":\"user_message\",\"text\":\"two\\nlines \\\"quoted\\\"\"}\n");
         assert_eq!(said.matches('\n').count(), 1);
@@ -1013,7 +1017,7 @@ mod tests {
 
     #[test]
     fn typed_text_becomes_a_message_and_commands_are_sent_as_commands() {
-        assert_eq!(typed("  where is my config?  "), Typed::Send(ToCore::UserMessage { text: "where is my config?".into(), spoken: false }));
+        assert_eq!(typed("  where is my config?  "), Typed::Send(ToCore::UserMessage { text: "where is my config?".into(), spoken: false, quoted: false }));
         assert_eq!(typed("   "), Typed::Nothing);
         assert_eq!(typed("/reset"), Typed::Send(ToCore::Reset));
         assert_eq!(typed("/clear"), Typed::Send(ToCore::Reset));

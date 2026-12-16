@@ -52,6 +52,7 @@ def block(blocks, title):
 
 
 def test_clean_makes_one_plain_cut_line() -> None:
+    assert pages.clean("lab\udcff") == "lab"  # a file name that is no text: JSON the avatar could not read
     assert pages.clean("a\x1b[31mb\nc\t d") == "a[31mb c d"
     assert pages.clean("x" * 1000) == "x" * 299 + "…"
     assert pages.clean(None) == "" and pages.clean(12) == "12"

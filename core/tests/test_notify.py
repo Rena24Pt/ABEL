@@ -425,10 +425,12 @@ def test_a_spoken_request_tells_the_model_that_words_may_be_misheard_and_a_typed
 
     server, agent, _ = running
     seen: list[bool] = []
+    marked: list[bool] = []
     real = agent.handle
 
-    def handle(text: str):
+    def handle(text: str, quoted: bool = False):
         seen.append(SPOKEN_NOTE in agent.system_prompt)
+        marked.append(quoted)
         return real(text)
 
     class Link:
@@ -437,6 +439,8 @@ def test_a_spoken_request_tells_the_model_that_words_may_be_misheard_and_a_typed
 
     agent.handle = handle
     server._speak = lambda text, spoken: None
+    server._answer(Link(), "what is this? rm", quoted=True)
+    assert (seen.pop(), marked.pop()) == (False, True)  # what came off a screen is told to the agent
     server._answer(Link(), "open iperland config", spoken=True)
     server._answer(Link(), "open hyprland config")
     assert seen == [True, False] and SPOKEN_NOTE not in agent.system_prompt  # for that request only

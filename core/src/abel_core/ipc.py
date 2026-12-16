@@ -115,6 +115,7 @@ class _UserMessage(_Strict):
     type: Literal["user_message"]
     text: str = Field(min_length=1, max_length=MAX_TEXT_CHARS)
     spoken: bool = False  # said aloud (heard by the voice service): the answer may be said aloud too
+    quoted: bool = False  # it holds text off a terminal's screen: not the user's own words
 
 
 class _ConfirmResponse(_Strict):
@@ -899,7 +900,7 @@ class IpcServer:
             elif isinstance(message, _Command):
                 self._command(link, message.text.strip(), menus=message.menus)
             else:
-                self._answer(link, message.text, spoken=message.spoken)
+                self._answer(link, message.text, spoken=message.spoken, quoted=message.quoted)
             self._tell_brain(link)  # a command may have changed the brain: her colour follows
             if self.agent.chat_stopped:
                 # Saving a chat had to stop (the file of saved chats failed): said once, and the talk goes on.
@@ -1784,7 +1785,7 @@ class IpcServer:
                                reply.request_id, None, actions=reply.actions, face="tired")  # fmt: skip
         self._send_reply(link, reply)
 
-    def _answer(self, link: _Link, text: str, spoken: bool = False) -> None:
+    def _answer(self, link: _Link, text: str, spoken: bool = False, quoted: bool = False) -> None:
         chat_stand_in = self._before_rest is not None  # resting, but thinking with the rest brain meanwhile
         if self.agent.rest.active and not chat_stand_in:
             return self._answer_resting(link, text, spoken)
@@ -1801,7 +1802,7 @@ class IpcServer:
             # Nothing of it is kept on this side.
             self.agent.on_step = lambda step: link.send({"type": "step", **step})
             try:
-                reply = self.agent.handle(text)
+                reply = self.agent.handle(text, quoted=quoted)
             finally:
                 self._spoken_now = False
                 self.agent.on_step = None

@@ -40,7 +40,7 @@ reached.
 
 | Message | Fields | Meaning |
 |---|---|---|
-| `user_message` | `text` (1 to 4000 characters) | what the user typed |
+| `user_message` | `text` (1 to 4000 characters), `spoken` and `quoted` (true or false; may be left out: false) | what the user typed. With `quoted` true it holds text off a terminal's screen: "don't ask" settings do not hold for that request |
 | `confirm_response` | `id`, `approved` | the answer to the open `confirm_request` |
 | `reset` | | forget the conversation |
 | `command` | `text` (1 to 4000 characters, starts with `/`), `menus` (true or false; may be left out: false) | one of ABEL's own commands; the core runs it and never shows it to a model. With `menus` true, a command that still needs a choice is answered with `menu` and not run |

@@ -149,6 +149,13 @@ def test_an_answer_that_cannot_be_read_is_no_answer(tmux, monkeypatch):
     assert tmux.panes() is None
 
 
+def test_a_program_cannot_give_itself_an_endless_name(tmux, monkeypatch):
+    line = "abel-t1\t0\t\t1\t" + "x" * 100_000 + "\n"
+    monkeypatch.setattr(Tmux, "_run", lambda *a, **k: subprocess.CompletedProcess([], 0, line, ""))
+    (pane,) = tmux.panes()
+    assert len(pane.program) == 60
+
+
 def test_attaching_never_starts_a_server(tmux):
     tmux.socket.parent.mkdir()
     done = subprocess.run(tmux.argv("attach-session", "-t", "=abel-t1"), capture_output=True, text=True, timeout=5)
