@@ -17,6 +17,8 @@
 
 mod bubble;
 mod chat;
+mod desk;
+mod desk_link;
 mod figures;
 mod hypr;
 mod listen;
@@ -37,7 +39,10 @@ mod lesson;
 mod map;
 mod map_view;
 mod teach;
+mod terminal_rules;
+mod terminal_view;
 mod text;
+mod wire;
 
 use std::cell::{Cell, RefCell};
 use std::process::ExitCode;

@@ -59,7 +59,7 @@ jobs:
     container: archlinux:latest
     steps:
       - name: Install Rust and GTK
-        run: pacman -Syu --noconfirm --needed git rust gcc pkgconf gtk4 gtk4-layer-shell
+        run: pacman -Syu --noconfirm --needed git rust gcc pkgconf gtk4 gtk4-layer-shell vte4
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

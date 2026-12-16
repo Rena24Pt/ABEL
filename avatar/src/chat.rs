@@ -33,6 +33,7 @@ use crate::pages::{self, Tab};
 use crate::panel;
 use crate::picker::{self, Picker};
 use crate::protocol::{self, FromCore, Suggestion, ToCore, Typed};
+use crate::wire::socket_path;
 
 const MAX_ENTRIES: usize = 60;
 /// The sound starts a moment after it is asked for: typing waits this long so that they begin together.
@@ -461,11 +462,6 @@ pub struct Chat {
 
 /// How long the line that tells of a saved change stays, with its Undo.
 const SAVED_LINE_S: u64 = 6;
-
-fn socket_path() -> Option<PathBuf> {
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|p| p.is_absolute())?;
-    Some(runtime.join("abel.sock"))
-}
 
 /// About how many characters fit on a line of a box this wide.
 fn chars_for(width: i32) -> i32 {
