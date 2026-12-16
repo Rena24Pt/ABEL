@@ -1,0 +1,155 @@
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from abel_core.desk_store import DeskError
+from abel_core.worktrees import MAX_FILES, Worktrees
+
+
+def git(folder, *args):
+    Path(folder).mkdir(exist_ok=True)
+    done = subprocess.run(["git", "-C", str(folder), "-c", "core.hooksPath=/dev/null", "-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false", *args],
+                          capture_output=True, text=True, check=True)  # fmt: skip
+    return done.stdout.strip()
+
+
+def commit(folder):
+    git(folder, "add", "-A")
+    git(folder, "commit", "-q", "-m", "more")
+
+
+@pytest.fixture
+def repo(tmp_path):
+    folder = tmp_path / "repo"
+    git(folder, "init", "-q", "-b", "main")
+    (folder / "a").write_text("one\n")
+    (folder / ".gitignore").write_text("AGENTS.md\nbuild/\n.claude\n")
+    commit(folder)
+    return folder
+
+
+@pytest.fixture
+def trees(tmp_path):
+    return Worktrees(tmp_path / "state" / "worktrees")
+
+
+def refused(code, work, *args):
+    with pytest.raises(DeskError) as e:
+        work(*args)
+    assert e.value.code == code
+    return str(e.value)
+
+
+def told(found):
+    return [(one.path, one.added, one.removed, one.new) for one in found]
+
+
+def test_a_branch_of_its_own(trees, repo):
+    folder, branch, since = trees.make(str(repo), "Packet Lab", "Codex 1")
+    assert branch == "abel/packet-lab-codex-1" and since == git(repo, "rev-parse", "HEAD")
+    assert (Path(folder) / "a").read_text() == "one\n" and git(folder, "branch", "--show-current") == branch
+    assert Path(folder).parent.stat().st_mode & 0o777 == 0o700
+    again = trees.make(str(repo), "Packet Lab", "Codex 1")
+    assert again[1] == "abel/packet-lab-codex-1-2" and again[0] != folder
+
+
+@pytest.mark.parametrize(("project", "title", "branch"), [("--x; rm", "../..", "abel/x-rm"), ("日本", "語", "abel/agent"), ("a" * 80, "b" * 80, None)])
+def test_a_name_is_made_of_plain_letters(trees, repo, project, title, branch):
+    made = trees.make(str(repo), project, title)[1]
+    assert made == branch if branch else len(made) <= 45
+
+
+def test_the_repositorys_hooks_do_not_run(trees, repo, tmp_path):
+    hook = repo / ".git" / "hooks" / "post-checkout"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text(f"#!/bin/sh\ntouch {tmp_path}/ran\n")
+    hook.chmod(0o755)
+    git(repo, "config", "core.hooksPath", str(hook.parent))  # this repository's own, whatever the machine's is
+    trees.make(str(repo), "p", "a")
+    assert not (tmp_path / "ran").exists()
+
+
+def test_what_a_worktree_will_not_have(trees, repo):
+    (repo / "AGENTS.md").write_text("x")
+    (repo / ".claude").mkdir()
+    (repo / ".claude" / "settings.json").write_text("{}")
+    (repo / "build").mkdir()
+    (repo / "build" / "AGENTS.md").write_text("x")  # not one that is read here
+    (repo / "new.txt").write_text("x")
+    ground = trees.ground(str(repo))
+    assert (ground.repo, ground.branch, ground.missing, ground.unsaved) == (str(repo), "main", ("AGENTS.md", ".claude"), 1)
+
+
+def test_no_repository_no_commit_and_no_branch(trees, repo, tmp_path):
+    (tmp_path / "plain").mkdir()
+    assert trees.ground(str(tmp_path / "plain")).repo is None
+    git(tmp_path / "empty", "init", "-q")
+    assert trees.ground(str(tmp_path / "empty")).commit == ""
+    refused("no_commit", trees.make, str(tmp_path / "empty"), "p", "a")
+    refused("no_commit", trees.make, str(tmp_path / "plain"), "p", "a")
+    git(repo, "checkout", "-q", "--detach")
+    assert trees.ground(str(repo)).branch == "" and trees.make(str(repo), "p", "a")[1] == "abel/p-a"
+
+
+def test_a_project_inside_a_repository_starts_in_the_same_place(trees, repo):
+    (repo / "web").mkdir()
+    (repo / "web" / "b").write_text("b\n")
+    commit(repo)
+    folder, _, since = trees.make(str(repo / "web"), "web", "a")
+    assert folder.endswith("/web") and (Path(folder) / "b").exists()
+    (Path(folder) / ".." / "a").write_text("two\n")
+    assert told(trees.changed(folder, since)[0]) == [("a", 1, 1, False)]
+    git(folder, "checkout", "-q", "--", "../a")
+    trees.remove(folder, str(repo))
+    assert not Path(folder).exists()
+
+
+def test_changes_committed_or_not_and_new_files(trees, repo):
+    folder, _, since = trees.make(str(repo), "p", "a")
+    with open(f"{folder}/a", "a") as file:
+        file.write("two\n")
+    commit(folder)
+    with open(f"{folder}/a", "a") as file:
+        file.write("three\n")
+    Path(folder, "new.txt").write_text("x")
+    Path(folder, "pic").write_bytes(b"\0\1")
+    git(folder, "add", "pic")
+    found, count = trees.changed(folder, since)
+    assert told(found) == [("a", 2, 0, False), ("new.txt", None, None, True), ("pic", None, None, False)] and count == 3
+
+
+def test_a_name_with_a_line_break_is_one_line(trees, repo):
+    folder, _, since = trees.make(str(repo), "p", "a")
+    Path(folder, "x\ny").write_text("x")
+    Path(folder, os.fsdecode(b"z\xff")).write_text("x")
+    assert [one.path for one in trees.changed(folder, since)[0]] == ["x y", "z�"]
+
+
+def test_many_files_are_counted_and_cut(trees, repo):
+    folder, _, since = trees.make(str(repo), "p", "a")
+    for n in range(MAX_FILES + 100):
+        Path(folder, f"f{n}").write_text("x")
+    found, count = trees.changed(folder, since)
+    assert (len(found), count) == (MAX_FILES, MAX_FILES + 100)
+
+
+def test_unsaved_work_is_never_thrown_away(trees, repo):
+    folder, branch, _ = trees.make(str(repo), "p", "a")
+    Path(folder, "new.txt").write_text("x")
+    refused("unsaved", trees.remove, folder, str(repo))
+    assert Path(folder, "new.txt").exists()
+    commit(folder)
+    trees.remove(folder, str(repo))
+    assert not Path(folder).exists() and branch.removeprefix("abel/") in git(repo, "branch", "--list", "abel/*")
+
+
+def test_only_a_folder_made_here_is_removed(trees, repo, tmp_path):
+    git(repo, "worktree", "add", "-q", "-b", "mine", str(tmp_path / "mine"))
+    refused("bad_folder", trees.remove, str(tmp_path / "mine"), str(repo))
+    assert (tmp_path / "mine" / "a").exists()
+
+
+def test_a_commit_that_is_no_commit_is_never_an_option(trees, repo):
+    refused("git", trees.changed, str(repo), "--output=/tmp/x")

@@ -1,0 +1,126 @@
+"""An agent's own branch and folder (a git worktree), and what it changed there.
+
+A worktree is not a sandbox: it keeps an agent's changes apart from the owner's, nothing more. None is
+ever removed by itself, and never by force: git refuses while there is work in it that is not committed.
+A repository's hooks do not run for what is done here: nobody asked for them.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+from abel_core.desk_store import DeskError
+from abel_core.pages import clean
+from abel_core.tmux import plain_env
+
+MAX_FILES = 300
+INSTRUCTIONS = ("AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", "GEMINI.md", ".claude", ".codex", ".env")
+QUICK_S, SLOW_S = 10.0, 60.0  # slow: every file of the repository is written
+_COMMIT = re.compile(r"[0-9a-f]{40,64}")
+
+
+@dataclass(frozen=True)
+class Ground:
+    """What a folder offers an agent."""
+
+    repo: str | None  # its top folder; None: not a repository
+    branch: str  # what a new branch starts from; "" when none is checked out
+    commit: str  # "" without a commit: no worktree can be made
+    missing: tuple[str, ...]  # instruction files git ignores here: a worktree will not have them
+    unsaved: int  # changes that are not committed: a worktree starts without them
+
+
+@dataclass(frozen=True)
+class Changed:
+    path: str
+    added: int | None  # lines; None when it is not text, or new
+    removed: int | None
+    new: bool  # git does not know it yet
+
+
+def _git(folder: str, *args: str, wait: float = QUICK_S) -> tuple[int, str]:
+    env = {key: value for key, value in plain_env().items() if not key.startswith("GIT_")}
+    env |= {"GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0", "LC_ALL": "C.UTF-8"}
+    hardened = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.quotepath=false")
+    try:
+        done = subprocess.run(["git", "-C", folder, *hardened, *args], capture_output=True, stdin=subprocess.DEVNULL, timeout=wait, env=env, check=False)
+    except subprocess.TimeoutExpired:
+        raise DeskError("git", "git took too long and was stopped.") from None
+    except OSError:
+        raise DeskError("git", "git could not be started.") from None
+    return done.returncode, done.stdout.decode("utf-8", "replace")
+
+
+def _ask(folder: str, *args: str) -> str:
+    """Its answer, or "" when it has none."""
+    code, out = _git(folder, *args)
+    return out.removesuffix("\n") if code == 0 else ""
+
+
+def _slug(text: str, limit: int) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:limit].strip("-")
+
+
+class Worktrees:
+    def __init__(self, base: Path) -> None:
+        self.base = Path(base)
+
+    def ground(self, folder: str) -> Ground:
+        repo = _ask(folder, "rev-parse", "--show-toplevel")
+        if not repo:
+            return Ground(None, "", "", (), 0)
+        ignored = _ask(repo, "ls-files", "-oi", "--exclude-standard", "--directory", "-z").split("\0")
+        places = {"", os.path.relpath(os.path.realpath(folder), os.path.realpath(repo)).removeprefix(".")}
+        names = {os.path.basename(path.rstrip("/")) for path in ignored if os.path.dirname(path.rstrip("/")) in places}
+        unsaved = _ask(repo, "status", "--porcelain", "--no-renames", "-z")
+        return Ground(repo, _ask(repo, "branch", "--show-current"), _ask(repo, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"),
+                      tuple(name for name in INSTRUCTIONS if name in names), unsaved.count("\0"))  # fmt: skip
+
+    def make(self, folder: str, project: str, title: str) -> tuple[str, str, str]:
+        """A new branch in a folder of its own: where to work in it, the branch, and the commit it began at."""
+        ground = self.ground(folder)
+        if not ground.repo or not ground.commit:
+            raise DeskError("no_commit", "A branch of its own needs a git repository with at least one commit.")
+        self.base.mkdir(parents=True, exist_ok=True, mode=0o700)
+        stem = "-".join(filter(None, (_slug(project, 20), _slug(title, 18)))) or "agent"
+        for n in range(1, 100):
+            name = stem if n == 1 else f"{stem}-{n}"
+            if not (self.base / name).exists() and _git(ground.repo, "show-ref", "--verify", "--quiet", f"refs/heads/abel/{name}")[0]:
+                break
+        else:
+            raise DeskError("git", "There are too many branches of that name already.")
+        place = self.base / name
+        code, _ = _git(ground.repo, "worktree", "add", "-q", "-b", f"abel/{name}", str(place), ground.commit, wait=SLOW_S)
+        if code:
+            raise DeskError("git", "git could not make the branch and its folder.")
+        inside = place / os.path.relpath(os.path.realpath(folder), os.path.realpath(ground.repo))
+        return str(inside.resolve() if inside.is_dir() else place), f"abel/{name}", ground.commit
+
+    def remove(self, worktree: str, repo: str) -> None:
+        top = _ask(worktree, "rev-parse", "--show-toplevel") if os.path.isdir(worktree) else ""
+        if not top or Path(top).resolve().parent != self.base.resolve():
+            raise DeskError("bad_folder", "That is not a folder made for an agent, or it is gone already.")
+        if _ask(top, "status", "--porcelain"):
+            raise DeskError("unsaved", "There are changes in it that are not committed. Commit them, or throw them away yourself, first.")
+        if _git(repo, "worktree", "remove", top, wait=SLOW_S)[0]:
+            raise DeskError("git", "git did not remove the folder.")
+
+    def changed(self, worktree: str, since: str) -> tuple[list[Changed], int]:
+        """What is different from the commit it began at, committed or not: at most MAX_FILES, and how many there are."""
+        if not _COMMIT.fullmatch(since):
+            raise DeskError("git", "It is not known what this agent began with.")
+        top = _ask(worktree, "rev-parse", "--show-toplevel") if os.path.isdir(worktree) else ""
+        code, lines = _git(top, "diff", "--numstat", "--no-renames", "--no-ext-diff", "--no-textconv", "-z", since, "--") if top else (1, "")
+        if code:
+            raise DeskError("git", "git could not say what changed there.")
+        found = []
+        for line in filter(None, lines.split("\0")):
+            added, removed, path = line.split("\t", 2)
+            found.append(Changed(clean(path), int(added) if added.isdigit() else None, int(removed) if removed.isdigit() else None, False))
+        new = _ask(top, "ls-files", "-o", "--exclude-standard", "-z").split("\0")
+        found += [Changed(clean(path), None, None, True) for path in new if path]
+        return sorted(found, key=lambda one: one.path)[:MAX_FILES], len(found)
