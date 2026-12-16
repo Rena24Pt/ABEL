@@ -80,8 +80,8 @@ class Tmux:
         # -u: without a UTF-8 locale tmux prints a tab as "_". -N: only ensure() starts a server, in its own unit.
         return ["tmux", "-u", "-N", "-S", str(self.socket), "-f", str(CONF), *arguments]
 
-    def _run(self, *arguments: str, cwd: str | None = None) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(self.argv(*arguments), capture_output=True, text=True, errors="replace", timeout=ANSWER_S, env=plain_env(), cwd=cwd, check=False)
+    def _run(self, *arguments: str, cwd: str | None = None, given: str = "") -> subprocess.CompletedProcess[str]:
+        return subprocess.run(self.argv(*arguments), capture_output=True, text=True, errors="replace", timeout=ANSWER_S, env=plain_env(), cwd=cwd, input=given, check=False)
 
     def ensure(self) -> None:
         """Start the server unless it is there."""
@@ -144,3 +144,32 @@ class Tmux:
             self._run("kill-session", "-t", f"=abel-{name}")  # one that is gone already: an error we do not mind
         except (OSError, subprocess.SubprocessError):
             raise DeskError("no_tmux", "The terminals' server (tmux) did not answer.") from None
+
+    # --- a text for a program -------------------------------------------------------------------
+
+    def _asked(self, *arguments: str, given: str = "") -> str | None:
+        """What tmux answered; None when it did not do it."""
+        try:
+            done = self._run(*arguments, given=given)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return done.stdout.strip() if done.returncode == 0 else None
+
+    def takes_a_block(self, name: str) -> bool:
+        """It lives, shows its end (nobody scrolls in it), and takes a pasted text as one block: else each line would be sent by itself."""
+        return self._asked("display-message", "-p", "-t", target(name), "#{bracket_paste_flag} #{pane_in_mode} #{pane_dead}") == "1 0 0"
+
+    def paste(self, name: str, text: str) -> None:
+        """The text as one block, without a key after it. It is given on tmux's input: no process list shows it."""
+        buffer = f"abel-{name}"
+        if self._asked("load-buffer", "-b", buffer, "-", ";", "paste-buffer", "-p", "-r", "-d", "-b", buffer, "-t", target(name), given=text) is None:
+            self._asked("delete-buffer", "-b", buffer)
+            raise DeskError("no_tmux", "The text could not be put into the terminal. Look at its line before you try again.")
+
+    def enter(self, name: str) -> bool:
+        return self._asked("send-keys", "-t", target(name), "Enter") is not None
+
+    def typed_outside(self, name: str) -> float:
+        """When somebody last typed in it in a terminal of their own; 0 when none shows it."""
+        told = self._asked("list-clients", "-t", f"=abel-{name}", "-F", "#{client_control_mode} #{client_activity}") or ""
+        return max((float(line[2:]) for line in told.split("\n") if line.startswith("0 ") and line[2:].isdigit()), default=0.0)

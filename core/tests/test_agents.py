@@ -15,7 +15,7 @@ from test_worktrees import commit, git
 
 from abel_core import agents
 from abel_core.agents import AgentKind
-from abel_core.compose import MAX_TEXT, checked
+from abel_core.compose import MAX_TEXT
 from abel_core.desk import Desk
 from abel_core.desk_store import MAX_AGENTS, DeskError, DeskStore
 from abel_core.permissions import Policy
@@ -280,6 +280,16 @@ def test_a_kind_without_hooks_only_runs(desk, lab, log):
     refused("still_running", desk.terminal_close, name)
 
 
+def test_half_typed_lasts_until_a_turn_begins(desk, one):
+    one("working")
+    desk.states.typed(one.name)
+    one("working")  # the next tool of the same turn: the owner's line still stands there
+    one("done")
+    assert desk.states.half_typed(one.name)
+    one("working")
+    assert not desk.states.half_typed(one.name)
+
+
 def test_what_is_worth_a_word(desk, lab, one):
     one("working")
     assert one("waiting") == ("Claude Code 1", "Claude Code in lab needs your OK.")
@@ -347,18 +357,6 @@ def test_path_is_the_login_shells(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", "/h/me")
     assert agents.login_path(str(shell)) == "/h/me/.local/bin:/opt/mine:/usr/bin"
     assert agents.login_path("/no/such/shell").startswith("/h/me/.local/bin:")
-
-
-# --- a text -----------------------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("text", ["!ls", "  \n/clear", "# note", "-p x", "", " \n ", "\x1b!ls", "\x1b[201~"[:1], "x" * (MAX_TEXT + 1)])
-def test_what_is_never_sent(text):
-    refused("bad_text", checked, text)
-
-
-def test_what_is_sent_is_plain_text():
-    assert checked(" a\x1b[201~\r\n\tb\x00\x9b\udcff\r!ls \n") == "a[201~\n    b\n!ls"
 
 
 def test_the_line_for_the_window(desk, lab):

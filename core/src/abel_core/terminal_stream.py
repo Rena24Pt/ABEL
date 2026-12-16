@@ -7,7 +7,7 @@ window that takes nothing at all is given up after SEND_S: tmux may hold the pro
 
 Down: ``{"out": BASE64}``, ``{"gap": true}`` (output was skipped; a whole screen follows), ``{"end": CODE}``.
 Up: ``{"in": BASE64}``, ``{"size": [COLUMNS, ROWS]}``. Anything else ends the stream. The screen and the keys
-are passed on and forgotten: only how many bytes were typed is told.
+are passed on and forgotten: the desk counts the bytes, and notes that something was typed.
 """
 
 from __future__ import annotations
@@ -88,7 +88,7 @@ def asked(line: bytes) -> bytes | tuple[int, int] | None:
 
 
 class TerminalStream:
-    def __init__(self, tmux: Tmux, name: str, line: Line, size: tuple[int, int], typed: Callable[[int], None]) -> None:
+    def __init__(self, tmux: Tmux, name: str, line: Line, size: tuple[int, int], typed: Callable[[bytes], None]) -> None:
         self._tmux, self._target, self._line, self._size, self._typed = tmux, target(name), line, size, typed
         self._name = name
         self._writing = threading.Lock()
@@ -113,7 +113,7 @@ class TerminalStream:
                 if what is None:
                     break
                 if isinstance(what, bytes):
-                    self._typed(len(what))
+                    self._typed(what)
                     for at in range(0, len(what), KEYS):
                         self._tell(f"send-keys -t '{self._target}' -H {what[at:at + KEYS].hex(' ')}")
                 else:

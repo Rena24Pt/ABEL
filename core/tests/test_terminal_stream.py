@@ -64,7 +64,7 @@ def opened(tmux, tmp_path):
         if before:
             before()
         ours, theirs = socket.socketpair()
-        typed: list[int] = []
+        typed: list[bytes] = []
         stream = TerminalStream(tmux, "t1", Line(ours), size, typed.append)
         thread = threading.Thread(target=stream.run, daemon=True)
         thread.start()
@@ -86,7 +86,7 @@ def test_what_is_typed_comes_back(opened):
     window = opened()
     window.type("echo h''i\r")
     wait_for(lambda: b"\rhi\r" in window.text)
-    assert sum(window.typed) == len("echo h''i\r")
+    assert b"".join(window.typed) == b"echo h''i\r"
 
 
 def test_the_first_thing_sent_is_the_screen_as_it_is(opened, tmux, tmp_path):

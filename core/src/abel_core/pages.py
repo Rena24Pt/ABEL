@@ -36,6 +36,7 @@ _LOG_FIELDS = {
     "cloud_step": ("tool", "outcome"),
     "project_new": ("project",), "project_forget": ("project",),
     "terminal_start": ("terminal", "kind"), "terminal_end": ("terminal", "code"), "terminal_typed": ("terminal", "bytes"),
+    "compose_send": ("terminal", "chars", "helped", "sent"), "compose_improve": ("chars",), "worktree_remove": ("terminal",),
     "confirm_request": ("tool", "action", "level"),
     "confirm_response": ("approved",),
     "setting_changed": ("field", "asked"),
@@ -883,7 +884,8 @@ def _direct(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
 
 
 _DESK_WORDS = {"project_new": "Project added", "project_forget": "Project forgotten", "terminal_start": "Terminal started",
-               "terminal_end": "Terminal ended", "terminal_typed": "You typed in a terminal"}  # fmt: skip
+               "terminal_end": "Terminal ended", "terminal_typed": "You typed in a terminal",
+               "compose_send": "You sent a text to an agent", "compose_improve": "Improved a text of yours", "worktree_remove": "An agent's folder removed"}  # fmt: skip
 _LOG_MARKS = {"tool_call": "green", "cloud_run": "blue", "cloud_step": "blue", "confirm_request": "white", "confirm_response": "white",
               "setting_changed": "violet", "setting_refused": "violet", "memory_add": "green", "memory_forget": "green"}  # fmt: skip
 
@@ -903,7 +905,7 @@ _DID = {
 }  # fmt: skip
 _LOG_ICONS = {"confirm_request": "ask", "confirm_response": "ask", "cloud_run": "cloud", "cloud_step": "cloud", "setting_changed": "set", "setting_refused": "set",
               "memory_add": "memory", "memory_forget": "memory", "project_new": "folder", "project_forget": "folder", "terminal_start": "term",
-              "terminal_end": "term", "terminal_typed": "term"}  # fmt: skip
+              "terminal_end": "term", "terminal_typed": "term", "compose_send": "term", "compose_improve": "pen", "worktree_remove": "folder"}  # fmt: skip
 
 
 def _local(event: dict[str, Any]) -> datetime | None:

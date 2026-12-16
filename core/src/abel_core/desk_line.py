@@ -99,6 +99,25 @@ class WindowGo(_Strict):
     window: str = Field(max_length=20)
 
 
+class ComposeSend(_Strict):
+    type: Literal["compose_send"]
+    terminal: str = _TERMINAL
+    text: str = Field(max_length=20000)
+    sure: bool = False
+    helped: bool = False
+
+
+class ComposeImprove(_Strict):
+    type: Literal["compose_improve"]
+    terminal: str = _TERMINAL
+    n: int = Field(ge=0, le=2**31)
+    text: str = Field(max_length=20000)
+
+
+class ComposeStop(_Strict):
+    type: Literal["compose_stop"]
+
+
 class StreamOpen(_Strict):
     type: Literal["terminal_stream"]
     terminal: str = _TERMINAL
@@ -110,6 +129,7 @@ _KINDS: dict[str, type[_Strict]] = {
     "desk_get": DeskGet, "desk_watch": DeskWatch, "project_new": ProjectNew, "project_forget": ProjectForget, "terminal_new": TerminalNew,
     "terminal_again": TerminalAct, "terminal_outside": TerminalAct, "terminal_like": TerminalAct, "terminal_folder": TerminalAct, "worktree_remove": TerminalAct, "terminal_move": TerminalMove,
     "agent_card": AgentCard, "agent_start": AgentStart, "terminal_rename": TerminalRename, "terminal_close": TerminalClose,
+    "compose_send": ComposeSend, "compose_improve": ComposeImprove, "compose_stop": ComposeStop,
     "terminal_stream": StreamOpen, "windows_get": WindowsGet, "window_go": WindowGo, "window_here": WindowGo,
 }  # fmt: skip
 
@@ -164,6 +184,7 @@ class DeskLine:
             return  # the window has gone
         finally:
             self._watching(False)
+            self.desk.improver.stop()  # nobody is there to read it
 
     def _send(self, message: dict[str, Any]) -> None:
         with self._sending:
@@ -186,6 +207,15 @@ class DeskLine:
                 return
             if isinstance(asked, AgentCard):
                 self._send(self.desk.agent_card(asked.project))
+                return
+            if isinstance(asked, ComposeSend):
+                self._send(self.desk.compose_send(asked.terminal, asked.text, asked.sure, asked.helped))
+                return
+            if isinstance(asked, ComposeImprove):
+                self.desk.compose_improve(asked.terminal, asked.n, asked.text, self._send)  # answers when it is ready; the line goes on
+                return
+            if isinstance(asked, ComposeStop):
+                self.desk.improver.stop()
                 return
             if isinstance(asked, DeskWatch):
                 self._watching(asked.on)

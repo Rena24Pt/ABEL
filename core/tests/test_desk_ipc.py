@@ -298,6 +298,22 @@ def test_a_report_is_told_at_once(up, desk, monkeypatch):
     assert not desk.watchers
 
 
+def test_the_desk_answers_while_a_text_is_improved(up, desk, tmp_path):
+    import threading
+
+    from fakes import text as says
+
+    go = threading.Event()
+    server, _, _, line = up()
+    server.agent.llm = type("Slow", (), {"chat_long": lambda self, messages, on_piece: go.wait(10) and says("Better.")})()
+    name = shell(line, tmp_path)
+    line.send({"type": "compose_improve", "terminal": name, "n": 4, "text": "rough"})
+    assert line.ask(type="desk_get")["type"] == "desk"
+    go.set()
+    assert line.read() == {"type": "compose_text", "n": 4, "text": "Better.", "problem": ""}
+    assert line.ask(type="compose_send", terminal=name, text="hello")["code"] == "bad_message"  # a shell never gets one
+
+
 def test_no_model_can_reach_the_desk(policy):  # noqa: F811
     from abel_core import commands
     from abel_core.agent import build_registry
@@ -305,7 +321,7 @@ def test_no_model_can_reach_the_desk(policy):  # noqa: F811
     registry = build_registry(policy, assistant=True)
     assert "tmux" not in json.dumps(registry.schemas()).lower()
     names = [*registry.names(), *(name for name, _, _ in commands.COMMANDS)]
-    assert names and not [name for name in names if any(word in name for word in ("term", "desk", "shell", "project", "agent", "worktree"))]
+    assert names and not [name for name in names if any(word in name for word in ("term", "desk", "shell", "project", "agent", "worktree", "compose"))]
 
 
 # --- the owner's other windows -------------------------------------------------------------------

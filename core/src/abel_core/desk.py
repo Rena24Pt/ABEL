@@ -20,7 +20,7 @@ from typing import Any
 from abel_core import agents, fullmode
 from abel_core.agents import AgentKind, States
 from abel_core.audit import AuditLog
-from abel_core.compose import checked
+from abel_core.compose import Improver, checked, is_typing
 from abel_core.desk_store import MAX_AGENTS, DeskError, DeskStore, Project, Terminal
 from abel_core.sessions import Sessions
 from abel_core.terminal_stream import Line, TerminalStream
@@ -52,6 +52,18 @@ def _run(argv: list[str]) -> None:
     subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, env=plain_env())
 
 
+BEFORE_ENTER_S = 0.15  # a question that opens just then is seen
+_NOT_READY = {
+    "starting": "It is starting and may ask you something first. Give it its first prompt in its terminal.",
+    "working": "It is working. Send it when it is done.",
+    "waiting": "It asks you something. Answer it in its terminal.",
+    "error": "It stopped with an error. Look at its terminal first.",
+    "unknown": "What it is doing is not known since ABEL restarted. It tells at its next step.",
+    "running": "It does not report what it is doing, so a text could land in an open question. Type in its terminal.",
+    "ended": "It has ended.",
+}
+
+
 class Desk:
     def __init__(self, store: DeskStore, tmux: Tmux, audit: AuditLog, shell: str | None = None, terminal: Sequence[str] | None = None,
                  run: Callable[[list[str]], None] = _run, kinds: Callable[[], dict[str, AgentKind]] | None = None) -> None:  # fmt: skip
@@ -63,6 +75,7 @@ class Desk:
         self.trees = Worktrees(store.path.parent / "worktrees")
         self._kinds = kinds or (lambda: agents.load(agents.default_path(Path.home())))
         self.host: Callable[[], Any] = lambda: None  # ABEL's agent as it is now, with the owner's rules for folders (set by the server)
+        self.improver = Improver(lambda: self.host(), audit.log)
         self.states = States()
         self._notices = Sessions()  # only for what is worth a word, and in which words
         self.watchers: set[threading.Event] = set()  # set when an agent's state changes: the next look is now
@@ -372,6 +385,34 @@ class Desk:
             self.changed()
         return row.title, say
 
+    def compose_send(self, name: str, text: str, sure: bool = False, helped: bool = False) -> dict[str, Any]:
+        """The owner's button: their text into an agent that waits for its next prompt, and Enter after it. ``sure``: they were
+        told that something may stand in its line. ``helped``: a brain wrote it with them (for the log)."""
+        text = checked(text)
+        with self._lock:
+            self._look()
+            row = self.store.terminal(name)
+            if row.kind != "agent":
+                raise DeskError("bad_message", "A text is sent only to an agent.")
+            before = self.states.of(name)
+            if row.ended is not None or before[0] != "done":
+                raise DeskError("not_ready", _NOT_READY["ended" if row.ended is not None else before[0]])
+            if not self.tmux.takes_a_block(name):
+                raise DeskError("not_ready", "It does not take a text just now. If you scrolled in it in a terminal of your own, go back to its end; else type in it yourself.")
+            typed = self.states.half_typed(name, self.tmux.typed_outside(name))
+            if typed and not sure:
+                raise DeskError("half_typed", "You typed in it since its last turn, so something may stand in its line. Your text would come after it.")
+            self.tmux.paste(name, text)
+            time.sleep(BEFORE_ENTER_S)
+            same = self.states.of(name) == before and self.tmux.takes_a_block(name) and (typed or not self.states.half_typed(name, self.tmux.typed_outside(name)))
+            self.states.typed(name)  # until its next turn begins, the text may still stand there (before Enter: its hook is quick)
+            sent = same and self.tmux.enter(name)
+            self.audit.log("compose_send", terminal=name, chars=len(text), helped=helped, sent=sent)
+        return {"type": "compose_sent", "terminal": name, "sent": sent, "why": "" if sent else "The text stands in its line, not sent: something changed there meanwhile. Look at it first."}
+
+    def compose_improve(self, name: str, number: int, text: str, tell: Callable[[dict[str, Any]], None]) -> None:
+        self.improver.ask(number, text, self._project(self.store.terminal(name).project).name, tell)
+
     def changed(self) -> None:
         for watcher in list(self.watchers):
             watcher.set()
@@ -438,10 +479,12 @@ class Desk:
         self._there(name)
         waiting, last = 0, 0.0
 
-        def typed(count: int) -> None:
+        def typed(keys: bytes) -> None:
             nonlocal waiting, last
-            waiting += count
-            if waiting and (count == 0 or not last or time.monotonic() - last >= TYPED_EVERY_S):
+            if keys and is_typing(keys):
+                self.states.typed(name)
+            waiting += len(keys)
+            if waiting and (not keys or not last or time.monotonic() - last >= TYPED_EVERY_S):
                 self.audit.log("terminal_typed", terminal=name, bytes=waiting)
                 waiting, last = 0, time.monotonic()
 
@@ -455,10 +498,11 @@ class Desk:
         finally:
             with self._lock:
                 self._streams.discard(stream)
-            typed(0)  # what was not told yet
+            typed(b"")  # what was not told yet
 
     def close(self) -> None:
         """End the streams. The terminals go on."""
+        self.improver.stop()
         with self._lock:
             streams = list(self._streams)
         for stream in streams:
