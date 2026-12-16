@@ -1,0 +1,195 @@
+"""What the desk keeps: the owner's projects and their terminals (``desk.db``, beside the courses).
+
+Names, folders, times and the owner's own start commands. Never what is on a screen or what was
+typed. What really runs is tmux's to say (tmux.py); desk.py puts the two together.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import sqlite3
+from collections.abc import Callable
+from contextlib import closing
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+MAX_PROJECTS = 30
+MAX_SHELLS = 24  # that have not ended
+MAX_NAME = 60
+MAX_COMMAND = 1000
+_NAME = re.compile(r"t([1-9][0-9]{0,8})")
+
+_TABLES = (
+    "CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, folder TEXT NOT NULL UNIQUE)",
+    "CREATE TABLE IF NOT EXISTS terminals (id INTEGER PRIMARY KEY AUTOINCREMENT, project INTEGER NOT NULL REFERENCES projects(id), "
+    "kind TEXT NOT NULL, title TEXT NOT NULL, folder TEXT NOT NULL, command TEXT NOT NULL DEFAULT '', started TEXT NOT NULL, "
+    "ended TEXT, code INTEGER)",
+)
+_COLUMNS = "id, project, kind, title, folder, command, started, ended, code"
+
+
+class DeskError(RuntimeError):
+    """``code``: io_error, not_found, bad_text, full, exists, bad_folder, still_running, no_tmux, no_terminal."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+@dataclass(frozen=True)
+class Project:
+    id: int
+    name: str
+    folder: str
+
+
+@dataclass(frozen=True)
+class Terminal:
+    id: int
+    project: int
+    kind: str
+    title: str
+    folder: str
+    command: str  # what the owner had it run; "" for a plain shell
+    started: str
+    ended: str | None
+    code: int | None  # its exit code, when that is known
+
+    @property
+    def name(self) -> str:
+        return f"t{self.id}"
+
+
+def _line(text: str, limit: int, what: str) -> str:
+    if not isinstance(text, str) or not text.isprintable() or len(text.strip()) > limit:
+        raise DeskError("bad_text", f"{what} is one line of plain text, at most {limit} characters.")
+    return text.strip()
+
+
+def _now() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+class DeskStore:
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+
+    def _do(self, work: Callable[[sqlite3.Connection], Any]) -> Any:
+        """Run ``work(db)`` as one transaction that holds the file from its start."""
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            # Created private from the start, never through a link someone left in its place.
+            os.close(os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600))
+            with closing(sqlite3.connect(self.path, timeout=5)) as db:
+                db.execute("PRAGMA secure_delete = ON")
+                db.execute("PRAGMA foreign_keys = ON")
+                for table in _TABLES:
+                    db.execute(table)
+                with db:
+                    db.execute("BEGIN IMMEDIATE")
+                    return work(db)
+        except (OSError, sqlite3.Error):
+            raise DeskError("io_error", "The file of projects could not be read or written.") from None
+
+    # --- projects -----------------------------------------------------------------------------
+
+    def projects(self) -> list[Project]:
+        return self._do(lambda db: [Project(*row) for row in db.execute("SELECT id, name, folder FROM projects ORDER BY name COLLATE NOCASE, id")])
+
+    def project_at(self, folder: str) -> Project | None:
+        return next((project for project in self.projects() if project.folder == folder), None)
+
+    def add_project(self, folder: str, name: str = "") -> Project:
+        own = "".join(c for c in os.path.basename(folder) if c.isprintable()).strip()[:MAX_NAME].strip()
+        name = _line(name, MAX_NAME, "A project's name") or own or "project"
+
+        def work(db: sqlite3.Connection) -> Project:
+            if db.execute("SELECT 1 FROM projects WHERE folder = ?", (folder,)).fetchone():
+                raise DeskError("exists", "That folder is a project already.")
+            if db.execute("SELECT count(*) FROM projects").fetchone()[0] >= MAX_PROJECTS:
+                raise DeskError("full", f"There are {MAX_PROJECTS} projects already: forget one first.")
+            return Project(db.execute("INSERT INTO projects (name, folder) VALUES (?, ?)", (name, folder)).lastrowid, name, folder)
+
+        return self._do(work)
+
+    def forget_project(self, project: int) -> None:
+        def work(db: sqlite3.Connection) -> None:
+            self._project(db, project)
+            if db.execute("SELECT 1 FROM terminals WHERE project = ? AND ended IS NULL", (project,)).fetchone():
+                raise DeskError("still_running", "Close this project's terminals first.")
+            db.execute("DELETE FROM terminals WHERE project = ?", (project,))
+            db.execute("DELETE FROM projects WHERE id = ?", (project,))
+
+        self._do(work)
+
+    @staticmethod
+    def _project(db: sqlite3.Connection, project: int) -> None:
+        if db.execute("SELECT 1 FROM projects WHERE id = ?", (project,)).fetchone() is None:
+            raise DeskError("not_found", "There is no such project.")
+
+    # --- terminals ----------------------------------------------------------------------------
+
+    def terminals(self, project: int | None = None) -> list[Terminal]:
+        found = self._do(lambda db: [Terminal(*row) for row in db.execute(f"SELECT {_COLUMNS} FROM terminals ORDER BY id")])
+        return [terminal for terminal in found if project is None or terminal.project == project]
+
+    @staticmethod
+    def _terminal(db: sqlite3.Connection, name: str) -> Terminal:
+        match = _NAME.fullmatch(name)
+        row = db.execute(f"SELECT {_COLUMNS} FROM terminals WHERE id = ?", (int(match[1]),)).fetchone() if match else None
+        if row is None:
+            raise DeskError("not_found", "There is no such terminal.")
+        return Terminal(*row)
+
+    @staticmethod
+    def _room(db: sqlite3.Connection) -> None:
+        if db.execute("SELECT count(*) FROM terminals WHERE ended IS NULL").fetchone()[0] >= MAX_SHELLS:
+            raise DeskError("full", f"{MAX_SHELLS} terminals run already: close one first.")
+
+    def terminal(self, name: str) -> Terminal:
+        return self._do(lambda db: self._terminal(db, name))
+
+    def add_terminal(self, project: int, title: str, folder: str, command: str = "") -> Terminal:
+        title, command = _line(title, MAX_NAME, "A terminal's name"), _line(command, MAX_COMMAND, "A command")
+
+        def work(db: sqlite3.Connection) -> Terminal:
+            self._project(db, project)
+            self._room(db)
+            taken = {row[0] for row in db.execute("SELECT title FROM terminals WHERE project = ?", (project,))}
+            named = title or next(f"shell {n}" for n in range(1, len(taken) + 2) if f"shell {n}" not in taken)
+            row = db.execute("INSERT INTO terminals (project, kind, title, folder, command, started) VALUES (?, 'shell', ?, ?, ?, ?)",
+                             (project, named, folder, command, _now()))  # fmt: skip
+            return self._terminal(db, f"t{row.lastrowid}")
+
+        return self._do(work)
+
+    def rename(self, name: str, title: str) -> Terminal:
+        title = _line(title, MAX_NAME, "A terminal's name")
+        if not title:
+            raise DeskError("bad_text", "A terminal's name cannot be empty.")
+
+        def work(db: sqlite3.Connection) -> Terminal:
+            db.execute("UPDATE terminals SET title = ? WHERE id = ?", (title, self._terminal(db, name).id))
+            return self._terminal(db, name)
+
+        return self._do(work)
+
+    def ended(self, name: str, code: int | None) -> None:
+        """It has ended. Told a second time, the first time and code stay."""
+        self._do(lambda db: db.execute("UPDATE terminals SET ended = ?, code = ? WHERE id = ? AND ended IS NULL", (_now(), code, self._terminal(db, name).id)))
+
+    def again(self, name: str) -> Terminal:
+        def work(db: sqlite3.Connection) -> Terminal:
+            terminal = self._terminal(db, name)
+            if terminal.ended is not None:
+                self._room(db)
+            db.execute("UPDATE terminals SET ended = NULL, code = NULL, started = ? WHERE id = ?", (_now(), terminal.id))
+            return self._terminal(db, name)
+
+        return self._do(work)
+
+    def drop(self, name: str) -> None:
+        self._do(lambda db: db.execute("DELETE FROM terminals WHERE id = ?", (self._terminal(db, name).id,)))
