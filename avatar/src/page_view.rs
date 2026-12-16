@@ -1075,9 +1075,12 @@ fn cards(block: &Block, chosen: &str, chars: i32, tell: &Tell) -> gtk::Widget {
     }
     heading(&whole, &block.title, &block.help, chars);
     if block.look == "stats" {
-        let line = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-        line.set_homogeneous(true);
-        for card in &block.cards {
+        let line = gtk::Grid::new();
+        line.set_column_homogeneous(true);
+        line.set_column_spacing(12);
+        line.set_row_spacing(12);
+        let across = if chars < 110 { 2 } else { block.cards.len().max(1) as i32 };
+        for (at, card) in (0..).zip(&block.cards) {
             let one = gtk::Box::new(gtk::Orientation::Vertical, 2);
             if block.title.is_empty() {
                 one.add_css_class("abel-stat");
@@ -1091,6 +1094,8 @@ fn cards(block: &Block, chosen: &str, chars: i32, tell: &Tell) -> gtk::Widget {
                 let note = gtk::Label::new(Some(note));
                 note.add_css_class("abel-row-note");
                 note.set_valign(gtk::Align::Baseline);
+                note.set_tooltip_text(Some(&note.text()));
+                note.set_ellipsize(gtk::pango::EllipsizeMode::End);
                 figure.append(&note);
             }
             one.append(&figure);
@@ -1100,7 +1105,7 @@ fn cards(block: &Block, chosen: &str, chars: i32, tell: &Tell) -> gtk::Widget {
                 meter.set_fraction(f64::from(stat.percent.min(100)) / 100.0);
                 one.append(&meter);
             }
-            line.append(&one);
+            line.attach(&one, at % across, at / across, 1, 1);
         }
         whole.append(&line);
         return whole.upcast();

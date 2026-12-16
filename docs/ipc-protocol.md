@@ -1,6 +1,6 @@
 # IPC protocol: avatar ↔ core
 
-Version 18. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
+Version 19. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
 user typed or clicked. They talk over a Unix socket.
 
 - **Socket:** `$XDG_RUNTIME_DIR/abel.sock`, created by the core with mode 600. Start the core with
@@ -20,7 +20,7 @@ user typed or clicked. They talk over a Unix socket.
 | `assistant_message` | `text`, `request_id`, `source` (`local`, `cloud`, ...), `actions`, `cost_usd` (number or null), `context_used` and `context_size` (tokens, or null), `face` (one of his expressions, or null) | the answer, how full the model's context is after it, and the expression he chose for it. With `typing_ms` (a number, or null) the avatar types the text out one character every that many milliseconds, in step with the blips the voice service plays for it; null: shown at once. Since version 10 also `seconds` (how long the model worked on it, or null; not measured for a cloud task), `tokens_out` (tokens written, or null) and `model` (the model that wrote it when that is known for sure, or null), shown as a small line under the answer. The core only sends a face from its fixed list; the avatar checks the name against its own list again before it becomes a file name |
 | `command_result` | `text` | what one of ABEL's own commands had to say |
 | `completions` | `for` (the typed text it answers), `items` (list of `{text, note}`) | suggestions for what is being typed |
-| `panel` | `action`: `toggle`, `open` or `close` | the user asked for the panel (`abel panel`, bound to a key); the avatar shows or hides it |
+| `panel` | `action`: `toggle`, `open` or `close` | the user asked for the window (`abel panel`, the older name of `abel app`); the avatar opens or closes it |
 | `status` | `brain`, `model` (names or null), `gpu_used_mb`, `gpu_total_mb` (numbers or null), `resting` | the readouts for the panel's studio, sent only while the avatar watches (see "The panel") |
 | `settings` | `sections`: list of `{id, title, fields}`; a field is `{id, label, kind, value, choices, help, asks}` | every setting as it is now (see "Settings") |
 | `settings_done` | `field`, `ok` (true), `asked` (was a card shown?) | one change was made; a fresh `settings` follows |
@@ -45,7 +45,7 @@ reached.
 | `reset` | | forget the conversation |
 | `command` | `text` (1 to 4000 characters, starts with `/`), `menus` (true or false; may be left out: false) | one of ABEL's own commands; the core runs it and never shows it to a model. With `menus` true, a command that still needs a choice is answered with `menu` and not run |
 | `complete` | `text` (at most 200 characters) | what is typed so far; answered with `completions` |
-| `watch` | `on` (true or false) | the full panel is open (or closed again): send `status` meanwhile |
+| `watch` | `on` (true or false) | the window is open (or closed again): send `status` meanwhile |
 | `settings_get` | | list the settings; answered with `settings` |
 | `settings_set` | `field` (a field's id), `value` (true/false, a number, text, a list of text, or null for "not set") | change one setting (see "Settings") |
 | `key_set` | `name` (lowercase, as in a brain's `key`), `value` (1 to 512 characters, one line) | store an API key; it is sealed and never sent back |
@@ -83,7 +83,7 @@ Since version 5. `abel panel [open|close]` (meant for a key) sends `{"type": "pa
 notice socket; the core answers `{"type": "panel_done", "shown": true|false}` and passes the message on to
 the avatar, which shows or hides its panel. The core does nothing else with it, and at most 30 a minute.
 
-While its full panel is open the avatar sends `{"type": "watch", "on": true}`. The core then sends `status`
+While its window is open the avatar sends `{"type": "watch", "on": true}`. The core then sends `status`
 at once and every two seconds: the brain in use, the loaded local model, the GPU's memory and whether he is
 resting. A value that cannot be had is null, never an error. `{"type": "watch", "on": false}`, or the avatar
 going away, ends it: while nobody watches nothing is looked up and no thread runs.
@@ -101,7 +101,7 @@ is open) carries `field`, the setting it was about; no other error does.
 
 ## Pages
 
-Since version 6. The full panel's pages are described by the core and drawn by the avatar.
+Since version 6. The window's pages are described by the core and drawn by the avatar.
 
 - `{"type": "page_get", "page": NAME, "filter": TEXT}` (the filter is optional, at most 100 characters) is
   answered with `{"type": "page", "page": NAME, "blocks": [...]}`. The pages are `chats`, `memory`, `courses`, `brains`, `server` (the model server's own figures; the avatar asks for it again every three seconds while it is shown),
@@ -173,9 +173,9 @@ Since version 7. An image for the brain to look at waits in the core until the u
 
 Since version 8. She is hidden until called.
 
-- `abel show`, `abel hide` and `abel chat` (meant for keys) send `{"type": "overlay", "action": "toggle"|"show"|"hide"|"chat"}`
+- `abel show`, `abel hide`, `abel chat` and `abel app` (meant for keys) send `{"type": "overlay", "action": "toggle"|"show"|"hide"|"chat"|"app"}`
   to the notice socket; the core passes it to the avatar and answers `panel_done`. `toggle` shows her or puts
-  her away (and a notice with her); `chat` opens the line to type to her. The core does nothing else with it.
+  her away (and a notice with her); `chat` opens the line to type to her; `app` (since version 19) opens her window, goes to it, or closes it when it has the focus. The core does nothing else with it.
 - `{"type": "brain", "name", "colour", "where"}` tells the avatar which brain answers now: `colour` is `green`,
   `blue` or `red` (the profile's `colour`, else green on this machine and blue elsewhere), `where` is `local` or
   `cloud`. Sent when the avatar connects and whenever it changes.
@@ -544,6 +544,12 @@ an `error` (`code`, `message`, and the `terminal` or `project` it is about).
 
 Codes: `bad_message`, `bad_text`, `bad_folder`, `not_found`, `exists`, `full`, `still_running`, `no_tmux`, `no_terminal`,
 `io_error`, `failed`, `unavailable`.
+
+**The owner's other terminal windows (since version 19),** on the desk's connection: `{"type": "windows_get"}`, and
+`{"type": "window_go", "window": ID}`, which gives that window the focus. Both are answered with
+`{"type": "windows", "windows": [{"id": "0x55a1", "name": "~/lab", "program": "vim", "workspace": "3"}]}`. Only the compositor's list and
+`/proc` are read, and only windows of known terminal programs are named. An `id` is taken only if it is on the list at that moment
+(`not_found` otherwise). The `id` `app` is ABEL's own window: a compositor may refuse the focus to a window that asks for it itself.
 
 **A terminal's connection** begins with `{"type": "terminal_stream", "terminal": "t7", "columns": 120, "rows": 34}` (20 to
 500 columns, 5 to 200 rows). It is answered with an `error`, or with the screen as it is and then whatever is printed:

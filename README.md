@@ -6,7 +6,7 @@
 for everyday questions, cloud brains for the hard ones, typed tools instead of a shell, and security by design.
 On the screen she is a quiet orb in a corner that appears when called and never gets in the way.
 
-![The chat window: her orb with five rings for the machine, a question, the fold "How she got there" open with her thoughts and tool steps, and the answer](docs/screenshots/chat.png)
+![ABEL's window: projects and their terminals at the left, a shell in the middle, and the conversation at the right](docs/screenshots/chat.png)
 
 | | |
 |---|---|
@@ -286,11 +286,11 @@ cd avatar && cargo run --release                         # the avatar: hidden un
 cd voice  && uv sync && uv run python -m abel_voice      # the voice (optional)
 ```
 
-`abel show`, `abel chat` and `abel listen` are meant to be bound to keys; `abel` alone lists the rest.
+`abel show`, `abel chat`, `abel app` and `abel listen` are meant to be bound to keys; `abel` alone lists the rest.
 
-`abel term` starts a shell in the current folder that outlives its window and ABEL herself (needs `tmux`). The shells live in a
-tmux server of their own, grouped by project, and no model has any way to them. The window that will show them
-is the next part of [app mode](docs/app-mode-design.md).
+`abel app` opens her window: projects at the left, their terminals in the middle, the conversation at the right. The shells (needs
+`tmux`) live in a tmux server of their own: they outlive the window and ABEL herself, and no model has any way to them. `abel term`
+starts one from any terminal. Coding agents in it are the next part of [app mode](docs/app-mode-design.md).
 
 The full user guide is [`core/src/abel_core/guide.md`](core/src/abel_core/guide.md); the same text is shown
 inside the terminal by `/guide` and `/guide TOPIC`.
@@ -450,17 +450,20 @@ nothing on the system.
   name). Calm, they are a loose cloud in which each wanders on its own; when she thinks they gather into a
   sphere whose layers turn like a puzzle cube; when something is wrong they sink into a low, dim layer. Drawn on
   the CPU: no video memory (the local model fills it), no extra library; about 1.5% of one core while she is
-  shown (3.5% with the full window open too), nothing while hidden. The colour is
+  shown, nothing while hidden. The colour is
   the brain that answers (green on this machine, blue for a cloud brain, red for one the owner marks), and she
   swells a little with every spoken word. With less motion each state is one still picture.
 - **A readout** under it (processor, memory, graphics load, video memory), **a card** for notices, spoken
-  exchanges and yes-or-no questions, and **the chat box** with the full panel of pages behind it.
-- **The chat window** (`chat.rs`), one window at two sizes. Small: a box under her for a quick question.
-  Full: a top bar with six sections (chat, teach, library, models, settings, activity), the conversation as
-  bubbles and cards with the Markdown a model writes (headings, lists, bold, code blocks with a copy button),
-  and above it her orb with five rings (context, processor, memory, graphics load, video memory). The accent colour is one named colour
-  that follows the brain; the conversation's text size is changed with Ctrl and + or - (or the wheel) and
-  remembered. A model's answer is escaped before any of its Markdown is turned into markup. Under each answer
+  exchanges and yes-or-no questions, and **the chat box** (`chat.rs`) for a quick question.
+- **The window** (`app_window.rs`, `abel app`) is an ordinary one: the owner's projects and terminals (`desk_list.rs`,
+  `terminal_view.rs`, a VTE widget that runs no process of its own), the pages, and the conversation, with her orb and five rings
+  (context, processor, memory, graphics load, video memory) above the list. There is one conversation, and its widgets move
+  between the box and the window, so half-typed text and an open question move along. In a terminal every key goes to its
+  program and none answers a question. A paste of several lines is shown first. What fits a width, where the conversation is
+  and which keys the window keeps are plain functions with tests (`app_rules.rs`).
+- **The conversation** has bubbles and cards with the Markdown a model writes (headings, lists, bold, code blocks with a copy
+  button). The accent colour is one named colour that follows the brain; the text size is changed with Ctrl and + or - (or the
+  wheel) and remembered. A model's answer is escaped before any of its Markdown is turned into markup. Under each answer
   a small line says which model wrote it, how long it took and how fast; above the entry line sit a few
   one-click commands that follow her state (load the last model, wake, saved chats, a new conversation).
 - **The pages** (`pages.rs`, `page_view.rs`) are tiles, described by the core and drawn by one generic view:
@@ -554,6 +557,7 @@ Built, in this order:
 | Interface | Pages as tiles, how she got to an answer, the listening pill with live words, the orb with its rings above the chat | done |
 | Model hub | Finding and downloading model packs for the local server, each step confirmed | done |
 | Teaching | Courses from the owner's own material: plans, measuring, lessons, practice, records, the knowledge map, a cloud teacher by choice | done |
+| App mode | Her window with projects and their terminals. Next: coding agents in it, and a plan to hand them. Design: [`docs/app-mode-design.md`](docs/app-mode-design.md) | shells done |
 
 Ideas for later, none started:
 

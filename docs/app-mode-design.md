@@ -1,6 +1,7 @@
 # App mode, project terminals, the plan, and a new avatar: design
 
-Status: approved by the owner on 2026-12-15. Part 3 (the avatar) is built; the rest is not. The mockups are kept on the owner's
+Status: approved by the owner on 2026-12-15. Part 3 (the avatar), the shells and the window
+([plan](plans/2026-12-16-app-window.md)) are built; agents, hand-offs and the plan are not. The mockups are kept on the owner's
 machine (not in git): the window in three directions, the chosen one refined, and the avatar's storyboard.
 
 ## Intent

@@ -1622,7 +1622,7 @@ impl Chat {
         });
         self.watch_server();
         let at = self.page.vadjustment().value(); // the place the user had scrolled to is kept
-        let column = pages::one_column(self.tab.get());
+        let column = pages::one_column(self.tab.get()) || self.panel_width() < panel::TILES;
         let chars = if column { chars_for((page_view::COLUMN + 44).min(self.panel_width() - 2 * panel::PAD + 44)) } else { chars_for(self.panel_width() - 2 * panel::PAD) - 8 };
         let (tab, opened) = (self.tab.get().name(), self.opened.borrow());
         let open = |title: &str| opened.contains(&format!("{tab}/{title}"));

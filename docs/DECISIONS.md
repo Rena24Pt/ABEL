@@ -856,3 +856,29 @@ What was tried first, with tmux 3.8a and plain programs on private sockets:
 
 Measured with three idle shells, 60 seconds each: tmux 2.8 MB of private memory, the core 44.0 MB (43.4 before); processor 0.12% of one core
 while a window watches the desk, nothing measurable while none does.
+
+## 2026-12-16: the window
+
+`abel app`, protocol 19 ([plan](plans/2026-12-16-app-window.md)). It takes the place of the full-size chat. What building it decided:
+
+- **One conversation, moved and not built twice.** It is in the small box while that is open, else in the window. Moving it answers
+  nothing: only a click on No, or Escape in the box, says no.
+- **No key pressed in a terminal does anything else,** except the seven the window keeps. A card never takes the focus.
+- **The terminal widget runs no process and answers nobody.** VTE's answers to programs' questions are dropped by their shape, since tmux
+  has answered already; links are off and titles are ignored.
+- **A hidden terminal has no stream.** At most two are shown, of the four the core allows.
+- **The core gives the window its focus** (`window_go` with `app`): Hyprland, as the owner has set it, gives none to a window that asks. The call is
+  `hyprctl dispatch 'hl.dsp.focus({ window = "address:0x..." })'`.
+- **What is shown follows the width,** and a window cannot be made narrower than what it shows: the row therefore stands in a frame that asks
+  for little and never scrolls.
+
+| Found | So |
+|---|---|
+| Moving the conversation takes 0.4 ms; half-typed line, cursor and scroll position stay | one conversation, moved |
+| VTE's answers begin with `ESC P`, `ESC ]`, or `ESC [` and end in one of `c n R t x y {`; some come late | told by shape, not by moment |
+| `OSC 52` neither reads nor writes the clipboard; `ESC [8;...t` does not resize | nothing to switch off |
+| GTK redraws one row of pixels too few when a label changes: tops of old letters stay | a background too faint to see comes and goes |
+
+Measured on one core, 10 to 20 seconds each: the window open with one idle shell 0.8%, empty with her large figure 1.5%, the overlay alone 1.1%,
+hidden 0; a key every 50 ms 1.0%, a full screen redrawn ten times a second 1.4%, a flood of output 27% with a longest wait of 20 ms.
+Private memory 19 MB, against 14 hidden.

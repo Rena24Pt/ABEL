@@ -13,6 +13,9 @@ pub const PAD: i32 = 28;
 pub const LIST_ORB: i32 = 60;
 pub const CROWN_ORB: i32 = 190;
 
+/// Tiles stand side by side from this width on, else one below the other.
+pub const TILES: i32 = 1050;
+
 /// How far the reading column stands in from each side of a panel this wide, beyond the panel's own
 /// padding: it is centred, and never narrower than the panel allows.
 pub fn column_margin(panel_width: i32) -> i32 {

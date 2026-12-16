@@ -740,10 +740,12 @@ overlay ever takes the keyboard or a click: you type and click through it as if 
 - **The chat line:** `abel chat` (a second key) opens the chat box under her and puts the cursor in it. This
   is the only time she takes the keyboard, and Esc gives it back. The box shows the newest few messages and
   puts itself away about a minute after you last used it.
-- **The full panel:** Ctrl+M in the chat box (or `abel panel`) makes it large, in the middle of the screen:
-  a bar with five sections on top, the conversation under it, and a drawer on the right with what she runs
-  on, the machine's load, and her orb. Its colour follows the brain that answers. It takes the keyboard like
-  any window does and gives it up when you click another window; Esc closes it.
+- **Her window** (`abel app`, bind it to a key; Ctrl+M in the chat box does it too) is an ordinary window with your
+  projects and their terminals at the left, the chosen terminal or a page in the middle, and the conversation
+  at the right: see TERMINALS. Its colour follows the brain that answers. While it has the focus she is not on the
+  desktop as well. The key again, and you are back where you were; nothing in it ends when it is closed.
+- **One conversation, in one place:** in the chat box while that is open, else in the window. Half-typed text and
+  an open question move along.
 - **Text size:** Ctrl and + or - (or Ctrl and the mouse wheel over the conversation) makes the
   conversation's text larger or smaller; Ctrl+0 puts it back. It is remembered.
 - **How she got there:** while she works, a card shows her thinking as it is written and each tool as it
@@ -762,8 +764,8 @@ overlay ever takes the keyboard or a click: you type and click through it as if 
   a card before it loosens something, and when you say no the page goes back to what it was. NEEDS A RESTART:
   it counts when the voice service starts again. On the Brains page the brains are a list, grouped by
   where they run: click one to see its settings below, "Use" switches to it.
-- **Sections:** a click, Ctrl+1 to Ctrl+6, or Ctrl+Tab (page by page) switches. A section with several pages
-  shows them in a small row. CHAT is the conversation. LIBRARY: your saved chats by folder (open, move,
+- **Sections:** in her window, at the bottom of the list: a click, Ctrl+2 to Ctrl+6, or Ctrl+Tab (page by page); Ctrl+1, or
+  the same button again, goes back to the terminals. A section with several pages shows them in a small row. LIBRARY: your saved chats by folder (open, move,
   delete; a folder's instructions and brain), and memory: the facts and conversation notes she keeps, with a
   filter, a line to add a fact and a Forget button on each. MODELS: every brain's settings, its key (set,
   never shown), add and remove; and the local models, load and unload. Under the local models are the model
@@ -778,21 +780,47 @@ overlay ever takes the keyboard or a click: you type and click through it as if 
   beside a setting explains it when the pointer rests on it. SERVER, between them, shows what the model server
   says about itself: speed, requests, the graphics card, and a map of the model's experts. SETTINGS: voice (how she sounds and
   listens), behaviour (how she addresses you, rest mode, her corner), privacy (private places, local-only
-  folders, budgets, and what she may do without asking). ACTIVITY: the log of what she did, newest first,
+  folders, budgets, and what she may do without asking). LOG: the log of what she did, newest first,
   with today's spend (read-only), and about: services, keys, where the settings files are, and this guide.
   A button does exactly what its command does when typed, and a setting that loosens something still shows
   its card first. Buttons that remove something are pressed twice ("Sure?"). A button that needs a word
   from you (Move to, Instructions) puts the start of the command in the entry line for you to finish.
-- **Switching sizes:** Ctrl+M, or the small square in the header, goes from one size to the other. Esc closes either;
-  at the small size a second way out is a click on her.
-- **Closing:** a question left open when the panel closes counts as "no".
-- `abel panel open` and `abel panel close` do only the one thing, for scripts.
-- On a monitor too small for the full size (under about 1050 by 670) the key opens the small size instead.
-- While the full size is open the core reports its state every two seconds; closed or small, nothing is sent.
+- **Closing the chat box:** Esc, or a click on her. A question left open when you press Esc counts as "no"; opening,
+  closing or leaving the window answers nothing.
+- `abel panel` is another name for `abel app`; `abel panel open` and `abel panel close` do only the one thing, for scripts.
+- While the window is open the core reports its state every two seconds; closed, nothing is sent.
 
 ## Terminals
 
-ABEL can keep your shells for you, so that closing a window, or restarting her, does not end them.
+ABEL can keep your shells for you, so that closing a window, or restarting her, does not end them. Her window
+(`abel app`) shows them by project; a project is a folder you work in.
+
+- **New project** asks for the folder and opens a shell in it. **+** beside a project opens another at once; its menu (⋯)
+  has one with a name or a command to start with, and "Forget this project" once its terminals have ended (no file is touched).
+- **The mark beside a terminal:** a ring is a shell at its prompt, a full dot is a program at work, a cross has ended. The words under
+  its name say the same.
+- **A terminal that ended** keeps its last screen. "Open again" starts it as it was and says what that will run.
+- **Closing** one in which something still runs asks first. Closing the window ends nothing.
+- **Split** shows two side by side, when there is room for 80 columns each.
+- **Open in my own terminal** shows the same terminal in a window of your terminal program as well.
+- **In other windows** lists terminals that are open elsewhere; a click goes there. They cannot be moved in here.
+- **Pasting several lines** shows the text first, because a shell may run each line as it lands.
+- **Keys.** In a terminal every key goes to its program, and no key there answers a question of hers. Only these are the window's:
+
+| Keys | |
+|---|---|
+| Ctrl+Shift+K | find a terminal, a page or a setting |
+| Ctrl+Shift+J | the next terminal that has ended since you looked |
+| Ctrl+Shift+Space | to the chat line and back |
+| Ctrl+Shift+D | two side by side, or one |
+| Ctrl+Shift+B | show or fold the conversation |
+| Ctrl+Shift+C, Ctrl+Shift+V | copy, paste |
+
+- **On a narrow window** one thing is shown at a time, with "Projects" and "Chat" to go between them. When she asks you something
+  while a terminal is shown, the button says so.
+- **When ABEL's core is away** the list is dimmed and the terminals go on. They are shown again when she is back.
+
+Without the window:
 
 - `abel term` starts a shell in the folder you are in (`abel term FOLDER`: in that one) and shows it right there. The
   folder becomes a project if it is not one yet. Close the window whenever you like: the shell goes on. `exit` ends it.
@@ -801,8 +829,8 @@ ABEL can keep your shells for you, so that closing a window, or restarting her, 
   first one. Your own tmux and its settings have nothing to do with it, and no key is taken from your programs.
 - They outlive ABEL and her updates, but not your login: logging out or switching the machine off ends them. At most 24
   run at once, in at most 30 projects.
-- Her window for them is still to come. Until then `abel term` always starts a new shell, and one whose window you closed is reached
-  with `tmux -N -S "$XDG_RUNTIME_DIR/abel/tmux.sock" attach` (add `-t =abel-t7` for a certain one, `ls` in place of `attach` to list them).
+- From any terminal, without her: `tmux -N -S "$XDG_RUNTIME_DIR/abel/tmux.sock" attach` (add `-t =abel-t7` for a certain one, `ls` in
+  place of `attach` to list them).
 - No model can see, type into or start a terminal: there is no tool and no slash command for it. The log says
   that one was started, ended or typed in, and how much, never what.
 - To show a terminal in your own terminal program ABEL takes the first she finds of ghostty, kitty, foot and alacritty. Name

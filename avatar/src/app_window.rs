@@ -210,7 +210,11 @@ impl AppWindow {
             ruler
         };
         let paper_place = gtk::Overlay::new();
-        paper_place.set_child(Some(chat.paper()));
+        // A page that needs more room than there is moves sideways in here, and never pushes the chat away.
+        let paper = gtk::ScrolledWindow::new();
+        paper.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Never);
+        paper.set_child(Some(chat.paper()));
+        paper_place.set_child(Some(&paper));
         paper_place.set_vexpand(true);
         paper_place.set_visible(false);
         let paper_ruler = ruler();
