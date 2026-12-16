@@ -290,7 +290,13 @@ cd voice  && uv sync && uv run python -m abel_voice      # the voice (optional)
 
 `abel app` opens her window: projects at the left, their terminals in the middle, the conversation at the right. The shells (needs
 `tmux`) live in a tmux server of their own: they outlive the window and ABEL herself, and no model has any way to them. `abel term`
-starts one from any terminal. Coding agents in it are the next part of [app mode](docs/app-mode-design.md).
+starts one from any terminal.
+
+Claude Code and Codex can run in those terminals too, each in a git worktree of its own if you like. The list shows which one works, which is done and which
+**needs you** (told by their own hooks), and Files shows what each has changed. A prompt can be written with the local model's help; it is sent by your click and only
+when the agent waits for one. She never answers an agent's questions.
+
+![Three coding agents in her window: one needs an answer, one is working, and a prompt for the third is being written](docs/screenshots/agents.png)
 
 The full user guide is [`core/src/abel_core/guide.md`](core/src/abel_core/guide.md); the same text is shown
 inside the terminal by `/guide` and `/guide TOPIC`.
@@ -557,7 +563,7 @@ Built, in this order:
 | Interface | Pages as tiles, how she got to an answer, the listening pill with live words, the orb with its rings above the chat | done |
 | Model hub | Finding and downloading model packs for the local server, each step confirmed | done |
 | Teaching | Courses from the owner's own material: plans, measuring, lessons, practice, records, the knowledge map, a cloud teacher by choice | done |
-| App mode | Her window with projects and their terminals. Next: coding agents in it, and a plan to hand them. Design: [`docs/app-mode-design.md`](docs/app-mode-design.md) | shells done |
+| App mode | Her window with projects, their terminals and the coding agents in them. Next: a plan to hand them. Design: [`docs/app-mode-design.md`](docs/app-mode-design.md) | shells and agents done |
 
 Ideas for later, none started:
 

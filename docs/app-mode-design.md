@@ -2,7 +2,8 @@
 
 Status: approved by the owner on 2026-12-15. Part 3 (the avatar), the shells and the window
 ([plan](plans/2026-12-16-app-window.md)) are built, with the right button's menus and the Activity tab (the tool and how it went;
-no page shows what it was given, so not which file); agents, hand-offs and the plan are not. The mockups are kept on the owner's
+no page shows what it was given, so not which file). Agents in terminals, the composer and Files
+([plan](plans/2026-12-16-agents.md)) are built and not yet tried with a real agent; hand-offs, the plan and "Summarise" are not built. The mockups are kept on the owner's
 machine (not in git): the window in three directions, the chosen one refined, and the avatar's storyboard.
 
 ## Intent

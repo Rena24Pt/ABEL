@@ -887,3 +887,21 @@ A security review before the push (2026-12-16) changed four things. Text sent wi
 does not hold for that request: a program wrote it, not the owner. (Text pasted by hand is not marked: it cannot be told from typing.) Yes on a
 question works only 0.4 s after it appears, so a double click cannot answer the next one. A program's name is cut at 60 characters. A folder whose
 name is not valid text no longer stops the list of other windows.
+
+## 2026-12-16: Coding agents in the terminals
+
+Protocol 20 ([plan](plans/2026-12-16-agents.md)). Built with a stand-in program; no real agent was started for it.
+
+- **The state comes from the agent's hooks, never from its screen.** It is kept in memory only: after a restart of the core it is "not known", because an old "done" could stand
+  over an open question by then. A conversation inside the agent's own terminal does not speak for it.
+- **A prompt is sent only in the state "done",** looked at again between the text and Enter. The text goes in as one block (bracketed paste), without control characters. A text
+  that begins with `!`, `/`, `#` or `-` is refused: these are commands to the agents.
+- **"Half typed" is a question, not a refusal.** Whether something stands in the agent's line cannot be seen, only that keys went there since its last turn. tmux tells typing
+  from outside ABEL by the whole second.
+- **The main socket and tmux's are in one folder, hidden from an agent** with bubblewrap. This stops accidents, not intent: an agent runs as the owner. A side effect:
+  `sudo` does not work in there.
+- **The agent's PATH is the one of the owner's login shell,** read at each start: the PATH of a user service lacks `~/.local/bin`. The menu therefore does not know which agents are
+  installed; the card does.
+- **A first prompt has at most 12,000 bytes,** since tmux takes 16 KB a command.
+- **Removing a worktree is never forced, and its branch stays.** Git is run without the repository's hooks, file monitor, outside diff programs and text filters.
+- **Cost:** with three agents at work the window takes 2.0% of one core and the core 1.3%, the same as without them.

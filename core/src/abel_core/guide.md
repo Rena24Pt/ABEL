@@ -813,13 +813,14 @@ ABEL can keep your shells for you, so that closing a window, or restarting her, 
 - **In other windows** lists terminals that are open elsewhere; a click goes there. A running program cannot be moved
   in here, but the **+** beside one opens a terminal here in the same folder (its project is made if there is none); that window stays
   as it is, for you to close. There is no **+** when one window program holds several shells: which folder is meant cannot be told.
+- **Coding agents** have a list of their own: see AGENTS.
 - **Pasting several lines** shows the text first, because a shell may run each line as it lands.
 - **Keys.** In a terminal every key goes to its program, and no key there answers a question of hers. Only these are the window's:
 
 | Keys | |
 |---|---|
 | Ctrl+Shift+K | find a terminal, a page or a setting |
-| Ctrl+Shift+J | the next terminal that has ended since you looked |
+| Ctrl+Shift+J | the agent that has waited longest for your answer, else the next terminal that has ended since you looked |
 | Ctrl+Shift+Space | to the chat line and back |
 | Ctrl+Shift+D | two side by side, or one |
 | Ctrl+Shift+B | show or fold the conversation |
@@ -850,9 +851,45 @@ Without the window:
 terminal = ["ghostty", "-e"]
 ```
 
+## Agents
+
+Claude Code, Codex or Antigravity (`agy`) can run in a terminal of ABEL's window, at most three at once. It is your own program with your own
+login: ABEL starts it, shows what it is doing, and helps you write to it. She never answers its questions.
+
+- **Start one:** the **+** beside a project, "Start an agent". The card asks which one and where:
+  - **A branch of its own:** a second folder of the repository (a git worktree) under `~/.local/state/abel/worktrees`, on a new branch `abel/...`. Your folder stays as it is. It
+    starts from your last commit, without changes you have not committed and without files git ignores; the card names both.
+  - **The project's folder:** the agent works in your real files. One at a time.
+  - A first prompt, if you like. The agent may ask first whether it can trust the folder: answer that in its terminal.
+- **What it is doing** stands under its name: starting, working, **needs you** (it asks you something), your turn, stopped with an error, ended. This comes
+  from its hooks (see SESSIONS); without them its terminal works all the same, but she cannot tell and you cannot send from the composer. "Not known" comes after
+  a restart of ABEL, until the agent's next step. When one needs you and the window is not in front, her card has "Open the app".
+- **Write a prompt with ABEL** (under its terminal): write roughly what you want. "Improve it" has the local model make a clear prompt of it, on this machine; "Back
+  to my text" undoes that. Nothing goes to the agent before you click **Send**, and only when it is your turn. Right after a start without a first prompt, or
+  after `/clear`, type the first one in its terminal.
+- **Files** (the tab beside Terminals): which files an agent has changed since it began, with lines added and removed.
+- **When it has ended:** "Open again" goes on with its last conversation if it can. "Remove its folder" in the menu takes the folder of its branch away; the
+  branch stays, for you to merge or delete. With work in it that is not committed, git refuses and so does she.
+- **What it may do is up to its own permission questions.** It runs as you, with your files and your network; ABEL only hides her own sockets from it, so that it does not type into
+  another terminal or answer a card by accident. Because of how that is done, `sudo` does not work in an agent's terminal. A project in a folder you keep
+  local (see PRIVACY) cannot be given to one, unless that brain's profile opens the folder.
+- No model can start, see or write to an agent: there is no tool and no slash command for it. The log says that one was started and that a prompt was sent, with its length, never the text.
+
+Another program, or other options, go into `~/.config/abel/agents.toml`:
+
+```toml
+[claude]
+program = "/opt/claude/bin/claude"   # a name on your PATH, or a full path
+
+[mine]                               # one more agent
+name = "My agent"
+program = "my-agent"
+prompt = ["--prompt"]                # what stands before a first prompt; leave it out when it takes none
+```
+
 ## Settings
 
-Three optional files in `~/.config/abel/`. All are read strictly: a mistake stops ABEL at start and
+Three optional files in `~/.config/abel/` (`agents.toml` is a fourth: see AGENTS). All are read strictly: a mistake stops ABEL at start and
 tells you what is wrong.
 
 **`policy.toml`**: what she may touch.

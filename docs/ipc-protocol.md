@@ -304,7 +304,7 @@ resting. `idle` is sent when rest ends.
 
 A coding agent's hooks report its state with `abel session EVENT`, which sends one line to the notice socket:
 `{"type": "session", "source": "claude-code"|"codex", "event": "working"|"waiting"|"done"|"error"|"gone",
-"id": "...", "project": "..."}`. No other field is accepted: nothing of what the agent is working on can
+"id": "...", "project": "...", "terminal": "t7"}` (`terminal` only from one of ABEL's own). No other field is accepted: nothing of what the agent is working on can
 travel this way. The core answers `{"type": "session_done", "shown": true|false}` and sends the avatar
 `{"type": "code_sessions", "line": "...", "working": N, "waiting": N}` (also right after `hello`, when someone
 is at work), plus a `notice` when a session needs the user, finished at least 45 s of work, or failed.
@@ -560,6 +560,39 @@ folder of that window's shell (its project is made if there is none) and is answ
 is. It works where `here` is true; else `bad_folder`. Only the compositor's list and
 `/proc` are read, and only windows of known terminal programs are named. An `id` is taken only if it is on the list at that moment
 (`not_found` otherwise). The `id` `app` is ABEL's own window: a compositor may refuse the focus to a window that asks for it itself.
+
+**Coding agents (since version 20),** on the desk's connection:
+
+| Message | Fields | Does |
+|---|---|---|
+| `agent_card` | `project` | what can be started there: answered with `agent_card` |
+| `agent_start` | `project`, `agent`, `place` (`worktree` or `folder`), `prompt` (may be empty) | starts one; the answer is `desk` with `new`, its id |
+| `worktree_remove` | `terminal` | removes the folder of an agent that has ended, and its row; the branch stays. Never forced: `unsaved` when there is work in it |
+| `desk_files` | `terminal` | answered with `desk_files`: what differs from the commit it began at |
+| `compose_improve` | `terminal`, `n`, `text` | the local brain rewrites the text; `compose_text` with the same `n` comes when it is done, other answers may come before it. A new one ends the one before |
+| `compose_stop` | | ends that; no answer |
+| `compose_send` | `terminal`, `text`, `sure` (false), `helped` | puts the text into the agent's line and presses Enter: `compose_sent` |
+
+```json
+{"type": "agent_card", "project": 1, "folder": "/srv/lab", "own_branch": true, "repository": true, "from": "main", "missing": ["AGENTS.md"],
+ "unsaved": 2, "taken": "", "room": 3, "agents": [{"key": "codex", "name": "Codex", "prompt": true, "why": ""}]}
+{"type": "desk_files", "terminal": "t7", "branch": "abel/lab-codex-1", "count": 412,
+ "files": [{"path": "a.py", "added": 3, "removed": 1, "new": false}, {"path": "b.py", "added": null, "removed": null, "new": true}]}
+{"type": "compose_text", "n": 4, "text": "...", "problem": ""}
+{"type": "compose_sent", "terminal": "t7", "sent": true, "why": ""}
+```
+
+`agents[].why` says why one cannot be started. `taken`: why the real folder cannot be used now. `missing`: instruction files git ignores, which a worktree will not
+have. `unsaved`: changes that are not committed, which it will not have either. `files` holds at most 300, `count` is the true number; `added` and `removed` are null for what is not text.
+
+In `desk` such a terminal has `kind` `agent` and also `agent` (its name), `branch` (empty in the real folder), `since` (when its state began) and `reports` (whether its
+hooks tell anything). Its `state` is `starting`, `working`, `waiting`, `done`, `error`, `unknown` or `ended`, and `running` for one that reports nothing. After a restart of the core it is `unknown` until the next report.
+
+`compose_send` is refused with `not_ready` unless the state is `done`, and with `half_typed` when the owner typed in the terminal since the agent's last turn, until it is sent with `sure` true.
+`sent` false: the text is in the line, Enter was not pressed, and `why` says what came between. A text has at most 8,000 characters, and does not begin
+with `!`, `/`, `#` or `-`. More codes: `no_agent`, `bad_agents`, `denied`, `busy_folder`, `no_commit`, `unsaved`, `git`.
+
+A `notice` about one of these terminals carries `terminal`, so that the window can show it.
 
 Both kinds of connection exist only beside the conversation's. One that comes first (after a restart of the core, say) is told
 `bad_message` and closed, so that the conversation finds its place free: open them after its `hello`, and again after each new one.
