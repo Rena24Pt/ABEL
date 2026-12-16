@@ -29,3 +29,33 @@ def no_real_voice_service(monkeypatch):
     from abel_core import ipc
 
     monkeypatch.setattr(ipc, "voice_service_pid", lambda: None)
+
+
+def wait_for(what, seconds: float = 5.0):
+    """Look until ``what()`` is true, and give what it gave."""
+    import time
+
+    end = time.monotonic() + seconds
+    while not (found := what()):
+        assert time.monotonic() < end, "it did not happen in time"
+        time.sleep(0.02)
+    return found
+
+
+@pytest.fixture
+def tmux(tmp_path):
+    """ABEL's tmux on a private socket, started as a child of the test and never as the real unit."""
+    import shutil
+    import subprocess
+
+    from abel_core.tmux import Tmux, plain_env
+
+    if shutil.which("tmux") is None:
+        pytest.skip("tmux is not installed")
+    servers: list[subprocess.Popen] = []
+    made = Tmux(tmp_path / "run" / "tmux.sock", launch=lambda argv: servers.append(subprocess.Popen(argv, stdin=subprocess.DEVNULL, env=plain_env())))
+    yield made
+    if servers:
+        subprocess.run(made.argv("kill-server"), capture_output=True, timeout=5)
+    for server in servers:
+        server.wait(5)
