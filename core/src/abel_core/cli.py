@@ -46,10 +46,10 @@ usage: abel notify [--title TITLE] [--no-fallback] TEXT...
 
 def panel(action: str) -> int:
     """Open, close or toggle ABEL's panel (bind it to a key). 0: she showed it; 1: she is not running."""
-    from abel_core.ipc import NOTIFY_SOCKET_NAME, IpcError, default_socket_path
+    from abel_core.ipc import IpcError, default_notify_path
 
     try:
-        path = default_socket_path().with_name(NOTIFY_SOCKET_NAME)
+        path = default_notify_path()
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
             sock.settimeout(3)
             sock.connect(str(path))
@@ -62,10 +62,10 @@ def panel(action: str) -> int:
 
 def overlay(action: str) -> int:
     """Show or hide ABEL's overlay, or open her chat line (bind these to keys). 0: done; 1: she is not running."""
-    from abel_core.ipc import NOTIFY_SOCKET_NAME, IpcError, default_socket_path
+    from abel_core.ipc import IpcError, default_notify_path
 
     try:
-        path = default_socket_path().with_name(NOTIFY_SOCKET_NAME)
+        path = default_notify_path()
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
             sock.settimeout(3)
             sock.connect(str(path))
@@ -78,14 +78,14 @@ def overlay(action: str) -> int:
 
 def term(folder: str) -> int:
     """A shell that the core starts and keeps, shown here: this program becomes tmux."""
-    from abel_core.ipc import NOTIFY_SOCKET_NAME, IpcError, default_socket_path
+    from abel_core.ipc import IpcError, default_notify_path
 
     if os.environ.get("ABEL_TERMINAL") or os.environ.get("TMUX"):
         inside = "one of ABEL's terminals" if os.environ.get("ABEL_TERMINAL") else "tmux"
         print(f"abel: this is inside {inside} already; run it in an ordinary terminal.", file=sys.stderr)
         return 2
     try:
-        path = default_socket_path().with_name(NOTIFY_SOCKET_NAME)
+        path = default_notify_path()
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
             sock.settimeout(15)  # the first one starts tmux too
             sock.connect(str(path))
@@ -102,10 +102,10 @@ def term(folder: str) -> int:
 
 def voice(request: dict, show: bool = False) -> int:
     """Send one request to the voice service. 0: done; 1: not done, or the voice service is not running."""
-    from abel_core.ipc import VOICE_SOCKET_NAME, IpcError, default_socket_path
+    from abel_core.ipc import IpcError, default_voice_path
 
     try:
-        path = default_socket_path().with_name(VOICE_SOCKET_NAME)
+        path = default_voice_path()
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
             sock.settimeout(3)
             sock.connect(str(path))

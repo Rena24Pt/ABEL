@@ -127,12 +127,31 @@ def test_the_socket_is_private(start) -> None:
     assert stat.S_ISSOCK(mode) and mode & 0o777 == 0o600
 
 
-def test_the_default_socket_is_in_the_runtime_folder(tmp_path, monkeypatch) -> None:
+def test_the_main_socket_is_in_a_folder_of_its_own_and_the_others_where_the_hooks_look(tmp_path, monkeypatch) -> None:
+    from abel_core import session_hook
+    from abel_core.ipc import default_notify_path, default_voice_path
+
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
-    assert default_socket_path() == tmp_path / "abel.sock"
+    assert default_socket_path() == tmp_path / "abel" / "abel.sock"  # an agent is started with this folder hidden
+    assert default_notify_path() == tmp_path / session_hook.NOTIFY_SOCKET_NAME
+    assert default_voice_path() == tmp_path / "abel-voice.sock"
     monkeypatch.delenv("XDG_RUNTIME_DIR")
     with pytest.raises(IpcError):
         default_socket_path()  # no world-writable fallback such as /tmp
+
+
+def test_its_folder_is_made_private_and_a_link_in_its_place_is_refused(tmp_path, policy) -> None:
+    def server(path: Path) -> IpcServer:
+        return IpcServer(Agent(FakeLLM(), build_registry(policy), AuditLog(tmp_path / "audit.jsonl")), path)
+
+    made = server(tmp_path / "abel" / "abel.sock")
+    made.start()
+    assert (tmp_path / "abel").stat().st_mode & 0o777 == 0o700
+    made.close()
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "elsewhere")
+    with pytest.raises(IpcError):
+        server(tmp_path / "link" / "abel.sock").start()
 
 
 def test_a_connection_from_another_user_is_dropped(start) -> None:

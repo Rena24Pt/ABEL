@@ -18,7 +18,7 @@ const WAITING: usize = 8 * 1024 * 1024;
 
 pub fn socket_path() -> Option<PathBuf> {
     let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|p| p.is_absolute())?;
-    Some(runtime.join("abel.sock"))
+    Some(runtime.join("abel").join("abel.sock"))
 }
 
 pub struct Wire {

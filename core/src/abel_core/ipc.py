@@ -49,7 +49,7 @@ from abel_core.tools.base import ConfirmRequest, PermissionLevel
 from abel_core.text import sanitize
 from abel_core.tools import system as system_tools
 
-PROTOCOL = 19
+PROTOCOL = 20
 MAX_TYPED_CHARS = 200  # how much typed text a suggestion request may carry
 CONTEXT_SIZE_TTL_S = 30.0
 MAX_LINE_BYTES = 64 * 1024
@@ -86,16 +86,30 @@ class IpcError(Exception):
     """The IPC server cannot start."""
 
 
-def default_socket_path() -> Path:
+def runtime_dir() -> Path:
     runtime = os.environ.get("XDG_RUNTIME_DIR", "")
     if not os.path.isabs(runtime):
         # No fallback to a shared folder such as /tmp: another user could put a socket there first.
         raise IpcError("XDG_RUNTIME_DIR is not set, so there is no private place for the socket.")
-    return Path(runtime) / SOCKET_NAME
+    return Path(runtime)
+
+
+def private_dir() -> Path:
+    """Where the sockets are that can answer a card or type into a terminal (tmux's too). A coding agent is started with it hidden."""
+    return runtime_dir() / "abel"
+
+
+def default_socket_path() -> Path:
+    return private_dir() / SOCKET_NAME
 
 
 def default_notify_path() -> Path:
-    return default_socket_path().with_name(NOTIFY_SOCKET_NAME)
+    """Not in the private folder: the agents' own hooks report here, and it can only show and report."""
+    return runtime_dir() / NOTIFY_SOCKET_NAME
+
+
+def default_voice_path() -> Path:
+    return runtime_dir() / VOICE_SOCKET_NAME
 
 
 def clean_notice(text: str) -> str:
@@ -603,6 +617,14 @@ class IpcServer:
 
     def start(self) -> None:
         """Create the socket. Raises ``IpcError`` when the path is taken or is not ours to replace."""
+        folder = self.path.parent
+        try:
+            folder.mkdir(mode=0o700, exist_ok=True)
+            info = os.lstat(folder)
+        except OSError as exc:
+            raise IpcError(f"Cannot create the folder {folder}: {exc}") from exc
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
+            raise IpcError(f"{folder} is not a folder of yours; it was left alone.")
         self._listener = self._bind(self.path)
         if self.notify_path is not None:
             try:

@@ -1,9 +1,9 @@
 # IPC protocol: avatar ↔ core
 
-Version 19. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
+Version 20. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
 user typed or clicked. They talk over a Unix socket.
 
-- **Socket:** `$XDG_RUNTIME_DIR/abel.sock`, created by the core with mode 600. Start the core with
+- **Socket:** `$XDG_RUNTIME_DIR/abel/abel.sock`, in a folder of its own (mode 700, hidden from the coding agents ABEL starts), created by the core with mode 600. Start the core with
   `uv run python -m abel_core --serve`.
 - **Framing:** one JSON object per line (UTF-8, `\n` at the end). A line may be at most 64 KB.
 - **One avatar at a time.** A second connection gets `{"type":"error","code":"busy",...}` and is closed, unless its
