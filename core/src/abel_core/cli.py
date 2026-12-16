@@ -8,6 +8,7 @@ chat box, or ``python -m abel_core`` for the dev terminal).
 
 from __future__ import annotations
 
+import os
 import sys
 
 import json
@@ -22,6 +23,7 @@ usage: abel notify [--title TITLE] [--no-fallback] TEXT...
        abel show | hide
        abel chat
        abel panel [open|close]
+       abel term [FOLDER]
        abel session working|waiting|done|error|gone [--source claude-code|codex] [--project NAME]
 
   notify   say something through ABEL: she comes over and shows it. Without her, a desktop
@@ -33,6 +35,8 @@ usage: abel notify [--title TITLE] [--no-fallback] TEXT...
   voices   the voices that are installed, and which one is her.
   hush     she stops talking and listening at once.
   panel    open her panel, or close it when it is open (bind it to a key); open or close says which.
+  term     a shell in this folder (or in FOLDER) that ABEL keeps: close the window and it goes on,
+           listed with the project. "exit" ends it.
   session  for a coding agent's hooks: tells ABEL that a session is working, waits for you, is
            done, failed or is gone. It reads the hook's own data on its input only for the session's
            id and folder name, prints nothing, and always succeeds, so it can never disturb the agent."""
@@ -68,6 +72,30 @@ def overlay(action: str) -> int:
     except (OSError, ValueError, IpcError):
         return 1
     return 0 if isinstance(reply, dict) and reply.get("shown") is True else 1
+
+
+def term(folder: str) -> int:
+    """A shell that the core starts and keeps, shown here: this program becomes tmux."""
+    from abel_core.ipc import NOTIFY_SOCKET_NAME, IpcError, default_socket_path
+
+    if os.environ.get("ABEL_TERMINAL") or os.environ.get("TMUX"):
+        inside = "one of ABEL's terminals" if os.environ.get("ABEL_TERMINAL") else "tmux"
+        print(f"abel: this is inside {inside} already; run it in an ordinary terminal.", file=sys.stderr)
+        return 2
+    try:
+        path = default_socket_path().with_name(NOTIFY_SOCKET_NAME)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(15)  # the first one starts tmux too
+            sock.connect(str(path))
+            sock.sendall(json.dumps({"type": "term", "folder": os.path.abspath(folder)}).encode("utf-8") + b"\n")
+            reply = json.loads(sock.makefile("rb").readline(65536))
+    except (OSError, ValueError, IpcError):
+        print("abel: ABEL is not running.", file=sys.stderr)
+        return 1
+    if not isinstance(reply, dict) or reply.get("type") != "term_ready":
+        print(f"abel: {reply.get('message') if isinstance(reply, dict) else 'no answer.'}", file=sys.stderr)
+        return 1
+    os.execvp(reply["attach"][0], reply["attach"])
 
 
 def voice(request: dict, show: bool = False) -> int:
@@ -125,6 +153,8 @@ def main(argv: list[str] | None = None) -> int:
             print(USAGE, file=sys.stderr)
             return 2
         return panel(args[1] if len(args) == 2 else "toggle")
+    if args[:1] == ["term"] and len(args) <= 2 and args[1:] not in (["-h"], ["--help"]):
+        return term(args[1] if len(args) == 2 else ".")
     asked_for_help = args[:1] in (["-h"], ["--help"], ["help"])
     print(USAGE, file=sys.stdout if asked_for_help else sys.stderr)
     return 0 if asked_for_help else 2

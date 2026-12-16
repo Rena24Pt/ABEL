@@ -521,3 +521,21 @@ def test_every_setting_the_model_server_takes_from_her_is_explained() -> None:
     for key, (_, _, _, limits, _, _, _) in pages._SERVER_SHOWN.items():
         if key in llm.SAMPLING and limits is not None:
             assert (llm.SAMPLING[key][2], llm.SAMPLING[key][3])[0] <= limits[0] and limits[1] <= llm.SAMPLING[key][3]  # a slider never offers what is refused
+
+
+def test_the_log_words_the_desk(world) -> None:
+    agent, files, home, _ = world
+    agent.audit.log("project_new", project=1, folder="~/lab")
+    agent.audit.log("terminal_start", terminal="t7", kind="shell", command="private words")
+    agent.audit.log("terminal_typed", terminal="t7", bytes=412)
+    agent.audit.log("terminal_end", terminal="t7", code=3)
+    agent.audit.log("terminal_end", terminal="t8", code=None)
+    agent.audit.log("project_forget", project=1)
+    built = pages.build(agent, files, home, "log")
+    rows = block(built, "Today").rows
+    assert [(r.text, r.note, r.result) for r in rows] == [
+        ("Project forgotten", "", ""), ("Terminal ended", "t8", ""), ("Terminal ended", "t7", "code 3"),
+        ("You typed in a terminal", "t7", "412 bytes"), ("Terminal started", "t7", ""), ("Project added", "", "")]  # fmt: skip
+    assert all((r.mark, r.tone) == ("white", "") for r in rows)
+    sent = json.dumps(pages.as_message("log", built))
+    assert "private words" not in sent and "~/lab" not in sent

@@ -822,3 +822,37 @@ The whole avatar process before the shade and with 10 pictures a second when cal
 | Thinking, overlay and full window | 3.0%, 12.1 MB | 3.3%, 12.5 MB |
 | Less motion, overlay | 1.6%, 9.3 MB | 0.05%, 9.3 MB |
 | Hidden | 0% | 0% |
+
+## 2026-12-16: Projects and shells, the core's half
+
+The first part of app mode's terminals: the core keeps projects and shells, and `abel term` uses them
+([plan](plans/2026-12-16-desk-core.md)). What building it decided:
+
+- **The desk has connections of its own.** The avatar's conversation is not read while a question is answered or a card is open, and a
+  terminal can print without end: neither may hold up the other. They exist only beside a connected avatar.
+- **tmux runs as a transient user service.** Nothing is installed and nothing runs until the first shell. It has its own socket and
+  settings, binds no key, and gets none of the core's environment.
+- **Silence is not the end.** When tmux does not answer, nothing is marked as ended and nothing is closed.
+- **A window that falls behind is told of a gap and gets the whole screen again;** nothing piles up in the core. One that takes nothing
+  for ten seconds loses its stream, because tmux would otherwise hold up the program itself.
+- **Closing what still runs is asked in the window,** not on a confirmation card: a card would block the conversation, and the one who
+  asks is the owner. **`abel term` sends a folder and no command.**
+- **The log says that a terminal was started, ended or typed in, and how many bytes,** never a folder, a title, a command or a key.
+- **No model has any way to it:** no tool, no slash command, and a test that says so.
+
+What was tried first, with tmux 3.8a and plain programs on private sockets:
+
+| Found | So |
+|---|---|
+| `tmux -D` under `systemd-run --user` answers after 24 ms | no unit file to install |
+| An argument that is `;` or ends in `;` is taken as the end of tmux's command | such arguments are quoted |
+| `-c FOLDER` goes through tmux's formats, in which `#(...)` runs a command | the folder is the working directory of the tmux call itself |
+| A single argument as the program goes through a shell; several do not | always two or more |
+| `send-keys -H` carried 114,000 bytes in pieces of 512, all of them, in 0.64 s | pieces of 512 |
+| A reader that stops gets `%pause`, or holds up the program: which of the two is a matter of timing | the gap, and the ten seconds |
+| The end of a program shows only through a subscription | `refresh-client -B` |
+| `capture-pane` gives no modes (full screen, mouse, cursor keys); `display-message` has them | both are asked for a whole screen |
+| A dead pane keeps whoever is attached to it | a `pane-died` hook lets go of them, so `exit` gives the prompt back |
+
+Measured with three idle shells, 60 seconds each: tmux 2.8 MB of private memory, the core 44.0 MB (43.4 before); processor 0.12% of one core
+while a window watches the desk, nothing measurable while none does.

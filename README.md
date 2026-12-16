@@ -288,6 +288,10 @@ cd voice  && uv sync && uv run python -m abel_voice      # the voice (optional)
 
 `abel show`, `abel chat` and `abel listen` are meant to be bound to keys; `abel` alone lists the rest.
 
+`abel term` starts a shell in the current folder that outlives its window and ABEL herself (needs `tmux`). The shells live in a
+tmux server of their own, grouped by project, and no model has any way to them. The window that will show them
+is the next part of [app mode](docs/app-mode-design.md).
+
 The full user guide is [`core/src/abel_core/guide.md`](core/src/abel_core/guide.md); the same text is shown
 inside the terminal by `/guide` and `/guide TOPIC`.
 

@@ -790,6 +790,29 @@ overlay ever takes the keyboard or a click: you type and click through it as if 
 - On a monitor too small for the full size (under about 1050 by 670) the key opens the small size instead.
 - While the full size is open the core reports its state every two seconds; closed or small, nothing is sent.
 
+## Terminals
+
+ABEL can keep your shells for you, so that closing a window, or restarting her, does not end them.
+
+- `abel term` starts a shell in the folder you are in (`abel term FOLDER`: in that one) and shows it right there. The
+  folder becomes a project if it is not one yet. Close the window whenever you like: the shell goes on. `exit` ends it.
+- It does not start inside another tmux, or inside one of ABEL's own terminals.
+- The shells live in a tmux server of their own (`systemctl --user status abel-terminals`), which starts with the
+  first one. Your own tmux and its settings have nothing to do with it, and no key is taken from your programs.
+- They outlive ABEL and her updates, but not your login: logging out or switching the machine off ends them. At most 24
+  run at once, in at most 30 projects.
+- Her window for them is still to come. Until then `abel term` always starts a new shell, and one whose window you closed is reached
+  with `tmux -S "$XDG_RUNTIME_DIR/abel/tmux.sock" attach` (add `-t =abel-t7` for a certain one, `ls` in place of `attach` to list them).
+- No model can see, type into or start a terminal: there is no tool and no slash command for it. The log says
+  that one was started, ended or typed in, and how much, never what.
+- To show a terminal in your own terminal program ABEL takes the first she finds of ghostty, kitty, foot and alacritty. Name
+  another in `policy.toml`, as the program and its option to run something:
+
+```toml
+[assistant]
+terminal = ["ghostty", "-e"]
+```
+
 ## Settings
 
 Three optional files in `~/.config/abel/`. All are read strictly: a mistake stops ABEL at start and

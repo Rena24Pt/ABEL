@@ -34,6 +34,8 @@ LOG_FILTERS = {"cloud": {"cloud_run", "cloud_step"}, "confirmations": {"confirm_
 _LOG_FIELDS = {
     "cloud_run": ("brain", "mode", "model", "asked", "ok", "error_code"),
     "cloud_step": ("tool", "outcome"),
+    "project_new": ("project",), "project_forget": ("project",),
+    "terminal_start": ("terminal", "kind"), "terminal_end": ("terminal", "code"), "terminal_typed": ("terminal", "bytes"),
     "confirm_request": ("tool", "action", "level"),
     "confirm_response": ("approved",),
     "setting_changed": ("field", "asked"),
@@ -868,6 +870,8 @@ def _direct(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
 # --- the log and the rest ----------------------------------------------------------------------------
 
 
+_DESK_WORDS = {"project_new": "Project added", "project_forget": "Project forgotten", "terminal_start": "Terminal started",
+               "terminal_end": "Terminal ended", "terminal_typed": "You typed in a terminal"}  # fmt: skip
 _LOG_MARKS = {"tool_call": "green", "cloud_run": "blue", "cloud_step": "blue", "confirm_request": "white", "confirm_response": "white",
               "setting_changed": "violet", "setting_refused": "violet", "memory_add": "green", "memory_forget": "green"}  # fmt: skip
 
@@ -909,6 +913,8 @@ def _log_row(event: dict[str, Any]) -> Row:
         text, about, result = "Setting not changed", get("field"), get("code")
     elif kind in ("memory_add", "memory_forget"):
         text, about, result = ("Remembered a fact" if kind == "memory_add" else "Forgot a fact"), "", failed if bad else ""
+    elif kind in _DESK_WORDS:
+        text, about, result = _DESK_WORDS[kind], get("terminal"), f"code {get('code')}" if get("code") else f"{get('bytes')} bytes" if get("bytes") else ""
     else:
         text, about, result = clean(kind).replace("_", " ").capitalize(), "", ""
     at = _local(event)
