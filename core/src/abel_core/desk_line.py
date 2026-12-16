@@ -54,8 +54,21 @@ class TerminalNew(_Strict):
     command: str = Field(default="", max_length=4000)
 
 
+class AgentCard(_Strict):
+    type: Literal["agent_card"]
+    project: int
+
+
+class AgentStart(_Strict):
+    type: Literal["agent_start"]
+    project: int
+    agent: str = Field(max_length=20)
+    place: Literal["worktree", "folder"]
+    prompt: str = Field(default="", max_length=20000)  # what is too long is said, not dropped
+
+
 class TerminalAct(_Strict):
-    type: Literal["terminal_again", "terminal_outside", "terminal_like", "terminal_folder"]
+    type: Literal["terminal_again", "terminal_outside", "terminal_like", "terminal_folder", "worktree_remove"]
     terminal: str = _TERMINAL
 
 
@@ -95,8 +108,8 @@ class StreamOpen(_Strict):
 
 _KINDS: dict[str, type[_Strict]] = {
     "desk_get": DeskGet, "desk_watch": DeskWatch, "project_new": ProjectNew, "project_forget": ProjectForget, "terminal_new": TerminalNew,
-    "terminal_again": TerminalAct, "terminal_outside": TerminalAct, "terminal_like": TerminalAct, "terminal_folder": TerminalAct, "terminal_move": TerminalMove,
-    "terminal_rename": TerminalRename, "terminal_close": TerminalClose,
+    "terminal_again": TerminalAct, "terminal_outside": TerminalAct, "terminal_like": TerminalAct, "terminal_folder": TerminalAct, "worktree_remove": TerminalAct, "terminal_move": TerminalMove,
+    "agent_card": AgentCard, "agent_start": AgentStart, "terminal_rename": TerminalRename, "terminal_close": TerminalClose,
     "terminal_stream": StreamOpen, "windows_get": WindowsGet, "window_go": WindowGo, "window_here": WindowGo,
 }  # fmt: skip
 
@@ -171,6 +184,9 @@ class DeskLine:
                     self.desk.windows.go(asked.window)
                 self._send({"type": "windows", "windows": [asdict(window) for window in self.desk.windows.look()]})
                 return
+            if isinstance(asked, AgentCard):
+                self._send(self.desk.agent_card(asked.project))
+                return
             if isinstance(asked, DeskWatch):
                 self._watching(asked.on)
             elif isinstance(asked, ProjectNew):
@@ -179,6 +195,8 @@ class DeskLine:
                 self.desk.project_forget(asked.project)
             elif isinstance(asked, TerminalNew):
                 more["new"] = self.desk.terminal_new(asked.project, asked.title, asked.command).name
+            elif isinstance(asked, AgentStart):
+                more["new"] = self.desk.agent_start(asked.project, asked.agent, asked.place, asked.prompt).name
             elif isinstance(asked, WindowGo):
                 more["new"] = self.desk.terminal_in(self.desk.windows.folder(asked.window)).name
             elif isinstance(asked, TerminalRename):
@@ -188,7 +206,7 @@ class DeskLine:
             elif isinstance(asked, TerminalClose):
                 self.desk.terminal_close(asked.terminal, asked.sure)
             elif isinstance(asked, TerminalAct):
-                done = getattr(self.desk, asked.type)(asked.terminal)  # one of the four names the message may have
+                done = getattr(self.desk, asked.type)(asked.terminal)  # one of the few names the message may have
                 if asked.type == "terminal_like":
                     more["new"] = done.name
             self._tell(**more)

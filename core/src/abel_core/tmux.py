@@ -125,11 +125,12 @@ class Tmux:
             return []
         return [int(line[2:]) for line in done.stdout.split("\n") if line.startswith("0 ") and line[2:].isdigit()] if done.returncode == 0 else []
 
-    def start(self, name: str, folder: str, program: list[str], size: tuple[int, int] = (100, 30)) -> None:
+    def start(self, name: str, folder: str, program: list[str], size: tuple[int, int] = (100, 30), path: str = "") -> None:
+        """``path``: its PATH, when the server's own will not do."""
         if len(program) < 2:
             raise ValueError("tmux gives a program of one part to a shell")
         try:
-            done = self._run("new-session", "-d", "-s", f"abel-{name}", "-x", str(size[0]), "-y", str(size[1]), "-e", f"ABEL_TERMINAL={name}",
+            done = self._run("new-session", "-d", "-s", f"abel-{name}", "-x", str(size[0]), "-y", str(size[1]), "-e", f"ABEL_TERMINAL={name}", *(["-e", f"PATH={path}"] if path else []),
                              "--", *map(quoted, program), cwd=folder)  # fmt: skip
         except subprocess.TimeoutExpired:
             raise Late("no_tmux", "The terminals' server (tmux) did not answer in time. The terminal may still start: look before you try again.") from None

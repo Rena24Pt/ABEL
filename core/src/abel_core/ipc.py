@@ -573,6 +573,8 @@ class IpcServer:
         desk: Desk | None = None,
     ) -> None:
         self.desk = desk  # the owner's projects and terminals; None: this core has none
+        if desk is not None:
+            desk.host = lambda: self.agent  # looked up each time: changed settings make a new one
         self._beside: set[socket.socket] = set()  # the connections beside the avatar's
         self._term_times: list[float] = []
         # Where the readouts of a watching panel come from (tests give their own).

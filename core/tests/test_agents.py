@@ -1,0 +1,294 @@
+import ast
+import dataclasses
+import json
+import shutil
+import sqlite3
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from conftest import wait_for
+from test_desk import audit, events, refused, rows  # noqa: F401
+from test_worktrees import commit, git
+
+from abel_core import agents
+from abel_core.agents import AgentKind
+from abel_core.compose import MAX_TEXT, checked
+from abel_core.desk import Desk
+from abel_core.desk_store import MAX_AGENTS, DeskError, DeskStore
+from abel_core.permissions import Policy
+
+
+@pytest.fixture
+def home(tmp_path):
+    folder = tmp_path / "home"
+    (folder / "lab").mkdir(parents=True)
+    (folder / "vault").mkdir()
+    (folder / ".ssh").mkdir()
+    git(folder / "lab", "init", "-q", "-b", "main")
+    (folder / "lab" / "a").write_text("one\n")
+    commit(folder / "lab")
+    return folder
+
+
+@pytest.fixture
+def log(tmp_path):
+    """What the stand-in wrote, as Python values."""
+    path = tmp_path / "stand-in.log"
+    return lambda: [ast.literal_eval(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+@pytest.fixture
+def desk(tmp_path, home, tmux, audit):  # noqa: F811
+    if not shutil.which("bwrap") or subprocess.run(["bwrap", "--dev-bind", "/", "/", "--", "true"], capture_output=True).returncode:
+        pytest.skip("bubblewrap does not work here")
+    program = tmp_path / "stand-in"
+    program.write_text(f'#!/bin/sh\nexec {sys.executable} {Path(__file__).with_name("stand_in.py")} {tmp_path}/stand-in.log {tmux.socket.parent} "$@"\n')
+    program.chmod(0o755)
+    kind = AgentKind("claude", "Claude Code", str(program), "claude-code", (), ("--resume",))
+    kinds = {"claude": kind, "codex": dataclasses.replace(kind, key="codex", name="Codex", source="codex", resume=("resume",), brain="friend"),
+             "gone": AgentKind("gone", "Gone", "no-such-program"), "mute": AgentKind("mute", "Mute", str(program))}  # fmt: skip
+    made = Desk(DeskStore(tmp_path / "state" / "desk.db"), tmux, audit, shell="/bin/sh", kinds=lambda: kinds)
+    policy = dataclasses.replace(Policy.default(home=home, etc=tmp_path / "etc"), local_only_paths=(home / "vault",))
+    brains = SimpleNamespace(all={"friend": SimpleNamespace(local_only=True)})
+    made.host = lambda: SimpleNamespace(policy=policy, session=SimpleNamespace(brains=brains))
+    yield made
+    made.close()
+
+
+@pytest.fixture
+def lab(desk, home):
+    return desk.project_new(str(home / "lab")).id
+
+
+def started(log, count=1):
+    """What the last stand-in was started with, once there were so many."""
+    found = wait_for(lambda: [one for one in log() if isinstance(one, dict)][count - 1 :])
+    return found[-1]
+
+
+def end(desk, name):
+    subprocess.run(desk.tmux.argv("send-keys", "-t", f"=abel-{name}:", "q"), check=True)
+    wait_for(lambda: rows(desk)[name]["state"] == "ended")
+
+
+# --- starting --------------------------------------------------------------------------------------
+
+
+def test_it_runs_with_no_shell_and_without_the_sockets(desk, lab, log, home):
+    row = desk.agent_start(lab, "claude", "folder")
+    was = started(log)
+    assert was["hidden"] == [] and desk.tmux.socket.exists()  # the folder is empty for it, and only for it
+    assert (was["arguments"], was["cwd"], was["terminal"], was["parent"]) == ([], str(home / "lab"), row.name, "bwrap")
+    told = rows(desk)[row.name]
+    assert (told["kind"], told["agent"], told["title"], told["program"], told["branch"]) == ("agent", "claude", "Claude Code 1", "Claude Code", "")
+
+
+def test_a_branch_of_its_own(desk, lab, log, home):
+    row = desk.agent_start(lab, "codex", "worktree")
+    assert started(log)["cwd"] == row.folder != str(home / "lab")
+    assert rows(desk)[row.name]["branch"] == "abel/lab-codex-1" and row.since == git(home / "lab", "rev-parse", "HEAD")
+
+
+@pytest.mark.parametrize("prompt", ["two words; `x` #(touch y) $HOME\nand a line;", "é" * 6000])
+def test_the_first_prompt_is_one_argument(desk, lab, log, prompt):
+    desk.agent_start(lab, "claude", "folder", prompt)
+    assert started(log)["arguments"] == [prompt]
+
+
+def test_what_is_no_prompt_is_refused_before_anything_is_made(desk, lab, log, home):
+    for prompt in ("!ls", "/clear", "-p x", "x" * (MAX_TEXT + 1), "日" * MAX_TEXT):
+        refused("bad_text", desk.agent_start, lab, "claude", "worktree", prompt)
+    refused("bad_text", desk.agent_start, lab, "mute", "worktree", "hello")  # a kind that takes none
+    assert not rows(desk) and not git(home / "lab", "branch", "--list", "abel/*") and not log()
+
+
+def test_a_fourth_agent_is_refused_and_shells_are_not_counted(desk, lab, log):
+    names = [desk.agent_start(lab, "claude", "worktree").name for _ in range(MAX_AGENTS)]
+    assert "agents run already" in refused("full", desk.agent_start, lab, "claude", "worktree")
+    desk.terminal_new(lab)
+    assert desk.agent_card(lab)["room"] == 0
+    started(log, MAX_AGENTS)
+    end(desk, names[0])
+    desk.agent_start(lab, "claude", "worktree")
+
+
+def test_two_agents_never_share_a_real_folder(desk, lab, home):
+    desk.agent_start(lab, "claude", "folder")
+    refused("busy_folder", desk.agent_start, lab, "codex", "folder")
+    (home / "lab" / "web").mkdir()
+    inside = desk.project_new(str(home / "lab" / "web")).id
+    refused("busy_folder", desk.agent_start, inside, "codex", "folder")
+    assert "Claude Code 1" in desk.agent_card(inside)["taken"]
+    desk.agent_start(lab, "codex", "worktree")
+
+
+def test_the_owners_rules_for_folders_hold(desk, home):
+    vault = desk.project_new(str(home / "vault")).id
+    assert "local-only" in refused("denied", desk.agent_start, vault, "claude", "folder")
+    desk.agent_start(vault, "codex", "folder")  # its brain's profile opens such folders
+    for folder in (home, home / ".ssh"):
+        refused("denied", desk.agent_start, desk.project_new(str(folder)).id, "codex", "folder")
+    desk.host = lambda: None
+    refused("denied", desk.agent_start, vault, "codex", "folder")
+
+
+def test_a_missing_program_leaves_nothing_behind(desk, lab, home):
+    refused("no_agent", desk.agent_start, lab, "gone", "worktree")
+    refused("no_agent", desk.agent_start, lab, "nobody", "worktree")
+    assert not rows(desk) and not git(home / "lab", "branch", "--list", "abel/*")
+
+
+def test_a_start_that_fails_takes_its_branch_back(desk, lab, home, monkeypatch):
+    def fails(*a, **k):
+        raise DeskError("no_tmux", "The terminal could not be started.")
+
+    monkeypatch.setattr(desk.tmux, "start", fails)
+    refused("no_tmux", desk.agent_start, lab, "claude", "worktree")
+    assert not rows(desk) and not git(home / "lab", "branch", "--list", "abel/*") and not any(desk.trees.base.iterdir())
+
+
+def test_a_program_that_ends_at_once_shows_why_and_gives_its_room_back(desk, lab):
+    name = desk.agent_start(lab, "claude", "folder", "fail").name
+    wait_for(lambda: rows(desk)[name]["state"] == "ended")
+    assert rows(desk)[name]["code"] == 3 and desk.agent_card(lab)["room"] == MAX_AGENTS
+    screen = subprocess.run(desk.tmux.argv("capture-pane", "-p", "-t", f"=abel-{name}:"), capture_output=True, text=True).stdout
+    assert "no such model" in screen
+
+
+def test_open_again_goes_on_with_the_conversation_it_reported(desk, lab, log):
+    name = desk.agent_start(lab, "claude", "worktree", "hello").name
+    started(log)
+    end(desk, name)
+    desk.terminal_again(name)
+    assert started(log, 2)["arguments"] == []  # none was reported; and the first prompt is not said again
+    end(desk, name)
+    desk.store.in_session(name, "abc-123")
+    desk.terminal_again(name)
+    assert started(log, 3)["arguments"] == ["--resume", "abc-123"]
+
+
+def test_open_again_asks_the_same_questions(desk, lab, log):
+    name = desk.agent_start(lab, "claude", "folder").name
+    started(log)
+    end(desk, name)
+    desk.agent_start(lab, "codex", "folder")
+    refused("busy_folder", desk.terminal_again, name)
+    assert desk.terminal_close(name) is None
+
+
+def test_closing_one_that_runs_asks_first_and_names_it(desk, lab, log):
+    name = desk.agent_start(lab, "claude", "folder").name
+    started(log)
+    assert refused("still_running", desk.terminal_close, name).startswith("Claude Code")
+    refused("bad_message", desk.terminal_like, name)
+
+
+def test_its_folder_is_removed_by_hand_and_never_with_work_in_it(desk, lab, log, home):
+    row = desk.agent_start(lab, "claude", "worktree")
+    started(log)
+    refused("still_running", desk.worktree_remove, row.name)
+    end(desk, row.name)
+    Path(row.folder, "new").write_text("x")
+    refused("unsaved", desk.worktree_remove, row.name)
+    assert row.name in rows(desk)
+    commit(row.folder)
+    desk.worktree_remove(row.name)
+    assert row.name not in rows(desk) and not Path(row.folder).exists() and "lab-claude-code-1" in git(home / "lab", "branch", "--list", "abel/*")
+    refused("bad_message", desk.worktree_remove, desk.terminal_new(lab).name)
+
+
+def test_the_card(desk, lab, home):
+    (home / "lab" / "new").write_text("x")
+    card = desk.agent_card(lab)
+    assert {key: card[key] for key in ("own_branch", "repository", "from", "missing", "unsaved", "taken", "room")} == {
+        "own_branch": True, "repository": True, "from": "main", "missing": [], "unsaved": 1, "taken": "", "room": 3}  # fmt: skip
+    assert [(one["key"], one["prompt"], one["why"]) for one in card["agents"]] == [("claude", True, ""), ("codex", True, ""), ("gone", False, "not installed"), ("mute", False, "")]
+    vault = desk.agent_card(desk.project_new(str(home / "vault")).id)
+    assert not vault["own_branch"] and "local-only" in vault["agents"][0]["why"] and vault["agents"][1]["why"] == ""
+
+
+def test_the_log_has_no_prompt_folder_or_branch(desk, lab, audit, log):  # noqa: F811
+    name = desk.agent_start(lab, "claude", "worktree", "a secret plan").name
+    started(log)
+    assert [one["kind"] for one in events(audit) if one["event"] == "terminal_start" and one["terminal"] == name] == ["agent"]
+    assert not any(word in audit.path.read_text() for word in ("secret", "abel/lab", "worktrees"))
+
+
+# --- what is kept -----------------------------------------------------------------------------------
+
+
+def test_an_old_file_gets_the_new_columns(tmp_path):
+    path = tmp_path / "desk.db"
+    db = sqlite3.connect(path)
+    db.execute("CREATE TABLE projects (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, folder TEXT NOT NULL UNIQUE)")
+    db.execute("CREATE TABLE terminals (id INTEGER PRIMARY KEY AUTOINCREMENT, project INTEGER NOT NULL REFERENCES projects(id), kind TEXT NOT NULL, title TEXT NOT NULL, "
+               "folder TEXT NOT NULL, command TEXT NOT NULL DEFAULT '', started TEXT NOT NULL, ended TEXT, code INTEGER)")  # fmt: skip
+    db.execute("INSERT INTO projects (name, folder) VALUES ('lab', '/lab')")
+    db.execute("INSERT INTO terminals (project, kind, title, folder, started) VALUES (1, 'shell', 'shell 1', '/lab', 'x')")
+    db.commit()
+    db.close()
+    store = DeskStore(path)
+    assert (store.terminal("t1").title, store.terminal("t1").agent) == ("shell 1", "")
+    assert store.add_agent(1, "claude", store.free_title(1, "Claude Code"), "/lab").title == "Claude Code 1"
+
+
+# --- agents.toml ------------------------------------------------------------------------------------
+
+
+def test_without_a_file_there_are_three(tmp_path):
+    kinds = agents.load(tmp_path / "agents.toml")
+    assert list(kinds) == ["claude", "codex", "agy"] and (kinds["agy"].prompt, kinds["agy"].source) == (None, None)
+
+
+def test_the_file_changes_one_and_adds_another(tmp_path):
+    path = tmp_path / "agents.toml"
+    path.write_text('[claude]\nprogram = "/opt/claude"\nbrain = "mine"\n[agy]\nprompt = ["-i"]\n[codex]\nresume = false\n[other]\nprogram = "other"\n')
+    kinds = agents.load(path)
+    assert (kinds["claude"].program, kinds["claude"].brain, kinds["claude"].resume) == ("/opt/claude", "mine", ("--resume",))
+    assert (kinds["agy"].prompt, kinds["codex"].resume, kinds["other"].name) == (("-i",), None, "Other")
+
+
+@pytest.mark.parametrize("text", ["[claude", "claude = 1", '[new]\nname = "x"', '[claude]\nprogram = ["a"]', '[claude]\nprompt = "-x"', '[claude]\nprompt = [1]', '[claude]\nsource = "x"',
+                                  '[claude]\nkey = "x"', '[claude]\nshell = true', '["Bad Name"]\nprogram = "x"', '[claude]\nprogram = ""'])  # fmt: skip
+def test_a_file_that_is_wrong_is_refused_whole(tmp_path, text):
+    (tmp_path / "agents.toml").write_text(text)
+    assert "agents.toml" in refused("bad_agents", agents.load, tmp_path / "agents.toml")
+
+
+@pytest.mark.parametrize("session", ["-x", "--help", "", "a b", "a" * 81])
+def test_a_conversation_id_is_never_an_option(tmp_path, monkeypatch, session):
+    monkeypatch.setattr(agents.shutil, "which", lambda name, path=None: f"/usr/bin/{name}")
+    kind = AgentKind("a", "A", "sh", resume=("--resume",))
+    assert agents.argv(kind, tmp_path, "/usr/bin", resume=session)[-1].endswith("/sh")
+
+
+def test_path_is_the_login_shells(tmp_path, monkeypatch):
+    shell = tmp_path / "shell"
+    shell.write_text('#!/bin/sh\necho "welcome PATH=/no"\nPATH=/opt/mine:relative:/usr/bin exec /usr/bin/env\n')
+    shell.chmod(0o755)
+    monkeypatch.setenv("HOME", "/h/me")
+    assert agents.login_path(str(shell)) == "/h/me/.local/bin:/opt/mine:/usr/bin"
+    assert agents.login_path("/no/such/shell").startswith("/h/me/.local/bin:")
+
+
+# --- a text -----------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("text", ["!ls", "  \n/clear", "# note", "-p x", "", " \n ", "\x1b!ls", "\x1b[201~"[:1], "x" * (MAX_TEXT + 1)])
+def test_what_is_never_sent(text):
+    refused("bad_text", checked, text)
+
+
+def test_what_is_sent_is_plain_text():
+    assert checked(" a\x1b[201~\r\n\tb\x00\x9b\udcff\r!ls \n") == "a[201~\n    b\n!ls"
+
+
+def test_the_line_for_the_window(desk, lab):
+    from abel_core import desk_line
+
+    asked = desk_line.parse(json.dumps({"type": "agent_start", "project": lab, "agent": "claude", "place": "worktree"}).encode())
+    assert isinstance(asked, desk_line.AgentStart) and asked.prompt == ""
+    assert desk_line.parse(b'{"type": "agent_start", "project": 1, "agent": "claude", "place": "anywhere"}') is None

@@ -194,11 +194,11 @@ def check_workdir(folder: Path | None, policy: Policy, *, local_only: bool = Fal
     except PathDenied:
         raise ValueError("That folder is closed by the privacy rules.") from None
     if not real.is_dir():
-        raise ValueError("The current folder does not exist any more.")
+        raise ValueError("That folder does not exist any more.")
     if real == policy.home or policy.home.is_relative_to(real):
-        raise ValueError("The whole home folder is too much for full mode. Go into a project folder with /cd.")
+        raise ValueError("The whole home folder is too much for an agent that works in it. Choose a project's folder.")
     if not real.is_relative_to(policy.home):
-        raise ValueError("Full mode works only in a folder inside your home folder.")
+        raise ValueError("An agent works only in a folder inside your home folder.")
     if policy.is_local_only(real) and not local_only:
         raise ValueError("That folder is local-only, and this brain is not trusted with local-only folders.")
     if any(deny.is_relative_to(real) for deny in policy.deny_paths):

@@ -109,6 +109,12 @@ class Worktrees:
         if _git(repo, "worktree", "remove", top, wait=SLOW_S)[0]:
             raise DeskError("git", "git did not remove the folder.")
 
+    def undo(self, worktree: str, repo: str, branch: str, since: str) -> None:
+        """Take back one that was just made and never used: its branch goes too, if nothing was added to it."""
+        self.remove(worktree, repo)
+        if _ask(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}") == since:
+            _git(repo, "branch", "-q", "-D", branch)
+
     def changed(self, worktree: str, since: str) -> tuple[list[Changed], int]:
         """What is different from the commit it began at, committed or not: at most MAX_FILES, and how many there are."""
         if not _COMMIT.fullmatch(since):

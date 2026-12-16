@@ -1,0 +1,128 @@
+"""Which coding agents the owner can start in a terminal, and how each is started.
+
+``agents.toml`` (beside brains.toml) changes these or adds one. What is in it is the owner's: no model reads
+or writes it. A program is started as a list of arguments with no shell under it, and with the folder of
+ABEL's sockets hidden, so that it does not type into another terminal or answer a card by accident.
+That hiding stops accidents, not intent: what an agent may do is decided by its own permission prompts.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import tomllib
+from dataclasses import dataclass, fields, replace
+from pathlib import Path
+from typing import Any
+
+from abel_core.desk_store import DeskError
+from abel_core.sessions import SOURCES
+from abel_core.tmux import plain_env
+
+SESSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}")  # a conversation's id as it may become an argument: never an option
+MAX_FIRST = 12_000  # bytes of a first prompt: a command of tmux's holds 16 KB in all
+_KEY = re.compile(r"[a-z][a-z0-9_-]{0,19}")
+
+
+@dataclass(frozen=True)
+class AgentKind:
+    key: str
+    name: str
+    program: str
+    source: str | None = None  # what its hooks call themselves; None: it reports nothing
+    prompt: tuple[str, ...] | None = None  # goes before a first prompt; None: it takes none
+    resume: tuple[str, ...] | None = None  # goes before a conversation's id; None: it cannot go on with one
+    brain: str | None = None  # its profile in brains.toml: only that can open a local-only folder to it
+
+
+BUILT_IN = {
+    kind.key: kind
+    for kind in (
+        AgentKind("claude", "Claude Code", "claude", "claude-code", (), ("--resume",)),
+        AgentKind("codex", "Codex", "codex", "codex", (), ("resume",)),
+        AgentKind("agy", "Antigravity", "agy"),  # how it takes a prompt, and what its hooks report, is not known yet
+    )
+}
+
+
+def default_path(home: Path) -> Path:
+    xdg = os.environ.get("XDG_CONFIG_HOME", "")
+    return (Path(xdg) if os.path.isabs(xdg) else home / ".config") / "abel" / "agents.toml"
+
+
+def load(path: Path) -> dict[str, AgentKind]:
+    """The agents there are. Raises ``DeskError`` for a file that cannot be used: it is never half used."""
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return dict(BUILT_IN)
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+        raise DeskError("bad_agents", f"agents.toml cannot be read: {exc}") from None
+    found = dict(BUILT_IN)
+    for key, table in data.items():
+        if not _KEY.fullmatch(key) or not isinstance(table, dict):
+            raise DeskError("bad_agents", f"agents.toml: [{key[:30]}] is not the name of an agent.")
+        if key not in found and "program" not in table:
+            raise DeskError("bad_agents", f"agents.toml: [{key}] needs a program.")
+        known = found.get(key) or AgentKind(key, key.capitalize(), "")
+        found[key] = replace(known, **{name: _value(key, name, value) for name, value in table.items()})
+    return found
+
+
+def _value(key: str, name: str, value: Any) -> Any:
+    def wrong(what: str) -> DeskError:
+        return DeskError("bad_agents", f"agents.toml: {name} of [{key}] {what}.")
+
+    if name not in {field.name for field in fields(AgentKind)} - {"key"}:
+        raise wrong("is not a setting")
+    if name in ("prompt", "resume"):
+        if value is False:
+            return None
+        if not isinstance(value, list) or not all(isinstance(one, str) and one and one.isprintable() for one in value):
+            raise wrong("is a list of arguments, or false")
+        return tuple(value)
+    if name in ("source", "brain") and value is False:
+        return None
+    if not isinstance(value, str) or not value.strip() or not value.isprintable() or len(value) > 200:
+        raise wrong("is one line of text")
+    if name == "source" and value not in SOURCES:
+        raise wrong(f"is one of {', '.join(SOURCES)}, or false")
+    return value.strip()
+
+
+def login_path(shell: str) -> str:
+    """PATH as the owner's login shell sets it: the core's own, a service's, lacks what their profile adds."""
+    found = ""
+    try:
+        done = subprocess.run([shell, "-l", "-c", "/usr/bin/env"], capture_output=True, stdin=subprocess.DEVNULL, text=True, errors="replace", timeout=5,
+                              env=plain_env(), start_new_session=True, check=False)  # fmt: skip
+        found = next((line[5:] for line in reversed(done.stdout.split("\n")) if line.startswith("PATH=")), "")
+    except (OSError, subprocess.SubprocessError):
+        pass
+    parts = (found or os.environ.get("PATH", "/usr/bin:/bin")).split(":")
+    own = str(Path.home() / ".local" / "bin")
+    return ":".join(part for part in (parts if own in parts else [own, *parts]) if os.path.isabs(part))
+
+
+def found_at(kind: AgentKind, path: str) -> str | None:
+    return shutil.which(kind.program, path=path)
+
+
+def argv(kind: AgentKind, hidden: Path, path: str, prompt: str = "", resume: str = "") -> list[str]:
+    program, bwrap = found_at(kind, path), shutil.which("bwrap")
+    if program is None:
+        raise DeskError("no_agent", f"{kind.name} ({kind.program}) is not installed.")
+    if bwrap is None:
+        raise DeskError("no_agent", "bubblewrap (bwrap) is not installed, so an agent could reach ABEL's own sockets.")
+    more: list[str] = []
+    if resume and kind.resume is not None and SESSION.fullmatch(resume):
+        more = [*kind.resume, resume]
+    elif prompt:
+        if kind.prompt is None:
+            raise DeskError("bad_text", f"{kind.name} takes no first prompt from here: type it in its terminal.")
+        if len(prompt.encode()) > MAX_FIRST:
+            raise DeskError("bad_text", "That is too long to start with. Start the agent, then send it the text.")
+        more = [*kind.prompt, prompt]
+    return [bwrap, "--dev-bind", "/", "/", "--tmpfs", str(hidden), "--", program, *more]

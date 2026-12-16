@@ -292,7 +292,7 @@ def test_no_model_can_reach_the_desk(policy):  # noqa: F811
     registry = build_registry(policy, assistant=True)
     assert "tmux" not in json.dumps(registry.schemas()).lower()
     names = [*registry.names(), *(name for name, _, _ in commands.COMMANDS)]
-    assert names and not [name for name in names if any(word in name for word in ("term", "desk", "shell", "project"))]
+    assert names and not [name for name in names if any(word in name for word in ("term", "desk", "shell", "project", "agent", "worktree"))]
 
 
 # --- the owner's other windows -------------------------------------------------------------------

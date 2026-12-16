@@ -18,6 +18,7 @@ from typing import Any
 
 MAX_PROJECTS = 30
 MAX_SHELLS = 24  # that have not ended
+MAX_AGENTS = 3  # beside them
 MAX_NAME = 60
 MAX_COMMAND = 1000
 _NAME = re.compile(r"t([1-9][0-9]{0,8})")
@@ -28,11 +29,13 @@ _TABLES = (
     "kind TEXT NOT NULL, title TEXT NOT NULL, folder TEXT NOT NULL, command TEXT NOT NULL DEFAULT '', started TEXT NOT NULL, "
     "ended TEXT, code INTEGER)",
 )
-_COLUMNS = "id, project, kind, title, folder, command, started, ended, code"
+_AGENTS = ("agent", "branch", "since", "repo", "session")  # columns an older file does not have
+_COLUMNS = "id, project, kind, title, folder, command, started, ended, code, " + ", ".join(_AGENTS)
 
 
 class DeskError(RuntimeError):
-    """``code``: io_error, not_found, bad_text, full, exists, bad_folder, still_running, no_tmux, no_terminal."""
+    """``code``: io_error, not_found, bad_text, full, exists, bad_folder, still_running, no_tmux, no_terminal; for agents also
+    no_agent, bad_agents, denied, busy_folder, no_commit, unsaved, git."""
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
@@ -57,6 +60,11 @@ class Terminal:
     started: str
     ended: str | None
     code: int | None  # its exit code, when that is known
+    agent: str = ""  # which one (agents.py), for a terminal of the kind "agent"
+    branch: str = ""  # its own, when it works in a worktree
+    since: str = ""  # the commit it began at
+    repo: str = ""  # the repository its worktree belongs to
+    session: str = ""  # its conversation's id, as its hooks told it
 
     @property
     def name(self) -> str:
@@ -88,6 +96,10 @@ class DeskStore:
                 db.execute("PRAGMA foreign_keys = ON")
                 for table in _TABLES:
                     db.execute(table)
+                have = {row[1] for row in db.execute("PRAGMA table_info(terminals)")}
+                for column in _AGENTS:
+                    if column not in have:
+                        db.execute(f"ALTER TABLE terminals ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
                 with db:
                     db.execute("BEGIN IMMEDIATE")
                     return work(db)
@@ -145,9 +157,10 @@ class DeskStore:
         return Terminal(*row)
 
     @staticmethod
-    def _room(db: sqlite3.Connection) -> None:
-        if db.execute("SELECT count(*) FROM terminals WHERE ended IS NULL").fetchone()[0] >= MAX_SHELLS:
-            raise DeskError("full", f"{MAX_SHELLS} terminals run already: close one first.")
+    def _room(db: sqlite3.Connection, kind: str = "shell") -> None:
+        limit = MAX_AGENTS if kind == "agent" else MAX_SHELLS
+        if db.execute("SELECT count(*) FROM terminals WHERE ended IS NULL AND kind = ?", (kind,)).fetchone()[0] >= limit:
+            raise DeskError("full", f"{limit} agents run already: end one to start another." if kind == "agent" else f"{limit} terminals run already: close one first.")
 
     def terminal(self, name: str) -> Terminal:
         return self._do(lambda db: self._terminal(db, name))
@@ -165,6 +178,25 @@ class DeskStore:
             return self._terminal(db, f"t{row.lastrowid}")
 
         return self._do(work)
+
+    def free_title(self, project: int, stem: str) -> str:
+        """"Codex 1", with the lowest number free in this project."""
+        taken = {terminal.title for terminal in self.terminals(project)}
+        return next(f"{stem} {n}" for n in range(1, len(taken) + 2) if f"{stem} {n}" not in taken)
+
+    def add_agent(self, project: int, agent: str, title: str, folder: str, branch: str = "", since: str = "", repo: str = "") -> Terminal:
+        def work(db: sqlite3.Connection) -> Terminal:
+            self._project(db, project)
+            self._room(db, "agent")
+            row = db.execute("INSERT INTO terminals (project, kind, title, folder, started, agent, branch, since, repo) VALUES (?, 'agent', ?, ?, ?, ?, ?, ?, ?)",
+                             (project, title, folder, _now(), agent, branch, since, repo))  # fmt: skip
+            return self._terminal(db, f"t{row.lastrowid}")
+
+        return self._do(work)
+
+    def in_session(self, name: str, session: str) -> None:
+        """Its conversation's id, so that "Open again" can go on with it."""
+        self._do(lambda db: db.execute("UPDATE terminals SET session = ? WHERE id = ?", (session, self._terminal(db, name).id)))
 
     def rename(self, name: str, title: str) -> Terminal:
         title = _line(title, MAX_NAME, "A terminal's name")
@@ -191,15 +223,15 @@ class DeskStore:
         """It has ended. Told a second time, the first time and code stay."""
         self._do(lambda db: db.execute("UPDATE terminals SET ended = ?, code = ? WHERE id = ? AND ended IS NULL", (_now(), code, self._terminal(db, name).id)))
 
-    def room(self) -> None:
-        """Raises ``full`` when no other terminal may start."""
-        self._do(self._room)
+    def room(self, kind: str = "shell") -> None:
+        """Raises ``full`` when no other terminal of this kind may start."""
+        self._do(lambda db: self._room(db, kind))
 
     def again(self, name: str) -> Terminal:
         def work(db: sqlite3.Connection) -> Terminal:
             terminal = self._terminal(db, name)
             if terminal.ended is not None:
-                self._room(db)
+                self._room(db, terminal.kind)
             db.execute("UPDATE terminals SET ended = NULL, code = NULL, started = ? WHERE id = ?", (_now(), terminal.id))
             return self._terminal(db, name)
 

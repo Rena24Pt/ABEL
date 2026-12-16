@@ -14,13 +14,18 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable, Sequence
+from pathlib import Path
 from typing import Any
 
+from abel_core import agents, fullmode
+from abel_core.agents import AgentKind
 from abel_core.audit import AuditLog
-from abel_core.desk_store import DeskError, DeskStore, Project, Terminal
+from abel_core.compose import checked
+from abel_core.desk_store import MAX_AGENTS, DeskError, DeskStore, Project, Terminal
 from abel_core.terminal_stream import Line, TerminalStream
 from abel_core.tmux import Late, Pane, Tmux, plain_env
 from abel_core.windows import Windows
+from abel_core.worktrees import Worktrees
 
 MAX_STREAMS = 4
 TYPED_EVERY_S = 60.0
@@ -48,12 +53,15 @@ def _run(argv: list[str]) -> None:
 
 class Desk:
     def __init__(self, store: DeskStore, tmux: Tmux, audit: AuditLog, shell: str | None = None, terminal: Sequence[str] | None = None,
-                 run: Callable[[list[str]], None] = _run) -> None:  # fmt: skip
+                 run: Callable[[list[str]], None] = _run, kinds: Callable[[], dict[str, AgentKind]] | None = None) -> None:  # fmt: skip
         self.store, self.tmux, self.audit = store, tmux, audit
         self.shell = shell or login_shell()
         self._terminal = tuple(terminal) if terminal else None
         self._run = run
         self.windows = Windows(self.shown_by)
+        self.trees = Worktrees(store.path.parent / "worktrees")
+        self._kinds = kinds or (lambda: agents.load(agents.default_path(Path.home())))
+        self.host: Callable[[], Any] = lambda: None  # ABEL's agent as it is now, with the owner's rules for folders (set by the server)
         self._lock = threading.RLock()  # held by whatever changes rows or sessions
         self._streams: set[TerminalStream] = set()
         self._seen: dict[str, Pane] = {}  # as tmux last told it
@@ -81,6 +89,19 @@ class Desk:
         at_prompt = pane is not None and pane.own and not row.command and pane.program == os.path.basename(self.shell)
         return "prompt" if at_prompt else "running"
 
+    def _program(self, row: Terminal, pane: Pane | None) -> str:
+        """What runs in it, in words. (tmux calls every agent ``bwrap``.)"""
+        if row.kind == "agent":
+            return self._kind_name(row.agent)
+        return pane.program if pane else "Something"
+
+    def _kind_name(self, key: str) -> str:
+        try:
+            kind = self._kinds().get(key)
+        except DeskError:
+            kind = None
+        return kind.name if kind else (key or "An agent")
+
     def view(self) -> dict[str, Any]:
         with self._lock:
             panes = self._look()
@@ -92,7 +113,8 @@ class Desk:
         def told(row: Terminal) -> dict[str, Any]:
             pane = seen.get(row.name)
             return {"id": row.name, "kind": row.kind, "title": row.title, "folder": row.folder, "command": row.command, "state": self._state(row, pane),
-                    "program": pane.program if pane and row.ended is None else "", "started": row.started, "ended": row.ended, "code": row.code}  # fmt: skip
+                    "program": self._program(row, pane) if pane and row.ended is None else "", "started": row.started, "ended": row.ended, "code": row.code,
+                    "agent": row.agent, "branch": row.branch}  # fmt: skip
 
         return {
             "type": "desk", "away": panes is None,
@@ -121,11 +143,13 @@ class Desk:
 
     # --- terminals ------------------------------------------------------------------------------
 
-    def _start(self, row: Terminal) -> None:
+    def _start(self, row: Terminal, program: list[str] | None = None, path: str = "") -> None:
+        """``program``: an agent's, and then ``path`` is its PATH."""
         # With a command the shell is interactive, so that the owner's aliases work; its end is the terminal's end.
         self.audit.log("terminal_start", terminal=row.name, kind=row.kind)  # first: nothing runs that is not logged
         self.tmux.ensure()
-        self.tmux.start(row.name, row.folder, [self.shell, "-i", "-c", row.command] if row.command else [self.shell, "-l"])
+        shell = [self.shell, "-i", "-c", row.command] if row.command else [self.shell, "-l"]
+        self.tmux.start(row.name, row.folder, program or shell, path=path)
 
     def terminal_new(self, project: int, title: str = "", command: str = "", folder: str | None = None) -> Terminal:
         """``folder``: the project's own when none is given."""
@@ -161,10 +185,18 @@ class Desk:
             if panes is None:
                 raise DeskError("no_tmux", "The terminals' server (tmux) did not answer.")
             usable(row.folder)
-            self.store.room()
+            self.store.room(row.kind)
+            program, path = None, ""
+            if row.kind == "agent":
+                kind = self._kind(row.agent)
+                self._may_use(self._project(row.project).folder, kind)
+                if not row.branch:
+                    self._alone_in(row.folder)
+                path = agents.login_path(self.shell)
+                program = agents.argv(kind, self.tmux.socket.parent, path, resume=row.session)
             self.tmux.kill(name)  # its last screen
             try:
-                self._start(row)
+                self._start(row, program, path)
             except Late:
                 self.store.again(name)  # the next look says whether it runs
                 raise
@@ -178,7 +210,7 @@ class Desk:
                 raise DeskError("no_tmux", "The terminals' server (tmux) did not answer.")
             pane = panes.get(name)
             if self._state(row, pane) == "running" and not sure:
-                raise DeskError("still_running", f"{pane.program if pane else 'Something'} still runs in it.")
+                raise DeskError("still_running", f"{self._program(row, pane)} still runs in it.")
             self.tmux.kill(name)
             self.store.drop(name)
             if row.ended is None:
@@ -195,7 +227,122 @@ class Desk:
         """Another one with the same folder and command."""
         with self._lock:
             row = self.store.terminal(name)
+            if row.kind != "shell":
+                raise DeskError("bad_message", "An agent is started from its project, not copied.")
             return self.terminal_new(row.project, "", row.command, row.folder)
+
+    # --- agents ---------------------------------------------------------------------------------
+
+    def _project(self, project: int) -> Project:
+        found = next((one for one in self.store.projects() if one.id == project), None)
+        if found is None:
+            raise DeskError("not_found", "There is no such project.")
+        return found
+
+    def _kind(self, key: str) -> AgentKind:
+        kind = self._kinds().get(key)
+        if kind is None:
+            raise DeskError("no_agent", "There is no such agent.")
+        return kind
+
+    def _may_use(self, folder: str, kind: AgentKind) -> None:
+        """The owner's rules for folders hold for an agent too: it sends what it reads to its maker."""
+        host = self.host()
+        if host is None or host.policy is None:
+            raise DeskError("denied", "The rules for folders are not known here, so no agent is started.")
+        brain = host.session.brains.all.get(kind.brain) if kind.brain and host.session is not None else None
+        try:
+            fullmode.check_workdir(Path(folder), host.policy, local_only=brain is not None and brain.local_only)
+        except ValueError as exc:
+            raise DeskError("denied", str(exc)) from None
+
+    def _alone_in(self, folder: str) -> None:
+        """No two agents in one real folder, nor one in a folder inside the other's: they would undo each other's work."""
+        mine = Path(folder)
+        for row in self.store.terminals():
+            if row.kind == "agent" and row.ended is None and (mine.is_relative_to(row.folder) or Path(row.folder).is_relative_to(mine)):
+                raise DeskError("busy_folder", f"{row.title} works in that folder already. Give this one a branch of its own.")
+
+    def agent_card(self, project: int) -> dict[str, Any]:
+        """What the card for a new agent shows: which there are, and what a branch of its own would and would not have."""
+        with self._lock:
+            self._look()  # those that ended make room
+        folder = usable(self._project(project).folder)
+        path = agents.login_path(self.shell)
+        offered = []
+        for kind in self._kinds().values():
+            why = "" if agents.found_at(kind, path) else "not installed"
+            try:
+                if not why:
+                    self._may_use(folder, kind)
+            except DeskError as exc:
+                why = str(exc)
+            offered.append({"key": kind.key, "name": kind.name, "prompt": kind.prompt is not None, "why": why})
+        ground = self.trees.ground(folder)
+        try:
+            self._alone_in(folder)
+            taken = ""
+        except DeskError as exc:
+            taken = str(exc)
+        running = sum(row.kind == "agent" and row.ended is None for row in self.store.terminals())
+        return {"type": "agent_card", "project": project, "folder": folder, "agents": offered, "own_branch": bool(ground.commit), "repository": ground.repo is not None,
+                "from": ground.branch or ground.commit[:8], "missing": list(ground.missing), "unsaved": ground.unsaved, "taken": taken,
+                "room": max(0, MAX_AGENTS - running)}  # fmt: skip
+
+    def agent_start(self, project: int, agent: str, place: str, prompt: str = "") -> Terminal:
+        """The owner's button on that card. ``place``: "worktree" (a branch and folder of its own) or "folder" (the project's)."""
+        kind = self._kind(agent)
+        prompt = checked(prompt) if prompt.strip() else ""
+        path = agents.login_path(self.shell)
+        program = agents.argv(kind, self.tmux.socket.parent, path, prompt)
+        with self._lock:
+            self._look()
+            owner = self._project(project)
+            folder = usable(owner.folder)
+            self.store.room("agent")
+            self._may_use(folder, kind)
+            title = self.store.free_title(project, kind.name)
+            if place == "folder":
+                self._alone_in(folder)
+                return self._begin(project, kind, title, folder, program, path, since=self.trees.ground(folder).commit)
+        repo = self.trees.ground(folder).repo or ""  # not under the lock: a large repository takes a while to write
+        tree, branch, since = self.trees.make(folder, owner.name, title)
+        try:
+            with self._lock:
+                return self._begin(project, kind, title, tree, program, path, branch, since, repo)
+        except Late:
+            raise
+        except Exception:
+            try:
+                self.trees.undo(tree, repo, branch, since)
+            except DeskError:
+                pass  # what went wrong first is what the owner reads
+            raise
+
+    def _begin(self, project: int, kind: AgentKind, title: str, folder: str, program: list[str], path: str, branch: str = "", since: str = "", repo: str = "") -> Terminal:
+        row = self.store.add_agent(project, kind.key, title, folder, branch, since, repo)
+        try:
+            self._start(row, program, path)
+        except Late:
+            raise  # it stays on the list: the next look says whether it runs
+        except Exception:
+            self.store.drop(row.name)
+            raise
+        return row
+
+    def worktree_remove(self, name: str) -> None:
+        """An ended agent's folder, and with it its row: there is nothing left to open again. Its branch stays."""
+        with self._lock:
+            self._look()
+            row = self.store.terminal(name)
+            if row.kind != "agent" or not row.branch:
+                raise DeskError("bad_message", "That terminal has no folder of its own.")
+            if row.ended is None:
+                raise DeskError("still_running", f"{row.title} still runs in it.")
+            self.trees.remove(row.folder, row.repo)
+            self.tmux.kill(name)
+            self.store.drop(name)
+            self.audit.log("worktree_remove", terminal=name)
 
     def terminal_folder(self, name: str) -> None:
         """Open its folder in the owner's file manager."""
