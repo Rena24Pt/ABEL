@@ -13,18 +13,19 @@ use gtk4 as gtk;
 use crate::panel::Vital;
 
 /// A ring's size open, and folded to a dot.
-const OPEN: i32 = 44;
+const OPEN: i32 = 38;
 const FOLDED: i32 = 11;
-const AMBER: (f64, f64, f64) = (0.914, 0.722, 0.4);
+const GAP: i32 = 8; // five of them in the window's list
+const FULL: (f64, f64, f64) = (1.0, 0.616, 0.584); // nearly full: red, as amber means "you are needed"
 
 pub const CSS: &str = "
-.abel-outer button.abel-vitals { background-image: none; background-color: transparent; border: none; box-shadow: none; border-radius: 22px; padding: 10px 22px 8px 22px; margin-bottom: 10px; min-height: 0; transition: background-color 160ms ease; }
+.abel-outer button.abel-vitals { background-image: none; background-color: transparent; border: none; box-shadow: none; border-radius: 14px; padding: 6px 2px 5px 2px; min-height: 0; transition: background-color 160ms ease; }
 .abel-outer button.abel-vitals:hover { background-color: rgba(255,255,255,0.035); }
 .abel-outer button.abel-vitals.folded { padding: 7px 14px; border-radius: 999px; background-color: transparent; }
 .abel-outer button.abel-vitals.folded:hover { background-color: rgba(255,255,255,0.04); }
 .abel-outer button.abel-vitals label.abel-vital-figure { color: #eceff4; font-family: 'JetBrainsMono Nerd Font', 'JetBrains Mono', 'Adwaita Mono', monospace; font-size: 10.5px; }
-.abel-outer button.abel-vitals label.abel-vital-figure.warn { color: #e9b866; }
-.abel-outer button.abel-vitals label.abel-vital-name { color: #5d6574; font-size: 10.5px; margin-top: 5px; }
+.abel-outer button.abel-vitals label.abel-vital-figure.warn { color: #ff9d95; }
+.abel-outer button.abel-vitals label.abel-vital-name { color: #8c94a3; font-size: 10.5px; margin-top: 3px; }
 ";
 
 struct Ring {
@@ -86,7 +87,7 @@ impl Dots {
                 if turn <= 0.0 {
                     return;
                 }
-                let (r, g, b) = if warn { AMBER } else { let (r, g, b) = colour.get(); (f64::from(r), f64::from(g), f64::from(b)) };
+                let (r, g, b) = if warn { FULL } else { let (r, g, b) = colour.get(); (f64::from(r), f64::from(g), f64::from(b)) };
                 cr.set_line_cap(gtk::cairo::LineCap::Round);
                 cr.set_source_rgba(r, g, b, 0.95);
                 cr.arc(cx, cy, radius, -PI / 2.0, -PI / 2.0 + turn);
@@ -121,7 +122,7 @@ impl Rings {
         let shown: Rc<RefCell<Vec<Vital>>> = Rc::new(RefCell::new(Vec::new()));
         let accent = Rc::new(Cell::new((0.36f32, 0.86f32, 0.6f32)));
         let folded = Rc::new(Cell::new(false));
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 26);
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, GAP);
         let mut rings = Vec::new();
         for index in 0..5 {
             let area = gtk::DrawingArea::new();
@@ -145,7 +146,7 @@ impl Rings {
                 if turn <= 0.0 {
                     return;
                 }
-                let (r, g, b) = if vital.is_some_and(|v| v.warn) { AMBER } else { let (r, g, b) = colour.get(); (f64::from(r), f64::from(g), f64::from(b)) };
+                let (r, g, b) = if vital.is_some_and(|v| v.warn) { FULL } else { let (r, g, b) = colour.get(); (f64::from(r), f64::from(g), f64::from(b)) };
                 cr.set_line_cap(gtk::cairo::LineCap::Round);
                 // Her light first, wide and faint, then the line itself on top of it.
                 cr.set_line_width(thick + 5.0);
@@ -192,7 +193,7 @@ impl Rings {
     pub fn set_folded(&self, folded: bool) {
         self.folded.set(folded);
         let size = if folded { FOLDED } else { OPEN };
-        self.row.set_spacing(if folded { 9 } else { 26 });
+        self.row.set_spacing(if folded { 9 } else { GAP });
         for ring in &self.rings {
             ring.area.set_content_width(size);
             ring.area.set_content_height(size);

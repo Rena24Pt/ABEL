@@ -81,7 +81,6 @@ pub fn parse(line: &str) -> Option<Message> {
 /// What the window asks of the core.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Ask {
-    Get,
     Watch(bool),
     ProjectNew(String),
     ProjectForget(i64),
@@ -97,7 +96,6 @@ pub enum Ask {
 pub fn line(ask: &Ask) -> String {
     use serde_json::json;
     match ask {
-        Ask::Get => json!({ "type": "desk_get" }),
         Ask::Watch(on) => json!({ "type": "desk_watch", "on": on }),
         Ask::ProjectNew(folder) => json!({ "type": "project_new", "folder": folder, "name": "" }),
         Ask::ProjectForget(project) => json!({ "type": "project_forget", "project": project }),
@@ -116,7 +114,8 @@ pub fn line(ask: &Ask) -> String {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Row {
     /// `says` stands at its right: how many run while it is folded, or that its folder is gone.
-    Project { id: i64, name: String, folder: String, folded: bool, there: bool, says: String, empty: bool },
+    /// `done`: nothing of it runs, so it may be taken off the list.
+    Project { id: i64, name: String, folder: String, folded: bool, there: bool, says: String, done: bool },
     Shell { id: String, title: String, says: String, state: State },
     OtherHead { folded: bool, count: usize },
     Other { id: String, name: String, says: String },
@@ -148,11 +147,6 @@ impl Desk {
     pub fn project_of(&self, terminal: &str) -> Option<&Project> {
         self.projects.iter().find(|project| project.terminals.iter().any(|one| one.id == terminal))
     }
-
-    /// May it be taken off the list? Only when nothing of it runs.
-    pub fn may_forget(&self, project: i64) -> bool {
-        self.projects.iter().any(|one| one.id == project && one.terminals.iter().all(|terminal| terminal.state == State::Ended))
-    }
 }
 
 pub fn rows(desk: &Desk, others: &[Other], folded: &HashSet<i64>) -> Vec<Row> {
@@ -165,7 +159,7 @@ pub fn rows(desk: &Desk, others: &[Other], folded: &HashSet<i64>) -> Vec<Row> {
             () if closed && running > 0 => running.to_string(),
             () => String::new(),
         };
-        rows.push(Row::Project { id: project.id, name: project.name.clone(), folder: project.folder.clone(), folded: closed, there: project.there, says, empty: project.terminals.is_empty() });
+        rows.push(Row::Project { id: project.id, name: project.name.clone(), folder: project.folder.clone(), folded: closed, there: project.there, says, done: running == 0 });
         if !closed {
             rows.extend(project.terminals.iter().map(|terminal| Row::Shell { id: terminal.id.clone(), title: terminal.title.clone(), says: terminal.says(), state: terminal.state }));
         }
@@ -247,7 +241,7 @@ mod tests {
     fn every_ask_is_the_line_the_core_takes() {
         let t = || "t7".to_string();
         for (ask, wanted) in [
-            (Ask::Get, r#"{"type":"desk_get"}"#), (Ask::Watch(true), r#"{"type":"desk_watch","on":true}"#),
+            (Ask::Watch(true), r#"{"type":"desk_watch","on":true}"#),
             (Ask::ProjectNew("/srv/a \"b\"".into()), r#"{"type":"project_new","folder":"/srv/a \"b\"","name":""}"#), (Ask::ProjectForget(2), r#"{"type":"project_forget","project":2}"#),
             (Ask::New { project: 1, title: "box".into(), command: "ssh pve".into() }, r#"{"type":"terminal_new","project":1,"kind":"shell","title":"box","command":"ssh pve"}"#),
             (Ask::Again(t()), r#"{"type":"terminal_again","terminal":"t7"}"#), (Ask::Rename(t(), "x".into()), r#"{"type":"terminal_rename","terminal":"t7","title":"x"}"#),
@@ -277,7 +271,7 @@ mod tests {
 
     #[test]
     fn a_folder_that_is_gone_is_said() {
-        assert!(matches!(&rows(&desk(), &[], &HashSet::new())[4], Row::Project { says, there: false, empty: true, .. } if says == "folder gone"));
+        assert!(matches!(&rows(&desk(), &[], &HashSet::new())[4], Row::Project { says, there: false, done: true, .. } if says == "folder gone"));
     }
 
     #[test]
@@ -290,7 +284,8 @@ mod tests {
 
     #[test]
     fn only_a_project_where_nothing_runs_is_forgotten() {
-        assert!(!desk().may_forget(1) && desk().may_forget(2) && desk().may_forget(3) && !desk().may_forget(7));
+        let done: Vec<(i64, bool)> = rows(&desk(), &[], &HashSet::new()).into_iter().filter_map(|row| match row { Row::Project { id, done, .. } => Some((id, done)), _ => None }).collect();
+        assert_eq!(done, [(1, false), (2, true), (3, true)]);
     }
 
     #[test]

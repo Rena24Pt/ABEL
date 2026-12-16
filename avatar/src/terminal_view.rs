@@ -6,7 +6,6 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
-use gtk::prelude::*;
 use gtk::{gdk, glib};
 use gtk4 as gtk;
 use vte4::prelude::*;
@@ -121,6 +120,10 @@ impl TerminalView {
         view.vte.add_controller(middle);
         glib::spawn_future_local(Self::run(Rc::downgrade(&view)));
         view
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
     pub fn widget(&self) -> &gtk::Widget {
@@ -272,4 +275,11 @@ impl TerminalView {
         }
         false
     }
+}
+
+/// How wide a terminal of so many columns is, with the room around its text.
+pub fn width_of(columns: i32) -> i32 {
+    let one = vte4::Terminal::new();
+    one.set_font(Some(&gtk::pango::FontDescription::from_string(FONT)));
+    columns * one.char_width() as i32 + 34
 }

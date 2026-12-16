@@ -22,11 +22,19 @@ pub struct Place {
     pub field: Option<String>,
     /// The folded group it is in, which has to be opened to show it.
     pub fold: Option<String>,
+    /// One of the owner's terminals, not a page.
+    pub terminal: Option<String>,
 }
 
 /// The pages, in the order of the top bar.
 pub fn pages() -> Vec<Place> {
-    Tab::ALL.into_iter().map(|tab| Place { label: tab.title().to_string(), place: if tab == Tab::Chat { "The conversation" } else { Section::of(tab).label() }.to_string(), tab, field: None, fold: None }).collect()
+    Tab::ALL.into_iter().map(|tab| Place { label: tab.title().to_string(), place: if tab == Tab::Chat { "The conversation" } else { Section::of(tab).label() }.to_string(), tab, field: None, fold: None, terminal: None }).collect()
+}
+
+/// The owner's terminals: found by their name, their project or what runs in them.
+pub fn terminals(desk: &crate::desk::Desk) -> Vec<Place> {
+    let of = |project: &crate::desk::Project| project.terminals.iter().map(|one| Place { label: one.title.clone(), place: format!("{} · {}", project.name, one.says()), tab: Tab::Chat, field: None, fold: None, terminal: Some(one.id.clone()) }).collect::<Vec<_>>();
+    desk.projects.iter().flat_map(of).collect()
 }
 
 /// The pages whose settings are listed: they are asked for once when the palette first opens.
@@ -45,7 +53,7 @@ pub fn settings(tab: Tab, blocks: &[Block]) -> Vec<Place> {
                 continue;
             }
             let place = if block.title.trim().is_empty() || block.title.trim().eq_ignore_ascii_case(label) { tab.title().to_string() } else { format!("{}, {}", tab.title(), block.title.trim()) };
-            places.push(Place { label: label.chars().take(80).collect(), place: place.chars().take(80).collect(), tab, field: Some(id.to_string()), fold: block.folded.then(|| block.title.clone()) });
+            places.push(Place { label: label.chars().take(80).collect(), place: place.chars().take(80).collect(), tab, field: Some(id.to_string()), fold: block.folded.then(|| block.title.clone()), terminal: None });
         }
     }
     places
@@ -107,6 +115,18 @@ mod tests {
     }
 
     #[test]
+    fn the_palette_finds_terminals_by_part_of_a_name() {
+        use crate::desk::{Desk, Project, Terminal};
+        let one = |id: &str, title: &str| Terminal { id: id.into(), title: title.into(), program: "htop".into(), ..Default::default() };
+        let desk = Desk { projects: vec![Project { name: "packet-lab".into(), terminals: vec![one("t1", "router"), one("t2", "shell 2")], ..Default::default() }], ..Default::default() };
+        let mut places = terminals(&desk);
+        places.extend(pages());
+        let ids = |typed: &str| found(&places, typed).into_iter().filter_map(|at| places[at].terminal.clone()).collect::<Vec<_>>();
+        assert_eq!((ids("rout"), ids("packet"), ids("htop 2"), ids("voice")), (vec!["t1".to_string()], vec!["t1".to_string(), "t2".to_string()], vec!["t2".to_string()], vec![]));
+        assert_eq!(ids("").len(), 2); // nothing typed: they come first
+    }
+
+    #[test]
     fn the_pages_are_listed_once_each() {
         let places = pages();
         assert_eq!(places.len(), Tab::ALL.len());
@@ -140,7 +160,7 @@ mod tests {
         assert_eq!(names(&places, "listening"), ["Listen for her spoken commands", "Microphone sensitivity"]); // found by where they are
         assert_eq!(names(&places, "how"), ["How she talks", "How loud she is"]);
         assert_eq!(names(&places, "loud how"), ["How loud she is"]);
-        assert_eq!(names(&places, "log"), ["Log"]);
+        assert_eq!(names(&places, "log"), ["Log", "About"]); // the section has that name too
         assert!(names(&places, "zebra").is_empty());
         assert_eq!(names(&places, "settings").len(), 3); // the three pages of that section
     }

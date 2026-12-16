@@ -111,3 +111,15 @@ def test_go_takes_only_what_a_fresh_look_has(proc, tmp_path, bad):
 @pytest.mark.parametrize("answer", [None, "", "no", "{}", "[1, {}]", '[{"address": 5, "class": "kitty"}]'])
 def test_no_hyprland_or_an_odd_one_is_an_empty_list(proc, tmp_path, answer):
     assert Windows(lambda: (), run=lambda argv: answer, proc=proc.root, home=tmp_path).look() == []
+
+
+def test_abels_own_window_is_gone_to_by_name_and_never_listed(proc, tmp_path):
+    hypr = Hypr(client("0xabc", "dev.abel.avatar"), client("0x2", "kitty", pid=5))
+    found = windows(hypr, proc, tmp_path)
+    found.go("app")
+    assert hypr.told == [["hyprctl", "dispatch", 'hl.dsp.focus({ window = "address:0xabc" })']]
+    assert [w.id for w in found.look()] == ["0x2"]
+    with pytest.raises(DeskError):
+        found.go("0xabc")
+    with pytest.raises(DeskError):
+        windows(Hypr(client("0x2", "kitty")), proc, tmp_path).go("app")

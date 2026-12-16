@@ -6,7 +6,10 @@
 //! - **the orb** (orb.rs), coloured by the brain that answers, pulsing with each spoken word;
 //! - **four small rings** under it: processor, memory, graphics load and video memory;
 //! - **a card** (bubble.rs) for a notice, for what she heard and answered, and for a yes-or-no;
-//! - **the chat box** (chat.rs), only when asked for (`abel chat`, or the full panel).
+//! - **the chat box** (chat.rs), only when asked for (`abel chat`).
+//!
+//! Beside all that there is an ordinary window (app_window.rs, `abel app`), with the owner's terminals,
+//! the conversation and the pages. While it has the focus, the overlay is not on the screen.
 //!
 //! The overlay never takes the keyboard and never takes a click: its surface has no keyboard
 //! interactivity and an empty input region, so the windows under it behave as if it were not
@@ -15,10 +18,13 @@
 //!
 //! Like everything in the avatar, this only shows: it decides nothing and does nothing on the system.
 
+mod app_rules;
+mod app_window;
 mod bubble;
 mod chat;
 mod desk;
 mod desk_link;
+mod desk_list;
 mod figures;
 mod hypr;
 mod listen;
@@ -33,6 +39,7 @@ mod picker;
 mod points;
 mod protocol;
 mod rings;
+mod sheet;
 mod state;
 mod steps;
 mod lesson;
@@ -57,7 +64,7 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use overlay::{Event, Shown};
 
 const APP_ID: &str = "dev.abel.avatar";
-const USAGE: &str = "usage: abel-avatar [--show] [--chat] [--say TEXT] [--type TEXT] [--page NAME]";
+const USAGE: &str = "usage: abel-avatar [--show] [--chat] [--say TEXT] [--type TEXT] [--app] [--page NAME]";
 /// How long her "trouble" look lasts after something went wrong.
 const TROUBLE_FOR: Duration = Duration::from_secs(6);
 
@@ -70,18 +77,20 @@ window.abel-overlay { background: none; }
 struct Options {
     show: bool,
     chat: bool,
+    app: bool,
     say: Option<String>,
     type_first: Option<String>,
     page: Option<String>,
 }
 
 fn arguments(args: Vec<String>) -> Result<Options, String> {
-    let mut options = Options { show: false, chat: false, say: None, type_first: None, page: None };
+    let mut options = Options { show: false, chat: false, app: false, say: None, type_first: None, page: None };
     let mut rest = args.into_iter();
     while let Some(flag) = rest.next() {
         match flag.as_str() {
             "--show" => options.show = true,
             "--chat" => options.chat = true,
+            "--app" => options.app = true,
             "--say" => options.say = Some(rest.next().ok_or(USAGE)?),
             "--type" => options.type_first = Some(rest.next().ok_or(USAGE)?),
             "--page" => options.page = Some(rest.next().ok_or(USAGE)?),
@@ -99,8 +108,11 @@ struct Abel {
     orb: Rc<orb::Orb>,
     readout: rings::Dots,
     chat: Rc<chat::Chat>,
+    app: Rc<app_window::AppWindow>,
     bubble: Rc<bubble::Bubble>,
     shown: Cell<Shown>,
+    /// She is on the screen right now.
+    up: Cell<bool>,
     remembered: RefCell<state::Remembered>,
     mood: Cell<chat::Mood>,
     /// The pill at the bottom of the screen while the microphone is open for a request.
@@ -114,7 +126,7 @@ struct Abel {
     leaving: RefCell<Option<glib::SourceId>>,
     /// The desktop's own setting allows animations (read once, before ours is laid over it).
     system_moves: bool,
-    /// She is in the chat window too, above the conversation and beside her name; what `orb` is told, they show.
+    /// She is in the app window too, in its list and where there is nothing else to show; what `orb` is told, they show.
     _inside: [Rc<orb::Orb>; 2],
 }
 
@@ -161,18 +173,23 @@ impl Abel {
         chat.set_vitals_folded(remembered.vitals_folded);
         teach::set_plan_width(remembered.plan_width);
         let bubble = bubble::Bubble::new(app);
-        // In the full panel she is there too: a second orb, above the conversation.
+        // In the app window she is there too: in the list, and large where there is nothing else to show.
+        let small = orb.another(panel::LIST_ORB);
+        chat.stage().append(small.widget());
         let inside = orb.another(panel::CROWN_ORB);
-        inside.widget().set_halign(gtk::Align::Center);
-        chat.studio().append(inside.widget());
-        // And on the pages, small, beside her name.
-        let small = orb.another(panel::CORNER_ORB);
-        chat.corner().append(small.widget());
         let system_moves = gtk::Settings::default().is_none_or(|settings| settings.is_gtk_enable_animations());
 
-        let abel = Rc::new(Abel {
-            window, orb, readout, chat, bubble,
+        let abel = Rc::new_cyclic(|me: &std::rc::Weak<Abel>| {
+            let weak = me.clone();
+            let window_of_hers = app_window::AppWindow::new(app, chat.clone(), &inside, &remembered, move |told| {
+                if let Some(abel) = weak.upgrade() {
+                    abel.app_told(told);
+                }
+            });
+            Abel {
+            window, orb, readout, chat, app: window_of_hers, bubble,
             shown: Cell::new(Shown::default()),
+            up: Cell::new(false),
             remembered: RefCell::new(remembered),
             mood: Cell::new(chat::Mood::Idle),
             pill: listen::Pill::new(app),
@@ -182,6 +199,7 @@ impl Abel {
             leaving: RefCell::new(None),
             system_moves,
             _inside: [inside, small],
+            }
         });
         abel.apply_motion();
         abel.chat.set_corner(abel.remembered.borrow().corner_left);
@@ -213,10 +231,10 @@ impl Abel {
         });
 
         if let Some(page) = options.page.clone() {
-            // For looking at a page without a key press: the full panel opens on it.
-            let chat = abel.chat.clone();
+            // For looking at a page without a key press: the window opens on it.
+            let (chat, app) = (abel.chat.clone(), abel.app.clone());
             glib::timeout_add_local_once(Duration::from_millis(1500), move || {
-                chat.request(panel::Request::Open);
+                app.key(Some(app_rules::Key::Open));
                 if page == "map" {
                     // The knowledge map is a view of the teaching workspace, not a page of its own.
                     chat.show_tab(pages::Tab::Courses);
@@ -225,6 +243,9 @@ impl Abel {
                     chat.show_tab(tab);
                 }
             });
+        }
+        if options.app {
+            abel.app.key(Some(app_rules::Key::Open));
         }
         if options.show {
             abel.happened(Event::Show);
@@ -237,27 +258,60 @@ impl Abel {
 
     /// Something happened that decides whether she is on the screen (see overlay.rs).
     fn happened(self: &Rc<Self>, event: Event) {
-        let before = self.shown.get();
-        let now = overlay::after(before, event);
-        self.shown.set(now);
-        if now.visible && !before.visible {
+        let app = self.app.app();
+        if app.focused && event == Event::Chat {
+            return self.app.show_talk(true); // the line to type in is right there
+        }
+        if app.focused && matches!(event, Event::Notice | Event::Voice) {
+            return; // the window is looked at: it is said there
+        }
+        self.shown.set(overlay::after(self.shown.get(), event));
+        self.appear();
+        if event == Event::Chat {
+            self.place_chat();
+            self.chat.open(); // the one time she takes the keyboard: the user asked for the line to type in
+        }
+    }
+
+    /// She is on the screen when she was called for and the window has not the focus.
+    fn appear(self: &Rc<Self>) {
+        let now = app_rules::overlay_shows(self.shown.get(), self.app.app());
+        if self.up.replace(now) == now {
+            return;
+        }
+        if now {
             self.place();
             self.orb.arrive();
             self.window.present();
             self.click_through();
             self.chat.watch_for_overlay(true);
-        } else if !now.visible && before.visible {
+        } else {
             self.leave();
             self.bubble.hide();
-            if self.chat.is_open() && !self.chat.asking() {
+            if !self.shown.get().visible && self.chat.is_open() && !self.chat.asking() {
                 self.chat.close(); // put away with her (a question still open stays: closing it would be a "no")
             }
             self.chat.watch_for_overlay(false);
             self.readout.root.set_visible(false);
         }
-        if event == Event::Chat {
-            self.place_chat();
-            self.chat.open(); // the one time she takes the keyboard: the user asked for the line to type in
+    }
+
+    /// The app window says what became of it.
+    fn app_told(self: &Rc<Self>, told: app_window::Told) {
+        match told {
+            app_window::Told::App(app) => {
+                if app.focused && !self.shown.get().stays {
+                    self.shown.set(Shown::default()); // she was there for a spoken exchange: that goes on in the window
+                }
+                self.appear();
+                self.chat.set_app(app);
+            }
+            app_window::Told::Keep => {
+                let mut remembered = self.remembered.borrow_mut();
+                self.app.remember(&mut remembered);
+                state::save(&remembered);
+            }
+            app_window::Told::Overlay => self.happened(Event::Show),
         }
     }
 
@@ -307,7 +361,7 @@ impl Abel {
     fn place(&self) {
         self.gone_now(); // called back while she was leaving: hidden first, so that her monitor may change
         let left = self.remembered.borrow().corner_left;
-        if let Some((monitor, size)) = self.monitor() {
+        if let Some((monitor, _)) = self.monitor() {
             if !self.window.is_visible() {
                 self.window.set_monitor(Some(&monitor));
                 self.bubble.window().set_monitor(Some(&monitor));
@@ -315,7 +369,6 @@ impl Abel {
                     self.chat.window().set_monitor(Some(&monitor));
                 }
             }
-            self.chat.set_monitor(size);
         }
         for (edge, on) in [(Edge::Top, true), (Edge::Left, left), (Edge::Right, !left), (Edge::Bottom, false)] {
             self.window.set_anchor(edge, on);
@@ -398,13 +451,16 @@ impl Abel {
             chat::Body::Load(load) => {
                 let rings = overlay::gauges(load);
                 self.readout.show(rings.map(|ring| (ring.1, ring.2)));
-                self.readout.root.set_visible(rings.iter().any(|ring| ring.1.is_some()) && self.shown.get().visible);
+                self.readout.root.set_visible(rings.iter().any(|ring| ring.1.is_some()) && self.up.get());
             }
             chat::Body::Notice => self.happened(Event::Notice),
             chat::Body::Bubble => {
                 let Some(say) = self.chat.take_said() else { return };
                 if self.chat.is_open() {
                     return; // the chat is open: it is said there
+                }
+                if self.app.app().focused {
+                    return self.app.say(say);
                 }
                 if !self.shown.get().visible {
                     self.happened(if say.stay { Event::Notice } else { Event::Voice });
@@ -417,10 +473,16 @@ impl Abel {
                     self.bubble.hide(); // the chat box takes over
                 }
             }
-            chat::Body::Summon | chat::Body::Panel(_) => {
+            chat::Body::Panel => {
                 self.place();
                 self.place_chat();
+                self.app.lay_out(); // the conversation came or went
             }
+            chat::Body::Online(on) => self.app.online(on),
+            chat::Body::App(key) => self.app.key(key),
+            chat::Body::Tab => self.app.lay_out(),
+            chat::Body::Talk(typing) => self.app.show_talk(typing),
+            chat::Body::Terminal(id) => self.app.show_terminal(&id),
             chat::Body::Resized(width, height) => {
                 let mut remembered = self.remembered.borrow_mut();
                 (remembered.chat_width, remembered.chat_height) = (width, height);
@@ -456,6 +518,7 @@ impl Abel {
                     self.happened(Event::VoiceOver); // nothing was said: she goes as she came
                 }
                 self.mood.set(mood);
+                self.app.lay_out(); // she asks something, or no longer does
                 let troubled = self.trouble.borrow().is_some();
                 let Some(look) = figure_for(mood, troubled) else {
                     self.otherwise.set(orb::Mood::Calm);
@@ -531,7 +594,7 @@ mod tests {
     #[test]
     fn the_options_are_few_and_anything_else_is_refused() {
         let found = arguments(vec!["--show".into(), "--say".into(), "hello".into(), "--page".into(), "log".into()]).ok().unwrap();
-        assert!(found.show && !found.chat && found.say.as_deref() == Some("hello") && found.page.as_deref() == Some("log") && found.type_first.is_none());
+        assert!(found.show && !found.chat && !found.app && found.say.as_deref() == Some("hello") && found.page.as_deref() == Some("log") && found.type_first.is_none());
         assert!(arguments(vec!["--head".into()]).is_err() && arguments(vec!["--say".into()]).is_err());
         assert!(arguments(Vec::new()).is_ok_and(|none| !none.show && !none.chat));
         assert!(arguments(vec!["--assets".into(), "/somewhere/assets".into()]).is_ok()); // the old service line still starts her

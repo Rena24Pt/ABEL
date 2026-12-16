@@ -25,6 +25,7 @@ TERMINALS = {
     "org.wezfurlong.wezterm": "wezterm", "org.gnome.console": "console", "org.gnome.ptyxis": "ptyxis", "org.gnome.terminal": "terminal",
     "org.kde.konsole": "konsole",
 }  # fmt: skip
+OWN, OWN_CLASS = "app", "dev.abel.avatar"  # ABEL's own window, gone to when its key is pressed somewhere else
 _ADDRESS = re.compile(r"0x[0-9a-f]{1,16}")
 
 
@@ -77,13 +78,20 @@ class Windows:
 
     def go(self, window: str) -> None:
         """Give this window the focus. The address becomes part of a line of Lua: only one that was just seen."""
-        if not _ADDRESS.fullmatch(window) or window not in {one.id for one in self.look()}:
+        if window == OWN:
+            window = next((one["address"] for one in self._listed() if one["class"].lower() == OWN_CLASS), "")
+            if not window:
+                raise DeskError("not_found", "That window is gone.")
+        elif not _ADDRESS.fullmatch(window) or window not in {one.id for one in self.look()}:
             raise DeskError("not_found", "That window is gone.")
         self._run(["hyprctl", "dispatch", f'hl.dsp.focus({{ window = "address:{window}" }})'])
 
     # --- what it goes by ------------------------------------------------------------------------
 
     def _clients(self) -> list[dict]:
+        return [client for client in self._listed() if client["class"].lower() in TERMINALS][:MAX_WINDOWS]
+
+    def _listed(self) -> list[dict]:
         try:
             listed = json.loads(self._run(["hyprctl", "-j", "clients"]) or "")
         except ValueError:
@@ -93,9 +101,9 @@ class Windows:
 
         def usable(client: object) -> bool:
             return (isinstance(client, dict) and isinstance(client.get("address"), str) and _ADDRESS.fullmatch(client["address"]) is not None
-                    and type(client.get("pid")) is int and isinstance(client.get("class"), str) and client["class"].lower() in TERMINALS)  # fmt: skip
+                    and type(client.get("pid")) is int and isinstance(client.get("class"), str))  # fmt: skip
 
-        return [client for client in listed if usable(client)][:MAX_WINDOWS]
+        return [client for client in listed if usable(client)]
 
     def _processes(self) -> dict[int, _Process]:
         found = {}

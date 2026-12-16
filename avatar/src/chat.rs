@@ -1,11 +1,11 @@
 //! The chat box: a small window next to ABEL where the user types and reads, and where the
 //! core's questions ("may I do this?") are answered.
 //!
-//! It is one window at two sizes. Small, it is a box under her for a quick question. Full, it has a
-//! top bar with five sections (chat, library, models, settings, activity), the conversation as
-//! bubbles and cards, and a drawer on the right: what she runs on, the machine's load, and she
-//! herself. The accent colour is the colour of the brain that answers; the conversation's text
-//! can be made larger and smaller (Ctrl and + or -, Ctrl and the wheel), and that is remembered.
+//! There is one conversation (`talk`), and it is in one place: in the box under her, for a quick
+//! question, or in the app window (app_window.rs) while that is open and the box is not. The pages
+//! (`paper`: teaching, library, models, settings, log) are in the window only. The accent colour is
+//! the colour of the brain that answers; the conversation's text can be made larger and smaller
+//! (Ctrl and + or -, Ctrl and the wheel), and that is remembered.
 //!
 //! It also owns the connection to the core (a Unix socket, see `protocol.rs`). Everything runs on
 //! GTK's own event loop: reading a line from the socket is asynchronous, so there are no threads
@@ -17,7 +17,6 @@
 //! such, after the whole answer has been escaped (`text.rs`).
 
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use gtk::prelude::*;
@@ -25,6 +24,7 @@ use gtk::{gdk, gio, glib};
 use gtk4 as gtk;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
+use crate::app_rules::{self, App, Home};
 use crate::overlay;
 use crate::state;
 use crate::hypr;
@@ -50,18 +50,12 @@ const CSS: &str = "
 @keyframes abel-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 window.abel-chat { background: none; }
 .abel-outer { background-color: #07090c; border-radius: 18px; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.055); font-family: 'Adwaita Sans', Inter, sans-serif; }
-.abel-outer.abel-full { background-image: radial-gradient(ellipse 52% 50% at 50% 0%, alpha(@abel_accent, 0.13), alpha(@abel_accent, 0)); }
 .abel-outer button { transition: background-color 140ms, color 140ms, box-shadow 140ms; }
 .abel-outer label { color: #eceff4; }
-.abel-outer .abel-sections button label, .abel-outer .abel-quick button label, .abel-outer .abel-plus label, .abel-outer .abel-send label, .abel-outer .abel-sizer label, .abel-outer .abel-copy label, .abel-outer .abel-code-copy label, .abel-outer .abel-confirm button label { color: inherit; }
+.abel-outer .abel-tabs button label, .abel-outer .abel-flat label, .abel-outer .abel-quick button label, .abel-outer .abel-plus label, .abel-outer .abel-send label, .abel-outer .abel-sizer label, .abel-outer .abel-copy label, .abel-outer .abel-code-copy label, .abel-outer .abel-confirm button label { color: inherit; }
 .abel-top { padding: 9px 14px 5px 14px; }
-.abel-full .abel-top { padding: 13px 20px 4px 20px; }
 .abel-top label.abel-name { font-weight: 600; font-size: 13px; letter-spacing: 0.14em; color: #b4bac6; padding: 0 4px; }
-.abel-sections button { background: none; border: none; border-radius: 0; box-shadow: none; color: #7d8594; padding: 4px 1px 5px 1px; margin: 0 12px; min-height: 0; font-size: 13.5px; }
-.abel-sections button:hover { color: #b4bac6; }
-.abel-sections button.shown { color: #eceff4; box-shadow: inset 0 -2px 0 @abel_accent; background-image: radial-gradient(ellipse 60% 70% at 50% 100%, alpha(@abel_accent, 0.22), alpha(@abel_accent, 0) 100%); }
-.abel-sections button:focus, .abel-sections button:focus-visible { outline: none; }
-.abel-top label.abel-brain { color: #b4bac6; font-size: 12px; padding: 0 4px; }
+.abel-outer label.abel-brain { color: #b4bac6; font-size: 12px; padding: 0 4px; }
 .abel-top label.abel-tag { font-size: 12px; padding: 0 6px; color: #7d8594; }
 .abel-top label.abel-tag.on-air { color: @abel_accent; }
 .abel-top label.abel-tag.no-signal { color: #e9b866; }
@@ -71,11 +65,13 @@ window.abel-chat { background: none; }
 .abel-outer label.abel-grip { color: #4d5462; font-size: 12px; padding: 0 3px; }
 .abel-outer label.abel-grip:hover { color: @abel_accent; }
 .abel-panel { padding: 8px 12px 12px 12px; }
-.abel-full .abel-panel { padding: 0 44px 20px 44px; }
-.abel-outer label.abel-state { color: #b4bac6; font-size: 13px; margin-top: -22px; margin-bottom: 16px; }
+.abel-panel.abel-paper { padding: 4px 28px 16px 28px; }
+.abel-app .abel-panel.abel-talk { padding: 4px 12px 12px 12px; }
+.abel-outer label.abel-state { color: #b4bac6; font-size: 12.5px; }
 .abel-outer label.abel-state.busy { color: @abel_accent; }
-.abel-outer label.abel-state.trouble { color: #e9b866; }
-.abel-scrim { background-color: rgba(2,3,4,0.72); border-radius: 18px; font-family: 'Adwaita Sans', Inter, sans-serif; }
+.abel-outer label.abel-state.trouble { color: #ff9d95; }
+.abel-outer label.abel-state.asking { color: #f0bd6a; }
+.abel-scrim { background-color: rgba(2,3,4,0.72); font-family: 'Adwaita Sans', Inter, sans-serif; }
 .abel-palette { background-color: #10131a; border-radius: 16px; box-shadow: 0 0 0 1px alpha(@abel_accent, 0.25), 0 0 60px -10px alpha(@abel_accent, 0.35), 0 30px 80px rgba(0,0,0,0.8); margin-top: 130px; padding-bottom: 6px; }
 .abel-palette entry { background: none; border: none; box-shadow: inset 0 -1px 0 rgba(255,255,255,0.05); outline: none; border-radius: 0; color: #eceff4; font-size: 16px; padding: 15px 18px; min-height: 0; }
 .abel-palette .abel-place { padding: 8px 18px; }
@@ -168,7 +164,7 @@ pub enum Place {
 }
 
 /// Something typed or done in the chat box that concerns the avatar itself.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Body {
     /// Put her away.
     Hide,
@@ -190,10 +186,18 @@ pub enum Body {
     Typing,
     /// How loaded the machine is, for her readout.
     Load(overlay::Load),
-    /// The panel got this size (closed, small, or full): she moves to where she belongs for it.
-    Panel(panel::Size),
-    /// The full panel is about to open: she comes to the monitor in use first (and says how big it is).
-    Summon,
+    /// The box was opened or put away: she moves to where she belongs for it.
+    Panel,
+    /// The core is there, or has gone.
+    Online(bool),
+    /// The app window was asked for (None: by the key, which also leaves it).
+    App(Option<app_rules::Key>),
+    /// Another page of the window was chosen, or none.
+    Tab,
+    /// Something in the conversation was asked for by hand: it is shown if it is folded away (true: to type in).
+    Talk(bool),
+    /// This terminal was chosen in the palette.
+    Terminal(String),
     /// Something to say without the chat box: her speech bubble shows it.
     Bubble,
     /// The box was resized to this width and list height.
@@ -243,7 +247,7 @@ pub enum Mood {
 }
 
 impl Mood {
-    /// What she is doing, as she would say it: shown under her at full size.
+    /// What she is doing, as she would say it: shown beside her in the window.
     pub fn words(self) -> &'static str {
         match self {
             Mood::Idle => "Here when you need me",
@@ -270,9 +274,34 @@ enum Tag {
     Resting,
 }
 
+/// A question of the core's, as it was asked.
+#[derive(Clone)]
+struct Question {
+    level: String,
+    summary: String,
+    details: Vec<(String, String)>,
+}
+
 pub struct Chat {
+    /// The small box beside her. The window is in app_window.rs; `app` is what it last said of itself.
     window: gtk::Window,
-    panel: gtk::Box,
+    app: Cell<App>,
+    box_open: Cell<bool>,
+    /// The conversation, with its question and its entry line. There is one: it is in the box or in
+    /// the window (`home`), in the seat each has for it.
+    talk: gtk::Box,
+    home: Cell<Home>,
+    box_seat: gtk::Box,
+    window_seat: gtk::Box,
+    /// The window shows it (it may be folded away there), and how wide.
+    talk_shown: Cell<bool>,
+    talk_width: Cell<i32>,
+    /// What the question that is open says, to ask it again in another place, and its "No" button.
+    asked: RefCell<Option<Question>>,
+    no: RefCell<Option<gtk::Button>>,
+    /// The pages with their tabs, and a drawer beside them: in the window.
+    paper: gtk::Box,
+    paper_width: Cell<i32>,
     tag: gtk::Label,
     /// A sentence under the header when there is something to explain ("the core is not running").
     detail: gtk::Label,
@@ -318,12 +347,12 @@ pub struct Chat {
     newest_chars: Cell<usize>,
     /// Says that older entries exist (the small size shows only the newest).
     earlier: gtk::Label,
-    /// The pages (full size only): the tab row, which tab is shown, where a page is drawn, the
+    /// The pages (in the window only): the tab row, which tab is shown, where a page is drawn, the
     /// filter line of the pages that have one, and the last thing that happened on the page.
     tabs: gtk::Box,
-    /// The five sections in the top bar, and the model's name beside them.
-    sections: gtk::Box,
+    /// The brain that answers: in the box's top bar, and under her in the window.
     chip: gtk::Label,
+    chip_below: gtk::Label,
     /// The accent colour (the brain's) and the conversation's text size, each as a style of its own.
     accent_css: gtk::CssProvider,
     zoom_css: gtk::CssProvider,
@@ -333,6 +362,8 @@ pub struct Chat {
     /// The direct chat's own conversation (under its page): what was asked of the local model itself.
     direct_log: gtk::Box,
     direct_scroller: gtk::ScrolledWindow,
+    /// Its own line to type in.
+    direct_line: gtk::Entry,
     /// Whether the direct conversation stays at its newest entry (false while the user reads further up).
     direct_follow: Rc<Cell<bool>>,
     /// The card that shows what the model writes right now, with what it has written so far.
@@ -352,6 +383,7 @@ pub struct Chat {
     /// The folds under the newest answers; an older answer loses its own.
     folds: RefCell<std::collections::VecDeque<glib::WeakRef<gtk::Expander>>>,
     /// The page that is drawn and what its fields showed when it was: to keep what is half typed.
+    page_stale: Cell<bool>,
     page_drawn: RefCell<(String, std::collections::HashMap<String, String>)>,
     /// Per page: what was typed into fields that ask first and not sent, when the page was left.
     unsaved: RefCell<std::collections::HashMap<String, Vec<(String, String)>>>,
@@ -377,8 +409,6 @@ pub struct Chat {
     /// Which corner she is in (for the behaviour page), and whether her overlay wants the readouts.
     corner_left: Cell<bool>,
     less_motion: Cell<bool>,
-    /// Her place beside her name, on the pages (above the conversation she is large).
-    corner: gtk::Box,
     overlay_watches: Cell<bool>,
     /// The core was asked for the microphone's levels (the Voice page's meter is on screen).
     metering: Cell<bool>,
@@ -407,29 +437,25 @@ pub struct Chat {
     inputs: RefCell<Vec<String>>,
     input_at: Cell<Option<usize>>,
     body: RefCell<Option<BodyHandler>>,
-    /// The panel's size: the chat box is the panel, small or full (see panel.rs).
-    panel_size: Cell<panel::Size>,
-    /// Everything in the window: the studio column (full size only) and the chat.
-    outer: gtk::Box,
     studio: gtk::Box,
     /// The settings of the page beside it, in the drawer in place of the readouts while they are
     /// open (the direct chat's sampling). Only what the core's page says is for the drawer.
     side: gtk::ScrolledWindow,
     side_open: Cell<bool>,
-    /// Where her picture is put at full size.
+    /// Her place in the window: her picture, what she is doing in words, and the rings.
     stage: gtk::Box,
-    /// Her place above the conversation at full size: the stage, and what she is doing in words.
     crown: gtk::Box,
     state: gtk::Label,
     /// The entry line with its grips, the reminder of the commands in it, and the button that sends.
-    footer: gtk::Box,
     slash: gtk::Box,
     send: gtk::Button,
     /// The window's colour: (as it is drawn now, the one it is becoming), and which change is under way.
     accent: Cell<((f32, f32, f32), (f32, f32, f32))>,
     accent_turn: Cell<u32>,
-    /// The command palette (Ctrl+K): a veil over the window, the line to type in, the places found.
+    /// The command palette (Ctrl+K): a veil over the window, the line to type in, the places found,
+    /// and what had the focus before.
     scrim: gtk::Box,
+    before: RefCell<Option<glib::WeakRef<gtk::Widget>>>,
     seek: gtk::Entry,
     places: gtk::Box,
     /// Every place it knows: the pages, and the settings of the pages the core has described.
@@ -447,7 +473,6 @@ pub struct Chat {
     brain: RefCell<(String, overlay::Colour)>,
     sizer: gtk::Button,
     /// The monitor's size, as the avatar last told it: where the full size goes depends on it.
-    monitor: Cell<(i32, i32)>,
     status: RefCell<panel::Status>,
     context: Cell<Option<(u64, u64)>>,
     connection: RefCell<Option<gio::SocketConnection>>,
@@ -504,6 +529,11 @@ fn body_command(text: &str) -> Option<Body> {
         "/motion" => Some(Body::Motion),
         _ => None,
     }
+}
+
+/// What the button says: in the box Escape does the same, in the window it does nothing.
+fn no_words(home: Home) -> &'static str {
+    if home == Home::Box { "No (Esc)" } else { "No" }
 }
 
 /// What the direct chat shows of an answer that is still being written.
@@ -587,34 +617,27 @@ impl Chat {
         tag.add_css_class("abel-tag");
         let name = gtk::Label::new(Some("ABEL"));
         name.add_css_class("abel-name");
-        let sections = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        sections.add_css_class("abel-sections");
-        sections.set_visible(false);
-        for section in pages::Section::ALL {
-            let button = gtk::Button::with_label(section.label());
-            button.set_focus_on_click(false);
-            sections.append(&button);
-        }
         let chip = gtk::Label::new(None);
         chip.set_ellipsize(gtk::pango::EllipsizeMode::End); // a long brain and model name never widens the small box
         chip.add_css_class("abel-brain");
         chip.set_visible(false);
+        let chip_below = gtk::Label::new(None);
+        chip_below.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        chip_below.set_xalign(0.0);
+        chip_below.set_max_width_chars(20);
+        chip_below.add_css_class("abel-brain");
         let meter = gtk::Label::new(None);
         meter.add_css_class("abel-meter");
-        // Her name on the left, the sections in the middle, what she runs on at the right.
+        // Her name on the left, what she runs on at the right.
         let header = gtk::CenterBox::new();
         header.add_css_class("abel-top");
         let (left, right) = (gtk::Box::new(gtk::Orientation::Horizontal, 6), gtk::Box::new(gtk::Orientation::Horizontal, 8));
-        let corner = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        corner.set_valign(gtk::Align::Center);
-        corner.set_visible(false);
         left.append(&grips[0]);
-        left.append(&corner);
         left.append(&name);
         right.append(&tag);
         right.append(&meter);
         right.append(&chip);
-        // Two small arrows drawn by us: apart for "larger", towards each other for "smaller".
+        // Two small arrows drawn by us: the window, which is larger.
         let sizer = gtk::Button::new();
         let arrows = gtk::DrawingArea::new();
         arrows.set_content_width(15);
@@ -626,10 +649,9 @@ impl Chat {
             cr.set_line_cap(gtk::cairo::LineCap::Round);
             cr.set_line_join(gtk::cairo::LineJoin::Round);
             let (w, h, head) = (f64::from(width), f64::from(height), 4.5);
-            let inward = area.has_css_class("full");
             // One arrow in the top right corner, one in the bottom left: (tip, away from the tip).
             for (corner, centre) in [((w - 2.0, 2.0), (w / 2.0 + 1.2, h / 2.0 - 1.2)), ((2.0, h - 2.0), (w / 2.0 - 1.2, h / 2.0 + 1.2))] {
-                let (tip, tail) = if inward { (centre, corner) } else { (corner, centre) };
+                let (tip, tail) = (corner, centre);
                 cr.move_to(tail.0, tail.1);
                 cr.line_to(tip.0, tip.1);
                 let (dx, dy) = ((tail.0 - tip.0).signum(), (tail.1 - tip.1).signum());
@@ -645,11 +667,10 @@ impl Chat {
         sizer.set_valign(gtk::Align::Center);
         sizer.add_css_class("abel-sizer");
         sizer.set_focus_on_click(false);
-        sizer.set_tooltip_text(Some("Full size (Ctrl+M)"));
+        sizer.set_tooltip_text(Some("Open the app window (Ctrl+M)"));
         right.append(&sizer);
         right.append(&grips[1]);
         header.set_start_widget(Some(&left));
-        header.set_center_widget(Some(&sections));
         header.set_end_widget(Some(&right));
         let detail = gtk::Label::new(None);
         detail.set_xalign(0.0);
@@ -708,6 +729,8 @@ impl Chat {
         entry.set_placeholder_text(Some(ENTRY_HINT));
         entry.set_max_length(protocol::MAX_TEXT_CHARS as i32);
         entry.set_hexpand(true);
+        entry.set_width_chars(8); // it takes what there is, and asks for little
+        entry.set_max_width_chars(8);
         // The entry line: one rounded bar that holds the attach button, the line itself, a reminder
         // of the commands while it is empty, and the button that sends.
         let footer = gtk::Box::new(gtk::Orientation::Horizontal, 4);
@@ -741,8 +764,13 @@ impl Chat {
         footer.append(&line);
         footer.append(&grips[2]);
 
-        let panel = gtk::Box::new(gtk::Orientation::Vertical, 7);
-        panel.add_css_class("abel-panel");
+        let talk = gtk::Box::new(gtk::Orientation::Vertical, 7);
+        talk.add_css_class("abel-panel");
+        talk.add_css_class("abel-talk");
+        let sheet = gtk::Box::new(gtk::Orientation::Vertical, 7);
+        sheet.add_css_class("abel-panel");
+        sheet.add_css_class("abel-paper");
+        sheet.set_hexpand(true);
         let tabs = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         tabs.add_css_class("abel-tabs");
         tabs.set_halign(gtk::Align::Center);
@@ -752,15 +780,23 @@ impl Chat {
             button.set_focus_on_click(false);
             tabs.append(&button);
         }
-        // Above the conversation, at full size: she herself (her orb is put on the stage) and what
-        // she is doing, in words.
+        // At the top of the window's list: she herself, and beside her what she is doing, in words.
         let stage = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        stage.set_halign(gtk::Align::Center);
         let state = gtk::Label::new(Some(Mood::Idle.words()));
+        state.set_xalign(0.0);
+        state.set_wrap(true);
+        state.set_max_width_chars(20);
         state.add_css_class("abel-state");
-        let crown = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        crown.append(&stage);
-        crown.append(&state);
+        let words = gtk::Box::new(gtk::Orientation::Vertical, 1);
+        words.set_valign(gtk::Align::Center);
+        words.set_hexpand(true);
+        words.append(&state);
+        words.append(&chip_below);
+        let she = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        she.append(&stage);
+        she.append(&words);
+        let crown = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        crown.append(&she);
         let fold_to: Rc<RefCell<std::rc::Weak<Chat>>> = Rc::new(RefCell::new(std::rc::Weak::new()));
         let told = fold_to.clone();
         let rings = crate::rings::Rings::new(move |folded| {
@@ -769,9 +805,7 @@ impl Chat {
             }
         });
         crown.append(&rings.root);
-        crown.set_visible(false);
-        panel.append(&crown);
-        panel.append(&tabs);
+        sheet.append(&tabs);
         let filter = gtk::Entry::new();
         filter.add_css_class("abel-filter");
         filter.set_icon_from_icon_name(gtk::EntryIconPosition::Primary, Some("system-search-symbolic"));
@@ -780,24 +814,24 @@ impl Chat {
         page.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
         page.set_vexpand(true);
         page.set_visible(false);
-        panel.append(&detail);
-        panel.append(&code);
-        let earlier = gtk::Label::new(Some("▴ earlier messages are in the full panel · Ctrl+M"));
+        talk.append(&detail);
+        talk.append(&code);
+        let earlier = gtk::Label::new(Some("▴ earlier messages are in the app window · Ctrl+M"));
         earlier.add_css_class("abel-readout");
         earlier.set_xalign(0.0);
         earlier.set_visible(false);
-        panel.append(&earlier);
-        panel.append(&scroller);
-        panel.append(&filter);
-        panel.append(&page);
+        talk.append(&earlier);
+        talk.append(&scroller);
+        sheet.append(&filter);
+        sheet.append(&page);
         let teach_place = gtk::Box::new(gtk::Orientation::Vertical, 0);
         teach_place.set_vexpand(true);
         teach_place.set_visible(false);
-        panel.append(&teach_place);
+        sheet.append(&teach_place);
         let map_place = gtk::Box::new(gtk::Orientation::Vertical, 0);
         map_place.set_vexpand(true);
         map_place.set_visible(false);
-        panel.append(&map_place);
+        sheet.append(&map_place);
         let direct_log = gtk::Box::new(gtk::Orientation::Vertical, 10);
         direct_log.add_css_class("abel-log");
         let direct_scroller = gtk::ScrolledWindow::new();
@@ -806,19 +840,24 @@ impl Chat {
         direct_scroller.set_child(Some(&direct_log));
         direct_scroller.set_visible(false);
         let direct_follow = follow_end(&direct_scroller);
-        panel.append(&direct_scroller);
-        panel.append(&question);
+        let direct_line = gtk::Entry::new();
+        direct_line.set_placeholder_text(Some("Ask the local model itself: no persona, no tools"));
+        direct_line.set_max_length(8000);
+        direct_line.set_visible(false);
+        sheet.append(&direct_scroller);
+        sheet.append(&direct_line);
+        talk.append(&question);
         // The images that wait to go with the next message: a line of names, and a way to drop them.
         let waiting = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         waiting.add_css_class("abel-waiting");
         waiting.set_visible(false);
-        panel.append(&waiting);
+        talk.append(&waiting);
         let quick = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         quick.add_css_class("abel-quick");
         quick.set_visible(false);
-        panel.append(&quick);
-        panel.append(&suggest);
-        panel.append(&footer);
+        talk.append(&quick);
+        talk.append(&suggest);
+        talk.append(&footer);
         // The drawer on the right: only there while a page's own settings stand in it.
         let studio = gtk::Box::new(gtk::Orientation::Vertical, 0);
         studio.add_css_class("abel-studio");
@@ -829,15 +868,16 @@ impl Chat {
         side.set_visible(false);
         studio.append(&side);
         studio.set_visible(false);
-        panel.set_hexpand(true);
-        let beside = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        beside.append(&panel);
-        beside.append(&studio);
+        let paper = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        paper.append(&sheet);
+        paper.append(&studio);
+        let (box_seat, window_seat) = (gtk::Box::new(gtk::Orientation::Vertical, 0), gtk::Box::new(gtk::Orientation::Vertical, 0));
+        box_seat.append(&talk);
         let outer = gtk::Box::new(gtk::Orientation::Vertical, 0);
         outer.add_css_class("abel-outer");
         outer.set_overflow(gtk::Overflow::Hidden); // the round corners cut what is inside
         outer.append(&header);
-        outer.append(&beside);
+        outer.append(&box_seat);
         // The command palette lies over everything, only while it is open.
         let seek = gtk::Entry::new();
         seek.set_placeholder_text(Some("Go to a page or a setting"));
@@ -853,14 +893,22 @@ impl Chat {
         scrim.add_css_class("abel-scrim");
         scrim.append(&palette);
         scrim.set_visible(false);
-        let layers = gtk::Overlay::new();
-        layers.set_child(Some(&outer));
-        layers.add_overlay(&scrim);
-        window.set_child(Some(&layers));
+        window.set_child(Some(&outer));
 
         let chat = Rc::new(Chat {
             window,
-            panel,
+            app: Cell::new(App::default()),
+            box_open: Cell::new(false),
+            talk,
+            home: Cell::new(Home::Box),
+            box_seat,
+            window_seat,
+            talk_shown: Cell::new(false),
+            talk_width: Cell::new(app_rules::CHAT),
+            asked: RefCell::new(None),
+            no: RefCell::new(None),
+            paper,
+            paper_width: Cell::new(0),
             tag,
             detail,
             code,
@@ -895,11 +943,12 @@ impl Chat {
             tabs,
             direct_log,
             direct_scroller,
+            direct_line,
             direct_follow,
             direct_live: RefCell::new(None),
             page_asked: Cell::new(None),
-            sections,
             chip,
+            chip_below,
             accent_css,
             zoom_css,
             zoom: Cell::new(100),
@@ -912,6 +961,7 @@ impl Chat {
             live: RefCell::new(None),
             saying: RefCell::new(String::new()),
             folds: RefCell::new(std::collections::VecDeque::new()),
+            page_stale: Cell::new(false),
             page_drawn: RefCell::new((String::new(), std::collections::HashMap::new())),
             unsaved: RefCell::new(std::collections::HashMap::new()),
             hub_rest: RefCell::new(String::new()),
@@ -925,7 +975,6 @@ impl Chat {
             page_blocks: RefCell::new(Vec::new()),
             corner_left: Cell::new(false),
             less_motion: Cell::new(false),
-            corner,
             overlay_watches: Cell::new(false),
             metering: Cell::new(false),
             watching_server: Cell::new(false),
@@ -944,20 +993,18 @@ impl Chat {
             inputs: RefCell::new(Vec::new()),
             input_at: Cell::new(None),
             body: RefCell::new(None),
-            panel_size: Cell::new(panel::Size::Closed),
-            outer,
             studio,
             side,
             side_open: Cell::new(false),
             stage,
             crown,
             state,
-            footer,
             slash,
             send,
             accent: Cell::new((overlay::Colour::default().rgb(), overlay::Colour::default().rgb())),
             accent_turn: Cell::new(0),
             scrim,
+            before: RefCell::new(None),
             seek,
             places,
             known: RefCell::new(crate::palette::pages()),
@@ -968,7 +1015,6 @@ impl Chat {
             rings,
             brain: RefCell::new((String::new(), overlay::Colour::default())),
             sizer,
-            monitor: Cell::new((1920, 1080)),
             status: RefCell::new(panel::Status::default()),
             context: Cell::new(None),
             connection: RefCell::new(None),
@@ -994,21 +1040,6 @@ impl Chat {
                 widget.connect_clicked(move |_| {
                     if let Some(chat) = weak.upgrade() {
                         chat.show_tab(tab);
-                    }
-                });
-            }
-        }
-        let mut button = chat.sections.first_child();
-        for section in pages::Section::ALL {
-            let Some(widget) = button else { break };
-            button = widget.next_sibling();
-            let weak = Rc::downgrade(&chat);
-            if let Some(widget) = widget.downcast_ref::<gtk::Button>() {
-                widget.connect_clicked(move |_| {
-                    if let Some(chat) = weak.upgrade()
-                        && pages::Section::of(chat.tab.get()) != section
-                    {
-                        chat.show_tab(section.tabs()[0]);
                     }
                 });
             }
@@ -1057,7 +1088,7 @@ impl Chat {
         let weak = Rc::downgrade(&chat);
         chat.sizer.connect_clicked(move |_| {
             if let Some(chat) = weak.upgrade() {
-                chat.request(panel::Request::Switch);
+                chat.open_app();
             }
         });
 
@@ -1073,6 +1104,14 @@ impl Chat {
                 let text = entry.text().to_string();
                 entry.set_text("");
                 chat.typed(&text);
+            }
+        });
+        let weak = Rc::downgrade(&chat);
+        chat.direct_line.connect_activate(move |line| {
+            if let Some(chat) = weak.upgrade() {
+                let text = line.text().to_string();
+                line.set_text("");
+                chat.typed_direct(&text);
             }
         });
         // While a command is typed, offer what it could become: the avatar's own commands at once,
@@ -1127,102 +1166,8 @@ impl Chat {
             let Some(chat) = weak.upgrade() else { return glib::Propagation::Proceed };
             chat.used.set(true);
             chat.stay();
-            if chat.dialog_open() {
-                // The dialog's fields have the keys; Esc puts it away.
-                if key == gdk::Key::Escape {
-                    chat.close_dialog();
-                    return glib::Propagation::Stop;
-                }
-                return glib::Propagation::Proceed;
-            }
-            if modifiers.contains(gdk::ModifierType::CONTROL_MASK) && matches!(key, gdk::Key::k | gdk::Key::K) {
-                if chat.scrim.is_visible() { chat.close_palette() } else { chat.open_palette() }
-                return glib::Propagation::Stop;
-            }
-            if chat.scrim.is_visible() {
-                // The palette has the keyboard: arrows choose, Enter goes, Esc closes it (not the window).
-                match key {
-                    gdk::Key::Escape => chat.close_palette(),
-                    gdk::Key::Down | gdk::Key::Up => chat.choose_place(crate::palette::moved(chat.place_chosen.get(), key == gdk::Key::Down, chat.listed.borrow().len())),
-                    gdk::Key::Return | gdk::Key::KP_Enter => chat.go_place(chat.place_chosen.get()),
-                    gdk::Key::Tab | gdk::Key::ISO_Left_Tab => {}
-                    _ => return if modifiers.contains(gdk::ModifierType::CONTROL_MASK) { glib::Propagation::Stop } else { glib::Propagation::Proceed },
-                }
-                return glib::Propagation::Stop;
-            }
-            // Typing in a field of a page: the arrows, Tab and the rest are that field's own.
-            let in_page = gtk::prelude::GtkWindowExt::focus(&chat.window).is_some_and(|focused| focused.is_ancestor(&chat.page) || focused.is_ancestor(&chat.teach_place) || focused.is_ancestor(&chat.map_place));
-            if in_page && key != gdk::Key::Escape && !modifiers.contains(gdk::ModifierType::CONTROL_MASK) {
-                return glib::Propagation::Proceed;
-            }
-            if chat.picker.borrow().is_open() {
-                let pressed = match key {
-                    gdk::Key::Up => picker::Key::Up,
-                    gdk::Key::Down => picker::Key::Down,
-                    gdk::Key::Return | gdk::Key::KP_Enter => picker::Key::Enter,
-                    gdk::Key::Left | gdk::Key::BackSpace => picker::Key::Back,
-                    gdk::Key::Escape => picker::Key::Close, // closes the choices, not the chat box
-                    gdk::Key::Tab | gdk::Key::ISO_Left_Tab => return glib::Propagation::Stop,
-                    _ => return glib::Propagation::Proceed, // a letter goes to the entry line, which closes the choices
-                };
-                let action = chat.picker.borrow_mut().key(pressed);
-                chat.picker_action(action);
-                return glib::Propagation::Stop;
-            }
-            if chat.key_for.borrow().is_some() {
-                return match key {
-                    gdk::Key::Escape => {
-                        chat.end_key_entry();
-                        chat.note("No key was stored.");
-                        glib::Propagation::Stop
-                    }
-                    gdk::Key::Up | gdk::Key::Down | gdk::Key::Tab | gdk::Key::ISO_Left_Tab => glib::Propagation::Stop, // no history, no suggestions
-                    _ => glib::Propagation::Proceed,
-                };
-            }
-            if modifiers.contains(gdk::ModifierType::CONTROL_MASK) {
-                // The conversation's text: Ctrl and + or - (0 puts it back).
-                let steps = match key {
-                    gdk::Key::plus | gdk::Key::equal | gdk::Key::KP_Add => Some(1),
-                    gdk::Key::minus | gdk::Key::KP_Subtract => Some(-1),
-                    gdk::Key::_0 | gdk::Key::KP_0 => Some(0),
-                    _ => None,
-                };
-                if let Some(steps) = steps {
-                    if steps == 0 { chat.zoom_to(100) } else { chat.zoom_by(steps) }
-                    return glib::Propagation::Stop;
-                }
-            }
-            if modifiers.contains(gdk::ModifierType::CONTROL_MASK) && chat.panel_size.get() == panel::Size::Full {
-                // The sections: Ctrl+1 … Ctrl+5, and Ctrl+Tab to the next page (with Shift, back).
-                let tab = match key {
-                    gdk::Key::Tab => Some(chat.tab.get().next(false)),
-                    gdk::Key::ISO_Left_Tab => Some(chat.tab.get().next(true)),
-                    _ => key.to_unicode().and_then(|c| c.to_digit(10)).and_then(pages::Section::from_key).map(|section| section.tabs()[0]),
-                };
-                if let Some(tab) = tab {
-                    chat.show_tab(tab);
-                    return glib::Propagation::Stop;
-                }
-            }
-            if modifiers.contains(gdk::ModifierType::CONTROL_MASK) && matches!(key, gdk::Key::v | gdk::Key::V) && chat.key_for.borrow().is_none() && chat.paste_image() {
-                return glib::Propagation::Stop; // a picture: taken for the next message (text pastes as always)
-            }
-            if modifiers.contains(gdk::ModifierType::CONTROL_MASK) && matches!(key, gdk::Key::m | gdk::Key::M) {
-                chat.request(panel::Request::Switch); // small and full size, back and forth
-                return glib::Propagation::Stop;
-            }
-            let offered = chat.suggestions.borrow().len();
-            match key {
-                gdk::Key::Escape => chat.request(panel::Request::Escape),
-                gdk::Key::Tab | gdk::Key::ISO_Left_Tab if offered > 0 => chat.take_suggestion(chat.chosen.get()),
-                gdk::Key::Down if offered > 0 => chat.choose((chat.chosen.get() + 1) % offered),
-                gdk::Key::Up if offered > 0 => chat.choose((chat.chosen.get() + offered - 1) % offered),
-                gdk::Key::Up => chat.recall(true),
-                gdk::Key::Down => chat.recall(false),
-                _ => return glib::Propagation::Proceed,
-            }
-            glib::Propagation::Stop
+            let focused = gtk::prelude::GtkWindowExt::focus(&chat.window).unwrap_or_else(|| chat.box_seat.clone().upcast()); // everything in the box is the conversation's
+            chat.key(key, modifiers, Some(focused))
         });
         chat.window.add_controller(keys);
         for (index, grip) in chat.grips.iter().enumerate() {
@@ -1234,6 +1179,109 @@ impl Chat {
         chat
     }
 
+    /// A key pressed in the window that has `focused`. Nothing is taken of what is typed outside the
+    /// conversation and the pages, except the few keys that go to a page.
+    pub fn key(self: &Rc<Self>, key: gdk::Key, modifiers: gdk::ModifierType, focused: Option<gtk::Widget>) -> glib::Propagation {
+        let ctrl = modifiers.contains(gdk::ModifierType::CONTROL_MASK);
+        if self.dialog_open() {
+            // The dialog's fields have the keys; Esc puts it away.
+            if key == gdk::Key::Escape {
+                self.close_dialog();
+                return glib::Propagation::Stop;
+            }
+            return glib::Propagation::Proceed;
+        }
+        if ctrl && matches!(key, gdk::Key::k | gdk::Key::K) {
+            self.toggle_palette();
+            return glib::Propagation::Stop;
+        }
+        if self.scrim.is_visible() {
+            // The palette has the keyboard: arrows choose, Enter goes, Esc closes it (not the window).
+            match key {
+                gdk::Key::Escape => self.close_palette(),
+                gdk::Key::Down | gdk::Key::Up => self.choose_place(crate::palette::moved(self.place_chosen.get(), key == gdk::Key::Down, self.listed.borrow().len())),
+                gdk::Key::Return | gdk::Key::KP_Enter => self.go_place(self.place_chosen.get()),
+                gdk::Key::Tab | gdk::Key::ISO_Left_Tab => {}
+                _ => return if ctrl { glib::Propagation::Stop } else { glib::Propagation::Proceed },
+            }
+            return glib::Propagation::Stop;
+        }
+        if ctrl {
+            // The pages: Ctrl+1 ... Ctrl+6, and Ctrl+Tab to the next one (with Shift, back).
+            let tab = match key {
+                _ if !self.app.get().focused => None,
+                gdk::Key::Tab => Some(self.tab.get().next(false)),
+                gdk::Key::ISO_Left_Tab => Some(self.tab.get().next(true)),
+                _ => key.to_unicode().and_then(|c| c.to_digit(10)).and_then(pages::Section::from_key).map(|section| section.tabs()[0]),
+            };
+            if let Some(tab) = tab {
+                self.show_tab(tab);
+                return glib::Propagation::Stop;
+            }
+        }
+        // Everything from here on is the conversation's: in a field of a page, the list or anywhere
+        // else in the window the keys do what they do there, and never anything here.
+        if !focused.is_some_and(|focused| focused.is_ancestor(&self.talk) || focused.is_ancestor(&self.window)) {
+            return glib::Propagation::Proceed;
+        }
+        if self.picker.borrow().is_open() {
+            let pressed = match key {
+                gdk::Key::Up => picker::Key::Up,
+                gdk::Key::Down => picker::Key::Down,
+                gdk::Key::Return | gdk::Key::KP_Enter => picker::Key::Enter,
+                gdk::Key::Left | gdk::Key::BackSpace => picker::Key::Back,
+                gdk::Key::Escape => picker::Key::Close, // closes the choices, not the chat box
+                gdk::Key::Tab | gdk::Key::ISO_Left_Tab => return glib::Propagation::Stop,
+                _ => return glib::Propagation::Proceed, // a letter goes to the entry line, which closes the choices
+            };
+            let action = self.picker.borrow_mut().key(pressed);
+            self.picker_action(action);
+            return glib::Propagation::Stop;
+        }
+        if self.key_for.borrow().is_some() {
+            return match key {
+                gdk::Key::Escape => {
+                    self.end_key_entry();
+                    self.note("No key was stored.");
+                    glib::Propagation::Stop
+                }
+                gdk::Key::Up | gdk::Key::Down | gdk::Key::Tab | gdk::Key::ISO_Left_Tab => glib::Propagation::Stop, // no history, no suggestions
+                _ => glib::Propagation::Proceed,
+            };
+        }
+        if ctrl {
+            // The conversation's text: Ctrl and + or - (0 puts it back).
+            let steps = match key {
+                gdk::Key::plus | gdk::Key::equal | gdk::Key::KP_Add => Some(1),
+                gdk::Key::minus | gdk::Key::KP_Subtract => Some(-1),
+                gdk::Key::_0 | gdk::Key::KP_0 => Some(0),
+                _ => None,
+            };
+            if let Some(steps) = steps {
+                if steps == 0 { self.zoom_to(100) } else { self.zoom_by(steps) }
+                return glib::Propagation::Stop;
+            }
+        }
+        if ctrl && matches!(key, gdk::Key::v | gdk::Key::V) && self.key_for.borrow().is_none() && self.paste_image() {
+            return glib::Propagation::Stop; // a picture: taken for the next message (text pastes as always)
+        }
+        if ctrl && self.home.get() == Home::Box && matches!(key, gdk::Key::m | gdk::Key::M) {
+            self.open_app();
+            return glib::Propagation::Stop;
+        }
+        let offered = self.suggestions.borrow().len();
+        match key {
+            gdk::Key::Escape if self.home.get() == Home::Box => self.close(), // in the window Escape closes nothing
+            gdk::Key::Tab | gdk::Key::ISO_Left_Tab if offered > 0 => self.take_suggestion(self.chosen.get()),
+            gdk::Key::Down if offered > 0 => self.choose((self.chosen.get() + 1) % offered),
+            gdk::Key::Up if offered > 0 => self.choose((self.chosen.get() + offered - 1) % offered),
+            gdk::Key::Up => self.recall(true),
+            gdk::Key::Down => self.recall(false),
+            _ => return glib::Propagation::Proceed,
+        }
+        glib::Propagation::Stop
+    }
+
     /// Who to tell about things that concern the avatar itself (`/hide`, a new size, ...).
     pub fn on_body(&self, handler: impl Fn(Body) + 'static) {
         self.body.replace(Some(Box::new(handler)));
@@ -1242,7 +1290,7 @@ impl Chat {
     fn tell_body(&self, what: Body) {
         if let Body::Mood(mood) = what {
             self.state.set_text(mood.words());
-            for (class, on) in [("busy", matches!(mood, Mood::Thinking | Mood::Listening | Mood::Talking)), ("trouble", matches!(mood, Mood::Trouble | Mood::NoSignal | Mood::Asking))] {
+            for (class, on) in [("busy", matches!(mood, Mood::Thinking | Mood::Listening | Mood::Talking)), ("trouble", matches!(mood, Mood::Trouble | Mood::NoSignal)), ("asking", mood == Mood::Asking)] {
                 if on { self.state.add_css_class(class) } else { self.state.remove_css_class(class) }
             }
         }
@@ -1261,95 +1309,140 @@ impl Chat {
         self.window.is_visible()
     }
 
-    /// Where her picture is put while the panel has its full size.
-    #[allow(clippy::misnamed_getters)] // "the studio" is where she is put: the stage inside the studio column
-    pub fn studio(&self) -> &gtk::Box {
+    /// Where her picture is put, and the place around it: at the top of the window's list.
+    pub fn stage(&self) -> &gtk::Box {
         &self.stage
     }
 
-    /// How big the monitor is (the avatar tells it whenever she is placed).
-    pub fn set_monitor(&self, size: (i32, i32)) {
-        if self.monitor.replace(size) != size && self.panel_size.get() == panel::Size::Full {
-            self.lay_out_full();
-        }
+    pub fn crown(&self) -> &gtk::Box {
+        &self.crown
     }
 
-    /// The one way the panel's size changes on request: the key, the corner button, Escape, or
-    /// something that needs the user. What the request leads to is decided in panel.rs.
-    pub fn request(&self, request: panel::Request) {
-        let now = self.panel_size.get();
-        let mut next = panel::next_size(now, request, panel::full_fits(self.monitor.get()));
-        if next == panel::Size::Full && now != panel::Size::Full {
-            // She comes to the monitor in use first, and says how big it is: the panel opens there.
-            self.tell_body(Body::Summon);
-            next = panel::next_size(now, request, panel::full_fits(self.monitor.get()));
-        }
-        match (now, next) {
-            _ if now == next => {}
-            (_, panel::Size::Closed) => self.close(),
-            (_, panel::Size::Full) => self.become_full(),
-            (panel::Size::Full, panel::Size::Small) => self.become_small(),
-            (_, panel::Size::Small) => {
-                if request == panel::Request::Needed { self.show_without_focus() } else { self.open() }
-            }
-        }
+    /// The window's place for the conversation, its pages, and the veil for the palette and the new course.
+    pub fn window_seat(&self) -> &gtk::Box {
+        &self.window_seat
     }
 
-    /// The window as the full panel: in the middle of the monitor, with the studio, holding the keyboard.
-    fn become_full(&self) {
-        self.panel_size.set(panel::Size::Full);
-        self.sections.set_visible(true);
-        self.stay(); // the full size never puts itself away: this stops the timer
-        self.show_entries();
-        self.outer.add_css_class("abel-full");
-        self.sync_crown();
-        if let Some(arrows) = self.sizer.child() {
-            arrows.add_css_class("full");
-            arrows.queue_draw();
+    pub fn paper(&self) -> &gtk::Box {
+        &self.paper
+    }
+
+    pub fn scrim(&self) -> &gtk::Box {
+        &self.scrim
+    }
+
+    pub fn tab(&self) -> Tab {
+        self.tab.get()
+    }
+
+    /// The app window was opened or closed, or got or lost the focus. Nothing here answers an open
+    /// question: it goes where the conversation goes.
+    pub fn set_app(self: &Rc<Self>, now: App) {
+        let was = self.app.replace(now);
+        if now.focused && !was.focused && self.box_open.get() {
+            self.put_away(); // the conversation is back in the window
         }
-        self.sizer.set_tooltip_text(Some("Small size (Ctrl+M)"));
-        for grip in &self.grips {
-            grip.set_visible(false); // the full size is not resized by hand
+        if was.open && !now.open {
+            self.leave_pages();
         }
-        // Never the whole keyboard: she takes it like any window does, when asked for, and another
-        // window can take it back with a click. (Holding it until Esc locked the desktop.)
-        self.window.set_keyboard_mode(KeyboardMode::OnDemand);
-        self.lay_out_full();
-        self.draw_vitals();
-        self.window.present();
-        self.entry.grab_focus();
-        self.scroll_down();
+        self.rehome();
         self.sync_watch();
-        self.tell_body(Body::Panel(panel::Size::Full));
-        self.tell_body(Body::Shown(true));
-    }
-
-    fn lay_out_full(&self) {
-        let (left, top, width, height) = panel::full_area(self.monitor.get());
-        for (edge, margin) in [(Edge::Left, Some(left)), (Edge::Top, Some(top)), (Edge::Right, None), (Edge::Bottom, None)] {
-            self.window.set_anchor(edge, margin.is_some());
-            self.window.set_margin(edge, margin.unwrap_or(0).max(0));
-        }
-        self.outer.set_size_request(width, height);
-        self.apply_size();
-    }
-
-    /// Back from the full size to the box beside her.
-    fn become_small(&self) {
-        self.leave_full();
-        self.panel_size.set(panel::Size::Small);
         self.sync_meter();
-        self.show_entries();
-        self.stay();
-        self.place(self.place.get()); // its own corner again
-        self.apply_size();
-        self.window.present();
-        self.entry.grab_focus();
-        self.scroll_down();
-        self.tell_body(Body::Panel(panel::Size::Small));
+        if was.open && !now.open && !self.is_open() {
+            self.present_question();
+        }
     }
 
-    /// Undo what only the full size has (called before the size changes away from it).
+    /// The window shows the conversation, this wide, or has it folded away.
+    pub fn set_talk(&self, shown: bool, width: i32) {
+        self.talk_shown.set(shown);
+        if self.talk_width.replace(width) != width && self.home.get() == Home::Window {
+            self.apply_size();
+        }
+    }
+
+    /// The pages have this width: the one that is up is drawn for it.
+    pub fn set_paper_width(&self, width: i32) {
+        if self.paper_width.replace(width) == width {
+            return;
+        }
+        self.lay_out_column();
+        if !matches!(self.tab.get(), Tab::Chat | Tab::Courses) && self.page.child().is_some() {
+            self.page_stale.set(true);
+            let blocks = self.page_blocks.borrow().clone();
+            self.draw_page(self.tab.get().name(), &blocks);
+        }
+    }
+
+    /// The line to type in, or away from it.
+    pub fn focus_line(&self) {
+        self.entry.grab_focus();
+    }
+
+    pub fn in_talk(&self, widget: &gtk::Widget) -> bool {
+        widget.is_ancestor(&self.talk)
+    }
+
+    pub fn home(&self) -> Home {
+        self.home.get()
+    }
+
+    pub fn toggle_palette(&self) {
+        if self.scrim.is_visible() && !self.dialog_open() { self.close_palette() } else { self.open_palette() }
+    }
+
+    /// Does the user see the conversation where they are?
+    fn seen(&self) -> bool {
+        self.is_open() || (self.app.get().focused && self.talk_shown.get())
+    }
+
+    /// Put the conversation where it belongs now. What is typed in its line stays, and so does its place.
+    fn rehome(&self) {
+        let home = app_rules::home(self.box_open.get(), self.app.get());
+        if self.home.replace(home) == home {
+            return;
+        }
+        let (from, to) = match home {
+            Home::Window => (&self.box_seat, &self.window_seat),
+            Home::Box => (&self.window_seat, &self.box_seat),
+        };
+        from.remove(&self.talk);
+        to.append(&self.talk);
+        if let Some(no) = self.no.borrow().as_ref() {
+            no.set_label(no_words(home));
+        }
+        self.show_grip();
+        self.show_entries();
+        self.apply_size();
+        self.scroll_down();
+    }
+
+    /// The conversation from the box into the window, which asked for it.
+    pub fn bring_here(&self) {
+        self.put_away();
+        self.entry.grab_focus();
+    }
+
+    /// The window, from the box: the conversation goes with it.
+    fn open_app(&self) {
+        self.tell_body(Body::App(Some(app_rules::Key::Open)));
+        if self.app.get().open && self.box_open.get() {
+            self.put_away();
+        }
+    }
+
+    /// The window is closed: what is half typed on a page is kept or sent, as when another page is chosen.
+    fn leave_pages(&self) {
+        if let Some(map) = self.map.borrow().as_ref() {
+            map.keep(); // where its points are, for the next time
+        }
+        self.settle_page();
+        self.drop_palette();
+        self.show_tab(Tab::Chat);
+        self.show_side(None);
+        self.side_open.set(false);
+    }
+
     /// Is a question waiting for the user's yes or no?
     pub fn asking(&self) -> bool {
         self.pending.borrow().is_some()
@@ -1359,11 +1452,6 @@ impl Chat {
     pub fn set_less_motion(&self, less: bool) {
         self.less_motion.set(less);
         self.refresh_page();
-    }
-
-    /// Where her small orb goes: beside her name, on the pages.
-    pub fn corner(&self) -> &gtk::Box {
-        &self.corner
     }
 
     /// Which corner she is in, for the behaviour page.
@@ -1380,7 +1468,7 @@ impl Chat {
 
     /// Ask the core for the readouts while anything shows them, and stop when nothing does.
     fn sync_watch(&self) {
-        let wanted = self.overlay_watches.get() || self.panel_size.get() == panel::Size::Full;
+        let wanted = self.overlay_watches.get() || self.app.get().open;
         if self.watching.replace(wanted) != wanted {
             self.send(&ToCore::Watch { on: wanted });
         }
@@ -1399,7 +1487,7 @@ impl Chat {
     /// Ask the core for the microphone's levels while the Voice page shows its meter, and stop when
     /// it does not: the microphone is open for the meter only as long as someone looks at it.
     fn sync_meter(&self) {
-        let wanted = self.panel_size.get() == panel::Size::Full && self.tab.get() == Tab::Voice && crate::meter::built();
+        let wanted = self.app.get().open && self.tab.get() == Tab::Voice && crate::meter::built();
         if self.metering.replace(wanted) == wanted {
             return;
         }
@@ -1423,21 +1511,14 @@ impl Chat {
     /// Show this tab: the conversation, or one of the pages (which is asked for now).
     pub fn show_tab(&self, tab: Tab) {
         self.end_key_entry();
-        let tab = if self.panel_size.get() == panel::Size::Full { tab } else { Tab::Chat };
+        let tab = if self.app.get().open { tab } else { Tab::Chat };
         if self.tab.get() != tab {
             self.settle_page(); // nothing half typed is lost with the page that goes
         }
         let changed = self.tab.replace(tab) != tab;
-        // The section in the top bar, and under it the pages of that section when it has several.
+        // The pages of a section stand over it when it has several. (The sections are in the window's list.)
         let section = pages::Section::of(tab);
-        let mut button = self.sections.first_child();
-        for one in pages::Section::ALL {
-            let Some(widget) = button else { break };
-            if one == section { widget.add_css_class("shown") } else { widget.remove_css_class("shown") }
-            button = widget.next_sibling();
-        }
-        self.tabs.set_visible(section.tabs().len() > 1 && self.panel_size.get() == panel::Size::Full);
-        self.sync_crown();
+        self.tabs.set_visible(section.tabs().len() > 1);
         let mut button = self.tabs.first_child();
         for one in Tab::ALL {
             let Some(widget) = button else { break };
@@ -1449,27 +1530,22 @@ impl Chat {
         // The direct chat: its page (model, sampling) is as high as it needs, its conversation has the rest.
         let direct = tab == Tab::Direct;
         self.direct_scroller.set_visible(direct);
+        self.direct_line.set_visible(direct);
         self.page.set_vexpand(!direct);
         self.page.set_propagate_natural_height(direct);
         self.page.set_max_content_height(if direct { 300 } else { -1 });
-        if self.key_for.borrow().is_none() {
-            self.entry.set_placeholder_text(Some(self.hint()));
-        }
-        // The teaching workspace has the whole panel: no page, no entry line under it.
+        // The teaching workspace has the whole middle, in place of a page.
         let teaching = tab == Tab::Courses;
         self.page.set_visible(on_page && !teaching);
         self.teach_place.set_visible(teaching && !self.map_on());
         self.map_place.set_visible(teaching && self.map_on());
-        self.footer.set_visible(!teaching);
-        self.quick.set_visible(!teaching && self.quick.first_child().is_some());
         self.filter.set_visible(tab.filtered());
-        self.scroller.set_visible(!on_page && (self.panel_size.get() == panel::Size::Full || self.log.first_child().is_some()));
-        self.earlier.set_visible(false);
+        if changed {
+            self.tell_body(Body::Tab);
+        }
         if !on_page {
             self.page.set_child(gtk::Widget::NONE); // a page left is dropped
-            self.show_entries();
-            self.scroll_down();
-            self.entry.grab_focus();
+            self.sync_meter();
             return;
         }
         if changed {
@@ -1500,7 +1576,7 @@ impl Chat {
         }
         let weak = self.me.borrow().clone();
         glib::timeout_add_local(SERVER_AGAIN, move || match weak.upgrade() {
-            Some(chat) if chat.tab.get() == Tab::Server && chat.is_open() && chat.panel_size.get() == panel::Size::Full => {
+            Some(chat) if chat.tab.get() == Tab::Server && chat.app.get().open => {
                 // Not asked again while the last asking is unanswered (the core is busy with a request):
                 // askings would pile up and all be answered at once afterwards. After a long while it
                 // is asked anyway, in case that answer never comes.
@@ -1522,19 +1598,19 @@ impl Chat {
     fn refresh_page(&self) {
         let tab = self.tab.get();
         if tab == Tab::Courses {
-            if self.panel_size.get() == panel::Size::Full {
+            if self.app.get().open {
                 self.send(&ToCore::TeachGet);
             }
             return;
         }
-        if tab != Tab::Chat && self.panel_size.get() == panel::Size::Full {
+        if tab != Tab::Chat && self.app.get().open {
             self.send(&ToCore::PageGet { page: tab.name().to_string(), filter: self.filter.text().trim().chars().take(100).collect() });
         }
     }
 
     /// A page arrived: drawn when it is the one shown, dropped otherwise.
     fn draw_page(&self, page: &str, blocks: &[protocol::Block]) {
-        if !pages::accepts(self.tab.get(), self.panel_size.get() == panel::Size::Full, page) {
+        if !pages::accepts(self.tab.get(), self.app.get().open, page) {
             return;
         }
         let own = if self.tab.get() == Tab::Behaviour { pages::own_behaviour(self.corner_left.get(), self.less_motion.get()) } else { Vec::new() };
@@ -1547,7 +1623,7 @@ impl Chat {
         self.watch_server();
         let at = self.page.vadjustment().value(); // the place the user had scrolled to is kept
         let column = pages::one_column(self.tab.get());
-        let chars = if column { chars_for(page_view::COLUMN + 44) } else { chars_for(self.panel_width() - 2 * panel::FULL_PAD) - 8 };
+        let chars = if column { chars_for((page_view::COLUMN + 44).min(self.panel_width() - 2 * panel::PAD + 44)) } else { chars_for(self.panel_width() - 2 * panel::PAD) - 8 };
         let (tab, opened) = (self.tab.get().name(), self.opened.borrow());
         let open = |title: &str| opened.contains(&format!("{tab}/{title}"));
         // What the user had typed into other fields and not applied stays when the same page is drawn again.
@@ -1569,7 +1645,8 @@ impl Chat {
         // changed under the same shape would leave the old ones behind.
         let rest = if page == "hub" { pages::besides_the_download(blocks) } else { String::new() };
         let same_rest = page != "hub" || self.hub_rest.replace(rest.clone()) == rest;
-        if (page == "server" || page == "hub") && same_rest && self.page_drawn.borrow().0 == page {
+        let stale = self.page_stale.take(); // another width: nothing of the old one is kept
+        if !stale && (page == "server" || page == "hub") && same_rest && self.page_drawn.borrow().0 == page {
             if let Some(old) = self.page.child() {
                 if page_view::carried(&old, built.upcast_ref()) {
                     return;
@@ -1579,7 +1656,7 @@ impl Chat {
         self.show_side(if self.side_open.get() { page_view::side(blocks, &tell) } else { None });
         if column {
             // One column to read down, in the middle of what the drawer leaves.
-            let side = ((self.panel_width() - 2 * panel::FULL_PAD - page_view::COLUMN) / 2).max(0);
+            let side = ((self.panel_width() - 2 * panel::PAD - page_view::COLUMN) / 2).max(0);
             built.set_margin_start(side);
             built.set_margin_end(side);
             // The filter stands over that column, not across the window.
@@ -1606,9 +1683,9 @@ impl Chat {
         self.end_key_entry(); // a line sent from a page is never taken for a key being typed
         match act {
             page_view::Act::Run(line) => {
-                // What opens a conversation or a long text is read in the chat.
+                // What opens a conversation or a long text is read in the chat, beside the page.
                 if ["/chats open", "/chats new", "/guide"].iter().any(|start| line.starts_with(start)) {
-                    self.show_tab(Tab::Chat);
+                    self.tell_body(Body::Talk(false));
                 }
                 self.from_page.set(true);
                 self.typed(&line);
@@ -1617,7 +1694,7 @@ impl Chat {
             }
             page_view::Act::Fill(start) => {
                 self.entry.set_text(&start);
-                self.entry.grab_focus();
+                self.tell_body(Body::Talk(true));
                 self.entry.set_position(-1);
             }
             page_view::Act::Set { field, value } => self.change(field, value),
@@ -1681,23 +1758,18 @@ impl Chat {
     /// Put a page's own settings into the drawer on the right, or take them out again: the drawer
     /// is only there meanwhile, and the page gives it the room.
     fn show_side(&self, content: Option<gtk::Box>) {
-        let open = content.is_some() && self.panel_size.get() == panel::Size::Full;
+        let open = content.is_some() && self.app.get().open;
         self.side.set_child(content.as_ref().filter(|_| open));
         self.side.set_visible(open);
         if self.studio.is_visible() != open {
             self.studio.set_visible(open);
-            if self.panel_size.get() == panel::Size::Full {
-                // Only the widths: which lists are shown is the page's business, not the drawer's.
-                self.panel.set_size_request(self.panel_width(), -1);
-                self.lay_out_column();
-                self.window.queue_resize();
-            }
+            self.lay_out_column();
         }
     }
 
-    /// How wide the part beside the drawer is at full size.
+    /// How wide a page is, beside its drawer.
     fn panel_width(&self) -> i32 {
-        panel::full_area(self.monitor.get()).2 - if self.studio.is_visible() { panel::SIDE_WIDTH } else { 0 }
+        self.paper_width.get() - if self.studio.is_visible() { panel::SIDE_WIDTH } else { 0 }
     }
 
     /// The core answered the change that was sent: it went through or it did not. The next one goes.
@@ -1750,63 +1822,33 @@ impl Chat {
         self.page_drawn.replace((String::new(), std::collections::HashMap::new()));
     }
 
-    fn leave_full(&self) {
-        self.settle_page();
-        self.drop_palette();
-        self.show_tab(Tab::Chat);
-        self.show_side(None);
-        self.side_open.set(false);
-        self.sections.set_visible(false);
-        self.outer.remove_css_class("abel-full");
-        self.outer.set_size_request(-1, -1);
-        self.studio.set_visible(false);
-        self.sync_crown();
-        if let Some(arrows) = self.sizer.child() {
-            arrows.remove_css_class("full");
-            arrows.queue_draw();
-        }
-        self.sizer.set_tooltip_text(Some("Full size (Ctrl+M)"));
-        self.window.set_keyboard_mode(KeyboardMode::OnDemand);
-        self.status.replace(panel::Status::default());
-    }
-
-    /// The box is about to be shown: closed until now, it is the small panel from here on.
+    /// The box is about to be shown: it was closed until now.
     fn shown_small(&self) {
-        if self.panel_size.get() == panel::Size::Closed {
+        if !self.box_open.replace(true) {
             self.used.set(false);
-            self.panel_size.set(panel::Size::Small);
+            self.rehome();
             self.show_entries();
             self.stay();
-            self.tell_body(Body::Panel(panel::Size::Small));
+            self.tell_body(Body::Panel);
         }
     }
 
-    /// She is above the conversation at full size (and says there what she is doing); everywhere
-    /// else the top bar says it in a word.
-    fn sync_crown(&self) {
-        let there = self.outer.has_css_class("abel-full") && self.tab.get() == Tab::Chat;
-        // A long list of choices needs her room: on a 1080-high screen the entry line would leave it.
-        let rows = std::iter::successors(self.suggest.first_child(), |row| row.next_sibling()).count();
-        self.crown.set_visible(there && !(self.suggest.is_visible() && rows > 8));
-        self.tag.set_visible(!there);
-        self.meter.set_visible(!there); // her first ring says it
-        self.corner.set_visible(!there && self.outer.has_css_class("abel-full")); // on a page she is small, beside her name
-    }
-
-    /// Open the command palette (Ctrl+K): at the full size only, which it brings about itself.
-    fn open_palette(&self) {
-        if self.pending.borrow().is_some() || self.key_for.borrow().is_some() || self.dialog_open() {
-            return; // a question, a key entry or the new-course dialog is open: that comes first
+    /// Open the command palette (Ctrl+K). It is in the window, which it brings about itself.
+    pub fn open_palette(&self) {
+        if self.dialog_open() {
+            return; // the new-course dialog stands there: that comes first
+        }
+        if !self.app.get().open {
+            self.open_app();
+            if !self.app.get().open {
+                return;
+            }
         }
         if let Some(palette) = self.scrim.first_child() {
             palette.set_visible(true);
         }
-        if self.panel_size.get() != panel::Size::Full {
-            self.request(panel::Request::Switch);
-            if self.panel_size.get() != panel::Size::Full {
-                return; // no room for the full size on this monitor
-            }
-        }
+        let focused = self.scrim.root().and_then(|root| gtk::prelude::RootExt::focus(&root));
+        self.before.replace(focused.map(|widget| widget.downgrade()));
         if !self.places_asked.replace(true) {
             // The settings' names come from the pages the core describes: each is asked for once.
             for tab in crate::palette::WITH_SETTINGS {
@@ -1832,9 +1874,6 @@ impl Chat {
     }
 
     fn open_dialog(&self) {
-        if self.pending.borrow().is_some() || self.key_for.borrow().is_some() {
-            return; // a question or a key entry is open: that comes first
-        }
         if let Some(palette) = self.scrim.first_child() {
             palette.set_visible(false);
         }
@@ -2029,14 +2068,11 @@ impl Chat {
     fn pick_plan(&self, export: bool) {
         let dialog = gtk::FileDialog::builder().title(if export { "Choose a folder for the plan's files" } else { "Choose a plan file (JSON)" }).modal(false).build();
         dialog.set_initial_folder(Some(&gio::File::for_path(glib::home_dir())));
-        self.window.set_keyboard_mode(KeyboardMode::OnDemand);
-        self.window.set_visible(false);
+        self.step_aside();
         let weak = self.me.borrow().clone();
         let done = move |answer: Result<gio::File, glib::Error>| {
             let Some(chat) = weak.upgrade() else { return };
-            if chat.panel_size.get() != panel::Size::Closed {
-                chat.window.present();
-            }
+            chat.step_back();
             match answer {
                 Ok(file) => {
                     let line = file.path().and_then(|path| path.to_str().and_then(crate::teach::quoted));
@@ -2072,14 +2108,11 @@ impl Chat {
     fn pick_material(&self, folder: bool, for_dialog: bool) {
         let dialog = gtk::FileDialog::builder().title(if folder { "Choose a folder of material" } else { "Choose files of material" }).modal(false).build();
         dialog.set_initial_folder(Some(&gio::File::for_path(glib::home_dir())));
-        self.window.set_keyboard_mode(KeyboardMode::OnDemand);
-        self.window.set_visible(false); // the panel steps aside while the file window is open, and comes back
+        self.step_aside();
         let weak = self.me.borrow().clone();
         let chosen = move |paths: Option<Vec<String>>| {
             let Some(chat) = weak.upgrade() else { return };
-            if chat.panel_size.get() != panel::Size::Closed {
-                chat.window.present();
-            }
+            chat.step_back();
             let Some(paths) = paths else {
                 chat.page_said.replace("The file window could not be opened.".to_string());
                 return chat.draw_teach();
@@ -2114,7 +2147,10 @@ impl Chat {
     fn close_palette(&self) {
         if self.scrim.is_visible() {
             self.scrim.set_visible(false);
-            self.entry.grab_focus();
+            let before = self.before.take().and_then(|widget| widget.upgrade());
+            if let Some(widget) = before {
+                widget.grab_focus(); // back to what was typed in before
+            }
         }
     }
 
@@ -2162,6 +2198,13 @@ impl Chat {
         self.choose_place(0);
     }
 
+    /// The terminals there are, for the palette.
+    pub fn set_terminals(&self, terminals: Vec<crate::palette::Place>) {
+        let mut known = self.known.borrow_mut();
+        known.retain(|place| place.terminal.is_none());
+        known.splice(0..0, terminals);
+    }
+
     fn choose_place(&self, line: usize) {
         self.place_chosen.set(line);
         let (mut row, mut at) = (self.places.first_child(), 0);
@@ -2177,6 +2220,12 @@ impl Chat {
         let place = self.listed.borrow().get(line).and_then(|&at| self.known.borrow().get(at).cloned());
         self.close_palette();
         let Some(place) = place else { return };
+        if let Some(terminal) = place.terminal {
+            return self.tell_body(Body::Terminal(terminal));
+        }
+        if place.tab == Tab::Chat {
+            return self.tell_body(Body::Talk(true));
+        }
         if let Some(fold) = &place.fold {
             self.opened.borrow_mut().insert(format!("{}/{fold}", place.tab.name()));
         }
@@ -2237,9 +2286,11 @@ impl Chat {
     fn draw_brain(&self) {
         let (name, colour) = self.brain.borrow().clone();
         let model = panel::runs_on(&self.status.borrow()).filter(|model| !model.eq_ignore_ascii_case(name.trim()));
-        let model = model.map(|model| format!("  <span foreground=\"#5d6574\">{}</span>", glib::markup_escape_text(&model))).unwrap_or_default();
-        self.chip.set_markup(&format!("<span foreground=\"{}\">●</span> {}{model}", overlay::hex(colour.rgb()), glib::markup_escape_text(&name)));
-        self.chip.set_visible(!name.trim().is_empty());
+        let model = model.map(|model| format!("  <span foreground=\"#8c94a3\">{}</span>", glib::markup_escape_text(&model))).unwrap_or_default();
+        for chip in [&self.chip, &self.chip_below] {
+            chip.set_markup(&format!("<span foreground=\"{}\">●</span> {}{model}", overlay::hex(colour.rgb()), glib::markup_escape_text(&name)));
+            chip.set_visible(!name.trim().is_empty());
+        }
     }
 
     /// The window's colour becomes this one: at once where nothing may move, else in a few steps.
@@ -2248,7 +2299,7 @@ impl Chat {
         let turn = self.accent_turn.get() + 1;
         self.accent_turn.set(turn);
         self.accent.set((from, to));
-        if from == to || !may_move() || !self.window.is_visible() {
+        if from == to || !may_move() || !(self.window.is_visible() || self.app.get().open) {
             self.accent.set((to, to));
             self.accent_css.load_from_string(&accent_style(to));
             self.rings.set_accent(to);
@@ -2317,7 +2368,7 @@ impl Chat {
         if let Some(timer) = self.hide_timer.take() {
             timer.remove();
         }
-        if self.panel_size.get() != panel::Size::Small {
+        if !self.box_open.get() {
             return;
         }
         let weak = self.me.borrow().clone();
@@ -2332,14 +2383,14 @@ impl Chat {
                 busy: chat.busy.get(),
                 pointer_on_it: chat.pointer_on_it.get(),
             };
-            if panel::may_hide(chat.panel_size.get(), held) { chat.close() } else { chat.stay() }
+            if panel::may_hide(held) { chat.put_away() } else { chat.stay() }
         });
         self.hide_timer.replace(Some(timer));
     }
 
-    /// Which entries are seen: all at full size, the newest few at the small one.
+    /// Which entries are seen: all in the window, the newest few in the box.
     fn show_entries(&self) {
-        let (size, mut entries) = (self.panel_size.get(), Vec::new());
+        let (small, mut entries) = (self.home.get() == Home::Box, Vec::new());
         let mut child = self.log.first_child();
         while let Some(widget) = child {
             child = widget.next_sibling();
@@ -2347,7 +2398,7 @@ impl Chat {
         }
         let mut hidden = false;
         for (index, entry) in entries.iter().enumerate() {
-            let shown = panel::entry_shown(size, index, entries.len());
+            let shown = panel::entry_shown(small, index, entries.len());
             entry.set_visible(shown);
             hidden |= !shown;
         }
@@ -2372,36 +2423,27 @@ impl Chat {
         self.tell_body(Body::Shown(true));
     }
 
-    /// Hide the box. An unanswered question from the core is answered with no.
+    /// Hide the box because the user said so. An unanswered question from the core is answered with no.
     pub fn close(&self) {
-        if let Some(map) = self.map.borrow().as_ref() {
-            map.keep(); // where its points are, for the next time
-        }
-        self.settle_page();
-        self.drop_palette();
         self.end_key_entry();
         self.drop_picker();
         self.answer(false);
-        let was = self.panel_size.replace(panel::Size::Closed);
-        self.sync_meter();
+        self.put_away();
+    }
+
+    /// Hide the box and no more: nothing is answered, and if the window is open the conversation goes there.
+    fn put_away(&self) {
+        let was = self.box_open.replace(false);
         self.stay(); // closed: no timer
-        if was == panel::Size::Full {
-            self.leave_full();
-            self.place(self.place.get());
-            self.apply_size();
-        }
         self.window.set_visible(false);
-        if was != panel::Size::Closed {
-            self.tell_body(Body::Panel(panel::Size::Closed));
+        self.rehome();
+        if was {
+            self.tell_body(Body::Panel);
         }
         self.tell_body(Body::Shown(false));
     }
 
     pub fn place(&self, place: Place) {
-        if self.panel_size.get() == panel::Size::Full {
-            self.place.set(place); // kept for when it is small again; the full size has its own place
-            return;
-        }
         let set = |edge: Edge, margin: Option<i32>| {
             self.window.set_anchor(edge, margin.is_some());
             self.window.set_margin(edge, margin.unwrap_or(0).max(0));
@@ -2417,30 +2459,25 @@ impl Chat {
 
     /// The grip sits in the corner that is free to move: opposite the one the box is anchored by.
     fn show_grip(&self) {
-        if self.panel_size.get() == panel::Size::Full {
-            return;
-        }
         let free = match self.place.get() {
             Place::Corner { .. } => 0, // anchored bottom-right: grows up and to the left
             Place::Below { .. } => 2,  // anchored top-left: grows down and to the right
             Place::TopRight { .. } => 3, // anchored top-right: grows down and to the left
         };
         for (index, grip) in self.grips.iter().enumerate() {
-            grip.set_visible(index == free);
+            grip.set_visible(index == free && self.home.get() == Home::Box);
         }
     }
 
-    /// How wide the chat itself is right now: its remembered width, or at full size the reading column.
+    /// How wide the conversation is right now: the box's remembered width, or its part of the window.
     fn text_width(&self) -> i32 {
-        if self.panel_size.get() == panel::Size::Full { panel::column_width(self.panel_width()) + 44 } else { self.size.get().0 }
+        if self.home.get() == Home::Window { self.talk_width.get() } else { self.size.get().0 }
     }
 
-    /// At full size the conversation and the entry line are a column to read in, in the middle of
-    /// what the drawer leaves.
+    /// The direct chat is a column to read in, in the middle of what the drawer leaves.
     fn lay_out_column(&self) {
-        let margin = if self.panel_size.get() == panel::Size::Full { panel::column_margin(self.panel_width()) } else { 0 };
-        let column: [&gtk::Widget; 10] = [self.detail.upcast_ref(), self.code.upcast_ref(), self.earlier.upcast_ref(), self.scroller.upcast_ref(), self.direct_scroller.upcast_ref(), self.question.upcast_ref(), self.waiting.upcast_ref(), self.quick.upcast_ref(), self.suggest.upcast_ref(), self.footer.upcast_ref()];
-        for widget in column {
+        let margin = panel::column_margin(self.panel_width());
+        for widget in [self.direct_scroller.upcast_ref::<gtk::Widget>(), self.direct_line.upcast_ref()] {
             widget.set_margin_start(margin);
             widget.set_margin_end(margin);
         }
@@ -2448,25 +2485,16 @@ impl Chat {
 
     fn apply_size(&self) {
         let (width, height) = self.size.get();
-        if self.panel_size.get() == panel::Size::Full {
-            let (_, _, full_width, full_height) = panel::full_area(self.monitor.get());
-            self.panel.set_size_request(self.panel_width(), -1);
-            self.panel.set_vexpand(true);
-            self.scroller.set_max_content_height(-1);
-            self.scroller.set_propagate_natural_height(false);
-            self.scroller.set_vexpand(true); // the list fills what is there
-            self.scroller.set_visible(true);
-            self.window.set_default_size(full_width, full_height);
-        } else {
-            self.panel.set_size_request(width, -1);
-            self.panel.set_vexpand(false);
-            self.scroller.set_vexpand(false);
-            self.scroller.set_propagate_natural_height(true);
-            self.scroller.set_max_content_height(height);
-            self.scroller.set_visible(self.log.first_child().is_some());
+        let within = self.home.get() == Home::Window;
+        self.talk.set_size_request(if within { -1 } else { width }, -1);
+        self.talk.set_vexpand(within);
+        self.scroller.set_vexpand(within); // in the window the list fills what is there
+        self.scroller.set_propagate_natural_height(!within);
+        self.scroller.set_max_content_height(if within { -1 } else { height });
+        self.scroller.set_visible(within || self.log.first_child().is_some());
+        if !within {
             self.window.set_default_size(width, -1);
         }
-        self.lay_out_column();
         let chars = chars_for(self.text_width());
         self.detail.set_max_width_chars(chars);
         let mut child = self.log.first_child();
@@ -2476,7 +2504,7 @@ impl Chat {
             }
             child = widget.next_sibling();
         }
-        self.window.queue_resize();
+        self.talk.queue_resize();
     }
 
     fn connect_grip(self: &Rc<Self>, grip: &gtk::Label, corner: usize) {
@@ -2539,7 +2567,7 @@ impl Chat {
         while let Some(child) = self.quick.first_child() {
             self.quick.remove(&child);
         }
-        self.quick.set_visible(!items.is_empty() && self.tab.get() != Tab::Courses);
+        self.quick.set_visible(!items.is_empty());
         for item in items {
             let button = gtk::Button::with_label(&item.label);
             button.set_focus_on_click(false);
@@ -2754,15 +2782,11 @@ impl Chat {
     fn pick_place(&self, field: String, folder: bool) {
         let dialog = gtk::FileDialog::builder().title(if folder { "Choose a folder" } else { "Choose a file" }).modal(false).build();
         dialog.set_initial_folder(Some(&gio::File::for_path(glib::home_dir())));
-        // As for an image: the panel steps aside while the file window is open, and comes back.
-        self.window.set_keyboard_mode(KeyboardMode::OnDemand);
-        self.window.set_visible(false);
+        self.step_aside();
         let weak = self.me.borrow().clone();
         let done = move |chosen: Result<gio::File, glib::Error>| {
             let Some(chat) = weak.upgrade() else { return };
-            if chat.panel_size.get() != panel::Size::Closed {
-                chat.window.present();
-            }
+            chat.step_back();
             let path = match chosen {
                 Ok(file) => file.path().and_then(|path| path.to_str().map(str::to_string)),
                 Err(why) => {
@@ -2786,6 +2810,19 @@ impl Chat {
         }
     }
 
+    /// The box is on the overlay layer, above every window: it steps aside while a file window is
+    /// open, and comes back as it was (true: it did).
+    fn step_aside(&self) {
+        self.window.set_visible(false);
+    }
+
+    fn step_back(&self) -> bool {
+        if self.box_open.get() {
+            self.window.present();
+        }
+        self.box_open.get()
+    }
+
     fn pick_image(&self) {
         let images = gtk::FileFilter::new();
         images.set_name(Some("Images (PNG, JPEG, WebP)"));
@@ -2798,17 +2835,11 @@ impl Chat {
         if let Some(pictures) = glib::user_special_dir(glib::UserDirectory::Pictures).filter(|folder| folder.is_dir()) {
             dialog.set_initial_folder(Some(&gio::File::for_path(pictures)));
         }
-        // The panel is on the overlay layer, above every window, and at full size it holds the
-        // keyboard: it steps aside while the file window is open, and comes back as it was.
-        let full = self.panel_size.get() == panel::Size::Full;
-        self.window.set_keyboard_mode(KeyboardMode::OnDemand);
-        self.window.set_visible(false);
+        self.step_aside();
         let weak = self.me.borrow().clone();
         dialog.open_multiple(gtk::Window::NONE, gio::Cancellable::NONE, move |chosen| {
             let Some(chat) = weak.upgrade() else { return };
-            if chat.panel_size.get() != panel::Size::Closed {
-                let _ = full;
-                chat.window.present();
+            if chat.step_back() {
                 chat.entry.grab_focus();
             }
             let files = match chosen {
@@ -2932,8 +2963,7 @@ impl Chat {
 
     fn add(&self, widget: &impl IsA<gtk::Widget>) {
         let reading_up = !self.follow.get();
-        // Shown with the chat only: an answer that arrives while a page is open waits behind it.
-        self.scroller.set_visible(self.tab.get() == Tab::Chat);
+        self.scroller.set_visible(true);
         self.log.append(widget);
         let mut count = 0;
         let mut child = self.log.first_child();
@@ -3023,17 +3053,15 @@ impl Chat {
         if self.key_for.take().is_some() {
             self.entry.set_text("");
             self.entry.set_visibility(true);
-            self.entry.set_placeholder_text(Some(self.hint()));
+            self.entry.set_placeholder_text(Some(ENTRY_HINT));
         }
-    }
-
-    /// What the empty entry line says: on the direct page a line goes to the model itself.
-    fn hint(&self) -> &'static str {
-        if self.tab.get() == Tab::Direct { "Ask the local model itself: no persona, no tools" } else { ENTRY_HINT }
     }
 
     /// Add to the direct chat's conversation and keep its newest entry in view.
     fn add_direct(&self, widget: &impl IsA<gtk::Widget>) {
+        if let Some(label) = widget.dynamic_cast_ref::<gtk::Label>() {
+            label.set_max_width_chars(chars_for(panel::COLUMN));
+        }
         self.direct_log.append(widget);
         let mut count = 0;
         let mut child = self.direct_log.first_child();
@@ -3125,6 +3153,26 @@ impl Chat {
         card
     }
 
+    /// A line typed on the direct page goes to the local model itself. (A command is still a command.)
+    fn typed_direct(&self, input: &str) {
+        let text = input.trim();
+        if text.starts_with('/') {
+            self.tell_body(Body::Talk(false)); // its answer is in the conversation
+            return self.typed(text);
+        }
+        if text.is_empty() {
+            return;
+        }
+        if self.connection.borrow().is_none() {
+            return self.add_direct(&self.text_label("ABEL's core is not running, so the model cannot be reached.", "abel-note"));
+        }
+        let text: String = text.chars().take(protocol::MAX_TEXT_CHARS.min(8000)).collect();
+        self.end_direct_live();
+        self.direct_follow.set(true); // a line of your own: back to the newest entry
+        self.add_direct(&self.text_label(&text, "abel-user"));
+        self.send(&ToCore::DirectMessage { text });
+    }
+
     fn typed(&self, input: &str) {
         // A key typed into the masked field: sent to be sealed, and kept nowhere here (not in the
         // log, not in the lines the up arrow brings back).
@@ -3161,20 +3209,6 @@ impl Chat {
             self.entry.set_placeholder_text(Some(&format!("Paste the key for {name} · Enter stores it · Esc cancels")));
             self.key_for.replace(Some(name));
             return;
-        }
-        if self.tab.get() == Tab::Direct && !text.starts_with('/') {
-            // The direct page: the line goes to the local model itself. (A command is still a command.)
-            if text.is_empty() {
-                return;
-            }
-            if self.connection.borrow().is_none() {
-                return self.add_direct(&self.text_label("ABEL's core is not running, so the model cannot be reached.", "abel-note"));
-            }
-            let text: String = text.chars().take(protocol::MAX_TEXT_CHARS.min(8000)).collect();
-            self.end_direct_live();
-            self.direct_follow.set(true); // a line of your own: back to the newest entry
-            self.add_direct(&self.text_label(&text, "abel-user"));
-            return self.send(&ToCore::DirectMessage { text });
         }
         if text == "/attach" {
             return self.pick_image(); // the same as the "+" beside the entry
@@ -3320,7 +3354,6 @@ impl Chat {
             self.suggest.append(&button);
         }
         self.suggest.set_visible(true);
-        self.sync_crown();
     }
 
     /// Carry out what the picker decided after a key or a click.
@@ -3370,7 +3403,6 @@ impl Chat {
         }
         self.suggest.remove_css_class("abel-picker");
         self.suggest.set_visible(false);
-        self.sync_crown();
         self.suggestions.replace(Vec::new());
     }
 
@@ -3402,7 +3434,6 @@ impl Chat {
             self.suggest.append(&button);
         }
         self.suggest.set_visible(!items.is_empty());
-        self.sync_crown();
         self.suggestions.replace(items);
         self.choose(0);
     }
@@ -3434,6 +3465,8 @@ impl Chat {
     fn answer(&self, approved: bool) {
         self.bubble_asks.take();
         let Some(id) = self.pending.take() else { return };
+        self.asked.take();
+        self.no.take();
         self.send(&ToCore::ConfirmResponse { id, approved });
         self.clear_question();
         if self.off_chat.borrow().is_empty() {
@@ -3481,16 +3514,21 @@ impl Chat {
         }
         let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         buttons.set_halign(gtk::Align::End);
-        for (label, approved) in [("No (Esc)", false), ("Yes", true)] {
+        for (label, approved) in [(no_words(self.home.get()), false), ("Yes", true)] {
             let button = gtk::Button::with_label(label);
+            button.set_focus_on_click(false);
             if approved {
                 button.add_css_class("yes");
+            } else {
+                self.no.replace(Some(button.clone()));
             }
             let weak = Rc::downgrade(self);
             button.connect_clicked(move |_| {
                 if let Some(chat) = weak.upgrade() {
                     chat.answer(approved);
-                    chat.entry.grab_focus();
+                    if chat.home.get() == Home::Box {
+                        chat.entry.grab_focus(); // in the window the typing stays where it was
+                    }
                 }
             });
             buttons.append(&button);
@@ -3498,10 +3536,21 @@ impl Chat {
         card.append(&buttons);
         self.question.append(&card);
         self.pending.replace(Some(id));
+        self.asked.replace(Some(Question { level: level.to_string(), summary: summary.to_string(), details: details.to_vec() }));
+        self.present_question();
+    }
+
+    /// Show the open question where the user is. The card itself is in the conversation; here it is
+    /// decided what brings it into view.
+    fn present_question(self: &Rc<Self>) {
+        let Some(Question { level, summary, details }) = self.asked.borrow().clone() else { return };
+        if self.app.get().focused && !self.is_open() {
+            return self.tell_body(Body::Talk(false)); // the window unfolds the conversation; the typing stays where it is
+        }
         // Asked while answering something said aloud, the box closed: the question goes into her
         // speech bubble, short, with its two buttons (the whole card is here when the box is
         // opened). Anything that sends data off the machine is always asked here, in full.
-        let lines = crate::bubble::ask_lines(details);
+        let lines = crate::bubble::ask_lines(&details);
         let whole = lines.last().map(String::as_str) != Some(crate::bubble::NOT_WHOLE);
         // With the box closed a question never opens it over what the user is typing: it is asked
         // on her notice card, short, with its two buttons (and a spoken yes or no after a spoken
@@ -3509,7 +3558,7 @@ impl Chat {
         // in the box in full, which then comes up WITHOUT taking the keyboard.
         if level != "cloud" && whole && !self.is_open() {
             let (you, ask_id) = (self.heard.borrow().clone(), self.pending.borrow().clone());
-            let say = crate::bubble::Say { you, text: Some(summary.to_string()), ask: Some(lines), ask_id: ask_id.clone(), ..Default::default() };
+            let say = crate::bubble::Say { you, text: Some(summary), ask: Some(lines), ask_id: ask_id.clone(), ..Default::default() };
             if let Some(id) = ask_id {
                 self.bubble_asks.replace(Some((id, say.clone()))); // so that a spoken yes or no can answer it
             }
@@ -3529,6 +3578,7 @@ impl Chat {
                 self.set_tag(Tag::NoSignal, "ABEL's core speaks another version of the protocol: restart both.");
             }
             FromCore::Hello { .. } => {
+                self.tell_body(Body::Online(true));
                 self.quick_ok.set(true);
                 self.places_asked.set(false); // another core may describe other settings
                 self.changes.borrow_mut().clear(); // a new connection owes no answers
@@ -3647,7 +3697,7 @@ impl Chat {
                 }
                 self.meter.set_tooltip_text(protocol::context_meter(context_used, context_size).as_deref());
                 self.tell_body(Body::Answered(text.chars().count()));
-                if let Some(you) = self.heard.take().filter(|_| !self.is_open()) {
+                if let Some(you) = self.heard.take().filter(|_| !self.seen()) {
                     // The answer to something said aloud, the box closed: typed out in her bubble.
                     self.bubble(crate::bubble::Say { you: Some(you), heading: None, text: Some(text.clone()), pace: protocol::typing_pace(typing_ms), ask: None, ask_id: None, stay: false });
                 }
@@ -3715,7 +3765,7 @@ impl Chat {
                 if !matches!(code.as_str(), "bad_message" | "unknown_page" | "not_available") {
                     self.refresh_page();
                 }
-                if let Some(you) = self.heard.take().filter(|_| !self.is_open()) {
+                if let Some(you) = self.heard.take().filter(|_| !self.seen()) {
                     self.bubble(crate::bubble::Say { you: Some(you), text: Some(message.clone()), ..Default::default() });
                 }
                 self.tell_body(Body::Mood(Mood::Trouble));
@@ -3735,7 +3785,7 @@ impl Chat {
                 // leaves it open (it is never sent on as a new request, which could not be taken
                 // while the question waits).
                 let asked = self.bubble_asks.borrow().clone();
-                if let Some((id, say)) = asked.filter(|(id, _)| !self.is_open() && self.pending.borrow().as_deref() == Some(id.as_str())) {
+                if let Some((id, say)) = asked.filter(|(id, _)| !self.seen() && self.pending.borrow().as_deref() == Some(id.as_str())) {
                     match answer {
                         Some(approved) => {
                             self.bubble_asks.take();
@@ -3754,7 +3804,7 @@ impl Chat {
                 }
                 // With the box closed the exchange is shown in her speech bubble; it is in the
                 // conversation all the same.
-                if !self.is_open() {
+                if !self.seen() {
                     self.heard.replace(Some(text.to_string()));
                     self.bubble(crate::bubble::Say { you: Some(text.to_string()), ..Default::default() });
                 }
@@ -3798,7 +3848,7 @@ impl Chat {
             }
             FromCore::TeachReady { text } => {
                 // With the workspace on screen it already shows the plan; otherwise she says so.
-                if !(self.tab.get() == Tab::Courses && self.panel_size.get() == panel::Size::Full) {
+                if !(self.tab.get() == Tab::Courses && self.app.get().open) {
                     self.handle(FromCore::Notice { text, title: Some("Courses".to_string()) });
                 }
             }
@@ -3817,16 +3867,14 @@ impl Chat {
                 card.append(&heading);
                 card.append(&self.text_label(&text, "abel-notice-text"));
                 self.add(&card);
-                if !self.is_open() && self.pending.borrow().is_some() {
+                if !self.seen() && self.pending.borrow().is_some() && !self.app.get().focused {
                     self.show_without_focus(); // a question waits on her card: it must not be covered, so the box takes both (and no keyboard)
-                } else if !self.is_open() {
+                } else if !self.seen() {
                     // Said in her speech bubble; the card is in the conversation for later.
                     self.bubble(crate::bubble::Say { heading: Some(shown_heading), text: Some(text), stay: true, ..Default::default() }); // a notice stays until she is put away
                 }
                 self.scroll_down();
             }
-            // A request from outside (the key, a script) never closes the panel under an open
-            // question: closing counts as "no", and only the user at the panel may say that.
             FromCore::Page { page, blocks } => {
                 if page == Tab::Server.name() {
                     self.page_asked.set(None);
@@ -3863,15 +3911,12 @@ impl Chat {
                     self.refresh_page(); // the page counts the turns
                 }
             }
+            // `abel panel` and `abel app` ask for the same: the window. A question that is open goes
+            // where the conversation goes, so nothing of this answers it.
             FromCore::Panel { action } => match action.as_str() {
-                "toggle" | "close" if self.pending.borrow().is_some() && self.panel_size.get() != panel::Size::Closed => {
-                    if action == "toggle" && self.panel_size.get() == panel::Size::Small {
-                        self.request(panel::Request::Switch); // the key still makes it big
-                    }
-                }
-                "toggle" => self.request(panel::Request::Toggle),
-                "open" => self.request(panel::Request::Open),
-                "close" => self.request(panel::Request::Close),
+                "toggle" => self.tell_body(Body::App(None)),
+                "open" => self.tell_body(Body::App(Some(app_rules::key(App { focused: false, ..self.app.get() })))),
+                "close" => self.tell_body(Body::App(Some(app_rules::Key::Leave))),
                 _ => {} // a word this avatar does not know: nothing happens
             },
             FromCore::Status(status) => {
@@ -3885,6 +3930,7 @@ impl Chat {
                     "show" => overlay::Event::Show,
                     "hide" => overlay::Event::Hide,
                     "chat" => overlay::Event::Chat,
+                    "app" => return self.tell_body(Body::App(None)),
                     _ => return, // a word this avatar does not know: nothing happens
                 };
                 self.tell_body(Body::Overlay(event));
@@ -3971,10 +4017,13 @@ impl Chat {
         self.changes.borrow_mut().clear(); // nothing that was waiting for an answer will get one
         self.saved.take();
         self.connection.replace(None);
+        self.tell_body(Body::Online(false));
         self.heard.take();
         self.busy.set(false);
         self.end_key_entry();
         self.drop_picker();
+        self.asked.take();
+        self.no.take();
         if self.pending.take().is_some() {
             self.clear_question(); // the core is gone: for it, the question was answered with no
         }

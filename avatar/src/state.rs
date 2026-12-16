@@ -32,7 +32,18 @@ pub struct Remembered {
     pub less_motion: bool,
     /// How wide the plan column of the Teach section is.
     pub plan_width: i32,
+    /// The app window: its size, the projects that are folded (-1: "In other windows"), the terminal
+    /// that was shown last, and whether the conversation was folded away.
+    pub app_width: i32,
+    pub app_height: i32,
+    pub folded: Vec<i64>,
+    pub terminal: Option<String>,
+    pub chat_folded: bool,
 }
+
+/// The app window's size when it is opened for the first time, and the least it can be.
+pub const APP: (i32, i32) = (1440, 900);
+pub const APP_LEAST: (i32, i32) = (420, 360);
 
 /// The conversation's text size, in percent: its limits, and the step of one key press or scroll notch.
 pub const ZOOM: (i32, i32) = (70, 220);
@@ -45,7 +56,8 @@ pub fn zoomed(now: i32, steps: i32) -> i32 {
 
 impl Default for Remembered {
     fn default() -> Self {
-        Remembered { chat_width: 380, chat_height: 340, corner_left: false, zoom: 100, vitals_folded: false, less_motion: false, plan_width: crate::teach::PLAN }
+        Remembered { chat_width: 380, chat_height: 340, corner_left: false, zoom: 100, vitals_folded: false, less_motion: false, plan_width: crate::teach::PLAN,
+                     app_width: APP.0, app_height: APP.1, folded: Vec::new(), terminal: None, chat_folded: false }
     }
 }
 
@@ -60,11 +72,16 @@ impl Remembered {
         Remembered { chat_width, chat_height, corner_left: found.get("corner_left").and_then(serde_json::Value::as_bool).unwrap_or(false), zoom: zoomed(number("zoom", usual.zoom), 0),
                      vitals_folded: found.get("vitals_folded").and_then(serde_json::Value::as_bool).unwrap_or(false),
                      less_motion: found.get("less_motion").and_then(serde_json::Value::as_bool).unwrap_or(false),
-                     plan_width: crate::teach::plan_width(number("plan_width", usual.plan_width) as f64, 0.0) }
+                     plan_width: crate::teach::plan_width(number("plan_width", usual.plan_width) as f64, 0.0),
+                     app_width: number("app_width", usual.app_width).clamp(APP_LEAST.0, 8000), app_height: number("app_height", usual.app_height).clamp(APP_LEAST.1, 8000),
+                     folded: found.get("folded").and_then(serde_json::Value::as_array).map(|all| all.iter().filter_map(serde_json::Value::as_i64).take(200).collect()).unwrap_or_default(),
+                     terminal: found.get("terminal").and_then(serde_json::Value::as_str).filter(|id| id.len() <= 20).map(str::to_string),
+                     chat_folded: found.get("chat_folded").and_then(serde_json::Value::as_bool).unwrap_or(false) }
     }
 
     pub fn to_json(&self) -> String {
-        serde_json::json!({ "chat_width": self.chat_width, "chat_height": self.chat_height, "corner_left": self.corner_left, "zoom": self.zoom, "vitals_folded": self.vitals_folded, "less_motion": self.less_motion, "plan_width": self.plan_width }).to_string()
+        serde_json::json!({ "chat_width": self.chat_width, "chat_height": self.chat_height, "corner_left": self.corner_left, "zoom": self.zoom, "vitals_folded": self.vitals_folded, "less_motion": self.less_motion, "plan_width": self.plan_width,
+                            "app_width": self.app_width, "app_height": self.app_height, "folded": self.folded, "terminal": self.terminal, "chat_folded": self.chat_folded }).to_string()
     }
 }
 
@@ -149,12 +166,14 @@ mod tests {
 
     #[test]
     fn what_is_remembered_survives_a_round_trip_and_odd_files() {
-        let mine = Remembered { chat_width: 500, chat_height: 300, corner_left: true, zoom: 130, vitals_folded: true, less_motion: true, plan_width: 500 };
+        let mine = Remembered { chat_width: 500, chat_height: 300, corner_left: true, zoom: 130, vitals_folded: true, less_motion: true, plan_width: 500, app_width: 1800, app_height: 1000, folded: vec![3, -1], terminal: Some("t7".to_string()), chat_folded: true };
         assert_eq!(Remembered::parse(&mine.to_json()), mine);
         assert_eq!(Remembered::parse("not json"), Remembered::default());
         assert_eq!(Remembered::parse(r#"{"chat_width": 99999, "chat_height": -4, "corner_left": "yes"}"#), Remembered { chat_width: CHAT_WIDTH.1, chat_height: CHAT_HEIGHT.0, corner_left: false, zoom: 100, ..Default::default() });
         assert_eq!(Remembered::parse(r#"{"zoom": 5000}"#).zoom, ZOOM.1);
         assert_eq!((Remembered::parse(r#"{"plan_width": 9000}"#).plan_width, Remembered::parse(r#"{"plan_width": -3}"#).plan_width), (720, crate::teach::PLAN - 60));
+        let odd = Remembered::parse(r#"{"app_width": 3, "app_height": 1000000, "folded": [1, "x"], "terminal": 7}"#);
+        assert_eq!((odd.app_width, odd.app_height, odd.folded, odd.terminal), (APP_LEAST.0, 8000, vec![1], None));
         // A file from when she was a drawn character: its other fields are simply not hers any more.
         let old = r#"{"head_mode":true,"head_x":40,"hidden":true,"monitor":"DP-2","chat_width":420,"chat_height":360,"quiet":true,"body_x":900}"#;
         assert_eq!(Remembered::parse(old), Remembered { chat_width: 420, chat_height: 360, corner_left: false, zoom: 100, ..Default::default() });

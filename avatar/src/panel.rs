@@ -1,105 +1,31 @@
-//! The panel: the chat box at its two sizes, and where ABEL is meanwhile.
-//!
-//! The chat box is the panel. Small, it is the box beside her that it always was, and she sits on its
-//! top edge. Full, it fills most of the monitor: her studio on the left (she is inside), the chat wide
-//! on the right. This file is the part of that which is plain arithmetic and rules, with no window
-//! code in it, so all of it is unit tested: which size a request leads to, where the full size goes
-//! on a monitor, where she is, and what the rings under her say.
+//! The small box and the pages, as plain arithmetic and rules with no window code in it, so all of it
+//! is unit tested: what the box shows and when it puts itself away, the column of a page, and what the
+//! rings under her say.
 
 /// The drawer's width: it is only there while a page's own settings stand in it.
 pub const SIDE_WIDTH: i32 = 340;
-/// The full size is never smaller than this (a smaller monitor gets the small size only) ...
-pub const FULL_MIN: (i32, i32) = (1000, 620);
-/// ... and never larger than this, however large the monitor.
-pub const FULL_MAX: (i32, i32) = (1500, 950);
-/// Kept free around the full size on every side.
-const EDGE: i32 = 24;
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Size {
-    Closed,
-    Small,
-    Full,
-}
-
-/// Something that asks for the panel.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Request {
-    /// The key (`abel panel`): it means "the panel", so it opens the full size and closes it again.
-    Toggle,
-    Open,
-    Close,
-    /// Small to full and back (the corner button, Ctrl+M).
-    Switch,
-    /// Something needs the user (a confirmation card, a notice, listening): it shows where they are.
-    Needed,
-    /// The Escape key, when no picker or card took it first.
-    Escape,
-}
-
-/// Where the full panel goes on a monitor of this size: (left, top, width, height), centred;
-/// 78% of the width and 80% of the height, within FULL_MIN and FULL_MAX, never larger than the
-/// monitor less the free edge. Sizes are rounded to the nearest pixel.
-pub fn full_area(monitor: (i32, i32)) -> (i32, i32, i32, i32) {
-    let side = |length: i32, share: f64, least: i32, most: i32| {
-        let wanted = (f64::from(length.max(0)) * share).round() as i32;
-        wanted.clamp(least, most).min((length - 2 * EDGE).max(1))
-    };
-    let (width, height) = (side(monitor.0, 0.78, FULL_MIN.0, FULL_MAX.0), side(monitor.1, 0.80, FULL_MIN.1, FULL_MAX.1));
-    ((monitor.0 - width) / 2, (monitor.1 - height) / 2, width, height)
-}
-
-/// How wide the conversation and the entry line are at full size, at most: a column to read in.
+/// How wide the direct chat is, at most: a column to read in.
 pub const COLUMN: i32 = 780;
-/// The room the full panel keeps free on each side of what it shows (its own padding).
-pub const FULL_PAD: i32 = 44;
-/// How big her orb is above the conversation.
+/// The room a page keeps free on each side (its own padding).
+pub const PAD: i32 = 28;
+/// How big her orb is in the window's list, and where there is nothing else to show.
+pub const LIST_ORB: i32 = 60;
 pub const CROWN_ORB: i32 = 190;
-/// And beside her name, on the pages.
-pub const CORNER_ORB: i32 = 36;
 
 /// How far the reading column stands in from each side of a panel this wide, beyond the panel's own
 /// padding: it is centred, and never narrower than the panel allows.
 pub fn column_margin(panel_width: i32) -> i32 {
-    ((panel_width - 2 * FULL_PAD - COLUMN) / 2).max(0)
+    ((panel_width - 2 * PAD - COLUMN) / 2).max(0)
 }
 
-/// How wide the column really is in a panel this wide.
-pub fn column_width(panel_width: i32) -> i32 {
-    (panel_width - 2 * FULL_PAD).clamp(1, COLUMN)
-}
-
-/// Whether the full size fits at all on a monitor of this size.
-pub fn full_fits(monitor: (i32, i32)) -> bool {
-    monitor.0 - 2 * EDGE >= FULL_MIN.0 && monitor.1 - 2 * EDGE >= FULL_MIN.1
-}
-
-/// The size a request leads to, from the size the panel has now. Where the full size does not fit,
-/// the key opens and closes the small one, and nothing leads to the full size.
-pub fn next_size(now: Size, request: Request, full_fits: bool) -> Size {
-    use Request::*;
-    use Size::*;
-    let wanted = match (request, now) {
-        (Close | Escape, _) => Closed,
-        (Toggle, Full) => Closed,
-        (Toggle, Small) if !full_fits => Closed,
-        (Toggle | Open, _) => Full,
-        (Switch, Small) => Full,
-        (Switch, Full) => Small,
-        (Switch, Closed) => Closed,
-        (Needed, Closed) => Small,
-        (Needed, open) => open,
-    };
-    if wanted == Full && !full_fits { Small } else { wanted }
-}
-
-/// How many of its newest entries the small size shows: it is for short exchanges, and the whole
-/// conversation is at the full size.
+/// How many of its newest entries the box shows: it is for short exchanges, and the whole
+/// conversation is in the window.
 pub const SMALL_ENTRIES: usize = 6;
 
-/// Is entry `index` of `count` shown at this size?
-pub fn entry_shown(size: Size, index: usize, count: usize) -> bool {
-    size != Size::Small || index + SMALL_ENTRIES >= count
+/// Is entry `index` of `count` shown, in the box (`small`) or in the window?
+pub fn entry_shown(small: bool, index: usize, count: usize) -> bool {
+    !small || index + SMALL_ENTRIES >= count
 }
 
 /// What keeps the small panel open.
@@ -117,9 +43,9 @@ pub struct Held {
     pub pointer_on_it: bool,
 }
 
-/// May the panel put itself away now? Only the small size ever does.
-pub fn may_hide(size: Size, held: Held) -> bool {
-    size == Size::Small && held == Held::default()
+/// May the box put itself away now?
+pub fn may_hide(held: Held) -> bool {
+    held == Held::default()
 }
 
 /// How long the small panel stays after the last thing that happened in it, in seconds: a short
@@ -248,67 +174,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_full_size_is_centred_and_within_its_limits() {
-        assert_eq!(full_area((2560, 1440)), (530, 245, 1500, 950)); // capped by FULL_MAX
-        assert_eq!(full_area((1920, 1080)), (211, 108, 1498, 864)); // 78% and 80%
-        assert_eq!(full_area((1280, 720)), (140, 50, 1000, 620)); // lifted to FULL_MIN
-        for monitor in [(1100, 700), (1048, 668), (3440, 1440), (1000, 3000), (640, 480), (1, 1), (0, 0)] {
-            let (left, top, width, height) = full_area(monitor);
-            assert!(width >= 1 && height >= 1, "{monitor:?}");
-            assert!(width <= (monitor.0 - 2 * EDGE).max(1) && height <= (monitor.1 - 2 * EDGE).max(1), "{monitor:?}"); // never larger than the monitor less its edge
-            if full_fits(monitor) {
-                assert!(left >= EDGE && top >= EDGE && left + width <= monitor.0 - EDGE && top + height <= monitor.1 - EDGE, "{monitor:?}");
-                assert!(width >= FULL_MIN.0 && height >= FULL_MIN.1 && width <= FULL_MAX.0 && height <= FULL_MAX.1, "{monitor:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn a_monitor_too_small_gets_the_small_size_only() {
-        assert!(full_fits((1280, 720)) && full_fits((1048, 668)));
-        assert!(!full_fits((1024, 600)) && !full_fits((800, 1200)) && !full_fits((1047, 900)) && !full_fits((1920, 667)));
-    }
-
-    #[test]
-    fn every_request_from_every_size() {
-        use Request::*;
-        use Size::*;
-        let table = [
-            (Toggle, [Full, Full, Closed]), // from Closed, Small, Full
-            (Open, [Full, Full, Full]),
-            (Close, [Closed, Closed, Closed]),
-            (Switch, [Closed, Full, Small]),
-            (Needed, [Small, Small, Full]),
-            (Escape, [Closed, Closed, Closed]),
-        ];
-        for (request, results) in table {
-            for (now, wanted) in [Closed, Small, Full].into_iter().zip(results) {
-                assert_eq!(next_size(now, request, true), wanted, "{request:?} from {now:?}");
-            }
-        }
-        // Where the full size does not fit, nothing leads to it, and the key opens and closes the small one.
-        for request in [Toggle, Open, Close, Switch, Needed, Escape] {
-            for now in [Closed, Small] {
-                assert_ne!(next_size(now, request, false), Full, "{request:?} from {now:?}");
-            }
-        }
-        assert_eq!((next_size(Closed, Toggle, false), next_size(Small, Toggle, false)), (Small, Closed));
-        assert_eq!((next_size(Closed, Open, false), next_size(Small, Switch, false)), (Small, Small));
-    }
-
-    #[test]
     fn the_small_size_shows_only_the_newest_entries() {
-        assert!((0..40).all(|index| entry_shown(Size::Full, index, 40)));
-        let shown: Vec<usize> = (0..40).filter(|&index| entry_shown(Size::Small, index, 40)).collect();
+        assert!((0..40).all(|index| entry_shown(false, index, 40)));
+        let shown: Vec<usize> = (0..40).filter(|&index| entry_shown(true, index, 40)).collect();
         assert_eq!(shown, (34..40).collect::<Vec<_>>());
-        assert!((0..3).all(|index| entry_shown(Size::Small, index, 3))); // fewer than the limit: all of them
+        assert!((0..3).all(|index| entry_shown(true, index, 3))); // fewer than the limit: all of them
     }
 
     #[test]
     fn only_an_idle_small_panel_hides_itself() {
         let idle = Held::default();
-        assert!(may_hide(Size::Small, idle));
-        assert!(!may_hide(Size::Full, idle) && !may_hide(Size::Closed, idle));
+        assert!(may_hide(idle));
         for held in [
             Held { question_open: true, ..idle },
             Held { choosing: true, ..idle },
@@ -316,7 +192,7 @@ mod tests {
             Held { busy: true, ..idle },
             Held { pointer_on_it: true, ..idle },
         ] {
-            assert!(!may_hide(Size::Small, held), "{held:?}");
+            assert!(!may_hide(held), "{held:?}");
         }
     }
 
@@ -392,14 +268,9 @@ mod tests {
 
     #[test]
     fn the_reading_column_is_centred_and_never_wider_than_the_panel() {
-        assert_eq!(column_margin(COLUMN + 2 * FULL_PAD), 0);
-        assert_eq!(column_margin(COLUMN + 2 * FULL_PAD + 200), 100);
+        assert_eq!(column_margin(COLUMN + 2 * PAD), 0);
+        assert_eq!(column_margin(COLUMN + 2 * PAD + 200), 100);
         assert_eq!(column_margin(600), 0); // a narrow panel: its padding is all the room there is
-        assert_eq!(column_width(COLUMN + 2 * FULL_PAD + 200), COLUMN);
-        assert_eq!(column_width(600), 600 - 2 * FULL_PAD);
-        assert_eq!(column_width(0), 1); // never nothing, whatever the numbers
-        for width in [300, 868, 1236, 1500] {
-            assert!(2 * column_margin(width) + column_width(width) + 2 * FULL_PAD <= width, "{width}");
-        }
+        assert_eq!(column_margin(0), 0);
     }
 }

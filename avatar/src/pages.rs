@@ -108,7 +108,7 @@ impl Section {
             Section::Library => "Library",
             Section::Models => "Models",
             Section::Settings => "Settings",
-            Section::Activity => "Activity",
+            Section::Activity => "Log",
         }
     }
 
