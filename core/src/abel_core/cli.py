@@ -22,6 +22,7 @@ usage: abel notify [--title TITLE] [--no-fallback] TEXT...
        abel hush
        abel show | hide
        abel chat
+       abel app
        abel panel [open|close]
        abel term [FOLDER]
        abel session working|waiting|done|error|gone [--source claude-code|codex] [--project NAME]
@@ -35,6 +36,7 @@ usage: abel notify [--title TITLE] [--no-fallback] TEXT...
   voices   the voices that are installed, and which one is her.
   hush     she stops talking and listening at once.
   panel    open her panel, or close it when it is open (bind it to a key); open or close says which.
+  app      her window, with your projects and terminals; again, and you are back where you were.
   term     a shell in this folder (or in FOLDER) that ABEL keeps: close the window and it goes on,
            listed with the project. "exit" ends it.
   session  for a coding agent's hooks: tells ABEL that a session is working, waits for you, is
@@ -144,10 +146,10 @@ def main(argv: list[str] | None = None) -> int:
         return voice({"type": "voices"}, show=True)
     if args == ["hush"]:
         return voice({"type": "hush"})
-    if args in (["show"], ["hide"], ["chat"]):
+    if args in (["show"], ["hide"], ["chat"], ["app"]):
         # show: she appears in her corner, or goes away again (and a notice with her). chat: the
         # line to type to her opens, and takes the keyboard until it is sent or closed.
-        return overlay({"show": "toggle", "hide": "hide", "chat": "chat"}[args[0]])
+        return overlay({"show": "toggle", "hide": "hide", "chat": "chat", "app": "app"}[args[0]])
     if args[:1] == ["panel"]:
         if len(args) > 2 or args[1:] not in ([], ["open"], ["close"]):
             print(USAGE, file=sys.stderr)

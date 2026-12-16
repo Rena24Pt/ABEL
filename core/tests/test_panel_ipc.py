@@ -82,10 +82,16 @@ def quiet_for(her: Client, seconds: float, kind: str = "status") -> bool:
 def test_abel_panel_reaches_the_avatar(served) -> None:
     server, _, tmp_path = served
     her = Client(tmp_path / "abel.sock")
-    assert her.hello["protocol"] == PROTOCOL == 18
+    assert her.hello["protocol"] == PROTOCOL == 19
     for action in ("toggle", "open", "close"):
         assert notice(tmp_path, {"type": "panel", "action": action}) == {"type": "panel_done", "shown": True}
         assert her.until("panel") == {"type": "panel", "action": action}
+
+
+def test_abel_app_reaches_the_avatar(served, tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    her = Client(tmp_path / "abel.sock")
+    assert cli.main(["app"]) == 0 and her.until("overlay") == {"type": "overlay", "action": "app"}
 
 
 def test_without_an_avatar_it_says_so_and_the_command_tells_by_its_exit_code(served, tmp_path, monkeypatch) -> None:

@@ -49,7 +49,7 @@ from abel_core.tools.base import ConfirmRequest, PermissionLevel
 from abel_core.text import sanitize
 from abel_core.tools import system as system_tools
 
-PROTOCOL = 18
+PROTOCOL = 19
 MAX_TYPED_CHARS = 200  # how much typed text a suggestion request may carry
 CONTEXT_SIZE_TTL_S = 30.0
 MAX_LINE_BYTES = 64 * 1024
@@ -359,10 +359,10 @@ class _Panel(_Strict):
 
 
 class _Overlay(_Strict):
-    """``abel show`` / ``abel chat``: show or hide her overlay, or open her chat line. Passed on to the avatar."""
+    """``abel show`` / ``abel chat`` / ``abel app``: show or hide her overlay, open her chat line, or open and leave her window. Passed on to the avatar."""
 
     type: Literal["overlay"]
-    action: Literal["toggle", "show", "hide", "chat"]
+    action: Literal["toggle", "show", "hide", "chat", "app"]
 
 
 class _Term(_Strict):

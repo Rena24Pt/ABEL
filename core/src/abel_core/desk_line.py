@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import threading
+from dataclasses import asdict
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -70,6 +71,15 @@ class TerminalClose(_Strict):
     sure: bool = False
 
 
+class WindowsGet(_Strict):
+    type: Literal["windows_get"]
+
+
+class WindowGo(_Strict):
+    type: Literal["window_go"]
+    window: str = Field(max_length=20)
+
+
 class StreamOpen(_Strict):
     type: Literal["terminal_stream"]
     terminal: str = _TERMINAL
@@ -80,7 +90,7 @@ class StreamOpen(_Strict):
 _KINDS: dict[str, type[_Strict]] = {
     "desk_get": DeskGet, "desk_watch": DeskWatch, "project_new": ProjectNew, "project_forget": ProjectForget, "terminal_new": TerminalNew,
     "terminal_again": TerminalAct, "terminal_outside": TerminalAct, "terminal_rename": TerminalRename, "terminal_close": TerminalClose,
-    "terminal_stream": StreamOpen,
+    "terminal_stream": StreamOpen, "windows_get": WindowsGet, "window_go": WindowGo,
 }  # fmt: skip
 
 
@@ -149,6 +159,11 @@ class DeskLine:
     def _answer(self, asked: _Strict) -> None:
         more = {}
         try:
+            if isinstance(asked, WindowsGet | WindowGo):
+                if isinstance(asked, WindowGo):
+                    self.desk.windows.go(asked.window)
+                self._send({"type": "windows", "windows": [asdict(window) for window in self.desk.windows.look()]})
+                return
             if isinstance(asked, DeskWatch):
                 self._watching(asked.on)
             elif isinstance(asked, ProjectNew):

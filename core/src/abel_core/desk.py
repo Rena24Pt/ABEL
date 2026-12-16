@@ -20,6 +20,7 @@ from abel_core.audit import AuditLog
 from abel_core.desk_store import DeskError, DeskStore, Project, Terminal
 from abel_core.terminal_stream import Line, TerminalStream
 from abel_core.tmux import Late, Pane, Tmux, plain_env
+from abel_core.windows import Windows
 
 MAX_STREAMS = 4
 TYPED_EVERY_S = 60.0
@@ -52,6 +53,7 @@ class Desk:
         self.shell = shell or login_shell()
         self._terminal = tuple(terminal) if terminal else None
         self._run = run
+        self.windows = Windows(self.shown_by)
         self._lock = threading.RLock()  # held by whatever changes rows or sessions
         self._streams: set[TerminalStream] = set()
         self._seen: dict[str, Pane] = {}  # as tmux last told it
@@ -198,6 +200,10 @@ class Desk:
             raise DeskError("no_terminal", "Your terminal program was not found. Name it in policy.toml: [assistant] terminal = [\"ghostty\", \"-e\"].")
         apart = shutil.which("uwsm")  # a unit of its own: else it would end with the core
         self._run([*([apart, "app", "--"] if apart else []), path, *more, *self.attach_argv(name)])
+
+    def shown_by(self) -> list[int]:
+        """The processes that show one of these terminals in a window of the owner's own."""
+        return self.tmux.clients()
 
     def _there(self, name: str) -> Pane:
         """It is one of ours, and tmux still has it (an ended one too: its last screen)."""

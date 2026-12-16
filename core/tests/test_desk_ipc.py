@@ -18,6 +18,11 @@ def desk(tmp_path, tmux):
     return Desk(DeskStore(tmp_path / "desk.db"), tmux, AuditLog(tmp_path / "audit.jsonl"), shell="/bin/sh")
 
 
+@pytest.fixture
+def lab_shell(desk, tmp_path):
+    return desk.terminal_in(str(tmp_path / "lab")).name
+
+
 class Second(Client):
     """A connection beside the avatar's."""
 
@@ -262,3 +267,31 @@ def test_no_model_can_reach_the_desk(policy):  # noqa: F811
     assert "tmux" not in json.dumps(registry.schemas()).lower()
     names = [*registry.names(), *(name for name, _, _ in commands.COMMANDS)]
     assert names and not [name for name in names if any(word in name for word in ("term", "desk", "shell", "project"))]
+
+
+# --- the owner's other windows -------------------------------------------------------------------
+
+
+def test_other_windows_are_listed_and_gone_to(up, desk, monkeypatch):
+    from abel_core.windows import Window
+
+    went = []
+    monkeypatch.setattr(desk.windows, "look", lambda: [Window("0x1", "lab", "htop", "3")])
+    monkeypatch.setattr(desk.windows, "go", went.append)
+    _, _, her, line = up()
+    listed = {"type": "windows", "windows": [{"id": "0x1", "name": "lab", "program": "htop", "workspace": "3"}]}
+    assert line.ask(type="windows_get") == listed
+    assert line.ask(type="window_go", window="0x1") == listed and went == ["0x1"]
+    assert line.ask(type="window_go", window=1)["code"] == "bad_message"
+    her.send({"type": "windows_get"})
+    assert her.until("error")["code"] == "bad_message"
+
+
+def test_a_window_that_is_gone(up, desk, monkeypatch):
+    monkeypatch.setattr(desk.windows, "look", list)
+    _, _, _, line = up()
+    assert line.ask(type="window_go", window="0x1")["code"] == "not_found"
+
+
+def test_a_terminal_shown_by_abel_itself_is_no_window(desk, lab_shell):
+    assert desk.shown_by() == []  # nobody is attached from outside

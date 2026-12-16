@@ -116,6 +116,14 @@ class Tmux:
                 found.append(Pane(session[1], parts[1] == "1", int(parts[2]) if parts[2].isdigit() else None, parts[4], _in_front(parts[3])))
         return found
 
+    def clients(self) -> list[int]:
+        """The process ids of whoever is attached from outside (not by the core itself)."""
+        try:
+            done = self._run("list-clients", "-F", "#{client_control_mode} #{client_pid}")
+        except (OSError, subprocess.SubprocessError):
+            return []
+        return [int(line[2:]) for line in done.stdout.split("\n") if line.startswith("0 ") and line[2:].isdigit()] if done.returncode == 0 else []
+
     def start(self, name: str, folder: str, program: list[str], size: tuple[int, int] = (100, 30)) -> None:
         if len(program) < 2:
             raise ValueError("tmux gives a program of one part to a shell")
