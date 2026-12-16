@@ -802,7 +802,7 @@ ABEL can keep your shells for you, so that closing a window, or restarting her, 
 - They outlive ABEL and her updates, but not your login: logging out or switching the machine off ends them. At most 24
   run at once, in at most 30 projects.
 - Her window for them is still to come. Until then `abel term` always starts a new shell, and one whose window you closed is reached
-  with `tmux -S "$XDG_RUNTIME_DIR/abel/tmux.sock" attach` (add `-t =abel-t7` for a certain one, `ls` in place of `attach` to list them).
+  with `tmux -N -S "$XDG_RUNTIME_DIR/abel/tmux.sock" attach` (add `-t =abel-t7` for a certain one, `ls` in place of `attach` to list them).
 - No model can see, type into or start a terminal: there is no tool and no slash command for it. The log says
   that one was started, ended or typed in, and how much, never what.
 - To show a terminal in your own terminal program ABEL takes the first she finds of ghostty, kitty, foot and alacritty. Name

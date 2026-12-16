@@ -77,8 +77,11 @@ def restore(modes: dict[str, str], history: bytes, saved: bytes, shown: bytes) -
         return int(value) if value.isdigit() else fresh
 
     def lines(*parts: bytes) -> bytes:
-        return b"\r\n".join(line for part in parts for line in part.split(b"\n"))
+        # tmux marks line drawing with SO and SI, which mean nothing to a terminal that was not told of a second set.
+        joined = b"\r\n".join(line for part in parts for line in part.split(b"\n"))
+        return joined.replace(b"\x0e", _ESC + b"(0").replace(b"\x0f", _ESC + b"(B")
 
+    # shortcut: the colour a program was printing in is not told by tmux, so its text is plain until its next colour code.
     full = number("alternate_on") == 1
     under = saved if full else shown
     out = [_ESC + b"c" + _ESC + b"[3J", lines(history, under) if number("history_size") else lines(under)]

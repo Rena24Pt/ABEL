@@ -19,7 +19,7 @@ from typing import Any
 from abel_core.audit import AuditLog
 from abel_core.desk_store import DeskError, DeskStore, Project, Terminal
 from abel_core.terminal_stream import Line, TerminalStream
-from abel_core.tmux import Pane, Tmux, plain_env
+from abel_core.tmux import Late, Pane, Tmux, plain_env
 
 MAX_STREAMS = 4
 TYPED_EVERY_S = 60.0
@@ -76,7 +76,7 @@ class Desk:
     def _state(self, row: Terminal, pane: Pane | None) -> str:
         if row.ended is not None:
             return "ended"
-        at_prompt = pane is not None and not row.command and pane.program == os.path.basename(self.shell)
+        at_prompt = pane is not None and pane.own and not row.command and pane.program == os.path.basename(self.shell)
         return "prompt" if at_prompt else "running"
 
     def view(self) -> dict[str, Any]:
@@ -134,6 +134,8 @@ class Desk:
             row = self.store.add_terminal(project, title, usable(folder), command)
             try:
                 self._start(row)
+            except Late:
+                raise  # it stays on the list: the next look says whether it runs
             except Exception:
                 self.store.drop(row.name)
                 raise
@@ -156,13 +158,14 @@ class Desk:
             if panes is None:
                 raise DeskError("no_tmux", "The terminals' server (tmux) did not answer.")
             usable(row.folder)
+            self.store.room()
             self.tmux.kill(name)  # its last screen
-            self._start(row)
             try:
-                self.store.again(name)
-            except DeskError:  # too many run already
-                self.tmux.kill(name)
+                self._start(row)
+            except Late:
+                self.store.again(name)  # the next look says whether it runs
                 raise
+            self.store.again(name)
 
     def terminal_close(self, name: str, sure: bool = False) -> None:
         with self._lock:
@@ -186,7 +189,8 @@ class Desk:
 
     def terminal_outside(self, name: str) -> None:
         """Show it in the owner's own terminal program too."""
-        self._there(name)
+        if self._there(name).dead:
+            raise DeskError("not_found", "That terminal has ended. You can open it again.")  # no key would leave it
         for program, *more in (self._terminal,) if self._terminal else TERMINALS:
             if path := shutil.which(program):
                 break
@@ -195,14 +199,16 @@ class Desk:
         apart = shutil.which("uwsm")  # a unit of its own: else it would end with the core
         self._run([*([apart, "app", "--"] if apart else []), path, *more, *self.attach_argv(name)])
 
-    def _there(self, name: str) -> None:
+    def _there(self, name: str) -> Pane:
         """It is one of ours, and tmux still has it (an ended one too: its last screen)."""
         self.store.terminal(name)
         panes = self.tmux.panes()
         if panes is None:
             raise DeskError("no_tmux", "The terminals' server (tmux) did not answer.")
-        if name not in {pane.name for pane in panes}:
+        pane = next((pane for pane in panes if pane.name == name), None)
+        if pane is None:
             raise DeskError("not_found", "That terminal is gone. You can open it again.")
+        return pane
 
     # --- streams --------------------------------------------------------------------------------
 

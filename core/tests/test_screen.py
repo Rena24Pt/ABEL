@@ -47,12 +47,17 @@ def test_the_lines_of_control_mode(line, event):
     assert Control().feed(line) == event
 
 
+def trimmed(screen):
+    """Without the plain blanks at the ends of lines; a coloured bar keeps its colour."""
+    return [line.rstrip(b" ") for line in screen.split(b"\n")]
+
+
 def look(tmux, name):
     def ask(*arguments):
         return subprocess.run(tmux.argv(*arguments), capture_output=True, check=True, timeout=5).stdout.removesuffix(b"\n")
 
     modes = dict(zip(MODES, ask("display-message", "-p", "-t", target(name), "\t".join(f"#{{{mode}}}" for mode in MODES)).decode().split("\t"), strict=True))
-    parts = [ask("capture-pane", "-p", "-e", *more, "-t", target(name)) for more in (("-S", "-", "-E", "-1"), ("-a", "-q"), ())]
+    parts = [ask("capture-pane", "-p", "-e", "-N", *more, "-t", target(name)) for more in (("-S", "-", "-E", "-1"), ("-a", "-q"), ())]
     return modes, parts
 
 
@@ -63,6 +68,8 @@ def look(tmux, name):
     r"printf '\033[5;10r\033[7;3H\033[?25l\033[?7l\033[4h'",
     r"seq 50; printf 'before\033[?1049h\033[H\033[42mgreen\033[0m\033[?1h\033=\033[?1002h\033[?1006h\033[?2004h\033[9;9H'",
     r"printf '\033[?6h'",
+    r"printf '\033[44m\033[K\033[0m\nplain\n'",
+    r"printf '\033(0lqqk\033(B lqqk \033)0\016x\017x'",
     "true",
 ])  # fmt: skip
 def test_a_restored_screen_is_the_same_screen(tmux, tmp_path, what):
@@ -76,10 +83,10 @@ def test_a_restored_screen_is_the_same_screen(tmux, tmp_path, what):
     wait_for((tmp_path / "again").exists)
     wait_for(lambda: tmux.panes()[1].program == "sleep")
     modes_again, parts_again = look(tmux, "t2")
-    assert parts_again[2] == parts[2]
-    assert parts_again[1] == parts[1]
+    assert trimmed(parts_again[2]) == trimmed(parts[2])
+    assert trimmed(parts_again[1]) == trimmed(parts[1])
     if modes["history_size"] != "0":
-        assert parts_again[0] == parts[0]
+        assert trimmed(parts_again[0]) == trimmed(parts[0])
     assert modes_again == modes
 
 

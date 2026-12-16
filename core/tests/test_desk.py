@@ -8,6 +8,7 @@ import pytest
 from conftest import wait_for
 
 from abel_core import desk as module
+from abel_core import desk_store
 from abel_core.audit import AuditError, AuditLog
 from abel_core.desk import MAX_STREAMS, Desk
 from abel_core.desk_store import DeskError, DeskStore
@@ -171,6 +172,54 @@ def test_prompt_and_running(desk, lab):
     wait_for(lambda: rows(desk)[name]["state"] == "prompt")
 
 
+def test_a_script_of_the_same_shell_is_not_a_prompt(make, tmp_path):
+    (tmp_path / "deploy.sh").write_text("#!/bin/bash\nread x < /dev/tty\n")
+    (tmp_path / "deploy.sh").chmod(0o755)
+    desk = make()
+    desk.shell = "/bin/bash"
+    name = desk.terminal_in(str(tmp_path / "lab")).name
+    wait_for(lambda: rows(desk)[name]["state"] == "prompt")
+    keys(desk, name, "../deploy.sh\r")
+    wait_for(lambda: (rows(desk)[name]["state"], rows(desk)[name]["program"]) == ("running", "bash") or rows(desk)[name]["program"] == "deploy.sh")
+    refused("still_running", desk.terminal_close, name)
+
+
+def late(desk, monkeypatch):
+    """tmux starts it, but does not say so in time."""
+    real = desk.tmux._run
+
+    def run(*arguments, **kw):
+        done = real(*arguments, **kw)
+        if arguments[0] == "new-session":
+            raise subprocess.TimeoutExpired("tmux", 3)
+        return done
+
+    monkeypatch.setattr(desk.tmux, "_run", run)
+
+
+def test_a_start_that_is_late_is_not_lost(desk, lab, monkeypatch):
+    late(desk, monkeypatch)
+    refused("no_tmux", desk.terminal_new, lab, "", "sleep 30; true")
+    assert [row["state"] for row in rows(desk).values()] == ["running"] and desk.view()["found"] == []
+
+
+def test_again_that_is_late_is_not_lost(desk, lab, monkeypatch):
+    name = desk.terminal_new(lab, command="sleep 30; true").name
+    desk.tmux.kill(name)
+    assert rows(desk)[name]["state"] == "ended"
+    late(desk, monkeypatch)
+    refused("no_tmux", desk.terminal_again, name)
+    assert rows(desk)[name]["state"] == "running"
+
+
+def test_again_without_room_keeps_the_last_screen(desk, lab, monkeypatch):
+    name = desk.terminal_new(lab, command="exit 5").name
+    wait_for(lambda: rows(desk)[name]["state"] == "ended")
+    monkeypatch.setattr(desk_store, "MAX_SHELLS", 0)
+    refused("full", desk.terminal_again, name)
+    assert [(pane.name, pane.dead) for pane in desk.tmux.panes()] == [(name, True)]
+
+
 def test_close_asks_for_what_still_runs(desk, lab):
     name = desk.terminal_new(lab, command="sleep 30; true").name
     wait_for(lambda: rows(desk)[name]["program"] == "sleep")
@@ -264,8 +313,11 @@ def test_one_that_has_ended_is_not_opened_outside(make, tmp_path):
     started = []
     desk = make(run=started.append)
     name = desk.terminal_in(str(tmp_path / "lab")).name
+    ended = desk.terminal_new(1, command="true").name
     desk.tmux.kill(name)
+    wait_for(lambda: rows(desk)[ended]["state"] == "ended")
     refused("not_found", desk.terminal_outside, name)
+    refused("not_found", desk.terminal_outside, ended)  # its last screen is there, and no key would leave it
     assert started == []
 
 

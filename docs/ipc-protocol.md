@@ -539,7 +539,7 @@ an `error` (`code`, `message`, and the `terminal` or `project` it is about).
  "found": [{"id": "t3", "program": "bash"}]}
 ```
 
-`state` is `prompt`, `running` or `ended`. `away`: tmux did not answer, so the states are as they were last seen.
+`state` is `prompt` (the shell itself is in front), `running` or `ended`. `away`: tmux did not answer, so the states are as they were last seen.
 `there`: whether the project's folder still exists. `found`: terminals that run but are not on the list; they are only shown.
 
 Codes: `bad_message`, `bad_text`, `bad_folder`, `not_found`, `exists`, `full`, `still_running`, `no_tmux`, `no_terminal`,

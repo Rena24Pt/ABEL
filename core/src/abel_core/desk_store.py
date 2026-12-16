@@ -181,6 +181,10 @@ class DeskStore:
         """It has ended. Told a second time, the first time and code stay."""
         self._do(lambda db: db.execute("UPDATE terminals SET ended = ?, code = ? WHERE id = ? AND ended IS NULL", (_now(), code, self._terminal(db, name).id)))
 
+    def room(self) -> None:
+        """Raises ``full`` when no other terminal may start."""
+        self._do(self._room)
+
     def again(self, name: str) -> Terminal:
         def work(db: sqlite3.Connection) -> Terminal:
             terminal = self._terminal(db, name)

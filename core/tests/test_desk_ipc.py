@@ -160,6 +160,20 @@ def test_watching_stops(up, tmp_path, monkeypatch, desk):
     assert looked == []
 
 
+def test_a_watch_that_fails_ends_the_line(up, monkeypatch, desk):
+    from abel_core import desk_line
+
+    monkeypatch.setattr(desk_line, "WATCH_EVERY_S", 0.05)
+    _, _, _, line = up()
+    line.ask(type="desk_watch", on=True)
+
+    def broken():
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(desk, "view", broken)
+    assert line.read() is None  # the window sees it, instead of showing an old desk for good
+
+
 @pytest.mark.parametrize("message, code", [
     ({"type": "project_new", "folder": "/no/such/folder", "name": ""}, "bad_folder"),
     ({"type": "project_forget", "project": 9}, "not_found"),

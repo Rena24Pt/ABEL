@@ -155,7 +155,7 @@ class TerminalStream:
         self._tell(" ; ".join([
             *([f"refresh-client -A '{paused}:continue'"] if paused else []),
             f"display-message -p {at} 'sync {number}\t{modes}'",
-            f"capture-pane -p -e -S - -E -1 {at}", f"capture-pane -p -e -a -q {at}", f"capture-pane -p -e {at}",
+            f"capture-pane -p -e -N -S - -E -1 {at}", f"capture-pane -p -e -N -a -q {at}", f"capture-pane -p -e -N {at}",
         ]))  # fmt: skip
 
     # --- from tmux to the window, in a thread of its own ---------------------------------------

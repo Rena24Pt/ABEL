@@ -187,6 +187,7 @@ class DeskLine:
                 except DeskError:
                     continue
                 except Exception:  # noqa: BLE001  (the window has gone, or the log cannot be written)
+                    self.line.hang_up()  # seen at once, where an old desk that stays would not be
                     return
 
         threading.Thread(target=look, daemon=True).start()
