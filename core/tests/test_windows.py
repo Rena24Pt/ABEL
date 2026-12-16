@@ -123,3 +123,18 @@ def test_abels_own_window_is_gone_to_by_name_and_never_listed(proc, tmp_path):
         found.go("0xabc")
     with pytest.raises(DeskError):
         windows(Hypr(client("0x2", "kitty")), proc, tmp_path).go("app")
+
+
+def test_the_folder_of_a_window_is_known_when_it_is_sure(proc, tmp_path):
+    proc.add(5, 1, "kitty", tty=False)
+    proc.add(6, 5, "bash", cwd=tmp_path / "my lab")
+    proc.add(7, 1, "ghostty", tty=False)
+    proc.add(8, 7, "bash", cwd=tmp_path / "web")
+    proc.add(9, 7, "bash", cwd=tmp_path / "api")
+    found = windows(Hypr(client("0x1", "kitty", pid=5), client("0x2", "com.mitchellh.ghostty", pid=7)), proc, tmp_path)
+    assert [one.here for one in found.look()] == [True, False]
+    assert found.folder("0x1") == str(tmp_path / "my lab")
+    for window, code in (("0x2", "bad_folder"), ("0x9", "not_found"), ("app", "not_found")):
+        with pytest.raises(DeskError) as refused:
+            found.folder(window)
+        assert refused.value.code == code

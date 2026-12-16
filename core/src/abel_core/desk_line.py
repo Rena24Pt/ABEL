@@ -82,7 +82,7 @@ class WindowsGet(_Strict):
 
 
 class WindowGo(_Strict):
-    type: Literal["window_go"]
+    type: Literal["window_go", "window_here"]
     window: str = Field(max_length=20)
 
 
@@ -97,7 +97,7 @@ _KINDS: dict[str, type[_Strict]] = {
     "desk_get": DeskGet, "desk_watch": DeskWatch, "project_new": ProjectNew, "project_forget": ProjectForget, "terminal_new": TerminalNew,
     "terminal_again": TerminalAct, "terminal_outside": TerminalAct, "terminal_like": TerminalAct, "terminal_folder": TerminalAct, "terminal_move": TerminalMove,
     "terminal_rename": TerminalRename, "terminal_close": TerminalClose,
-    "terminal_stream": StreamOpen, "windows_get": WindowsGet, "window_go": WindowGo,
+    "terminal_stream": StreamOpen, "windows_get": WindowsGet, "window_go": WindowGo, "window_here": WindowGo,
 }  # fmt: skip
 
 
@@ -166,7 +166,7 @@ class DeskLine:
     def _answer(self, asked: _Strict) -> None:
         more = {}
         try:
-            if isinstance(asked, WindowsGet | WindowGo):
+            if isinstance(asked, WindowsGet | WindowGo) and asked.type != "window_here":
                 if isinstance(asked, WindowGo):
                     self.desk.windows.go(asked.window)
                 self._send({"type": "windows", "windows": [asdict(window) for window in self.desk.windows.look()]})
@@ -179,6 +179,8 @@ class DeskLine:
                 self.desk.project_forget(asked.project)
             elif isinstance(asked, TerminalNew):
                 more["new"] = self.desk.terminal_new(asked.project, asked.title, asked.command).name
+            elif isinstance(asked, WindowGo):
+                more["new"] = self.desk.terminal_in(self.desk.windows.folder(asked.window)).name
             elif isinstance(asked, TerminalRename):
                 self.desk.terminal_rename(asked.terminal, asked.title)
             elif isinstance(asked, TerminalMove):

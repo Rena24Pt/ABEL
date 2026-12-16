@@ -555,7 +555,9 @@ Codes: `bad_message`, `bad_text`, `bad_folder`, `not_found`, `exists`, `full`, `
 
 **The owner's other terminal windows (since version 19),** on the desk's connection: `{"type": "windows_get"}`, and
 `{"type": "window_go", "window": ID}`, which gives that window the focus. Both are answered with
-`{"type": "windows", "windows": [{"id": "0x55a1", "name": "~/lab", "program": "vim", "workspace": "3"}]}`. Only the compositor's list and
+`{"type": "windows", "windows": [{"id": "0x55a1", "name": "~/lab", "program": "vim", "workspace": "3", "here": true}]}`. `{"type": "window_here", "window": ID}` opens a terminal of ABEL's in the
+folder of that window's shell (its project is made if there is none) and is answered like `terminal_new`; the window itself is left as it
+is. It works where `here` is true; else `bad_folder`. Only the compositor's list and
 `/proc` are read, and only windows of known terminal programs are named. An `id` is taken only if it is on the list at that moment
 (`not_found` otherwise). The `id` `app` is ABEL's own window: a compositor may refuse the focus to a window that asks for it itself.
 

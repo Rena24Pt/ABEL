@@ -809,7 +809,9 @@ ABEL can keep your shells for you, so that closing a window, or restarting her, 
 - **Closing** one in which something still runs asks first. Closing the window ends nothing.
 - **Split** shows two side by side, when there is room for 80 columns each.
 - **Open in my own terminal** shows the same terminal in a window of your terminal program as well.
-- **In other windows** lists terminals that are open elsewhere; a click goes there. They cannot be moved in here.
+- **In other windows** lists terminals that are open elsewhere; a click goes there. A running program cannot be moved
+  in here, but the **+** beside one opens a terminal here in the same folder (its project is made if there is none); that window stays
+  as it is, for you to close. There is no **+** when one window program holds several shells: which folder is meant cannot be told.
 - **Pasting several lines** shows the text first, because a shell may run each line as it lands.
 - **Keys.** In a terminal every key goes to its program, and no key there answers a question of hers. Only these are the window's:
 

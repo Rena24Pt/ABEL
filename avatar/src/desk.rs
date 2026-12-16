@@ -47,6 +47,9 @@ pub struct Other {
     pub name: String,
     pub program: String,
     pub workspace: String,
+    /// A terminal can be opened in its folder.
+    #[serde(default)]
+    pub here: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
@@ -96,6 +99,7 @@ pub enum Ask {
     Close { terminal: String, sure: bool },
     WindowsGet,
     WindowGo(String),
+    WindowHere(String),
 }
 
 pub fn line(ask: &Ask) -> String {
@@ -113,6 +117,7 @@ pub fn line(ask: &Ask) -> String {
         Ask::Outside(terminal) => json!({ "type": "terminal_outside", "terminal": terminal }),
         Ask::Close { terminal, sure } => json!({ "type": "terminal_close", "terminal": terminal, "sure": sure }),
         Ask::WindowsGet => json!({ "type": "windows_get" }),
+        Ask::WindowHere(window) => json!({ "type": "window_here", "window": window }),
         Ask::WindowGo(window) => json!({ "type": "window_go", "window": window }),
     }
     .to_string()
@@ -126,7 +131,7 @@ pub enum Row {
     Project { id: i64, name: String, folder: String, folded: bool, there: bool, says: String, done: bool },
     Shell { id: String, title: String, says: String, state: State },
     OtherHead { folded: bool, count: usize },
-    Other { id: String, name: String, says: String },
+    Other { id: String, name: String, says: String, here: bool },
 }
 
 /// The folded mark of the group "In other windows", beside the projects' own numbers.
@@ -178,7 +183,7 @@ pub fn rows(desk: &Desk, others: &[Other], folded: &HashSet<i64>) -> Vec<Row> {
         if !closed {
             rows.extend(others.iter().map(|other| {
                 let place = if other.workspace.is_empty() { String::new() } else { format!(" · workspace {}", other.workspace) };
-                Row::Other { id: other.id.clone(), name: other.name.clone(), says: format!("{}{place}", other.program) }
+                Row::Other { id: other.id.clone(), name: other.name.clone(), says: format!("{}{place}", other.program), here: other.here }
             }));
         }
     }
@@ -238,8 +243,8 @@ mod tests {
         let shell = desk.terminal("t7").unwrap();
         assert_eq!((desk.projects[0].name.as_str(), desk.projects[0].there, shell.title.as_str(), shell.state, shell.code, desk.new.clone()), ("lab", true, "shell 1", State::Prompt, None, None));
         assert!(matches!(parse(r#"{"type":"desk","projects":[],"new":"t8"}"#), Some(Message::Desk(Desk { new: Some(new), .. })) if new == "t8"));
-        assert_eq!(parse(r#"{"type":"windows","windows":[{"id":"0x1","name":"lab","program":"htop","workspace":"3"}]}"#),
-                   Some(Message::Windows { windows: vec![Other { id: "0x1".into(), name: "lab".into(), program: "htop".into(), workspace: "3".into() }] }));
+        assert_eq!(parse(r#"{"type":"windows","windows":[{"id":"0x1","name":"lab","program":"htop","workspace":"3","here":true}]}"#),
+                   Some(Message::Windows { windows: vec![Other { id: "0x1".into(), name: "lab".into(), program: "htop".into(), workspace: "3".into(), here: true }] }));
         assert_eq!(parse(r#"{"type":"error","code":"still_running","message":"sleep still runs in it.","terminal":"t7"}"#),
                    Some(Message::Error { code: "still_running".into(), message: "sleep still runs in it.".into(), terminal: Some("t7".into()) }));
     }
@@ -266,6 +271,7 @@ mod tests {
             (Ask::Move(t(), 2), r#"{"type":"terminal_move","terminal":"t7","project":2}"#), (Ask::Like(t()), r#"{"type":"terminal_like","terminal":"t7"}"#),
             (Ask::Folder(t()), r#"{"type":"terminal_folder","terminal":"t7"}"#),
             (Ask::WindowsGet, r#"{"type":"windows_get"}"#), (Ask::WindowGo("0x1".into()), r#"{"type":"window_go","window":"0x1"}"#),
+            (Ask::WindowHere("0x1".into()), r#"{"type":"window_here","window":"0x1"}"#),
         ] {
             let same = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
             assert_eq!(same(&line(&ask)), same(wanted));
@@ -275,11 +281,11 @@ mod tests {
 
     #[test]
     fn rows_are_folded_and_counted() {
-        let others = [Other { id: "0x1".into(), name: "notes".into(), program: "vim".into(), workspace: "3".into() }];
+        let others = [Other { id: "0x1".into(), name: "notes".into(), program: "vim".into(), workspace: "3".into(), here: true }];
         let open = rows(&desk(), &others, &HashSet::new());
         assert_eq!(open.len(), 9);
         assert!(matches!(&open[1], Row::Shell { says, .. } if says == "at the prompt") && matches!(&open[2], Row::Shell { says, .. } if says == "htop"));
-        assert!(matches!(&open[8], Row::Other { says, .. } if says == "vim · workspace 3"));
+        assert!(matches!(&open[8], Row::Other { says, here: true, .. } if says == "vim · workspace 3"));
         let folded = rows(&desk(), &others, &HashSet::from([1, 3, OTHERS]));
         assert_eq!(folded.len(), 4);
         assert!(matches!(&folded[0], Row::Project { says, folded: true, .. } if says == "2")); // what runs, also while folded

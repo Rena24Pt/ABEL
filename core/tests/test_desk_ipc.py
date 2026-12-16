@@ -307,7 +307,7 @@ def test_other_windows_are_listed_and_gone_to(up, desk, monkeypatch):
     monkeypatch.setattr(desk.windows, "look", lambda: [Window("0x1", "lab", "htop", "3")])
     monkeypatch.setattr(desk.windows, "go", went.append)
     _, _, her, line = up()
-    listed = {"type": "windows", "windows": [{"id": "0x1", "name": "lab", "program": "htop", "workspace": "3"}]}
+    listed = {"type": "windows", "windows": [{"id": "0x1", "name": "lab", "program": "htop", "workspace": "3", "here": False}]}
     assert line.ask(type="windows_get") == listed
     assert line.ask(type="window_go", window="0x1") == listed and went == ["0x1"]
     assert line.ask(type="window_go", window=1)["code"] == "bad_message"
@@ -319,6 +319,17 @@ def test_a_window_that_is_gone(up, desk, monkeypatch):
     monkeypatch.setattr(desk.windows, "look", list)
     _, _, _, line = up()
     assert line.ask(type="window_go", window="0x1")["code"] == "not_found"
+
+
+def test_a_terminal_is_opened_where_a_window_is(up, desk, tmp_path, monkeypatch):
+    (tmp_path / "lab").mkdir(exist_ok=True)
+    monkeypatch.setattr(desk.windows, "folder", lambda window: str(tmp_path / "lab"))
+    _, _, _, line = up()
+    told = line.ask(type="window_here", window="0x1")
+    (project,) = told["projects"]
+    assert project["folder"] == str(tmp_path / "lab") and [one["id"] for one in project["terminals"]] == [told["new"]]
+    again = line.ask(type="window_here", window="0x1")
+    assert len(again["projects"]) == 1 and len(again["projects"][0]["terminals"]) == 2
 
 
 def test_a_terminal_shown_by_abel_itself_is_no_window(desk, lab_shell):

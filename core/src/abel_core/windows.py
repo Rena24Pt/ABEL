@@ -35,6 +35,7 @@ class Window:
     name: str
     program: str
     workspace: str
+    here: bool = False  # its folder is known for sure, so a terminal can be opened there
 
 
 @dataclass(frozen=True)
@@ -68,13 +69,27 @@ class Windows:
             if alone and pid in ours:
                 continue  # one of ABEL's terminals, shown there: it is on the list already
             kind = TERMINALS[client["class"].lower()]
-            shells = [one for one in processes.values() if one.parent == pid and one.terminal] if alone else []
-            folder = self._folder(shells[0].pid) if len(shells) == 1 else ""
-            front = self._name(shells[0].front) if folder else ""
+            shell = self._shell(pid, processes) if alone else None
+            folder = self._folder(shell.pid) if shell else ""
+            front = self._name(shell.front) if shell and folder else ""
             workspace = client.get("workspace")
             found.append(Window(client["address"], folder or clean(client.get("title"), MAX_NAME) or kind, front or kind,
-                                clean(workspace.get("name"), 20) if isinstance(workspace, dict) else ""))  # fmt: skip
+                                clean(workspace.get("name"), 20) if isinstance(workspace, dict) else "", bool(folder)))  # fmt: skip
         return found
+
+    def folder(self, window: str) -> str:
+        """Where the shell in this window is."""
+        if window not in {one.id for one in self.look()}:
+            raise DeskError("not_found", "That window is gone.")
+        clients = self._clients()
+        pids = [one["pid"] for one in clients if one["address"] == window]
+        shell = self._shell(pids[0], self._processes()) if pids and sum(one["pid"] == pids[0] for one in clients) == 1 else None
+        try:
+            if shell:
+                return str((self._proc / str(shell.pid) / "cwd").readlink())
+        except OSError:
+            pass  # it has ended meanwhile
+        raise DeskError("bad_folder", "The folder of that window is not known: it shows several shells, or none.")
 
     def go(self, window: str) -> None:
         """Give this window the focus. The address becomes part of a line of Lua: only one that was just seen."""
@@ -115,6 +130,12 @@ class Windows:
             except (OSError, ValueError, IndexError):
                 continue  # it has ended meanwhile
         return found
+
+    @staticmethod
+    def _shell(pid: int, processes: dict[int, _Process]) -> _Process | None:
+        """The one shell this process shows; None when there are several, for which is seen cannot be told."""
+        shells = [one for one in processes.values() if one.parent == pid and one.terminal]
+        return shells[0] if len(shells) == 1 else None
 
     @staticmethod
     def _above(pid: int, processes: dict[int, _Process]) -> set[int]:

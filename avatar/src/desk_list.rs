@@ -62,6 +62,9 @@ pub enum Act {
     ProjectMenu(i64, f64, f64),
     ProjectNew,
     Other(String),
+    /// A terminal here, in the folder of that window.
+    OtherHere(String),
+    OtherMenu { id: String, here: bool, x: f64, y: f64 },
     Page(Section),
 }
 
@@ -259,11 +262,19 @@ impl DeskList {
                 self.press(&button, format!("shell-{id}"), Act::Terminal(id.clone()));
                 line.append(&button);
             }
-            Row::Other { id, name, says } => {
+            Row::Other { id, name, says, here } => {
                 let button = entry_row("out", name, says, None);
-                button.set_tooltip_text(Some("Go to that window"));
+                button.set_tooltip_text(Some("Go to that window\nRight-click for more"));
+                button.set_hexpand(true);
                 self.press(&button, format!("other-{id}"), Act::Other(id.clone()));
+                let (of, here) = (id.clone(), *here);
+                self.menu(&button, move |x, y| Act::OtherMenu { id: of.clone(), here, x, y });
                 line.append(&button);
+                if here {
+                    let add = picture("plus", "Open a terminal here, in the same folder. That window stays as it is.");
+                    self.press(&add, format!("here-{id}"), Act::OtherHere(id.clone()));
+                    line.append(&add);
+                }
             }
         }
         line.upcast()

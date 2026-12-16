@@ -832,6 +832,16 @@ impl AppWindow {
             Act::ProjectMenu(id, x, y) => menu::show(&self.list.root, Some((x, y)), self.project_items(id), self.settles()),
             Act::ProjectNew => self.pick_project(None),
             Act::Other(window) => self.link.ask(&Ask::WindowGo(window)),
+            Act::OtherHere(window) => self.link.ask(&Ask::WindowHere(window)),
+            Act::OtherMenu { id, here, x, y } => {
+                let (there, of) = (Ask::WindowGo(id.clone()), Ask::WindowHere(id));
+                let words = if here { "Open a terminal here, in its folder" } else { "Open here (its folder is not known)" };
+                let items = vec![
+                    one_of("out", "Go to that window", self.later(move |app| app.ask(&there))).into(),
+                    one_of("terminal-new", words, self.later(move |app| app.ask(&of))).able(here).into(),
+                ];
+                menu::show(&self.list.root, Some((x, y)), items, self.settles());
+            }
             Act::Page(section) => {
                 let tab = section.tabs()[0];
                 let up = Section::of(self.chat.tab()) == section;
