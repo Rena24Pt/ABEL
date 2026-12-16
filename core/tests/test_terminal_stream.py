@@ -1,6 +1,7 @@
 import base64
 import json
 import os
+import re
 import socket
 import subprocess
 import threading
@@ -9,6 +10,8 @@ import time
 import pytest
 from conftest import wait_for
 
+from abel_core import terminal_stream
+from abel_core.screen import MODES
 from abel_core.terminal_stream import Line, TerminalStream
 
 
@@ -109,11 +112,55 @@ def test_a_flood_with_a_slow_window_ends_on_the_true_screen(opened):
     window.type("echo LA''ST\r")
     window.reading.set()
     wait_for(lambda: b"LAST" in window.text, 30)
-    assert {"gap": True} in window.got
-    last = max(n for n, message in enumerate(window.got) if "gap" in message)
+    # Either tmux held the program until the window was ready (then nothing is missing), or it went on
+    # and the window was told of the gap. Which of the two is a matter of timing.
+    last = max((n for n, message in enumerate(window.got) if "gap" in message), default=None)
+    if last is None:
+        numbers = [int(n) for n in re.findall(rb"(?<=\n)(\d+)(?=\r\n)", window.text)]
+        assert len(numbers) > 1000 and numbers == list(range(numbers[0], numbers[0] + len(numbers)))
+        return
     after = b"".join(base64.b64decode(message["out"]) for message in window.got[last:] if "out" in message)
     assert after.startswith(b"\x1bc") and b"LAST" in after
     assert sum(len(message.get("out", "")) for message in window.got) < 40_000_000
+
+
+def test_a_pause_is_a_gap_and_then_the_whole_screen():
+    ours, theirs = socket.socketpair()
+    stream = TerminalStream(None, "t1", Line(ours), (80, 24), lambda n: None)
+    told = []
+    stream._tell = told.append
+    zeros = "\t".join("0" for _ in MODES)
+    stream._sync = 1
+    lines = [b"%output %0 dropped", b"%begin 1 1 1", f"sync 1\t{zeros}".encode(), b"%end 1 1 1"]
+    for n, part in enumerate((b"", b"", b"ONE"), 2):
+        lines += [b"%%begin 1 %d 1" % n, part, b"%%end 1 %d 1" % n]
+    lines += [b"%output %0 +", b"%pause %0", b"%output %0 dropped", b"%begin 1 8 1", f"sync 2\t{zeros}".encode(), b"%end 1 8 1"]
+    for n, part in enumerate((b"", b"", b"TWO"), 9):
+        lines += [b"%%begin 1 %d 1" % n, part, b"%%end 1 %d 1" % n]
+    stream._client = type("Client", (), {"stdout": [line + b"\n" for line in lines], "poll": lambda self: 0})()
+    window = Window(theirs)
+    stream._read_tmux()
+    wait_for(lambda: window.end)
+    kinds = [next(iter(message)) for message in window.got]
+    assert kinds == ["out", "out", "gap", "out", "end"] and b"dropped" not in window.text
+    assert b"ONE" in base64.b64decode(window.got[0]["out"]) and b"TWO" in base64.b64decode(window.got[3]["out"])
+    assert told[0].startswith("refresh-client -A '%0:continue' ; display-message")
+
+
+def test_a_window_that_hangs_does_not_hold_the_program(opened, tmux, monkeypatch):
+    monkeypatch.setattr(terminal_stream, "SEND_S", 1)
+    window = opened()
+    window.reading.clear()
+    window.type("seq 999999999\r")
+    window.thread.join(8)
+    assert not window.thread.is_alive()
+
+    def newest():
+        shown = subprocess.run(tmux.argv("capture-pane", "-p", "-t", "=abel-t1:"), capture_output=True, text=True).stdout.split()
+        return max((int(word) for word in shown if word.isdigit()), default=0)
+
+    before = newest()
+    wait_for(lambda: newest() > before + 1000)
 
 
 def test_the_end_is_told_with_its_code(opened):

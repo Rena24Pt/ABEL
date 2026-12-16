@@ -2,7 +2,8 @@
 
 Between the two stands a tmux client in control mode. A window that cannot keep up is the brake: the
 sending blocks, the client is not read, tmux pauses the terminal's output by itself, and when the
-window is ready again it gets the screen as it is then (a *resync*). Nothing is collected here.
+window is ready again it gets the screen as it is then (a *resync*). Nothing is collected here. A
+window that takes nothing at all is given up after SEND_S: tmux may hold the program itself meanwhile.
 
 Down: ``{"out": BASE64}``, ``{"gap": true}`` (output was skipped; a whole screen follows), ``{"end": CODE}``.
 Up: ``{"in": BASE64}``, ``{"size": [COLUMNS, ROWS]}``. Anything else ends the stream. The screen and the keys
@@ -15,6 +16,7 @@ import base64
 import binascii
 import json
 import socket
+import struct
 import subprocess
 import threading
 from collections.abc import Callable
@@ -28,16 +30,18 @@ MAX_LINE = 72 * 1024  # of what comes up
 MAX_TYPED = 48 * 1024  # bytes in one message
 KEYS = 512  # bytes typed with one command of tmux's
 PAUSE_AFTER_S = 2
+SEND_S = 10  # a window that takes nothing for this long has hung
 COLUMNS, ROWS = range(20, 501), range(5, 201)
 
 
 class Line:
-    """One JSON object a line over a blocking socket. ``send`` waits as long as the other side does not
-    read; ``hang_up`` ends that too, from any thread."""
+    """One JSON object a line over a blocking socket. ``send`` waits while the other side does not
+    read, up to SEND_S: then it raises, as it does when ``hang_up`` is called, from any thread."""
 
     def __init__(self, sock: socket.socket, buffer: bytes = b"") -> None:
         self._sock, self._buffer = sock, buffer
         self._sock.settimeout(None)
+        self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, struct.pack("ll", SEND_S, 0))  # not settimeout: that would hurry the reading too
 
     def read(self) -> bytes | None:
         while b"\n" not in self._buffer:
