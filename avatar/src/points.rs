@@ -30,7 +30,6 @@ const STEP: f64 = 0.2;
 
 /// Between two pictures while she moves.
 pub const MOVING: Duration = Duration::from_millis(33);
-const CALM: Duration = Duration::from_millis(100);
 
 const COUNTS: [usize; 4] = [60, 130, 280, 420];
 const TILT: f64 = 0.42;
@@ -325,15 +324,10 @@ impl Figure {
         if self.still {
             return None;
         }
-        let sunk = if self.mood == Mood::Trouble { 1.0 } else { 0.0 };
-        let busy = matches!(self.mood, Mood::Thinking | Mood::Speaking) || (self.mood == Mood::Listening && self.level > 0.0);
-        if busy || self.form > 0.0 || self.turning.is_some() || self.pulse > 0.0 || self.sink != sunk || self.arrived < 1.0 {
-            Some(MOVING)
-        } else if self.mood == Mood::Trouble {
-            None
-        } else {
-            Some(CALM)
-        }
+        // Calm is as smooth as the rest: at fewer pictures a second the wandering is seen to step.
+        let sunk = self.mood == Mood::Trouble && self.sink >= 1.0;
+        let on_its_way = self.form > 0.0 || self.turning.is_some() || self.pulse > 0.0 || self.arrived < 1.0;
+        (!sunk || on_its_way).then_some(MOVING)
     }
 
     fn look(&self) -> Look {
@@ -481,7 +475,7 @@ mod tests {
         figure.set_mood(Mood::Calm);
         run(&mut figure, 1.4); // a turn to end, then 0.9
         assert!(beyond(&figure) > 5);
-        assert_eq!(figure.pace(), Some(Duration::from_millis(100)));
+        assert_eq!(figure.pace(), Some(Duration::from_millis(33)));
     }
 
     #[test]
@@ -574,7 +568,7 @@ mod tests {
         figure.set_mood(Mood::Calm);
         assert_eq!(figure.pace(), Some(Duration::from_millis(33)));
         run(&mut figure, 0.6);
-        assert_eq!(figure.pace(), Some(Duration::from_millis(100)));
+        assert_eq!(figure.pace(), Some(Duration::from_millis(33)));
     }
 
     #[test]

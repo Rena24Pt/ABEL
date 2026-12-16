@@ -386,10 +386,10 @@ Drawn on the CPU: for each picture the points are moved, sorted by depth and wri
 | State | What she does | Time | Pictures a second | Still version |
 |---|---|---|---|---|
 | Appear | the points light up one after another and drift in to the cloud | 900 ms, delays up to 350 ms, easing out | 30 | the cloud at once |
-| Calm | a loose cloud; every point wanders on a path of its own, some near, some far | paths of about 12 to 22 s, never in step | 10 | the cloud, standing |
+| Calm | a loose cloud; every point wanders on a path of its own, some near, some far | paths of about 12 to 22 s, never in step | 30 | the cloud, standing |
 | Thinking | the points gather into the sphere; then quarter turns of one of three layers, like a cube, the other layers standing a little apart so that the cut is seen | 500 ms to gather; 350 ms a turn, 90 ms between, 2 to 4 in a row and never the same axis twice, then 800 ms of rest | 30 | the sphere, one layer stopped part of the way, lighter |
 | Settle | the turn under way ends, then the sphere comes loose and is the cloud again | up to 350 ms, then 900 ms | 30 | the cloud, standing |
-| Listening | the cloud ripples outwards with the loudness of the voice | follows the level | 30, in silence 10 | a fixed ripple |
+| Listening | the cloud ripples outwards with the loudness of the voice | follows the level | 30 | a fixed ripple |
 | Speaking | a pulse for each word: 7% larger and lighter, at once up, easing down | 280 ms | 30 | a little larger and lighter |
 | Trouble | the cloud sinks to a low layer and dims, and stays so | 500 ms | 30, then 0 | the low, dim layer |
 | Leave | the dots drift apart and fade | 350 ms | 30 | gone at once |
@@ -409,7 +409,7 @@ Drawn on the CPU: for each picture the points are moved, sorted by depth and wri
 | 72 px | above the list | 130 | 0.16 ms | 0.5% | 0.2% |
 | 36 px | a small window | 60 | 0.06 ms | 0.2% | 0.1% |
 
-These are the figures of the design, with every dot filled by cairo. As built the dots are written by hand, at a tenth of that; what the whole
+Calm was designed with 10 pictures a second and has 30 as built, at the owner's word. These are the figures of the design, with every dot filled by cairo. As built the dots are written by hand, at a tenth of that; what the whole
 program costs is in `DECISIONS.md`. Measured with cairo alone on the owner's machine; what GTK adds to put the picture on the screen is not in it and has to be measured when it is built. For comparison: the mist costs about 2% all the time she is shown.
 
 ## To be checked before building, with the owner

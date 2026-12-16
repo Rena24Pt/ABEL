@@ -1,9 +1,9 @@
 //! ABEL's figure on the screen: the widget that draws her points (points.rs) and the clock that moves them.
 //!
 //! Drawn on the CPU: that needs no video memory (which the local model fills) and no new library. The
-//! dots are written into a picture by hand, which costs a tenth of filling as many circles with cairo. The clock follows what she does: 30 pictures a second while she moves, 10 while she is
-//! calm, none when nothing changes, and none while she is not on the screen. Measured numbers are in
-//! docs/DECISIONS.md.
+//! dots are written into a picture by hand, which costs a tenth of filling as many circles with cairo.
+//! The clock gives 30 pictures a second, none when nothing changes (trouble, less motion), and none
+//! while she is not on the screen. Measured numbers are in docs/DECISIONS.md.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};

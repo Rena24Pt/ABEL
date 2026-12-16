@@ -801,7 +801,9 @@ The mist is replaced by the points of [`app-mode-design.md`](app-mode-design.md)
   size, so every orb of hers draws its own from one common figure, which moves by the time that really passed.
 - **The dots are written into the pixels by hand.** Filling 420 circles with cairo took 0.6 ms a picture, and 7 to 11% of one core with
   the overlay and the full window both open while she thinks. By hand it is 0.06 ms, and looks the same.
-- **The clock follows what she does:** 30 pictures a second while she moves, 10 calm, none when she stands still or is hidden.
+- **The clock follows what she does:** 30 pictures a second, none when she stands still or is hidden. Calm had 10 at first; the owner
+  saw it step beside her thinking, so it has 30 too. That took the calm overlay from 0.4% to 1.1% of one core (the mist: 1.6%), and with the full
+  window open too from 1.5% to 3.6% (the mist: 3.0%).
 - **While she waits for a yes or no she is calm:** it is the owner's turn, not hers. **She arrives and drifts apart on the overlay
   only:** in the window every change of page would play it again.
 - **A soft dark shade behind her, on the overlay only** (the owner's choice): over a white window the pale points almost vanished. It comes,
@@ -810,7 +812,7 @@ The mist is replaced by the points of [`app-mode-design.md`](app-mode-design.md)
 - **Trouble is shown for its six seconds.** The core says "idle" right after an error, and that used to end the picture before it could be
   seen. Anything else she begins to do still ends it.
 
-The whole avatar process before the shade was added, release build, 20 seconds each, as a share of one core, and its private memory:
+The whole avatar process before the shade and with 10 pictures a second when calm, release build, 20 seconds each, as a share of one core, and its private memory:
 
 | | Mist | Points |
 |---|---|---|
