@@ -362,14 +362,14 @@ def test_a_card_never_carries_a_key(world) -> None:
 
 
 def test_as_message_sends_the_new_parts() -> None:
-    card = pages.Card("x", "Title", "sub", "blue", tuple(f"badge number {n} that is long" for n in range(9)), ("of the daily budget", 140),
+    card = pages.Card("x", "Title", "sub", "blue", tuple(f"badge number {n} that is much longer than it may be" for n in range(9)), ("of the daily budget", 140),
                       (pages.Action("Use", "/brain x"),), True)  # fmt: skip
     sent = pages.as_message("brains", [pages.Block("cards", "Brains", layout="minor", of="x", help="h", cards=(card,)), pages.Block("text", text="t")])
     first, second = sent["blocks"]
     assert (first["layout"], first["of"], first["help"]) == ("minor", "x", "h") and (second["layout"], second["of"], second["cards"]) == ("wide", "", [])
     one = first["cards"][0]
     assert one["stat"] == {"label": "of the daily budget", "percent": 100} and one["current"] is True and one["colour"] == "blue"
-    assert len(one["badges"]) == 6 and all(len(b) <= 24 for b in one["badges"]) and one["actions"][0]["run"] == "/brain x"
+    assert len(one["badges"]) == 6 and all(len(b) <= pages.MAX_BADGE_CHARS for b in one["badges"]) and one["actions"][0]["run"] == "/brain x"
     assert pages.as_message("x", [pages.Block("cards", cards=(pages.Card("y", "T"),))])["blocks"][0]["cards"][0]["stat"] is None
     json.dumps(sent)
 

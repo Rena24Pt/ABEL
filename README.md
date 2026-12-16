@@ -407,7 +407,7 @@ workspace = "~/AbelWorkspace"
 
 ```bash
 cd core
-uv run pytest                     # about 2,300 tests, no model server or cloud needed
+uv run pytest                     # about 2,500 tests, no model server or cloud needed
 
 ABEL_LIVE_TESTS=1 ABEL_LLM_BASE_URL=http://127.0.0.1:8080/v1 \
   uv run pytest tests/test_live.py -v -s       # the real local model, on a fake home folder
@@ -456,7 +456,7 @@ nothing on the system.
 - **A readout** under it (processor, memory, graphics load, video memory), **a card** for notices, spoken
   exchanges and yes-or-no questions, and **the chat box** (`chat.rs`) for a quick question.
 - **The window** (`app_window.rs`, `abel app`) is an ordinary one: the owner's projects and terminals (`desk_list.rs`,
-  `terminal_view.rs`, a VTE widget that runs no process of its own), the pages, and the conversation, with her orb and five rings
+  `terminal_view.rs`, a VTE widget that runs no process of its own; `menu.rs`, the right button's menus), the pages, and the conversation, with her orb and five rings
   (context, processor, memory, graphics load, video memory) above the list. There is one conversation, and its widgets move
   between the box and the window, so half-typed text and an open question move along. In a terminal every key goes to its
   program and none answers a question. A paste of several lines is shown first. What fits a width, where the conversation is

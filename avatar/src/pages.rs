@@ -28,10 +28,12 @@ pub enum Tab {
     Privacy,
     Log,
     About,
+    /// What she did on this machine: beside the terminals.
+    Done,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 14] = [Tab::Chat, Tab::Chats, Tab::Memory, Tab::Courses, Tab::Brains, Tab::Models, Tab::Server, Tab::Direct, Tab::Hub, Tab::Voice, Tab::Behaviour, Tab::Privacy, Tab::Log, Tab::About];
+    pub const ALL: [Tab; 15] = [Tab::Chat, Tab::Done, Tab::Chats, Tab::Memory, Tab::Courses, Tab::Brains, Tab::Models, Tab::Server, Tab::Direct, Tab::Hub, Tab::Voice, Tab::Behaviour, Tab::Privacy, Tab::Log, Tab::About];
 
     /// The page's name for the core (the chat is not a page: it is the conversation itself).
     pub fn name(self) -> &'static str {
@@ -50,13 +52,14 @@ impl Tab {
             Tab::Privacy => "privacy",
             Tab::Log => "log",
             Tab::About => "about",
+            Tab::Done => "activity",
         }
     }
 
     /// As written on the small row inside a section that has several pages.
     pub fn title(self) -> &'static str {
         match self {
-            Tab::Chat => "Chat",
+            Tab::Chat => "Terminals",
             Tab::Chats => "Saved chats",
             Tab::Memory => "Memory",
             Tab::Courses => "Courses",
@@ -70,6 +73,27 @@ impl Tab {
             Tab::Privacy => "Privacy",
             Tab::Log => "Log",
             Tab::About => "About",
+            Tab::Done => "Activity",
+        }
+    }
+
+    /// Its picture in the window's bar.
+    pub fn icon(self) -> &'static str {
+        match self {
+            Tab::Chat => "term",
+            Tab::Chats | Tab::Direct => "chat",
+            Tab::Memory => "memory",
+            Tab::Courses => "teach",
+            Tab::Brains => "model",
+            Tab::Models => "star",
+            Tab::Server => "server",
+            Tab::Hub => "hub",
+            Tab::Voice => "voice",
+            Tab::Behaviour => "set",
+            Tab::Privacy => "shield",
+            Tab::Log => "log",
+            Tab::About => "info",
+            Tab::Done => "act",
         }
     }
 
@@ -81,7 +105,7 @@ impl Tab {
 
     /// Pages that have a filter line at the top.
     pub fn filtered(self) -> bool {
-        matches!(self, Tab::Memory) // the log is filtered with the chips on its page
+        matches!(self, Tab::Memory | Tab::Chats) // the log is filtered with the chips on its page
     }
 }
 
@@ -112,10 +136,21 @@ impl Section {
         }
     }
 
+    pub fn icon(self) -> &'static str {
+        match self {
+            Section::Chat => "term",
+            Section::Teach => "teach",
+            Section::Library => "library",
+            Section::Models => "model",
+            Section::Settings => "set",
+            Section::Activity => "log",
+        }
+    }
+
     /// The pages in this section, in the order they are offered; the first is shown when the section is chosen.
     pub fn tabs(self) -> &'static [Tab] {
         match self {
-            Section::Chat => &[Tab::Chat],
+            Section::Chat => &[Tab::Chat, Tab::Done],
             Section::Teach => &[Tab::Courses],
             Section::Library => &[Tab::Chats, Tab::Memory],
             Section::Models => &[Tab::Brains, Tab::Models, Tab::Server, Tab::Direct, Tab::Hub],
@@ -207,10 +242,10 @@ pub fn change(field: &Field, input: &str) -> Option<Value> {
 /// The avatar's own row on the behaviour page: which corner she is in (decided here, not in the
 /// core). Its button is her own command, which the chat box already knows.
 pub fn own_behaviour(corner_left: bool, less_motion: bool) -> Vec<Row> {
-    let other = Action { label: if corner_left { "Top right" } else { "Top left" }.to_string(), run: "/corner".to_string(), ..Default::default() };
-    let motion = Action { label: if less_motion { "Full motion" } else { "Less motion" }.to_string(), run: "/motion".to_string(), ..Default::default() };
-    let moving = Row { text: "Motion".to_string(), note: if less_motion { "less: no fades, a still figure, no pulses" } else { "full" }.to_string(), actions: vec![motion], tone: String::new(), ..Default::default() };
-    vec![moving, Row { text: "Her corner".to_string(), note: format!("top {} of the screen", if corner_left { "left" } else { "right" }), actions: vec![other], tone: String::new(), ..Default::default() }]
+    let other = |label: &str, left: bool| Action { label: label.to_string(), run: "/corner".to_string(), on: corner_left == left, ..Default::default() };
+    let motion = |label: &str, less: bool| Action { label: label.to_string(), run: "/motion".to_string(), on: less_motion == less, ..Default::default() };
+    let moving = Row { text: "Motion".to_string(), note: "Less: no fades, a still figure, no pulses".to_string(), actions: vec![motion("Full", false), motion("Less", true)], ..Default::default() };
+    vec![moving, Row { text: "Her corner".to_string(), note: "Where she appears".to_string(), actions: vec![other("Top left", true), other("Top right", false)], ..Default::default() }]
 }
 
 /// The widget a setting is changed with.
@@ -360,9 +395,9 @@ pub fn short_help(help: &str, explain: &str, limit: usize) -> (String, String) {
 }
 
 /// Is this page one column to read down, in the middle? Pages of settings and lists are; pages of
-/// figures and long lines (the server, the log, the direct chat's top line) take the window's width.
+/// figures and long lines (the server, the direct chat's top line) take the window's width.
 pub fn one_column(tab: Tab) -> bool {
-    !matches!(tab, Tab::Chat | Tab::Server | Tab::Log | Tab::Direct)
+    !matches!(tab, Tab::Chat | Tab::Server | Tab::Direct)
 }
 
 /// The kinds of button, everywhere in the window. One primary per view at most.
@@ -409,10 +444,10 @@ pub fn kind_of(action: &Action) -> Kind {
 pub fn icon_of(action: &Action) -> Option<&'static str> {
     let label = action.label.trim().to_lowercase();
     match kind_of(action) {
-        Kind::Danger => Some("user-trash-symbolic"),
-        _ if label == "undo" => Some("edit-undo-symbolic"),
-        _ if label == "back" => Some("go-previous-symbolic"),
-        _ if label.starts_with("add ") || label.starts_with("new ") => Some("list-add-symbolic"),
+        Kind::Danger => Some("bin"),
+        _ if label == "undo" => Some("undo"),
+        _ if label == "back" => Some("left"),
+        _ if label.starts_with("add ") || label.starts_with("new ") => Some("plus"),
         _ => None,
     }
 }
@@ -643,7 +678,7 @@ mod tests {
                    (Kind::Secondary, Kind::Danger, Kind::Quiet, Kind::Quiet));
         assert_eq!((kind_of(&act("Back", false, "primary")), kind_of(&act("Forget", true, "secondary")), kind_of(&act("x", false, "nonsense"))), (Kind::Primary, Kind::Secondary, Kind::Secondary));
         assert_eq!((icon_of(&act("Forget", true, "")), icon_of(&act("Add a fact", false, "")), icon_of(&act("Load", false, "")), icon_of(&act("Undo", false, ""))),
-                   (Some("user-trash-symbolic"), Some("list-add-symbolic"), None, Some("edit-undo-symbolic")));
+                   (Some("bin"), Some("plus"), None, Some("undo")));
         assert_eq!((Kind::Primary.class(), Kind::Danger.class()), ("primary", "danger"));
         let field = |badges: &[&str]| Field { badges: badges.iter().map(|b| b.to_string()).collect(), ..Default::default() };
         assert!(saves_itself(&field(&[])) && saves_itself(&field(&["restart"])) && !saves_itself(&field(&["asks_first"])));
@@ -652,16 +687,16 @@ mod tests {
     #[test]
     fn every_tab_has_its_own_name() {
         let names: std::collections::HashSet<_> = Tab::ALL.iter().map(|tab| tab.name()).collect();
-        assert_eq!((Tab::ALL.len(), names.len()), (14, 14));
-        assert_eq!((Tab::Chat.title(), Tab::Chats.title(), Tab::Models.title()), ("Chat", "Saved chats", "Local models"));
-        assert!(Tab::Memory.filtered() && !Tab::Log.filtered() && !Tab::Chats.filtered());
+        assert_eq!((Tab::ALL.len(), names.len()), (15, 15));
+        assert_eq!((Tab::Chat.title(), Tab::Chats.title(), Tab::Models.title()), ("Terminals", "Saved chats", "Local models"));
+        assert!(Tab::Memory.filtered() && !Tab::Log.filtered() && Tab::Chats.filtered());
     }
 
     #[test]
     fn the_number_keys_and_tab_reach_every_tab() {
         assert_eq!((Section::from_key(1), Section::from_key(2), Section::from_key(6), Section::from_key(0), Section::from_key(7)), (Some(Section::Chat), Some(Section::Teach), Some(Section::Activity), None, None));
         assert_eq!((Section::of(Tab::Courses), Section::Teach.tabs().len(), Section::of(Tab::Memory)), (Section::Teach, 1, Section::Library));
-        assert_eq!((Tab::Chat.next(false), Tab::About.next(false), Tab::Chat.next(true), Tab::Chats.next(true)), (Tab::Chats, Tab::Chat, Tab::About, Tab::Chat));
+        assert_eq!((Tab::Chat.next(false), Tab::About.next(false), Tab::Chat.next(true), Tab::Chats.next(true)), (Tab::Done, Tab::Chat, Tab::About, Tab::Done));
         let mut tab = Tab::Chat;
         for _ in 0..Tab::ALL.len() {
             tab = tab.next(false);
@@ -676,7 +711,8 @@ mod tests {
         assert!(Tab::ALL.iter().all(|tab| all.contains(tab)));
         assert_eq!((Section::of(Tab::Chat), Section::of(Tab::Memory), Section::of(Tab::Models), Section::of(Tab::Privacy), Section::of(Tab::About)),
                    (Section::Chat, Section::Library, Section::Models, Section::Settings, Section::Activity));
-        assert_eq!((Section::Library.tabs()[0], Section::Settings.tabs().len(), Section::Chat.tabs()), (Tab::Chats, 3, &[Tab::Chat][..]));
+        assert_eq!((Section::Library.tabs()[0], Section::Settings.tabs().len(), Section::Chat.tabs()), (Tab::Chats, 3, &[Tab::Chat, Tab::Done][..]));
+        assert!(Tab::ALL.iter().all(|tab| crate::icons::known(tab.icon())) && Section::ALL.iter().all(|section| crate::icons::known(section.icon())));
         assert!(Tab::ALL.iter().all(|tab| !tab.title().is_empty()) && Section::ALL.iter().all(|section| !section.label().is_empty()));
     }
 
@@ -739,10 +775,10 @@ mod tests {
     #[test]
     fn her_own_behaviour_row_offers_the_other_corner() {
         let right = own_behaviour(false, false)[1..].to_vec();
-        assert_eq!((own_behaviour(false, false)[0].actions[0].label.as_str(), own_behaviour(false, true)[0].actions[0].label.as_str()), ("Less motion", "Full motion"));
-        assert!(own_behaviour(true, true)[0].note.starts_with("less") && own_behaviour(true, true)[0].actions[0].run == "/motion");
-        assert_eq!((right[0].note.as_str(), right[0].actions[0].label.as_str(), right[0].actions[0].run.as_str()), ("top right of the screen", "Top left", "/corner"));
-        assert_eq!(own_behaviour(true, false)[1].actions[0].label, "Top right");
+        assert_eq!((own_behaviour(false, false)[0].actions[0].on, own_behaviour(false, true)[0].actions[0].on), (true, false));
+        assert!(own_behaviour(true, true)[0].actions[0].run == "/motion");
+        let corner = |rows: Vec<Row>| rows[1].actions.iter().find(|one| one.on).map(|one| (one.label.clone(), one.run.clone()));
+        assert_eq!((right.len(), corner(own_behaviour(false, false)), corner(own_behaviour(true, false))), (1, Some(("Top right".into(), "/corner".into())), Some(("Top left".into(), "/corner".into()))));
     }
 
     #[test]
@@ -971,7 +1007,7 @@ mod tests {
     #[test]
     fn pages_of_settings_are_one_column() {
         assert!(one_column(Tab::Voice) && one_column(Tab::Privacy) && one_column(Tab::Brains) && one_column(Tab::Memory) && one_column(Tab::About));
-        assert!(!one_column(Tab::Server) && !one_column(Tab::Log) && !one_column(Tab::Direct) && !one_column(Tab::Chat));
+        assert!(!one_column(Tab::Server) && one_column(Tab::Log) && !one_column(Tab::Direct) && !one_column(Tab::Chat));
         assert_eq!(tile_rows(&["major", "minor", "wide"], true), vec![vec![(0, 12)], vec![(1, 12)], vec![(2, 12)]]);
         assert!(tile_rows(&[], true).is_empty());
     }

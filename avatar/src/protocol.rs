@@ -370,6 +370,12 @@ pub struct Row {
     /// Keys to press, as key caps at the right.
     #[serde(default)]
     pub keys: Vec<String>,
+    /// A picture before the text (icons.rs; one that is not known is left out).
+    #[serde(default)]
+    pub icon: String,
+    /// What a click on the row does. Its `actions` are then in a menu.
+    #[serde(default)]
+    pub press: Option<PageAction>,
 }
 
 /// One setting as a page shows it. `value` is whatever the core says it is now.
@@ -503,6 +509,11 @@ pub struct Block {
     /// What a "map" or a "chart" draws (see figures.rs).
     #[serde(default)]
     pub numbers: Vec<Vec<f32>>,
+    #[serde(default)]
+    pub icon: String,
+    /// What can be done with all of it, in a menu beside its title.
+    #[serde(default)]
+    pub menu: Vec<PageAction>,
 }
 
 /// What the avatar sends.

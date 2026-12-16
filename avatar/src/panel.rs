@@ -10,7 +10,7 @@ pub const COLUMN: i32 = 780;
 /// The room a page keeps free on each side (its own padding).
 pub const PAD: i32 = 28;
 /// How big her orb is in the window's list, and where there is nothing else to show.
-pub const LIST_ORB: i32 = 60;
+pub const LIST_ORB: i32 = 144;
 pub const CROWN_ORB: i32 = 190;
 
 /// Tiles stand side by side from this width on, else one below the other.

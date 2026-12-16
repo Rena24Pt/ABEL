@@ -317,7 +317,7 @@ fn following(list: &gtk::Box, lesson: &Lesson) -> (gtk::Overlay, gtk::ScrolledWi
     jump.add_css_class("abel-lesson-jump");
     jump.set_focus_on_click(false);
     let face = gtk::Box::new(gtk::Orientation::Horizontal, 5);
-    face.append(&gtk::Image::from_icon_name("go-down-symbolic"));
+    face.append(&crate::icons::icon("down", 16));
     face.append(&gtk::Label::new(Some("New")));
     jump.set_child(Some(&face));
     jump.set_halign(gtk::Align::Center);
@@ -691,7 +691,7 @@ pub fn build(course: &Course, lesson: &Lesson, tell: &Tell) -> gtk::Box {
         stop.set_valign(gtk::Align::Start);
         top.append(&stop);
     }
-    let close = run("Overview", Kind::Quiet, Some("go-previous-symbolic"), "/course leave".to_string(), tell);
+    let close = run("Overview", Kind::Quiet, Some("left"), "/course leave".to_string(), tell);
     close.set_tooltip_text(Some("Back to the course; the session stays as it is"));
     close.set_valign(gtk::Align::Start);
     top.append(&close);

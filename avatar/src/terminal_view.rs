@@ -154,6 +154,28 @@ impl TerminalView {
         }
     }
 
+    pub fn selected(&self) -> Option<String> {
+        self.vte.has_selection().then(|| self.vte.text_selected(vte4::Format::Text)).flatten().map(|text| text.to_string())
+    }
+
+    /// The right button's menu. VTE says when one is due: a program that takes the mouse gets the button
+    /// itself, unless Shift is held.
+    pub fn on_menu(&self, wanted: impl Fn(&gtk::Widget, (f64, f64)) + 'static) {
+        let motion = gtk::EventControllerMotion::new();
+        let at = Rc::new(Cell::new((20.0, 20.0)));
+        let (entered, moved) = (at.clone(), at.clone());
+        motion.connect_enter(move |_, x, y| entered.set((x, y)));
+        motion.connect_motion(move |_, x, y| moved.set((x, y)));
+        self.root.add_controller(motion);
+        let root = self.root.downgrade();
+        self.vte.connect_local("setup-context-menu", false, move |_| {
+            if let Some(root) = root.upgrade() {
+                wanted(root.upcast_ref(), at.get());
+            }
+            None
+        });
+    }
+
     /// Ctrl+Shift+V.
     pub fn paste_clipboard(&self) {
         self.paste_from(&self.vte.clipboard());

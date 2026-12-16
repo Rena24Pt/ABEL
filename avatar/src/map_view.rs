@@ -157,7 +157,7 @@ impl MapView {
         side.add_css_class("abel-map-side");
         side.set_size_request(SIDE, -1);
         side.set_hexpand(false);
-        let back = crate::page_view::plain_button("Back to the course", ButtonKind::Quiet, Some("go-previous-symbolic"));
+        let back = crate::page_view::plain_button("Back to the course", ButtonKind::Quiet, Some("left"));
         back.set_halign(gtk::Align::Start);
         side.append(&back);
         let heading = label("Knowledge map", "abel-teach-name", 24);
@@ -758,7 +758,7 @@ impl MapView {
         let place = label(&if group == course_title { course_title.to_string() } else { format!("{course_title}   {group}") }, "abel-teach-dim", 30);
         place.set_hexpand(true);
         top.append(&place);
-        let close = crate::page_view::plain_button("", ButtonKind::Quiet, Some("window-close-symbolic"));
+        let close = crate::page_view::plain_button("", ButtonKind::Quiet, Some("close"));
         close.set_tooltip_text(Some("Close"));
         let weak = self.me.borrow().clone();
         close.connect_clicked(move |_| {

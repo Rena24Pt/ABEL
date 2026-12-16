@@ -97,7 +97,7 @@ class Card:
     group: str = ""  # cards shown as a list are grouped under this heading
 
 
-MAX_BADGES, MAX_BADGE_CHARS, MAX_CARDS = 6, 24, 24
+MAX_BADGES, MAX_BADGE_CHARS, MAX_CARDS = 6, 40, 24
 LAYOUTS = ("wide", "major", "minor")
 # How a block is drawn when not as a plain tile:
 #   list      cards as one row each, grouped by ``Card.group``

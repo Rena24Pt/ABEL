@@ -87,6 +87,11 @@ pub enum Ask {
     New { project: i64, title: String, command: String },
     Again(String),
     Rename(String, String),
+    Move(String, i64),
+    /// Another one with the same folder and command.
+    Like(String),
+    /// Its folder, in the file manager.
+    Folder(String),
     Outside(String),
     Close { terminal: String, sure: bool },
     WindowsGet,
@@ -102,6 +107,9 @@ pub fn line(ask: &Ask) -> String {
         Ask::New { project, title, command } => json!({ "type": "terminal_new", "project": project, "kind": "shell", "title": title, "command": command }),
         Ask::Again(terminal) => json!({ "type": "terminal_again", "terminal": terminal }),
         Ask::Rename(terminal, title) => json!({ "type": "terminal_rename", "terminal": terminal, "title": title }),
+        Ask::Move(terminal, project) => json!({ "type": "terminal_move", "terminal": terminal, "project": project }),
+        Ask::Like(terminal) => json!({ "type": "terminal_like", "terminal": terminal }),
+        Ask::Folder(terminal) => json!({ "type": "terminal_folder", "terminal": terminal }),
         Ask::Outside(terminal) => json!({ "type": "terminal_outside", "terminal": terminal }),
         Ask::Close { terminal, sure } => json!({ "type": "terminal_close", "terminal": terminal, "sure": sure }),
         Ask::WindowsGet => json!({ "type": "windows_get" }),
@@ -177,6 +185,15 @@ pub fn rows(desk: &Desk, others: &[Other], folded: &HashSet<i64>) -> Vec<Row> {
     rows
 }
 
+/// A folder as the owner writes it: from their home on, when it is in there.
+pub fn short(folder: &str, home: &str) -> String {
+    match folder.strip_prefix(home.trim_end_matches('/')) {
+        Some("") => "~".to_string(),
+        Some(rest) if rest.starts_with('/') => format!("~{rest}"),
+        _ => folder.to_string(),
+    }
+}
+
 /// What to show when this terminal goes: the one after it in its project, else the one before, else any.
 pub fn after_close(desk: &Desk, closed: &str) -> Option<String> {
     let beside = desk.project_of(closed).and_then(|project| {
@@ -246,6 +263,8 @@ mod tests {
             (Ask::New { project: 1, title: "box".into(), command: "ssh pve".into() }, r#"{"type":"terminal_new","project":1,"kind":"shell","title":"box","command":"ssh pve"}"#),
             (Ask::Again(t()), r#"{"type":"terminal_again","terminal":"t7"}"#), (Ask::Rename(t(), "x".into()), r#"{"type":"terminal_rename","terminal":"t7","title":"x"}"#),
             (Ask::Outside(t()), r#"{"type":"terminal_outside","terminal":"t7"}"#), (Ask::Close { terminal: t(), sure: true }, r#"{"type":"terminal_close","terminal":"t7","sure":true}"#),
+            (Ask::Move(t(), 2), r#"{"type":"terminal_move","terminal":"t7","project":2}"#), (Ask::Like(t()), r#"{"type":"terminal_like","terminal":"t7"}"#),
+            (Ask::Folder(t()), r#"{"type":"terminal_folder","terminal":"t7"}"#),
             (Ask::WindowsGet, r#"{"type":"windows_get"}"#), (Ask::WindowGo("0x1".into()), r#"{"type":"window_go","window":"0x1"}"#),
         ] {
             let same = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
@@ -286,6 +305,12 @@ mod tests {
     fn only_a_project_where_nothing_runs_is_forgotten() {
         let done: Vec<(i64, bool)> = rows(&desk(), &[], &HashSet::new()).into_iter().filter_map(|row| match row { Row::Project { id, done, .. } => Some((id, done)), _ => None }).collect();
         assert_eq!(done, [(1, false), (2, true), (3, true)]);
+    }
+
+    #[test]
+    fn a_folder_is_said_from_home_on() {
+        let one = |folder| short(folder, "/h/me");
+        assert_eq!((one("/h/me"), one("/h/me/lab"), one("/h/mel"), one("/srv")), ("~".to_string(), "~/lab".to_string(), "/h/mel".to_string(), "/srv".to_string()));
     }
 
     #[test]

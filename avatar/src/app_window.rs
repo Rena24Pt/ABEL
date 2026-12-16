@@ -17,13 +17,17 @@ use crate::app_rules::{self as rules, App, Chord, Home, Key, Wish};
 use crate::chat::Chat;
 use crate::desk::{self, Ask, Desk, Message, Other, State};
 use crate::desk_link::{self, DeskLink};
-use crate::desk_list::{self, flat, Act, DeskList};
+use crate::desk_list::{self, dressed, flat, picture, Act, DeskList};
+use crate::menu::{self, one as one_of, Item};
 use crate::orb::Orb;
 use crate::pages::{Section, Tab};
+use crate::panel;
 use crate::sheet::{self, Sheet};
 use crate::state::{Remembered, APP_LEAST};
 use crate::terminal_view::{self, TerminalView, Told as Screen};
 
+/// Under this height she is drawn half as large in the list.
+const LOW: i32 = 640;
 const AWAY: &str = "ABEL's core is away. Your terminals go on.";
 
 const CSS: &str = "
@@ -31,10 +35,17 @@ const CSS: &str = "
 .abel-outer label.abel-strip.error { color: #ff9d95; }
 window.abel-app { background-color: #07090c; }
 .abel-outer.abel-app { border-radius: 0; box-shadow: none; }
-.abel-bar { min-height: 38px; padding: 0 8px 0 14px; box-shadow: inset 0 -1px 0 rgba(255,255,255,0.07); }
-.abel-outer label.abel-bar-title { font-size: 13.5px; font-weight: 600; }
-.abel-bar button.needs { color: #f0bd6a; }
-.abel-pane-head { min-height: 34px; padding: 0 6px 0 14px; background-color: #0b0e13; }
+.abel-bar { min-height: 47px; padding: 0 10px; box-shadow: inset 0 -1px 0 rgba(255,255,255,0.07); }
+.abel-outer label.abel-bar-title { font-size: 14.5px; font-weight: 600; padding: 0 12px 0 8px; }
+.abel-bar button.abel-flat { padding: 5px 12px; border-radius: 9px; color: #8c94a3; font-size: 13.5px; }
+.abel-bar button.abel-flat:hover { color: #eceff4; background-color: #10141b; }
+.abel-bar button.abel-flat.on { color: #eceff4; background-color: #1a1f28; }
+.abel-bar button.abel-flat.on .abel-icon { color: @abel_accent; }
+.abel-bar button.abel-flat.side { color: #b4bac6; font-size: 13px; padding: 5px 10px; }
+.abel-bar button.abel-flat.needs { color: #f0bd6a; }
+.abel-pane-head { min-height: 40px; padding: 0 8px 0 16px; background-color: #0b0e13; box-shadow: inset 0 -1px 0 rgba(255,255,255,0.07); }
+.abel-outer label.abel-pane-state { color: #8c94a3; font-size: 12.5px; }
+.abel-outer label.abel-pane-state.running { color: @abel_accent; }
 .abel-outer label.abel-pane-name { font-size: 13.5px; font-weight: 600; }
 .abel-outer label.abel-pane-says { color: #8c94a3; font-size: 12.5px; }
 .abel-screen { padding: 0; border: 1px solid transparent; }
@@ -42,7 +53,7 @@ window.abel-app { background-color: #07090c; }
 .abel-screen:focus-within { border-color: alpha(@abel_accent, 0.55); }
 .abel-pane-foot { background-color: #10141b; padding: 7px 10px 7px 14px; }
 .abel-second { border-left: 1px solid rgba(255,255,255,0.09); }
-.abel-talk-side { background-color: #090c10; box-shadow: inset 1px 0 0 rgba(255,255,255,0.07); }
+.abel-talk-side { background-color: #0b0e13; box-shadow: inset 1px 0 0 rgba(255,255,255,0.07); }
 .abel-outer label.abel-empty-title { font-size: 18px; font-weight: 600; }
 .abel-outer label.abel-empty-text { color: #b4bac6; font-size: 13.5px; }
 ";
@@ -62,6 +73,8 @@ struct Pane {
     head: gtk::Box,
     name: gtk::Label,
     says: gtk::Label,
+    /// What it is doing: a shape and a word.
+    state: gtk::Box,
     more: gtk::Box,
     body: gtk::Box,
     foot: gtk::Box,
@@ -80,7 +93,11 @@ pub struct AppWindow {
     middle: gtk::Box,
     chooser: gtk::Button,
     title: gtk::Label,
+    bar: gtk::Box,
     split: gtk::Button,
+    back: gtk::Button,
+    away_button: gtk::Button,
+    stage: gtk::DrawingArea,
     talk_button: gtk::Button,
     desk_place: gtk::Box,
     paper_place: gtk::Overlay,
@@ -99,8 +116,8 @@ pub struct AppWindow {
     folded: RefCell<HashSet<i64>>,
     /// Terminals that ended since they were last looked at.
     news: RefCell<HashSet<String>>,
-    /// A project was asked for: it gets a shell when it is there.
-    expects: RefCell<Option<Vec<i64>>>,
+    /// A project was asked for (those there were before): it gets this terminal when it is there, or a new shell.
+    expects: RefCell<Option<(Vec<i64>, Option<String>)>>,
     app: Cell<App>,
     open: Cell<bool>,
     width: Cell<i32>,
@@ -144,10 +161,12 @@ impl Pane {
         head.set_spacing(10);
         let (name, says) = (words("", "abel-pane-name"), words("", "abel-pane-says"));
         says.set_hexpand(true);
+        let state = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         let more = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         more.set_valign(gtk::Align::Center);
         head.append(&name);
         head.append(&says);
+        head.append(&state);
         head.append(&more);
         let body = column("abel-screen", gtk::Orientation::Vertical);
         body.set_vexpand(true);
@@ -157,7 +176,7 @@ impl Pane {
         root.append(&head);
         root.append(&body);
         root.append(&foot);
-        Pane { root, head, name, says, more, body, foot, shown: RefCell::default(), view: RefCell::default(), refused: RefCell::default() }
+        Pane { root, head, name, says, state, more, body, foot, shown: RefCell::default(), view: RefCell::default(), refused: RefCell::default() }
     }
 
     fn shows(&self) -> Option<String> {
@@ -170,9 +189,9 @@ impl Pane {
 }
 
 impl AppWindow {
-    pub fn new(app: &gtk::Application, chat: Rc<Chat>, orb: &Rc<Orb>, kept: &Remembered, told: impl Fn(Told) + 'static) -> Rc<AppWindow> {
+    pub fn new(app: &gtk::Application, chat: Rc<Chat>, orb: &Rc<Orb>, stage: &gtk::DrawingArea, kept: &Remembered, told: impl Fn(Told) + 'static) -> Rc<AppWindow> {
         let css = gtk::CssProvider::new();
-        css.load_from_string(&[CSS, desk_list::CSS, sheet::CSS].concat());
+        css.load_from_string(&[CSS, desk_list::CSS, sheet::CSS, menu::CSS].concat());
         if let Some(display) = gdk::Display::default() {
             gtk::style_context_add_provider_for_display(&display, &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
         }
@@ -183,16 +202,22 @@ impl AppWindow {
         bar.add_css_class("abel-bar");
         let chooser = flat("Projects", "Your projects and the pages");
         let title = words("", "abel-bar-title");
-        title.set_hexpand(true);
-        let split = flat("Split", "Two terminals side by side (Ctrl+Shift+D)");
-        let talk_button = flat("Chat", "Show or fold the conversation (Ctrl+Shift+B)");
-        for button in [&chooser, &split, &talk_button] {
-            button.set_valign(gtk::Align::Center);
-        }
+        let space = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        space.set_hexpand(true);
+        let split = dressed("split", "Split", "Two terminals side by side (Ctrl+Shift+D)");
+        let back = dressed("term", "Terminals", "Back to your terminals (Ctrl+1)");
+        let away = dressed("overlay", "Back to overlay", "Close this window, and she is on the desktop");
+        let talk_button = dressed("chat", "Chat", "Show the conversation (Ctrl+Shift+B)");
         bar.append(&chooser);
         bar.append(&title);
-        bar.append(&split);
-        bar.append(&talk_button);
+        bar.append(chat.tabs());
+        bar.append(&space);
+        for button in [&split, &back, &away, &talk_button] {
+            button.add_css_class("side");
+            button.set_valign(gtk::Align::Center);
+            bar.append(button);
+        }
+        chooser.set_valign(gtk::Align::Center);
 
         let panes = [Pane::new(), Pane::new()];
         panes[1].root.add_css_class("abel-second");
@@ -257,9 +282,10 @@ impl AppWindow {
         talk_head.add_css_class("abel-bar");
         let talk_title = words("Chat", "abel-bar-title");
         talk_title.set_hexpand(true);
-        let fold = flat("Fold", "Fold the conversation away (Ctrl+Shift+B)");
-        fold.set_valign(gtk::Align::Center);
+        let fresh = picture("plus", "A new conversation: this one is forgotten unless it is saved");
+        let fold = picture("right", "Fold the conversation away (Ctrl+Shift+B)");
         talk_head.append(&talk_title);
+        talk_head.append(&fresh);
         talk_head.append(&fold);
         talk.append(&talk_head);
         talk.append(&elsewhere);
@@ -313,12 +339,24 @@ impl AppWindow {
             press(&talk_button, AppWindow::toggle_talk);
             press(&fold, AppWindow::toggle_talk);
             press(&bring, |app| app.chat.bring_here());
+            press(&fresh, AppWindow::start_anew);
+            press(&back, |app| app.chat.show_tab(Tab::Chat));
+            press(&away, |app| {
+                app.leave();
+                (app.told)(Told::Overlay);
+            });
             let weak = me.clone();
-            whole.connect_resize(move |_, width, _| {
+            whole.connect_resize(move |_, width, height| {
                 let weak = weak.clone();
                 // After this pass: what is shown may not change in the middle of placing it.
                 glib::idle_add_local_once(move || {
                     if let Some(app) = weak.upgrade() {
+                        // In a low window she leaves the room to the projects.
+                        let side = if height < LOW { panel::LIST_ORB / 2 } else { panel::LIST_ORB };
+                        if app.stage.content_width() != side {
+                            app.stage.set_content_width(side);
+                            app.stage.set_content_height(side);
+                        }
                         app.resized(width);
                     }
                 });
@@ -369,7 +407,7 @@ impl AppWindow {
             });
             panes[0].shown.replace(kept.terminal.clone());
             AppWindow {
-                window, chat, link, list, sheet, middle, chooser, title, split, talk_button, desk_place, paper_place, pair, panes,
+                window, chat, link, list, sheet, middle, chooser, title, bar, split, back, away_button: away, stage: stage.clone(), talk_button, desk_place, paper_place, pair, panes,
                 active: Cell::new(0), empty, empty_words, talk, elsewhere, desk: RefCell::default(), known: Cell::new(false), away: Cell::new(false), others: RefCell::default(),
                 folded: RefCell::new(kept.folded.iter().copied().collect()), news: RefCell::default(), expects: RefCell::default(), app: Cell::new(App::default()), open: Cell::new(false),
                 width: Cell::new(kept.app_width), pane_width: Cell::new(terminal_view::width_of(80)), split_now: Cell::new(false), tab: Cell::new(Tab::Chat), online: Cell::new(false), strip, wish: Cell::new(Wish { chat: kept.chat_folded.then_some(false), ..Wish::default() }),
@@ -524,10 +562,15 @@ impl AppWindow {
         let on_page = tab != Tab::Chat;
         self.paper_place.set_visible(on_page);
         self.desk_place.set_visible(!on_page);
-        self.split.set_visible(!on_page && !shape.chooser);
+        self.split.set_visible(tab == Tab::Chat && !shape.chooser);
+        self.back.set_visible(Section::of(tab) != Section::Chat);
         if wish.split { self.split.add_css_class("on") } else { self.split.remove_css_class("on") }
         self.list.show_page(Section::of(tab));
-        desk_list::retext(&self.title, &if on_page { Section::of(tab).label().to_string() } else { self.place_name() });
+        let section = Section::of(tab);
+        self.title.set_visible(section != Section::Chat);
+        desk_list::retext(&self.title, section.label());
+
+        self.fit_bar(tab, self.width.get() - if shape.list { rules::LIST } else { 0 } - if shape.chat { rules::CHAT } else { 0 });
 
         let nothing = self.panes[0].shown.borrow().is_none();
         self.empty.set_visible(nothing);
@@ -543,10 +586,29 @@ impl AppWindow {
         self.draw_list();
     }
 
-    /// The project of the terminal that is typed in.
-    fn place_name(&self) -> String {
-        let shown = self.panes[self.active.get()].shows().or_else(|| self.panes[0].shows());
-        shown.and_then(|id| self.desk.borrow().project_of(&id).map(|project| project.name.clone())).unwrap_or_default()
+    /// Where the bar has no room for all its words, some are only pictures: first those at the right, then the pages' own.
+    fn fit_bar(&self, tab: Tab, room: i32) {
+        let words = |button: &gtk::Widget, shown: bool| {
+            if let Some(label) = button.first_child().and_then(|face| face.last_child()).filter(|label| label.is::<gtk::Label>()) {
+                label.set_visible(shown);
+            }
+        };
+        let right = [&self.split, &self.back, &self.away_button, &self.talk_button];
+        let tabs: Vec<gtk::Widget> = std::iter::successors(self.chat.tabs().first_child(), |one| one.next_sibling()).collect();
+        right.iter().for_each(|button| words(button.upcast_ref(), true));
+        tabs.iter().for_each(|button| words(button, true));
+        let fits = || self.bar.measure(gtk::Orientation::Horizontal, -1).1 <= room;
+        if fits() {
+            return;
+        }
+        right.iter().for_each(|button| words(button.upcast_ref(), false));
+        if !fits() {
+            let up = Tab::ALL.iter().position(|one| *one == tab);
+            tabs.iter().enumerate().for_each(|(at, button)| words(button, Some(at) == up));
+        }
+        if !fits() {
+            self.title.set_visible(false);
+        }
     }
 
     fn draw_list(&self) {
@@ -576,6 +638,12 @@ impl AppWindow {
                     }
                 });
                 view.online(self.online.get());
+                let (weak, of) = (self.me.clone(), id.clone());
+                view.on_menu(move |over, place| {
+                    if let Some(app) = weak.upgrade() {
+                        menu::show(over, Some(place), app.screen_items(at, &of), app.settles());
+                    }
+                });
                 pane.body.append(view.widget());
                 pane.view.replace(Some(view));
                 self.news.borrow_mut().remove(id);
@@ -590,28 +658,46 @@ impl AppWindow {
             return if at == 1 { self.draw_choice(pane) } else { empty_out(&pane.body) };
         };
         pane.head.set_tooltip_text(Some(&one.folder));
-        desk_list::retext(&pane.says, &one.says());
-        if pane.name.text() != one.title || pane.more.first_child().is_none() {
-            desk_list::retext(&pane.name, &one.title);
+        let runs = if one.command.trim().is_empty() { one.program.trim() } else { one.command.trim() };
+        let folder = desk::short(&one.folder, &glib::home_dir().to_string_lossy());
+        desk_list::retext(&pane.says, &if runs.is_empty() { folder } else { format!("{runs}, in {folder}") });
+        let doing = match one.state { State::Running => "running".to_string(), _ => one.says() };
+        let was = pane.state.last_child().and_downcast::<gtk::Label>().map(|label| label.text().to_string());
+        if was.as_deref() != Some(&doing) {
+            empty_out(&pane.state);
+            let label = words(&doing, "abel-pane-state");
+            if one.state == State::Running {
+                label.add_css_class("running");
+            }
+            pane.state.append(&desk_list::mark(one.state));
+            pane.state.append(&label);
+        }
+        desk_list::retext(&pane.name, &one.title);
+        if pane.more.first_child().is_none() || pane.more.widget_name() != one.id {
+            pane.more.set_widget_name(&one.id); // whose buttons these are
             empty_out(&pane.more);
-            let act = |act: fn(&AppWindow, &str)| {
-                let (weak, id) = (self.me.clone(), one.id.clone());
-                Box::new(move || {
-                    if let Some(app) = weak.upgrade() {
-                        act(&app, &id);
-                    }
-                }) as Box<dyn Fn()>
-            };
-            let outside = flat("Open in my own terminal", "The same terminal, in a window of your terminal program");
-            let open = act(|app, id| app.ask(&Ask::Outside(id.to_string())));
-            outside.connect_clicked(move |_| open());
+            let outside = picture("out", "Open in my own terminal");
+            let (weak, id) = (self.me.clone(), one.id.clone());
+            outside.connect_clicked(move |_| {
+                if let Some(app) = weak.upgrade() {
+                    app.ask(&Ask::Outside(id.clone()));
+                }
+            });
+            let more = picture("dots", "More");
+            let (weak, id) = (self.me.clone(), one.id.clone());
+            more.connect_clicked(move |more| {
+                if let Some(app) = weak.upgrade() {
+                    menu::show(more, None, app.terminal_items(&id, false), app.settles());
+                }
+            });
             pane.more.append(&outside);
-            pane.more.append(&desk_list::menu("⋯", "More", vec![("Open in my own terminal".into(), true, act(|app, id| app.ask(&Ask::Outside(id.to_string())))), ("Rename".into(), true, act(AppWindow::rename)), ("Close".into(), true, act(|app, id| app.close(id, false)))]));
+            pane.more.append(&more);
         }
         // Where it is tight the name comes first; the menu has the same.
         let room = self.width.get() - if self.talk.is_visible() { rules::CHAT } else { 0 } - if self.list.root.is_visible() { rules::LIST } else { 0 };
         if let Some(outside) = pane.more.first_child() {
             outside.set_visible(room / if self.panes[1].root.is_visible() { 2 } else { 1 } >= 480);
+            pane.says.set_visible(room / if self.panes[1].root.is_visible() { 2 } else { 1 } >= 400);
         }
         // Under it: what has become of it, and what can be done about that.
         let refused = pane.refused.borrow().clone();
@@ -674,7 +760,7 @@ impl AppWindow {
             }
         }
         if let Some(project) = first.and_then(|id| desk.project_of(&id).cloned()).filter(|project| project.there) {
-            let button = choice(&format!("+  New shell in {}", project.name), "");
+            let button = choice(&format!("New shell in {}", project.name), "");
             let weak = self.me.clone();
             button.connect_clicked(move |_| {
                 if let Some(app) = weak.upgrade() {
@@ -701,7 +787,7 @@ impl AppWindow {
             ("Where are you working?", "A project is a folder. Its terminals stay open when this window is closed.", Some(("Choose a folder".to_string(), Act::ProjectNew)))
         } else {
             let first = projects.iter().find(|project| project.there).map(|project| (format!("New shell in {}", project.name), Act::New(project.id)));
-            ("No terminal is open", "Choose a project at the left and press +, or start here.", first)
+            ("No terminal is open", "Choose a project at the left and press its plus, or start here.", first)
         };
         for (text, class) in [(title, "abel-empty-title"), (says, "abel-empty-text")] {
             let label = words(text, class);
@@ -742,25 +828,9 @@ impl AppWindow {
                 (self.told)(Told::Keep);
             }
             Act::New(project) => self.link.ask(&Ask::New { project, title: String::new(), command: String::new() }),
-            Act::NewAsked(project) => {
-                let link = self.link.clone();
-                let ask = sheet::Ask {
-                    title: "A new shell".into(), yes: "Open".into(), no: "Cancel".into(),
-                    fields: vec![("Name".into(), String::new(), "shell".into()), ("Command to start with (may stay empty)".into(), String::new(), "ssh pve".into())],
-                    ..Default::default()
-                };
-                self.sheet.ask(ask, move |typed| {
-                    let [title, command] = typed.try_into().unwrap_or_default();
-                    link.ask(&Ask::New { project, title, command });
-                });
-            }
-            Act::Forget(id) => {
-                let Some(project) = self.desk.borrow().projects.iter().find(|one| one.id == id).cloned() else { return };
-                let link = self.link.clone();
-                let ask = sheet::Ask { title: format!("Forget {}?", project.name), says: "It goes off this list. No file in its folder is touched.".into(), yes: "Forget it".into(), no: "Keep it".into(), careful: true, ..Default::default() };
-                self.sheet.ask(ask, move |_| link.ask(&Ask::ProjectForget(id)));
-            }
-            Act::ProjectNew => self.pick_project(),
+            Act::TerminalMenu(id, x, y) => menu::show(&self.list.root, Some((x, y)), self.terminal_items(&id, true), self.settles()),
+            Act::ProjectMenu(id, x, y) => menu::show(&self.list.root, Some((x, y)), self.project_items(id), self.settles()),
+            Act::ProjectNew => self.pick_project(None),
             Act::Other(window) => self.link.ask(&Ask::WindowGo(window)),
             Act::Page(section) => {
                 let tab = section.tabs()[0];
@@ -769,11 +839,140 @@ impl AppWindow {
                 self.chat.show_tab(if up { Tab::Chat } else { tab }); // pressed again: back to the terminals
                 self.lay_out();
             }
-            Act::Overlay => {
-                self.leave();
-                (self.told)(Told::Overlay);
+        }
+    }
+
+    fn new_asked(&self, project: i64) {
+        let link = self.link.clone();
+        let ask = sheet::Ask {
+            title: "A new shell".into(), yes: "Open".into(), no: "Cancel".into(),
+            fields: vec![("Name".into(), String::new(), "shell".into()), ("Command to start with (may stay empty)".into(), String::new(), "ssh pve".into())],
+            ..Default::default()
+        };
+        self.sheet.ask(ask, move |typed| {
+            let [title, command] = typed.try_into().unwrap_or_default();
+            link.ask(&Ask::New { project, title, command });
+        });
+    }
+
+    fn forget(&self, id: i64) {
+        let Some(project) = self.desk.borrow().projects.iter().find(|one| one.id == id).cloned() else { return };
+        let link = self.link.clone();
+        let ask = sheet::Ask { title: format!("Forget {}?", project.name), says: "It goes off this list. No file in its folder is touched.".into(), yes: "Forget it".into(), no: "Keep it".into(), careful: true, ..Default::default() };
+        self.sheet.ask(ask, move |_| link.ask(&Ask::ProjectForget(id)));
+    }
+
+    // --- the menus -----------------------------------------------------------------------------
+
+    /// After a menu the typing is where it was.
+    fn settles(&self) -> impl Fn() + 'static {
+        let weak = self.me.clone();
+        move || {
+            if let Some(app) = weak.upgrade() {
+                app.settle_typing();
             }
         }
+    }
+
+    /// Something of this window's, done later.
+    fn later(&self, act: impl Fn(&AppWindow) + 'static) -> impl Fn() + 'static {
+        let weak = self.me.clone();
+        move || {
+            if let Some(app) = weak.upgrade() {
+                act(&app);
+            }
+        }
+    }
+
+    /// The right button on a terminal: what can be done with it. `listed`: in the list, not at its own head.
+    fn terminal_items(&self, id: &str, listed: bool) -> Vec<Item> {
+        let desk = self.desk.borrow();
+        let Some(one) = desk.terminal(id) else { return Vec::new() };
+        let (ended, there) = (one.state == State::Ended, desk.project_of(id).map(|project| project.id));
+        let asks = |ask: Ask| self.later(move |app| app.ask(&ask));
+        let name = || id.to_string();
+        let mut items: Vec<Item> = Vec::new();
+        if listed {
+            let alone = self.panes[0].shows().as_deref() != Some(id) && self.panes[0].shown.borrow().is_some();
+            let of = name();
+            items.push(one_of("split", "Open beside this one", self.later(move |app| app.show_beside(&of))).able(alone).into());
+        }
+        if ended {
+            items.push(one_of("again", "Open again", asks(Ask::Again(name()))).into());
+        }
+        let of = name();
+        items.push(one_of("pen", "Rename", self.later(move |app| app.rename(&of))).into());
+        let mut places: Vec<Item> = desk.projects.iter().filter(|project| Some(project.id) != there)
+            .map(|project| one_of("folder", project.name.clone(), asks(Ask::Move(name(), project.id))).into()).collect();
+        if !places.is_empty() {
+            places.push(Item::Line);
+        }
+        let of = name();
+        places.push(one_of("plus", "New project", self.later(move |app| app.pick_project(Some(of.clone())))).into());
+        items.push(Item::Under("folder", "Move to project".into(), places));
+        items.push(one_of("copy", "Another one like it", asks(Ask::Like(name()))).into());
+        items.push(Item::Line);
+        let folder = one.folder.clone();
+        items.push(one_of("out", "Open in my own terminal", asks(Ask::Outside(name()))).able(!ended).into());
+        items.push(one_of("folder", "Open its folder", asks(Ask::Folder(name()))).into());
+        items.push(one_of("copy", "Copy the folder's path", self.later(move |app| app.window.clipboard().set_text(&folder))).into());
+        items.push(Item::Line);
+        let of = name();
+        items.push(one_of("close", "Close", self.later(move |app| app.close(&of, false))).away().into());
+        items
+    }
+
+    fn project_items(&self, id: i64) -> Vec<Item> {
+        let desk = self.desk.borrow();
+        let Some(project) = desk.projects.iter().find(|one| one.id == id) else { return Vec::new() };
+        let done = project.terminals.iter().all(|one| one.state == State::Ended);
+        let folder = project.folder.clone();
+        vec![
+            one_of("terminal-new", "New shell", self.later(move |app| app.act(Act::New(id)))).able(project.there).into(),
+            one_of("pen", "New shell with a name or a command", self.later(move |app| app.new_asked(id))).able(project.there).into(),
+            Item::Line,
+            one_of("copy", "Copy the folder's path", self.later(move |app| app.window.clipboard().set_text(&folder))).into(),
+            Item::Line,
+            one_of("bin", if done { "Forget this project" } else { "Forget (close its terminals first)" }, self.later(move |app| app.forget(id))).able(done).away().into(),
+        ]
+    }
+
+    /// The right button in a terminal's screen.
+    fn screen_items(&self, at: usize, id: &str) -> Vec<Item> {
+        let selected = self.panes[at].view().and_then(|view| view.selected()).filter(|text| !text.trim().is_empty());
+        let (marked, about, of) = (selected.is_some(), selected.unwrap_or_default(), id.to_string());
+        let ended = self.desk.borrow().terminal(id).is_none_or(|one| one.state == State::Ended);
+        let outside = Ask::Outside(of.clone());
+        let on = move |act: fn(&TerminalView)| self.later(move |app| app.panes[at].view().iter().for_each(|view| act(view)));
+        let (rename, close) = (of.clone(), of);
+        vec![
+            one_of("copy", "Copy", on(TerminalView::copy)).keys("Ctrl+Shift+C").able(marked).into(),
+            one_of("paste", "Paste", on(TerminalView::paste_clipboard)).keys("Ctrl+Shift+V").able(!ended).into(),
+            one_of("ask", if marked { "Ask ABEL about this" } else { "Ask ABEL about this (select it first)" }, self.later(move |app| app.chat.ask_about(&about))).able(marked).into(),
+            Item::Line,
+            one_of("split", if self.wish.get().split { "One terminal again" } else { "Split" }, self.later(AppWindow::toggle_split)).keys("Ctrl+Shift+D").into(),
+            one_of("out", "Open in my own terminal", self.later(move |app| app.ask(&outside))).able(!ended).into(),
+            one_of("pen", "Rename", self.later(move |app| app.rename(&rename))).into(),
+            Item::Line,
+            one_of("close", "Close", self.later(move |app| app.close(&close, false))).away().into(),
+        ]
+    }
+
+    /// Show this one in the second place, next to the first.
+    fn show_beside(&self, id: &str) {
+        if !self.split_now.get() {
+            if self.chat.tab() != Tab::Chat {
+                self.chat.show_tab(Tab::Chat);
+            }
+            if !self.wish.get().split {
+                self.toggle_split();
+            }
+            if !self.split_now.get() {
+                return; // no room for two, and that was said
+            }
+        }
+        self.active.set(1);
+        self.show_terminal(id);
     }
 
     fn wish_quietly(&self, change: impl FnOnce(&mut Wish)) {
@@ -861,7 +1060,8 @@ impl AppWindow {
         self.ask(&Ask::Close { terminal: id.to_string(), sure });
     }
 
-    fn pick_project(&self) {
+    /// `moving`: the terminal that goes there.
+    fn pick_project(&self, moving: Option<String>) {
         let dialog = gtk::FileDialog::builder().title("The folder you work in").modal(true).build();
         dialog.set_initial_folder(Some(&gio::File::for_path(glib::home_dir())));
         let weak = self.me.clone();
@@ -869,7 +1069,7 @@ impl AppWindow {
             let Some(app) = weak.upgrade() else { return };
             match chosen {
                 Ok(file) => match file.path().and_then(|path| path.to_str().map(str::to_string)) {
-                    Some(path) => app.add_project(path),
+                    Some(path) => app.add_project(path, moving.clone()),
                     None => app.note("That folder's name cannot be read.", true),
                 },
                 Err(why) if why.matches(gtk::DialogError::Dismissed) || why.matches(gtk::DialogError::Cancelled) => {}
@@ -881,9 +1081,9 @@ impl AppWindow {
         });
     }
 
-    fn add_project(&self, folder: String) {
+    fn add_project(&self, folder: String, moving: Option<String>) {
         let known = self.desk.borrow().projects.iter().map(|project| project.id).collect();
-        self.expects.replace(Some(known));
+        self.expects.replace(Some((known, moving)));
         self.link.ask(&Ask::ProjectNew(folder));
     }
 
@@ -926,6 +1126,15 @@ impl AppWindow {
         if typing {
             self.chat.focus_line();
         }
+    }
+
+    fn start_anew(&self) {
+        if !self.chat.has_talk() {
+            return self.chat.focus_line();
+        }
+        let chat = self.chat.clone();
+        let ask = sheet::Ask { title: "Start a new conversation?".into(), says: "She forgets this one, unless it is a saved chat.".into(), yes: "Start a new one".into(), no: "Keep this one".into(), careful: true, ..Default::default() };
+        self.sheet.ask(ask, move |_| chat.start_anew());
     }
 
     /// Said in the list, while the conversation is folded away.
@@ -1053,10 +1262,13 @@ impl AppWindow {
             }
         }
         self.chat.set_terminals(crate::palette::terminals(&now));
-        let expected = self.expects.borrow().as_ref().and_then(|known| now.projects.iter().find(|project| !known.contains(&project.id)).map(|project| project.id));
+        let expected = self.expects.borrow().as_ref().and_then(|(known, _)| now.projects.iter().find(|project| !known.contains(&project.id)).map(|project| project.id));
         if let Some(project) = expected {
-            self.expects.take();
-            self.link.ask(&Ask::New { project, title: String::new(), command: String::new() });
+            let moving = self.expects.take().and_then(|(_, moving)| moving);
+            self.link.ask(&match moving {
+                Some(terminal) => Ask::Move(terminal, project),
+                None => Ask::New { project, title: String::new(), command: String::new() },
+            });
         }
         match new {
             Some(id) => self.show_terminal(&id),

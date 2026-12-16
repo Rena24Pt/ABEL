@@ -9,10 +9,12 @@ use gtk::prelude::*;
 use gtk4 as gtk;
 
 use crate::desk::{Row, State, OTHERS};
+use crate::icons::icon;
+use crate::menu;
 use crate::pages::Section;
 
 pub const CSS: &str = "
-.abel-list { background-color: #0b0e13; box-shadow: inset -1px 0 0 rgba(255,255,255,0.07); padding: 10px 8px 8px 8px; }
+.abel-list { background-color: #0b0e13; box-shadow: inset -1px 0 0 rgba(255,255,255,0.07); padding: 0; }
 button.abel-flat { background: none; border: none; box-shadow: none; border-radius: 8px; color: #b4bac6; padding: 4px 9px; min-height: 22px; min-width: 14px; font-size: 13px; }
 button.abel-flat:hover { background-color: rgba(255,255,255,0.07); color: #eceff4; }
 button.abel-flat:focus-visible { outline: 2px solid alpha(@abel_accent, 0.8); outline-offset: -2px; }
@@ -20,22 +22,33 @@ button.abel-flat.on { background-color: #1a1f28; color: #eceff4; }
 button.abel-flat.yes { background-color: @abel_accent; color: #04140a; font-weight: 600; }
 button.abel-flat.danger { background-color: #3a1f20; color: #ffb3ad; }
 button.abel-flat:disabled { opacity: 0.45; }
-.abel-list button.abel-row { padding: 4px 8px 5px 10px; }
+.abel-list button.abel-row { padding: 5px 10px; border-radius: 9px; }
 .abel-outer label.abel-row-name { color: inherit; font-size: 13.5px; }
 .abel-outer label.abel-row-says { color: #8c94a3; font-size: 12px; }
-.abel-outer label.abel-mark { color: #8c94a3; font-size: 11px; }
-.abel-outer label.abel-mark.running { color: @abel_accent; }
+.abel-list button.abel-row > box > .abel-icon { color: #8c94a3; }
+.abel-list button.abel-row.on > box > .abel-icon:first-child { color: @abel_accent; }
+.abel-outer .abel-state-mark { color: #8c94a3; }
+.abel-outer .abel-state-mark.running { color: @abel_accent; }
+.abel-list button.abel-row > box > .abel-state-mark.running { color: @abel_accent; }
+.abel-list button.abel-head { padding: 5px 8px; }
+.abel-list button.abel-head .abel-icon { color: #8c94a3; }
 .abel-outer label.abel-project { color: #eceff4; font-weight: 600; font-size: 13.5px; }
+.abel-outer label.abel-project.others { color: #b4bac6; }
+button.abel-flat.abel-picture { padding: 4px 7px; color: #8c94a3; }
+button.abel-flat.abel-picture:hover { color: #eceff4; }
 .abel-list.away .abel-rows { opacity: 0.55; }
 .abel-outer label.abel-list-note { color: #b4bac6; font-size: 12.5px; padding: 2px 8px; }
 .abel-outer label.abel-list-note.error { color: #ff9d95; }
-.abel-say { background-color: #141922; border-radius: 11px; box-shadow: inset 2px 0 0 @abel_accent; padding: 8px 6px 8px 12px; }
+.abel-say { background-color: #1a1f28; border-radius: 12px; padding: 9px 6px 10px 13px; margin: 0 8px; }
 .abel-outer label.abel-say-head { color: #b4bac6; font-size: 12px; }
 .abel-outer label.abel-say-text { font-size: 13px; }
-.abel-list .abel-pages { border-top: 1px solid rgba(255,255,255,0.07); padding-top: 6px; }
+.abel-nav { border-top: 1px solid rgba(255,255,255,0.07); padding: 8px; }
+.abel-nav button.abel-flat { padding: 8px 0 6px 0; border-radius: 10px; color: #8c94a3; }
+.abel-nav button.abel-flat:hover { background-color: #10141b; color: #eceff4; }
+.abel-nav button.abel-flat.on { background-color: #1a1f28; color: #eceff4; }
+.abel-nav button.abel-flat.on .abel-icon { color: @abel_accent; }
+.abel-nav button.abel-flat label { font-size: 11.5px; }
 .abel-fresh { background-color: rgba(0,0,0,0.012); }
-popover.abel-menu contents { background-color: #151a22; border-radius: 11px; box-shadow: 0 0 0 1px rgba(255,255,255,0.10), 0 12px 32px rgba(0,0,0,0.6); padding: 5px; }
-popover.abel-menu button.abel-flat label { color: inherit; }
 ";
 
 #[derive(Debug, Clone, PartialEq)]
@@ -44,13 +57,12 @@ pub enum Act {
     Fold(i64),
     /// A shell at once.
     New(i64),
-    /// A shell with a name or a command.
-    NewAsked(i64),
-    Forget(i64),
+    /// A menu for this terminal, or this project, at a place in the list.
+    TerminalMenu(String, f64, f64),
+    ProjectMenu(i64, f64, f64),
     ProjectNew,
     Other(String),
     Page(Section),
-    Overlay,
 }
 
 type Told = Rc<dyn Fn(Act)>;
@@ -90,36 +102,24 @@ pub fn flat(label: &str, tip: &str) -> gtk::Button {
     button
 }
 
-/// A button that opens a small menu: (what it says, whether it can be chosen, what it does).
-pub fn menu(label: &str, tip: &str, items: Vec<(String, bool, Box<dyn Fn()>)>) -> gtk::MenuButton {
-    let list = gtk::Box::new(gtk::Orientation::Vertical, 1);
-    let popover = gtk::Popover::new();
-    popover.set_has_arrow(false);
-    popover.add_css_class("abel-menu");
-    for (text, able, act) in items {
-        let item = flat(&text, "");
-        item.set_sensitive(able);
-        if let Some(label) = item.child().and_downcast::<gtk::Label>() {
-            label.set_xalign(0.0);
-        }
-        let weak = popover.downgrade();
-        item.connect_clicked(move |_| {
-            if let Some(popover) = weak.upgrade() {
-                popover.popdown();
-            }
-            act();
-        });
-        list.append(&item);
-    }
-    popover.set_child(Some(&list));
-    let button = gtk::MenuButton::new();
-    button.set_child(Some(&gtk::Label::new(Some(label)))); // a child of our own: no arrow beside it
-    button.set_tooltip_text(Some(tip));
-    button.set_popover(Some(&popover));
-    button.set_focus_on_click(false);
-    if let Some(inner) = button.first_child() {
-        inner.add_css_class("abel-flat");
-    }
+/// A button that is only a picture: what it does is said under the pointer, and to a screen reader.
+pub fn picture(name: &str, tip: &str) -> gtk::Button {
+    let button = flat("", tip);
+    button.set_child(Some(&icon(name, 16)));
+    button.add_css_class("abel-picture");
+    button.set_valign(gtk::Align::Center);
+    button.update_property(&[gtk::accessible::Property::Label(tip)]);
+    button
+}
+
+/// A button with a picture before its words.
+pub fn dressed(name: &str, words: &str, tip: &str) -> gtk::Button {
+    let button = flat("", tip);
+    let face = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    face.append(&icon(name, 16));
+    face.append(&gtk::Label::new(Some(words)));
+    button.set_child(Some(&face));
+    button.update_property(&[gtk::accessible::Property::Label(words)]);
     button
 }
 
@@ -135,7 +135,7 @@ impl DeskList {
     /// `crown`: she herself, with what she is doing in words.
     pub fn new(crown: &gtk::Box, told: impl Fn(Act) + 'static) -> Rc<DeskList> {
         let told: Told = Rc::new(told);
-        let root = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        let root = gtk::Box::new(gtk::Orientation::Vertical, 4);
         root.add_css_class("abel-list");
         root.append(crown);
         let say = gtk::Box::new(gtk::Orientation::Horizontal, 2);
@@ -152,6 +152,8 @@ impl DeskList {
         root.append(&note);
         let rows = gtk::Box::new(gtk::Orientation::Vertical, 1);
         rows.add_css_class("abel-rows");
+        rows.set_margin_start(8);
+        rows.set_margin_end(8);
         let scroller = gtk::ScrolledWindow::new();
         scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
         scroller.set_vexpand(true);
@@ -161,27 +163,30 @@ impl DeskList {
             let told = told.clone();
             button.connect_clicked(move |_| told(act.clone()));
         };
-        let new = flat("+  New project", "Choose the folder you work in");
-        if let Some(label) = new.child().and_downcast::<gtk::Label>() {
-            label.set_xalign(0.0);
-        }
+        let new = dressed("folder", "New project", "Choose the folder you work in");
+        new.add_css_class("abel-row");
+        new.set_margin_start(8);
+        new.set_margin_end(8);
+        new.set_margin_bottom(4);
         press(&new, Act::ProjectNew);
         root.append(&new);
-        let grid = gtk::Grid::new();
-        grid.add_css_class("abel-pages");
-        grid.set_column_homogeneous(true);
+        let nav = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+        nav.add_css_class("abel-nav");
+        nav.set_homogeneous(true);
         let mut pages = Vec::new();
         let sections = Section::ALL.into_iter().filter(|section| *section != Section::Chat);
         for (at, section) in sections.enumerate() {
-            let button = flat(section.label(), &format!("Ctrl+{}", at + 2));
+            let face = gtk::Box::new(gtk::Orientation::Vertical, 4);
+            face.append(&icon(section.icon(), 19));
+            face.append(&gtk::Label::new(Some(section.label())));
+            let button = flat("", &format!("Ctrl+{}", at + 2));
+            button.set_child(Some(&face));
+            button.update_property(&[gtk::accessible::Property::Label(section.label())]);
             press(&button, Act::Page(section));
-            grid.attach(&button, at as i32 % 3, at as i32 / 3, 1, 1);
+            nav.append(&button);
             pages.push((section, button));
         }
-        let away = flat("Overlay", "Close this window, and she is on the desktop");
-        press(&away, Act::Overlay);
-        grid.attach(&away, 2, 1, 1, 1);
-        root.append(&grid);
+        root.append(&nav);
         Rc::new(DeskList { root, say, note, rows, pages, told, drawn: RefCell::default() })
     }
 
@@ -215,25 +220,29 @@ impl DeskList {
         button.connect_clicked(move |_| told(act.clone()));
     }
 
+    fn menu(&self, button: &gtk::Button, act: impl Fn(f64, f64) -> Act + 'static) {
+        let (told, root) = (self.told.clone(), self.root.downgrade());
+        menu::wanted(button, move |button, x, y| {
+            if let Some(root) = root.upgrade() {
+                let (x, y) = menu::place_in(button, &root, x, y); // the rows are drawn anew under an open menu
+                told(act(x, y));
+            }
+        });
+    }
+
     fn row(&self, row: &Row, chosen: &[String]) -> gtk::Widget {
         let line = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         match row {
-            Row::Project { id, name, folder, folded, there, says, done } => {
+            Row::Project { id, name, folder, folded, there, says, .. } => {
                 let (id, head) = (*id, self.head(name, *folded, says));
-                head.set_tooltip_text(Some(folder));
+                head.set_tooltip_text(Some(&format!("{folder}\nRight-click for more")));
                 self.press(&head, format!("project-{id}"), Act::Fold(id));
                 line.append(&head);
-                let add = flat("+", &format!("A new shell in {name}"));
+                self.menu(&head, move |x, y| Act::ProjectMenu(id, x, y));
+                let add = picture("plus", &format!("A new shell in {name}"));
                 add.set_sensitive(*there);
                 self.press(&add, format!("add-{id}"), Act::New(id));
                 line.append(&add);
-                let act = |act: Act| {
-                    let told = self.told.clone();
-                    Box::new(move || told(act.clone())) as Box<dyn Fn()>
-                };
-                let forget = if *done { "Forget this project" } else { "Forget this project (close its terminals first)" };
-                let more = menu("⋯", "More", vec![("New shell with a name or a command".into(), *there, act(Act::NewAsked(id))), (forget.into(), *done, act(Act::Forget(id)))]);
-                line.append(&more);
             }
             Row::OtherHead { folded, count } => {
                 let head = self.head("In other windows", *folded, &if *folded { count.to_string() } else { String::new() });
@@ -241,7 +250,9 @@ impl DeskList {
                 line.append(&head);
             }
             Row::Shell { id, title, says, state } => {
-                let button = entry_row(title, says, *state);
+                let button = entry_row("term", title, says, Some(*state));
+                let of = id.clone();
+                self.menu(&button, move |x, y| Act::TerminalMenu(of.clone(), x, y));
                 if chosen.contains(id) {
                     button.add_css_class("on");
                 }
@@ -249,7 +260,7 @@ impl DeskList {
                 line.append(&button);
             }
             Row::Other { id, name, says } => {
-                let button = entry_row(name, says, State::Prompt);
+                let button = entry_row("out", name, says, None);
                 button.set_tooltip_text(Some("Go to that window"));
                 self.press(&button, format!("other-{id}"), Act::Other(id.clone()));
                 line.append(&button);
@@ -260,7 +271,7 @@ impl DeskList {
 
     fn head(&self, name: &str, folded: bool, says: &str) -> gtk::Button {
         let inside = gtk::Box::new(gtk::Orientation::Horizontal, 7);
-        inside.append(&text(if folded { "▸" } else { "▾" }, "abel-mark"));
+        inside.append(&icon(if folded { "right" } else { "down" }, 14));
         let name = text(name, "abel-project");
         name.set_hexpand(true);
         inside.append(&name);
@@ -269,6 +280,7 @@ impl DeskList {
         }
         let button = flat("", "");
         button.set_child(Some(&inside));
+        button.add_css_class("abel-head");
         button.set_hexpand(true);
         button
     }
@@ -309,7 +321,7 @@ impl DeskList {
         label.set_ellipsize(gtk::pango::EllipsizeMode::End);
         label.add_css_class("abel-say-text");
         inside.append(&label);
-        let gone = flat("✕", "Close");
+        let gone = picture("close", "Close");
         gone.set_valign(gtk::Align::Start);
         let weak = self.say.downgrade();
         gone.connect_clicked(move |_| {
@@ -334,27 +346,37 @@ impl DeskList {
     }
 }
 
-/// A terminal's line: its name, and under it what it does, with a mark whose shape says it too.
-fn entry_row(name: &str, says: &str, state: State) -> gtk::Button {
-    let inside = gtk::Box::new(gtk::Orientation::Horizontal, 9);
-    let (mark, class) = match state {
-        State::Running => ("●", "running"),
-        State::Prompt => ("○", "prompt"),
-        State::Ended => ("✕", "ended"),
-    };
-    let mark = text(mark, "abel-mark");
-    mark.add_css_class(class);
-    inside.append(&mark);
+/// A terminal's line: its name, under it what it does, and at the right a mark whose shape says it too.
+fn entry_row(picture: &str, name: &str, says: &str, state: Option<State>) -> gtk::Button {
+    let inside = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    inside.append(&icon(picture, 16));
     let words = gtk::Box::new(gtk::Orientation::Vertical, 0);
     words.set_hexpand(true);
     words.append(&text(name, "abel-row-name"));
     words.append(&text(says, "abel-row-says"));
     inside.append(&words);
-    let button = flat("", name);
+    let button = flat("", "");
+    if let Some(state) = state {
+        inside.append(&mark(state));
+        button.set_tooltip_text(Some(&format!("{name}: {says}\nRight-click for more")));
+    }
     button.set_child(Some(&inside));
     button.add_css_class("abel-row");
     button.set_hexpand(true);
     button
+}
+
+/// A terminal's state as a small shape: full while something runs, a ring at the prompt, a broken one when ended.
+pub fn mark(state: State) -> gtk::DrawingArea {
+    let name = match state {
+        State::Running => "running",
+        State::Prompt => "prompt",
+        State::Ended => "ended",
+    };
+    let mark = icon(name, 18);
+    mark.add_css_class("abel-state-mark");
+    mark.add_css_class(name);
+    mark
 }
 
 fn each(widget: &gtk::Widget) -> Vec<gtk::Widget> {

@@ -28,7 +28,7 @@ pub struct Place {
 
 /// The pages, in the order of the top bar.
 pub fn pages() -> Vec<Place> {
-    Tab::ALL.into_iter().map(|tab| Place { label: tab.title().to_string(), place: if tab == Tab::Chat { "The conversation" } else { Section::of(tab).label() }.to_string(), tab, field: None, fold: None, terminal: None }).collect()
+    Tab::ALL.into_iter().map(|tab| Place { label: tab.title().to_string(), place: if tab == Tab::Chat { "Your projects" } else { Section::of(tab).label() }.to_string(), tab, field: None, fold: None, terminal: None }).collect()
 }
 
 /// The owner's terminals: found by their name, their project or what runs in them.

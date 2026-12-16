@@ -757,16 +757,17 @@ overlay ever takes the keyboard or a click: you type and click through it as if 
   with the pointer on the answer, a Copy button for the answer's text.
 - **Quick actions:** the small buttons above the entry line are commands worth one click right now (load
   the model you used last, wake her, your saved chats, a new conversation). A button is its command, typed.
-- **Pages are tiles.** A setting is changed in place: a switch, a few choices side by side, cards to pick
+- **Pages.** Settings stand in groups. A setting is changed in place: a switch, a few choices side by side, cards to pick
   from, a slider, or a chip per item of a list (the × removes one, "+ add" and Enter adds one). Text and
   numbers you type are applied with Enter or the Apply button beside them. Every other change
-  is made at once; a line says what was saved, with Undo for a few seconds. A setting marked ASKS FIRST shows
-  a card before it loosens something, and when you say no the page goes back to what it was. NEEDS A RESTART:
-  it counts when the voice service starts again. On the Brains page the brains are a list, grouped by
-  where they run: click one to see its settings below, "Use" switches to it.
+  is made at once; a line says what was saved, with Undo for a few seconds. A setting with a small
+  shield shows a card before it loosens something, and when you say no the page goes back to what it was. AFTER A RESTART:
+  it counts when the voice service starts again. On the Brains page the brains are a list at the left, grouped by
+  where they run: click one to see its settings, "Use this brain" switches to it.
 - **Sections:** in her window, at the bottom of the list: a click, Ctrl+2 to Ctrl+6, or Ctrl+Tab (page by page); Ctrl+1, or
-  the same button again, goes back to the terminals. A section with several pages shows them in a small row. LIBRARY: your saved chats by folder (open, move,
-  delete; a folder's instructions and brain), and memory: the facts and conversation notes she keeps, with a
+  the same button again, goes back to the terminals. The pages of a section are tabs in the bar at the top. ACTIVITY, beside the terminals: what she did on this
+  machine, tool by tool, newest first. LIBRARY: your saved chats by folder (a click opens one; its ⋯, or the right button, moves or
+  deletes it; a folder's ⋯ has its instructions and brain), and memory: the facts and conversation notes she keeps, with a
   filter, a line to add a fact and a Forget button on each. MODELS: every brain's settings, its key (set,
   never shown), add and remove; and the local models, load and unload. Under the local models are the model
   server's own defaults (temperature, idle unload, memory left free: `/server`) as sliders and switches,
@@ -784,7 +785,7 @@ overlay ever takes the keyboard or a click: you type and click through it as if 
   with today's spend (read-only), and about: services, keys, where the settings files are, and this guide.
   A button does exactly what its command does when typed, and a setting that loosens something still shows
   its card first. Buttons that remove something are pressed twice ("Sure?"). A button that needs a word
-  from you (Move to, Instructions) puts the start of the command in the entry line for you to finish.
+  from you (New folder, Instructions) asks for it right there.
 - **Closing the chat box:** Esc, or a click on her. A question left open when you press Esc counts as "no"; opening,
   closing or leaving the window answers nothing.
 - `abel panel` is another name for `abel app`; `abel panel open` and `abel panel close` do only the one thing, for scripts.
@@ -795,9 +796,14 @@ overlay ever takes the keyboard or a click: you type and click through it as if 
 ABEL can keep your shells for you, so that closing a window, or restarting her, does not end them. Her window
 (`abel app`) shows them by project; a project is a folder you work in.
 
-- **New project** asks for the folder and opens a shell in it. **+** beside a project opens another at once; its menu (⋯)
-  has one with a name or a command to start with, and "Forget this project" once its terminals have ended (no file is touched).
-- **The mark beside a terminal:** a ring is a shell at its prompt, a full dot is a program at work, a cross has ended. The words under
+- **New project** asks for the folder and opens a shell in it. **+** beside a project opens another at once; the right
+  button on the project has one with a name or a command to start with, and "Forget this project" once its terminals have ended (no file is touched).
+- **The right button on a terminal** (or the Menu key, or Shift+F10): open it beside the one you see, rename it, move it to another
+  project (it stays in the folder it runs in), another one like it, open its folder or copy the folder's path, close it. The ⋯ over
+  a terminal has the same.
+- **The right button in a terminal's screen:** copy, paste, split, rename, close, and "Ask ABEL about this" for the text you selected:
+  it goes into the chat line, and nothing is sent before you press Enter. In a program that uses the mouse itself, hold Shift.
+- **The mark beside a terminal:** a ring is a shell at its prompt, a full dot is a program at work, a dotted ring has ended. The words under
   its name say the same.
 - **A terminal that ended** keeps its last screen. "Open again" starts it as it was and says what that will run.
 - **Closing** one in which something still runs asks first. Closing the window ends nothing.

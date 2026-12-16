@@ -63,7 +63,7 @@ pub const CSS: &str = "
 .abel-teach-dot.checked { background-color: @abel_accent; box-shadow: 0 0 0 2.5px alpha(@abel_accent, 0.28); }
 .abel-teach-dot.teach { background-color: transparent; box-shadow: inset 0 0 0 1.5px @abel_accent; }
 .abel-teach-dot.skipped { background-color: transparent; box-shadow: inset 0 0 0 1.5px rgba(255,255,255,0.3); }
-.abel-teach button.abel-teach-step.asking { background-color: alpha(@abel_accent, 0.10); box-shadow: inset 2px 0 0 @abel_accent; }
+.abel-teach button.abel-teach-step.asking { background-color: alpha(@abel_accent, 0.10); }
 .abel-outer .abel-teach button.abel-teach-step.asking label { color: #f2f5f9; }
 .abel-teach-grip { min-width: 7px; }
 .abel-teach-grip:hover { background-color: alpha(@abel_accent, 0.25); }
@@ -775,7 +775,7 @@ fn empty(tell: &Tell) -> gtk::Widget {
     line.set_xalign(0.5);
     line.set_justify(gtk::Justification::Center);
     line.set_halign(gtk::Align::Center);
-    let create = plain_button("Create your first course", Kind::Primary, Some("list-add-symbolic"));
+    let create = plain_button("Create your first course", Kind::Primary, Some("plus"));
     create.add_css_class("lg");
     create.set_halign(gtk::Align::Center);
     create.set_margin_top(8);
@@ -801,7 +801,7 @@ fn list(ws: &Workspace, said: &str, tell: &Tell) -> gtk::Widget {
     let to_map = tell.clone();
     map.connect_clicked(move |_| to_map(Act::Map(true)));
     head.append(&map);
-    let new = plain_button("New course", Kind::Primary, Some("list-add-symbolic"));
+    let new = plain_button("New course", Kind::Primary, Some("plus"));
     let again = tell.clone();
     new.connect_clicked(move |_| again(Act::New));
     head.append(&new);
@@ -864,7 +864,7 @@ fn sidebar(ws: &Workspace, course: &Course, view: &View, tell: &Tell) -> gtk::Bo
     let overview = tell.clone();
     picker.connect_clicked(move |_| overview(Act::Select(None)));
     side.append(&picker);
-    let lesson = run("New lesson", Kind::Secondary, Some("list-add-symbolic"), "/course lesson".to_string(), tell);
+    let lesson = run("New lesson", Kind::Secondary, Some("plus"), "/course lesson".to_string(), tell);
     let practice = run("Practice", Kind::Secondary, None, "/course practice".to_string(), tell);
     let busy = course.lesson.as_ref().is_some_and(|lesson| !lesson.working.is_empty());
     match no_lesson(course) {
@@ -969,11 +969,11 @@ fn sidebar(ws: &Workspace, course: &Course, view: &View, tell: &Tell) -> gtk::Bo
     }
     side.append(&sessions);
     if ws.courses.len() > 1 {
-        let all = run("All courses", Kind::Quiet, Some("go-previous-symbolic"), "/course close".to_string(), tell);
+        let all = run("All courses", Kind::Quiet, Some("left"), "/course close".to_string(), tell);
         all.set_halign(gtk::Align::Start);
         side.append(&all);
     }
-    let new = plain_button("New course", Kind::Quiet, Some("list-add-symbolic"));
+    let new = plain_button("New course", Kind::Quiet, Some("plus"));
     new.set_halign(gtk::Align::Start);
     let again = tell.clone();
     new.connect_clicked(move |_| again(Act::New));
@@ -1148,7 +1148,7 @@ fn overview(ws: &Workspace, course: &Course, view: &View, said: &str, tell: &Tel
     let plans = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     if stage != Next::Wait {
         for (words, folder) in [("Add files", false), ("Add folder", true)] {
-            let add = plain_button(words, Kind::Secondary, Some(if folder { "folder-symbolic" } else { "list-add-symbolic" }));
+            let add = plain_button(words, Kind::Secondary, Some(if folder { "folder" } else { "plus" }));
             let tell = tell.clone();
             add.connect_clicked(move |_| tell(Act::Add { folder }));
             actions.append(&add);
@@ -1157,13 +1157,13 @@ fn overview(ws: &Workspace, course: &Course, view: &View, said: &str, tell: &Tel
             let again = sure_as("Make a new plan", "/course plan", "quiet", tell);
             again.set_tooltip_text(Some("She plans the course again from its goal and material; you accept it or keep this one."));
             plans.append(&again);
-            let out = plain_button("Export the plan", Kind::Quiet, Some("document-save-symbolic"));
+            let out = plain_button("Export the plan", Kind::Quiet, Some("hub"));
             out.set_tooltip_text(Some("Write it as a readable Markdown file and an exact JSON file, into a folder you choose: to read, or to have reviewed elsewhere."));
             let telling = tell.clone();
             out.connect_clicked(move |_| telling(Act::Export));
             plans.append(&out);
         }
-        let read = plain_button("Import a plan", Kind::Quiet, Some("document-open-symbolic"));
+        let read = plain_button("Import a plan", Kind::Quiet, Some("file"));
         read.set_tooltip_text(Some("Read a plan from a JSON file (an exported one, edited). It is checked like a plan of hers and shown for you to accept or discard."));
         let telling = tell.clone();
         read.connect_clicked(move |_| telling(Act::Import));
@@ -1191,7 +1191,7 @@ fn overview(ws: &Workspace, course: &Course, view: &View, said: &str, tell: &Tel
         name.set_hexpand(true);
         top.append(&name);
         top.append(&sure("Discard", "/course discard", tell));
-        top.append(&run("Accept the plan", Kind::Primary, Some("object-select-symbolic"), "/course accept".to_string(), tell));
+        top.append(&run("Accept the plan", Kind::Primary, Some("check"), "/course accept".to_string(), tell));
         card.append(&top);
         card.append(&label(&format!("{} steps, {}", draft.steps.len(), draft.notes), "abel-teach-dim", 90));
         if let Some(diff) = &draft.diff {
@@ -1231,7 +1231,7 @@ fn overview(ws: &Workspace, course: &Course, view: &View, said: &str, tell: &Tel
             if at == 0 {
                 row.add_css_class("first");
             }
-            let icon = gtk::Image::from_icon_name("text-x-generic-symbolic");
+            let icon = crate::icons::icon("file", 16);
             icon.add_css_class("abel-teach-small");
             row.append(&icon);
             let words = gtk::Box::new(gtk::Orientation::Vertical, 1);
@@ -1308,7 +1308,7 @@ fn overview(ws: &Workspace, course: &Course, view: &View, said: &str, tell: &Tel
             setting(&format!("What {} does", course.teacher), "With plans only, the brain on this machine teaches every lesson", what.upcast_ref(), false);
         }
     }
-    let delete = run("Delete this course", Kind::Danger, Some("user-trash-symbolic"), format!("/course delete {}", course.id), tell);
+    let delete = run("Delete this course", Kind::Danger, Some("bin"), format!("/course delete {}", course.id), tell);
     delete.set_halign(gtk::Align::Start);
     delete.set_margin_top(10);
     delete.set_tooltip_text(Some("Asks first. Your own files stay where they are."));
@@ -1393,9 +1393,9 @@ fn plan_row(step: &StepLine, sub: bool, open: Option<bool>, asking: &str, view: 
     title.set_ellipsize(gtk::pango::EllipsizeMode::End);
     face.append(&title);
     if let Some(open) = open {
-        face.append(&gtk::Image::from_icon_name(if open { "pan-down-symbolic" } else { "pan-end-symbolic" }));
+        face.append(&crate::icons::icon(if open { "down" } else { "right" }, 16));
     } else if chosen {
-        face.append(&gtk::Image::from_icon_name("go-next-symbolic"));
+        face.append(&crate::icons::icon("right", 16));
     }
     row.set_child(Some(&face));
     let (tell, key, unit) = (tell.clone(), step.key.clone(), open.is_some());
@@ -1563,7 +1563,7 @@ fn plan(course: &Course, view: &View, tell: &Tell) -> gtk::Box {
     let side = gtk::Box::new(gtk::Orientation::Vertical, 6);
     side.add_css_class("abel-teach-plan");
     side.set_hexpand(false); // its width is its own: the lesson has the rest
-    let fold = plain_button("", Kind::Quiet, Some(if view.plan_folded { "pan-start-symbolic" } else { "pan-end-symbolic" }));
+    let fold = plain_button("", Kind::Quiet, Some(if view.plan_folded { "left" } else { "right" }));
     fold.set_tooltip_text(Some(if view.plan_folded { "Show the plan" } else { "Fold the plan away" }));
     let folding = tell.clone();
     fold.connect_clicked(move |_| folding(Act::FoldPlan));
@@ -1607,7 +1607,7 @@ fn plan(course: &Course, view: &View, tell: &Tell) -> gtk::Box {
     legend.set_valign(gtk::Align::Center);
     legend.set_tooltip_text(Some("Grey: nothing known about it yet. Ring: to be taught. Filled: known. Pale: taken as known. Filled with a halo: checked in a lesson. Amber: to repair. White: being taught. The marked row is the step the open session is about."));
     head.append(&legend);
-    let shape = plain_button("", Kind::Quiet, Some(if view.plan_map { "view-list-symbolic" } else { "view-grid-symbolic" }));
+    let shape = plain_button("", Kind::Quiet, Some(if view.plan_map { "log" } else { "app" }));
     shape.set_tooltip_text(Some(if view.plan_map { "Show the plan as a list" } else { "Show the plan as a small map" }));
     let shaping = tell.clone();
     shape.connect_clicked(move |_| shaping(Act::PlanMap));
@@ -1815,7 +1815,7 @@ impl Dialog {
         drop.set_margin_top(4);
         let hint = gtk::Box::new(gtk::Orientation::Horizontal, 10);
         hint.set_halign(gtk::Align::Center);
-        hint.append(&gtk::Image::from_icon_name("folder-symbolic"));
+        hint.append(&crate::icons::icon("folder", 16));
         hint.append(&named("Drop files or folders here", "abel-dialog-note"));
         drop.append(&hint);
         let adding = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -1953,7 +1953,7 @@ impl Dialog {
             name.set_hexpand(true);
             name.set_ellipsize(gtk::pango::EllipsizeMode::Start);
             row.append(&name);
-            let out = plain_button("", Kind::Danger, Some("window-close-symbolic"));
+            let out = plain_button("", Kind::Danger, Some("close"));
             out.set_tooltip_text(Some("Leave it out"));
             let (held, listed) = (self.paths.clone(), row.downgrade());
             out.connect_clicked(move |_| {

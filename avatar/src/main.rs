@@ -27,7 +27,9 @@ mod desk_link;
 mod desk_list;
 mod figures;
 mod hypr;
+mod icons;
 mod listen;
+mod menu;
 mod meter;
 mod orb;
 mod overlay;
@@ -181,7 +183,7 @@ impl Abel {
 
         let abel = Rc::new_cyclic(|me: &std::rc::Weak<Abel>| {
             let weak = me.clone();
-            let window_of_hers = app_window::AppWindow::new(app, chat.clone(), &inside, &remembered, move |told| {
+            let window_of_hers = app_window::AppWindow::new(app, chat.clone(), &inside, small.widget(), &remembered, move |told| {
                 if let Some(abel) = weak.upgrade() {
                     abel.app_told(told);
                 }

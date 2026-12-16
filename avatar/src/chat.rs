@@ -67,7 +67,8 @@ window.abel-chat { background: none; }
 .abel-panel { padding: 8px 12px 12px 12px; }
 .abel-panel.abel-paper { padding: 4px 28px 16px 28px; }
 .abel-app .abel-panel.abel-talk { padding: 4px 12px 12px 12px; }
-.abel-outer label.abel-state { color: #b4bac6; font-size: 12.5px; }
+.abel-crown { padding: 12px 12px 8px 12px; background-image: radial-gradient(ellipse 120px 110px at 50% 84px, alpha(@abel_accent, 0.075), alpha(@abel_accent, 0)); }
+.abel-outer label.abel-state { color: #eceff4; font-size: 14px; }
 .abel-outer label.abel-state.busy { color: @abel_accent; }
 .abel-outer label.abel-state.trouble { color: #ff9d95; }
 .abel-outer label.abel-state.asking { color: #f0bd6a; }
@@ -75,12 +76,12 @@ window.abel-chat { background: none; }
 .abel-palette { background-color: #10131a; border-radius: 16px; box-shadow: 0 0 0 1px alpha(@abel_accent, 0.25), 0 0 60px -10px alpha(@abel_accent, 0.35), 0 30px 80px rgba(0,0,0,0.8); margin-top: 130px; padding-bottom: 6px; }
 .abel-palette entry { background: none; border: none; box-shadow: inset 0 -1px 0 rgba(255,255,255,0.05); outline: none; border-radius: 0; color: #eceff4; font-size: 16px; padding: 15px 18px; min-height: 0; }
 .abel-palette .abel-place { padding: 8px 18px; }
-.abel-palette .abel-place.on { background-color: alpha(@abel_accent, 0.08); box-shadow: inset 2px 0 0 @abel_accent; }
+.abel-palette .abel-place.on { background-color: alpha(@abel_accent, 0.08); }
 .abel-palette label.abel-place-name { color: #b4bac6; font-size: 14px; }
 .abel-palette .abel-place.on label.abel-place-name { color: #eceff4; }
 .abel-palette label.abel-place-where { color: #808897; font-size: 12px; }
 .abel-palette label.abel-place-none { color: #808897; font-size: 13px; padding: 12px 18px; }
-.abel-field.found { background-color: alpha(@abel_accent, 0.07); box-shadow: inset 2px 0 0 @abel_accent; }
+.abel-field.found { background-color: alpha(@abel_accent, 0.09); }
 .abel-studio { box-shadow: inset 1px 0 0 rgba(255,255,255,0.045); padding: 12px 14px 14px 14px; }
 .abel-outer label.abel-readout { color: #7d8594; font-size: 12px; }
 .abel-outer label.abel-readout.value { color: #eceff4; }
@@ -119,7 +120,7 @@ window.abel-chat { background: none; }
 .abel-quick { padding: 0 10px 0 10px; }
 .abel-quick button { background: none; border: none; box-shadow: none; color: #808897; font-size: 12px; padding: 0 6px; min-height: 28px; }
 .abel-quick button:hover { color: #b4bac6; }
-.abel-notice { background-color: #0d1015; box-shadow: inset 2px 0 0 @abel_accent; border-radius: 4px 12px 12px 4px; padding: 8px 13px; }
+.abel-notice { background-color: alpha(@abel_accent, 0.07); border-radius: 12px; padding: 8px 13px; }
 .abel-notice .key { color: @abel_accent; font-size: 0.82em; }
 .abel-confirm { background-color: #0d1015; box-shadow: inset 0 0 0 1px alpha(@abel_accent, 0.45), 0 0 26px alpha(@abel_accent, 0.10); border-radius: 14px; padding: 12px 15px; }
 .abel-confirm.cloud { box-shadow: inset 0 0 0 1px alpha(#e9b866, 0.6), 0 0 26px alpha(#e9b866, 0.10); }
@@ -129,7 +130,7 @@ window.abel-chat { background: none; }
 .abel-confirm button.yes { background-color: @abel_accent; color: #05100b; font-weight: 600; }
 .abel-confirm button:hover { background-color: rgba(255,255,255,0.11); }
 .abel-confirm button.yes:hover { background-color: @abel_accent; box-shadow: 0 0 16px alpha(@abel_accent, 0.5); }
-.abel-waiting { padding: 3px 10px; box-shadow: inset 2px 0 0 @abel_accent; margin: 2px 0; }
+.abel-waiting { padding: 3px 10px; margin: 2px 0; }
 .abel-suggest, .abel-picker { background-color: #10131a; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.06); border-radius: 12px; padding: 4px; }
 .abel-suggest button { background: none; border: none; box-shadow: none; padding: 4px 9px; border-radius: 8px; min-height: 0; }
 .abel-suggest button.chosen, .abel-suggest button:hover { background-color: alpha(@abel_accent, 0.12); }
@@ -137,7 +138,7 @@ window.abel-chat { background: none; }
 .abel-panel .abel-picker label.abel-picker-head { color: @abel_accent; font-size: 11.5px; font-weight: 600; padding: 3px 9px; }
 .abel-picker .note { color: #7d8594; font-size: 11.5px; padding: 0 9px 2px 9px; }
 .abel-picker button { border-radius: 8px; }
-.abel-picker button.chosen, .abel-picker button.chosen:hover { background-color: alpha(@abel_accent, 0.12); box-shadow: inset 2px 0 0 @abel_accent; }
+.abel-picker button.chosen, .abel-picker button.chosen:hover { background-color: alpha(@abel_accent, 0.12); }
 .abel-picker button:hover { background-color: rgba(255,255,255,0.05); }
 .abel-panel entry { background-color: #12151b; color: #eceff4; border: none; border-radius: 12px; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.06); min-height: 34px; padding: 0 10px; outline: none; }
 .abel-panel entry:focus-within { box-shadow: inset 0 0 0 1px alpha(@abel_accent, 0.5); }
@@ -440,6 +441,8 @@ pub struct Chat {
     input_at: Cell<Option<usize>>,
     body: RefCell<Option<BodyHandler>>,
     studio: gtk::Box,
+    /// The list of a page that has one (the brains), at its left.
+    index: gtk::ScrolledWindow,
     /// The settings of the page beside it, in the drawer in place of the readouts while they are
     /// open (the direct chat's sampling). Only what the core's page says is for the drawer.
     side: gtk::ScrolledWindow,
@@ -625,8 +628,7 @@ impl Chat {
         chip.set_visible(false);
         let chip_below = gtk::Label::new(None);
         chip_below.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        chip_below.set_xalign(0.0);
-        chip_below.set_max_width_chars(20);
+        chip_below.set_max_width_chars(28);
         chip_below.add_css_class("abel-brain");
         let meter = gtk::Label::new(None);
         meter.add_css_class("abel-meter");
@@ -736,7 +738,8 @@ impl Chat {
         // The entry line: one rounded bar that holds the attach button, the line itself, a reminder
         // of the commands while it is empty, and the button that sends.
         let footer = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        let plus = gtk::Button::with_label("+");
+        let plus = gtk::Button::new();
+        plus.set_child(Some(&crate::icons::icon("plus", 16)));
         plus.add_css_class("abel-plus");
         plus.set_focus_on_click(false);
         plus.set_valign(gtk::Align::Center);
@@ -750,7 +753,8 @@ impl Chat {
         what.add_css_class("abel-key-what");
         slash.append(&key);
         slash.append(&what);
-        let send = gtk::Button::with_label("↑");
+        let send = gtk::Button::new();
+        send.set_child(Some(&crate::icons::icon("send", 18)));
         send.add_css_class("abel-send");
         send.set_focus_on_click(false);
         send.set_valign(gtk::Align::Center);
@@ -775,30 +779,29 @@ impl Chat {
         sheet.set_hexpand(true);
         let tabs = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         tabs.add_css_class("abel-tabs");
-        tabs.set_halign(gtk::Align::Center);
-        tabs.set_visible(false);
+        tabs.set_spacing(2);
         for tab in Tab::ALL {
-            let button = gtk::Button::with_label(tab.title());
-            button.set_focus_on_click(false);
+            let button = crate::desk_list::dressed(tab.icon(), tab.title(), tab.title());
+            button.set_valign(gtk::Align::Center);
+            button.set_visible(pages::Section::Chat.tabs().contains(&tab));
+            if tab == Tab::Chat {
+                button.add_css_class("on");
+            }
             tabs.append(&button);
         }
-        // At the top of the window's list: she herself, and beside her what she is doing, in words.
+        // At the top of the window's list: she herself, and under her what she is doing, in words.
         let stage = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let state = gtk::Label::new(Some(Mood::Idle.words()));
-        state.set_xalign(0.0);
         state.set_wrap(true);
-        state.set_max_width_chars(20);
+        state.set_justify(gtk::Justification::Center);
+        state.set_max_width_chars(28);
         state.add_css_class("abel-state");
-        let words = gtk::Box::new(gtk::Orientation::Vertical, 1);
-        words.set_valign(gtk::Align::Center);
-        words.set_hexpand(true);
-        words.append(&state);
-        words.append(&chip_below);
-        let she = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-        she.append(&stage);
-        she.append(&words);
-        let crown = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        crown.append(&she);
+        let crown = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        crown.add_css_class("abel-crown");
+        stage.set_halign(gtk::Align::Center);
+        crown.append(&stage);
+        crown.append(&state);
+        crown.append(&chip_below);
         let fold_to: Rc<RefCell<std::rc::Weak<Chat>>> = Rc::new(RefCell::new(std::rc::Weak::new()));
         let told = fold_to.clone();
         let rings = crate::rings::Rings::new(move |folded| {
@@ -807,11 +810,11 @@ impl Chat {
             }
         });
         crown.append(&rings.root);
-        sheet.append(&tabs);
         let filter = gtk::Entry::new();
         filter.add_css_class("abel-filter");
         filter.set_icon_from_icon_name(gtk::EntryIconPosition::Primary, Some("system-search-symbolic"));
         filter.set_visible(false);
+        filter.set_margin_top(22);
         let page = gtk::ScrolledWindow::new();
         page.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
         page.set_vexpand(true);
@@ -871,6 +874,13 @@ impl Chat {
         studio.append(&side);
         studio.set_visible(false);
         let paper = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        let index = gtk::ScrolledWindow::new();
+        index.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        index.set_hexpand(false); // its rows fill it, it does not fill the window
+        index.set_size_request(page_view::INDEX - 24, -1); // its padding is added to this
+        index.add_css_class("abel-index");
+        index.set_visible(false);
+        paper.append(&index);
         paper.append(&sheet);
         paper.append(&studio);
         let (box_seat, window_seat) = (gtk::Box::new(gtk::Orientation::Vertical, 0), gtk::Box::new(gtk::Orientation::Vertical, 0));
@@ -997,6 +1007,7 @@ impl Chat {
             input_at: Cell::new(None),
             body: RefCell::new(None),
             studio,
+            index,
             side,
             side_open: Cell::new(false),
             stage,
@@ -1326,6 +1337,30 @@ impl Chat {
         &self.window_seat
     }
 
+    /// The pages of the section that is up: they stand in the window's bar.
+    pub fn tabs(&self) -> &gtk::Box {
+        &self.tabs
+    }
+
+    /// Is there anything in the conversation?
+    pub fn has_talk(&self) -> bool {
+        self.log.first_child().is_some()
+    }
+
+    /// A new conversation, as `/reset` starts one.
+    pub fn start_anew(&self) {
+        self.typed("/reset");
+    }
+
+    /// Something to ask her about, put in the line for the owner to finish and to send.
+    pub fn ask_about(&self, text: &str) {
+        let before = self.entry.text();
+        let start = if before.trim().is_empty() { "What does this mean?" } else { before.trim_end() };
+        self.entry.set_text(&format!("{start} {}", text.trim()));
+        self.tell_body(Body::Talk(true));
+        self.entry.set_position(-1);
+    }
+
     pub fn paper(&self) -> &gtk::Box {
         &self.paper
     }
@@ -1524,12 +1559,11 @@ impl Chat {
         let changed = self.tab.replace(tab) != tab;
         // The pages of a section stand over it when it has several. (The sections are in the window's list.)
         let section = pages::Section::of(tab);
-        self.tabs.set_visible(section.tabs().len() > 1);
         let mut button = self.tabs.first_child();
         for one in Tab::ALL {
             let Some(widget) = button else { break };
             widget.set_visible(section.tabs().contains(&one));
-            if one == tab { widget.add_css_class("shown") } else { widget.remove_css_class("shown") }
+            if one == tab { widget.add_css_class("on") } else { widget.remove_css_class("on") }
             button = widget.next_sibling();
         }
         let on_page = tab != Tab::Chat;
@@ -1551,13 +1585,15 @@ impl Chat {
         }
         if !on_page {
             self.page.set_child(gtk::Widget::NONE); // a page left is dropped
+            self.show_index(None);
             self.sync_meter();
             return;
         }
         if changed {
             crate::meter::forget();
             self.sync_meter();
-            self.show_side(None); // a page's drawer goes with the page
+            self.show_side(None); // a page's drawer goes with the page, and so does its list
+            self.show_index(None);
             self.side_open.set(false);
             self.page_said.replace(String::new());
             self.saved.take(); // the saved line and its Undo belong to the page they were made on
@@ -1628,8 +1664,10 @@ impl Chat {
         });
         self.watch_server();
         let at = self.page.vadjustment().value(); // the place the user had scrolled to is kept
+        let chosen = pages::chosen_card(self.card_chosen.borrow().get(page).map(String::as_str), blocks);
+        let apart = self.show_index(page_view::index(blocks, &chosen, &tell));
         let column = pages::one_column(self.tab.get()) || self.panel_width() < panel::TILES;
-        let chars = if column { chars_for((page_view::COLUMN + 44).min(self.panel_width() - 2 * panel::PAD + 44)) } else { chars_for(self.panel_width() - 2 * panel::PAD) - 8 };
+        let chars = if column { chars_for((page_view::COLUMN + 44).min(self.panel_width() - 2 * panel::PAD + 44)) } else { chars_for(self.panel_width() - 2 * panel::PAD + 44) };
         let (tab, opened) = (self.tab.get().name(), self.opened.borrow());
         let open = |title: &str| opened.contains(&format!("{tab}/{title}"));
         // What the user had typed into other fields and not applied stays when the same page is drawn again.
@@ -1641,9 +1679,8 @@ impl Chat {
 
             }
         };
-        let chosen = pages::chosen_card(self.card_chosen.borrow().get(page).map(String::as_str), blocks);
         crate::meter::forget(); // the page is drawn anew: a meter on it says so itself
-        let built = page_view::build(blocks, &chosen, &own, &self.page_said.borrow(), self.saved.borrow().is_some(), self.side_open.get(), column, chars, &open, &tell);
+        let built = page_view::build(blocks, &chosen, &own, &self.page_said.borrow(), self.saved.borrow().is_some(), self.side_open.get(), column, apart, chars, &open, &tell);
         // The server page is looked at again every few seconds: when it has the shape it had, only
         // its texts and pictures change, so nothing flashes.
         // The hub's page arrives about once a second while a download runs. Only its first block (how
@@ -1697,11 +1734,6 @@ impl Chat {
                 self.typed(&line);
                 self.from_page.set(false);
                 self.refresh_page(); // her own commands (do not disturb) answer nothing: look again
-            }
-            page_view::Act::Fill(start) => {
-                self.entry.set_text(&start);
-                self.tell_body(Body::Talk(true));
-                self.entry.set_position(-1);
             }
             page_view::Act::Set { field, value } => self.change(field, value),
             page_view::Act::Undo => {
@@ -1775,7 +1807,18 @@ impl Chat {
 
     /// How wide a page is, beside its drawer.
     fn panel_width(&self) -> i32 {
-        self.paper_width.get() - if self.studio.is_visible() { panel::SIDE_WIDTH } else { 0 }
+        self.paper_width.get() - if self.studio.is_visible() { panel::SIDE_WIDTH } else { 0 } - if self.index.is_visible() { page_view::INDEX } else { 0 }
+    }
+
+    /// The list beside the page, when it has one and there is room. True: it is shown there.
+    fn show_index(&self, content: Option<gtk::Box>) -> bool {
+        let content = content.filter(|_| self.paper_width.get() >= page_view::INDEX_FROM);
+        let at = self.index.vadjustment().value();
+        self.index.set_child(content.as_ref());
+        self.index.set_visible(content.is_some());
+        let place = self.index.vadjustment();
+        glib::idle_add_local_once(move || place.set_value(at));
+        content.is_some()
     }
 
     /// The core answered the change that was sent: it went through or it did not. The next one goes.

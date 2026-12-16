@@ -46,7 +46,7 @@ pub fn key(app: App) -> Key {
 }
 
 /// The list's width, and the conversation's beside the rest.
-pub const LIST: i32 = 248;
+pub const LIST: i32 = 264;
 pub const CHAT: i32 = 340;
 /// Under this only one thing is shown at a time; up to `ROOMY` the conversation is folded until asked for.
 pub const NARROW: i32 = 760;
