@@ -1,0 +1,250 @@
+import base64
+import json
+import time
+
+import pytest
+from conftest import wait_for
+from fakes import calls, text
+from test_ipc import Client, home, policy, start  # noqa: F401
+
+from abel_core.audit import AuditLog
+from abel_core.desk import Desk
+from abel_core.desk_store import DeskStore
+
+
+@pytest.fixture
+def desk(tmp_path, tmux):
+    (tmp_path / "lab").mkdir()
+    return Desk(DeskStore(tmp_path / "desk.db"), tmux, AuditLog(tmp_path / "audit.jsonl"), shell="/bin/sh")
+
+
+class Second(Client):
+    """A connection beside the avatar's."""
+
+    def ask(self, **message) -> dict:
+        self.send(message)
+        return self.read()
+
+
+@pytest.fixture
+def up(start, desk, tmp_path):  # noqa: F811
+    """A core with a desk, its avatar connected, and a desk line."""
+
+    def _up(*script, **kw):
+        server, agent, path = start(*script, desk=desk, notify_path=tmp_path / "notify.sock", **kw)
+        her = Client(path)
+        her.until("hello")
+        return server, path, her, Second(path)
+
+    return _up
+
+
+def typed(words: str) -> dict:
+    return {"in": base64.b64encode(words.encode()).decode()}
+
+
+def read_until(stream, needle: bytes) -> bytes:
+    got = b""
+    while needle not in got:
+        message = stream.read()
+        assert message is not None and "end" not in message, got[-300:]
+        got += base64.b64decode(message.get("out", ""))
+    return got
+
+
+def open_stream(path, name):
+    stream = Second(path)
+    stream.send({"type": "terminal_stream", "terminal": name, "columns": 80, "rows": 24})
+    return stream
+
+
+def shell(line, tmp_path) -> str:
+    project = line.ask(type="project_new", folder=str(tmp_path / "lab"), name="")["projects"][0]["id"]
+    return line.ask(type="terminal_new", project=project, kind="shell", title="", command="")["new"]
+
+
+def test_a_shell_from_start_to_close(up, tmp_path):
+    _, path, _, line = up()
+    assert line.ask(type="desk_get") == {"type": "desk", "away": False, "projects": [], "found": []}
+    name = shell(line, tmp_path)
+    stream = open_stream(path, name)
+    stream.send(typed("echo W''ORD\r"))
+    read_until(stream, b"WORD")
+    row = line.ask(type="terminal_rename", terminal=name, title="box")["projects"][0]["terminals"][0]
+    assert (row["id"], row["title"]) == (name, "box")
+    assert line.ask(type="terminal_close", terminal=name, sure=True)["projects"][0]["terminals"] == []
+    while (message := stream.read()) and "end" not in message:
+        pass
+    assert message == {"end": None} and stream.read() is None
+    assert line.ask(type="project_forget", project=1)["projects"] == []
+
+
+def test_the_desk_answers_while_she_thinks_and_while_a_card_is_open(up, tmp_path):
+    _, path, her, line = up(calls(("add_note", {"text": "dentist on Monday"})), text("Saved."))
+    name = shell(line, tmp_path)
+    stream = open_stream(path, name)
+    stream.send(typed("seq 99999999\r"))  # and a flood beside it
+    her.send({"type": "user_message", "text": "note: dentist on Monday"})
+    card = her.until("confirm_request")
+    assert line.ask(type="desk_get")["projects"][0]["terminals"][0]["id"] == name
+    her.send({"type": "confirm_response", "id": card["id"], "approved": True})
+    assert her.until("assistant_message")["text"] == "Saved."
+
+
+def test_a_second_avatar_is_still_told_busy(up):
+    _, path, *_ = up()
+    for first in (None, {"type": "user_message", "text": "hi"}, b"\xff", {"type": "watch", "on": True}):
+        second = Second(path)
+        if first is not None:
+            second.send(first)
+        assert second.read() == {"type": "error", "code": "busy", "message": "Another avatar is already connected."}
+        assert second.read() is None
+
+
+def test_no_stream_and_no_desk_without_an_avatar(start, desk):  # noqa: F811
+    _, _, path = start(desk=desk)
+    alone = Client(path)
+    alone.until("hello")
+    for message in ({"type": "terminal_stream", "terminal": "t1", "columns": 80, "rows": 24}, {"type": "desk_get"}, {"type": "project_new", "folder": "/tmp", "name": ""}):
+        alone.send(message)
+        assert alone.until("error")["code"] == "bad_message"
+    assert desk.store.projects() == []
+
+
+def test_the_avatar_leaving_ends_the_rest_and_not_the_shells(up, desk, tmp_path):
+    _, path, her, line = up()
+    name = shell(line, tmp_path)
+    stream = open_stream(path, name)
+    read_until(stream, b"$")
+    her.close()
+    assert line.read() is None
+    while stream.read() is not None:
+        pass
+    assert desk.view()["projects"][0]["terminals"][0]["ended"] is None
+    wait_for(lambda: not desk._streams)
+    again = Client(path)  # and she may come back
+    again.until("hello")
+
+
+def test_watching_sends_only_what_changed(up, tmp_path, monkeypatch):
+    from abel_core import desk_line
+
+    monkeypatch.setattr(desk_line, "WATCH_EVERY_S", 0.05)
+    _, path, _, line = up()
+    name = shell(line, tmp_path)
+    assert line.ask(type="desk_watch", on=True)["type"] == "desk"
+    stream = open_stream(path, name)
+    read_until(stream, b"$")
+    time.sleep(0.3)
+    stream.send(typed("sleep 30\r"))
+    states = []
+    while not states or states[-1] != ("running", "sleep"):
+        row = line.read()["projects"][0]["terminals"][0]
+        states.append((row["state"], row["program"]))
+    assert len(states) == len([s for n, s in enumerate(states) if n == 0 or states[n - 1] != s])  # each one something new
+    line.sock.settimeout(0.5)
+    with pytest.raises(TimeoutError):
+        line.read()
+
+
+def test_watching_stops(up, tmp_path, monkeypatch, desk):
+    from abel_core import desk_line
+
+    monkeypatch.setattr(desk_line, "WATCH_EVERY_S", 0.05)
+    _, _, _, line = up()
+    line.ask(type="desk_watch", on=True)
+    line.ask(type="desk_watch", on=False)
+    looked = []
+    monkeypatch.setattr(desk, "view", lambda: looked.append(1) or {})
+    time.sleep(0.3)
+    assert looked == []
+
+
+@pytest.mark.parametrize("message, code", [
+    ({"type": "project_new", "folder": "/no/such/folder", "name": ""}, "bad_folder"),
+    ({"type": "project_forget", "project": 9}, "not_found"),
+    ({"type": "terminal_again", "terminal": "t9"}, "not_found"),
+    ({"type": "terminal_new", "project": 9, "kind": "shell", "title": "", "command": ""}, "not_found"),
+    ({"type": "terminal_new", "project": 1, "kind": "agent", "title": "", "command": ""}, "bad_message"),
+    ({"type": "terminal_new", "project": True, "kind": "shell", "title": "", "command": ""}, "bad_message"),
+    ({"type": "terminal_close", "terminal": "t1", "sure": "yes"}, "bad_message"),
+    ({"type": "desk_get", "more": 1}, "bad_message"),
+    ({"type": "user_message", "text": "hi"}, "bad_message"),
+    (b"x", "bad_message"),
+])  # fmt: skip
+def test_an_error_says_what_and_the_line_goes_on(up, message, code):
+    _, _, _, line = up()
+    assert line.ask(type="desk_get")["type"] == "desk"
+    line.send(message)
+    answer = line.read()
+    assert (answer["type"], answer["code"]) == ("error", code) and answer["message"]
+    if isinstance(message, dict) and code == "not_found":
+        assert {k: message[k] for k in ("terminal", "project") if k in message}.items() <= answer.items()
+    assert line.ask(type="desk_get")["type"] == "desk"
+
+
+@pytest.mark.parametrize("bad", ["7", "t0", "t7;kill-server", "=t7", "t7\n", "", 7, "t" + "9" * 10])
+def test_a_terminal_is_named_exactly(up, bad):
+    _, path, _, line = up()
+    line.ask(type="desk_get")
+    assert line.ask(type="terminal_close", terminal=bad, sure=True)["code"] == "bad_message"
+    stream = open_stream(path, bad)
+    assert stream.read()["code"] == "busy"
+
+
+def test_a_stream_of_what_is_not_there(up):
+    _, path, *_ = up()
+    answer = open_stream(path, "t5").read()
+    assert (answer["code"], answer["terminal"]) == ("not_found", "t5")
+
+
+def test_a_core_without_a_desk_says_so(start):  # noqa: F811
+    _, _, path = start()
+    her = Client(path)
+    her.until("hello")
+    assert Second(path).ask(type="desk_get")["code"] == "unavailable"
+
+
+# --- the notice socket --------------------------------------------------------------------------
+
+
+def test_term_starts_a_shell_and_says_how_to_attach(up, desk, tmp_path):
+    up()
+    answer = Second(tmp_path / "notify.sock").ask(type="term", folder=str(tmp_path / "lab"))
+    assert answer == {"type": "term_ready", "terminal": "t1", "attach": desk.attach_argv("t1")}
+    assert Second(tmp_path / "notify.sock").ask(type="term", folder="/no/such")["code"] == "bad_folder"
+
+
+def test_term_needs_no_avatar_and_is_limited(start, desk, tmp_path):  # noqa: F811
+    start(desk=desk, notify_path=tmp_path / "notify.sock")
+    codes = [Second(tmp_path / "notify.sock").ask(type="term", folder="/no/such")["code"] for _ in range(11)]
+    assert codes == ["bad_folder"] * 10 + ["too_many"]
+
+
+@pytest.mark.parametrize("message", [
+    {"type": "terminal_new", "project": 1, "kind": "shell", "title": "", "command": "x"}, {"type": "desk_get"},
+    {"type": "terminal_stream", "terminal": "t1", "columns": 80, "rows": 24}, {"type": "term", "folder": "/tmp", "command": "x"},
+])  # fmt: skip
+def test_the_notice_socket_takes_term_and_none_of_the_others(up, desk, tmp_path, message):
+    up()
+    assert Second(tmp_path / "notify.sock").ask(**message)["code"] == "bad_message"
+    assert desk.store.projects() == []
+
+
+def test_term_is_not_for_the_avatars_line(up, desk):
+    _, _, her, _ = up()
+    her.send({"type": "term", "folder": "/tmp"})
+    assert her.until("error")["code"] == "bad_message" and desk.store.projects() == []
+
+
+# --- no model ------------------------------------------------------------------------------------
+
+
+def test_no_model_can_reach_the_desk(policy):  # noqa: F811
+    from abel_core import commands
+    from abel_core.agent import build_registry
+
+    registry = build_registry(policy, assistant=True)
+    assert "tmux" not in json.dumps(registry.schemas()).lower()
+    names = [*registry.names(), *(name for name, _, _ in commands.COMMANDS)]
+    assert names and not [name for name in names if any(word in name for word in ("term", "desk", "shell", "project"))]

@@ -36,17 +36,20 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from abel_core import attachments, commands, direct, keys, pages, persona, settings, speech
+from abel_core import attachments, commands, desk_line, direct, keys, pages, persona, settings, speech
 from abel_core import menus as command_menus
 from abel_core.brains import AGENT_KINDS
 from abel_core.agent import Agent, AgentReply
 from abel_core.confirm import DenyAll
+from abel_core.desk import Desk
+from abel_core.desk_store import DeskError
 from abel_core.sessions import Sessions
+from abel_core.terminal_stream import Line
 from abel_core.tools.base import ConfirmRequest, PermissionLevel
 from abel_core.text import sanitize
 from abel_core.tools import system as system_tools
 
-PROTOCOL = 17
+PROTOCOL = 18
 MAX_TYPED_CHARS = 200  # how much typed text a suggestion request may carry
 CONTEXT_SIZE_TTL_S = 30.0
 MAX_LINE_BYTES = 64 * 1024
@@ -65,6 +68,9 @@ MAX_HEARD_CHARS = 1000
 VOICE_EVENTS_PER_MINUTE = 60
 SESSION_EVENTS_PER_MINUTE = 120
 PANEL_EVENTS_PER_MINUTE = 30
+TERMS_PER_MINUTE = 10
+FIRST_LINE_S = 1.0  # a connection beside the avatar's says at once what it is for
+MAX_BESIDE = 8  # such connections: the desk's, and one for each terminal that is shown
 STATUS_EVERY_S = 2.0  # how often a watching panel is told the brain, the model and the GPU memory
 STATUS_MODEL_TTL_S = 10.0  # the model server is asked which model is loaded at most this often
 LEVELS_AT_MOST_S = {"talk": 45.0, "meter": 330.0}  # a line of levels is dropped after this long, whoever sends it
@@ -359,6 +365,13 @@ class _Overlay(_Strict):
     action: Literal["toggle", "show", "hide", "chat"]
 
 
+class _Term(_Strict):
+    """``abel term``: a shell in this folder. It takes no command: whoever may send this can run programs anyway."""
+
+    type: Literal["term"]
+    folder: str = Field(max_length=4096)
+
+
 class _AttachPart(_Strict):
     """One part of an image the user pasted into the chat (see attachments.py)."""
 
@@ -396,7 +409,7 @@ class _Watch(_Strict):
 
 
 _INCOMING = {"user_message": _UserMessage, "confirm_response": _ConfirmResponse, "reset": _Reset, "command": _Command,
-             "complete": _Complete, "notify": _Notify, "voice": _Voice, "session": _SessionEvent,
+             "complete": _Complete, "notify": _Notify, "voice": _Voice, "session": _SessionEvent, "term": _Term,
              "settings_get": _SettingsGet, "settings_set": _SettingsSet, "key_set": _KeySet,
              "panel": _Panel, "watch": _Watch, "page_get": _PageGet, "attach_part": _AttachPart, "overlay": _Overlay,
              "direct_message": _Direct, "quick_get": _QuickGet, "voice_levels": _Levels, "meter": _Meter,
@@ -455,6 +468,10 @@ class _Link:
         if len(line) > MAX_LINE_BYTES:
             raise _TooLong
         return line
+
+    def handed_over(self) -> Line:
+        """The same connection for the desk or a terminal, with what was read of it already. This one is not used after it."""
+        return Line(self._sock, self._buffer)
 
     def send(self, message: dict[str, Any]) -> None:
         data = (json.dumps(message, ensure_ascii=False) + "\n").encode("utf-8")
@@ -538,7 +555,11 @@ class IpcServer:
         files: settings.Files | None = None,
         rebuild: Callable[[], Agent] | None = None,
         status: Callable[[], dict] | None = None,
+        desk: Desk | None = None,
     ) -> None:
+        self.desk = desk  # the owner's projects and terminals; None: this core has none
+        self._beside: set[socket.socket] = set()  # the connections beside the avatar's
+        self._term_times: list[float] = []
         # Where the readouts of a watching panel come from (tests give their own).
         self._status_source = status if status is not None else self._look
         self._watch: threading.Event | None = None  # set to end the readouts that are being sent
@@ -674,6 +695,9 @@ class IpcServer:
             if isinstance(message, (_Panel, _Overlay)):
                 link.send(self._panel_event(message))
                 return
+            if isinstance(message, _Term):
+                link.send(self._term(message))
+                return
             text = clean_notice(message.text) if isinstance(message, _Notify) else ""
             if not text:
                 link.send(_error("bad_message", "That is not a notice I can show."))
@@ -741,7 +765,7 @@ class IpcServer:
                 return  # another user: not a word
             link = _Link(conn)
             if not self._active.acquire(blocking=False):
-                link.send(_error("busy", "Another avatar is already connected."))
+                self._second(conn, link)
                 return
             try:
                 self._current = conn
@@ -757,7 +781,14 @@ class IpcServer:
                 self._hub_tells(None)
                 self._course_tells(None)
                 self._current = None
-                self._avatar = None
+                with self._notice_lock:
+                    self._avatar = None
+                    beside = list(self._beside)
+                for other in beside:  # what was opened beside her ends with her; the terminals go on
+                    try:
+                        other.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
                 self._watching(link, False)  # nobody is looking at the readouts any more
                 self._meter(False)  # nor at the microphone's meter
                 try:
@@ -765,6 +796,53 @@ class IpcServer:
                 except Exception:  # an unwritable audit log must not keep the lock held
                     pass
                 self._active.release()
+
+    def _second(self, conn: socket.socket, link: _Link) -> None:
+        """A connection beside the avatar's: the desk, or one terminal. Its first line says which; any
+        other, or none, is a second avatar."""
+        try:
+            first = link.read_line(FIRST_LINE_S)
+        except (TimeoutError, _TooLong):
+            first = None
+        asked = desk_line.parse(first) if first is not None else None
+        with self._notice_lock:
+            room = asked is not None and self._avatar is not None and len(self._beside) < MAX_BESIDE
+            if room:
+                self._beside.add(conn)
+        if not room:
+            link.send(_error("busy", "Another avatar is already connected."))
+            return
+        try:
+            line = link.handed_over()
+            if self.desk is None:
+                line.send(desk_line.error("unavailable", "This core has no terminals.", asked))
+            elif isinstance(asked, desk_line.StreamOpen):
+                desk_line.show(self.desk, line, asked)
+            else:
+                desk_line.DeskLine(self.desk, line).run(asked)
+        except OSError:
+            pass  # it has gone
+        finally:
+            with self._notice_lock:
+                self._beside.discard(conn)
+
+    def _term(self, message: _Term) -> dict[str, Any]:
+        """``abel term``: start a shell there and say how to attach to it."""
+        if self.desk is None:
+            return _error("unavailable", "This core has no terminals.")
+        now = time.monotonic()
+        with self._notice_lock:
+            self._term_times = [t for t in self._term_times if now - t < 60.0]
+            if len(self._term_times) >= TERMS_PER_MINUTE:
+                return _error("too_many", "Too many terminals in a minute: this one was not started.")
+            self._term_times.append(now)
+        try:
+            name = self.desk.terminal_in(message.folder).name
+        except DeskError as exc:
+            return _error(exc.code, str(exc))
+        except Exception:  # noqa: BLE001  (an unwritable log, say)
+            return _error("failed", "That did not work: see the core's log.")
+        return {"type": "term_ready", "terminal": name, "attach": self.desk.attach_argv(name)}
 
     def _converse(self, link: _Link) -> None:
         link.send({
@@ -783,7 +861,7 @@ class IpcServer:
             if line is None:
                 return
             message = _parse(line)
-            if message is None or isinstance(message, (_Notify, _Voice, _SessionEvent, _Levels)):  # those have a socket of their own
+            if message is None or isinstance(message, (_Notify, _Voice, _SessionEvent, _Levels, _Term)):  # those have a socket of their own
                 link.send(_error("bad_message", "That message is not valid."))
             elif isinstance(message, _ConfirmResponse):
                 link.send(_error("nothing_to_confirm", "There is no open confirmation."))

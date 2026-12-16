@@ -1,0 +1,192 @@
+"""The desk over a connection of its own, beside the avatar's conversation.
+
+The conversation's connection is not read while a question is answered or a card is open; a window
+full of terminals cannot wait for that. So the avatar opens a second one for the desk, and one more
+for each terminal it shows (terminal_stream.py). See docs/ipc-protocol.md, "The desk".
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from abel_core.desk import Desk
+from abel_core.desk_store import DeskError
+from abel_core.terminal_stream import Line, size_of
+
+WATCH_EVERY_S = 2.0
+_TERMINAL = Field(pattern=r"^t[1-9][0-9]{0,8}\z", max_length=10)
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class DeskGet(_Strict):
+    type: Literal["desk_get"]
+
+
+class DeskWatch(_Strict):
+    type: Literal["desk_watch"]
+    on: bool
+
+
+class ProjectNew(_Strict):
+    type: Literal["project_new"]
+    folder: str = Field(max_length=4096)
+    name: str = Field(default="", max_length=200)
+
+
+class ProjectForget(_Strict):
+    type: Literal["project_forget"]
+    project: int
+
+
+class TerminalNew(_Strict):
+    type: Literal["terminal_new"]
+    project: int
+    kind: Literal["shell"]
+    title: str = Field(default="", max_length=200)
+    command: str = Field(default="", max_length=4000)
+
+
+class TerminalAct(_Strict):
+    type: Literal["terminal_again", "terminal_outside"]
+    terminal: str = _TERMINAL
+
+
+class TerminalRename(_Strict):
+    type: Literal["terminal_rename"]
+    terminal: str = _TERMINAL
+    title: str = Field(max_length=200)
+
+
+class TerminalClose(_Strict):
+    type: Literal["terminal_close"]
+    terminal: str = _TERMINAL
+    sure: bool = False
+
+
+class StreamOpen(_Strict):
+    type: Literal["terminal_stream"]
+    terminal: str = _TERMINAL
+    columns: int
+    rows: int
+
+
+_KINDS: dict[str, type[_Strict]] = {
+    "desk_get": DeskGet, "desk_watch": DeskWatch, "project_new": ProjectNew, "project_forget": ProjectForget, "terminal_new": TerminalNew,
+    "terminal_again": TerminalAct, "terminal_outside": TerminalAct, "terminal_rename": TerminalRename, "terminal_close": TerminalClose,
+    "terminal_stream": StreamOpen,
+}  # fmt: skip
+
+
+def parse(line: bytes) -> _Strict | None:
+    """The message for the desk in this line, or None when it is not one."""
+    try:
+        data = json.loads(line.decode("utf-8"))
+        return _KINDS[data["type"]].model_validate(data)
+    except (UnicodeDecodeError, ValueError, KeyError, TypeError, RecursionError, ValidationError):
+        return None
+
+
+def error(code: str, message: str, asked: _Strict | None = None) -> dict[str, Any]:
+    about = {name: getattr(asked, name) for name in ("terminal", "project") if hasattr(asked, name)}
+    return {"type": "error", "code": code, "message": message, **about}
+
+
+def show(desk: Desk, line: Line, asked: StreamOpen) -> None:
+    """One terminal over this connection, until either side ends."""
+    size = size_of([asked.columns, asked.rows])
+    try:
+        if size is None:
+            raise DeskError("bad_message", "That is not a size a terminal can have.")
+        desk.stream(asked.terminal, line, size)
+    except DeskError as exc:
+        line.send(error(exc.code, str(exc), asked))
+
+
+class DeskLine:
+    """The desk's messages on one connection: each is answered with the whole desk, or an error."""
+
+    def __init__(self, desk: Desk, line: Line) -> None:
+        self.desk, self.line = desk, line
+        self._told: dict[str, Any] | None = None  # the desk as it was last sent
+        self._sending = threading.Lock()
+        self._watch: threading.Event | None = None
+
+    def run(self, first: _Strict) -> None:
+        asked: _Strict | None = first
+        try:
+            while True:
+                if asked is None or isinstance(asked, StreamOpen):
+                    self._send(error("bad_message", "That message is not valid."))
+                else:
+                    self._answer(asked)
+                raw = self.line.read()
+                if raw is None:
+                    return
+                asked = parse(raw)
+        except OSError:
+            return  # the window has gone
+        finally:
+            self._watching(False)
+
+    def _send(self, message: dict[str, Any]) -> None:
+        with self._sending:
+            self.line.send(message)
+
+    def _tell(self, always: bool = True, **more: Any) -> None:
+        with self._sending:
+            view = self.desk.view()
+            if always or view != self._told:
+                self._told = view
+                self.line.send({**view, **more})
+
+    def _answer(self, asked: _Strict) -> None:
+        more = {}
+        try:
+            if isinstance(asked, DeskWatch):
+                self._watching(asked.on)
+            elif isinstance(asked, ProjectNew):
+                self.desk.project_new(asked.folder, asked.name)
+            elif isinstance(asked, ProjectForget):
+                self.desk.project_forget(asked.project)
+            elif isinstance(asked, TerminalNew):
+                more["new"] = self.desk.terminal_new(asked.project, asked.title, asked.command).name
+            elif isinstance(asked, TerminalRename):
+                self.desk.terminal_rename(asked.terminal, asked.title)
+            elif isinstance(asked, TerminalClose):
+                self.desk.terminal_close(asked.terminal, asked.sure)
+            elif isinstance(asked, TerminalAct):
+                (self.desk.terminal_again if asked.type == "terminal_again" else self.desk.terminal_outside)(asked.terminal)
+            self._tell(**more)
+        except DeskError as exc:
+            self._send(error(exc.code, str(exc), asked))
+        except OSError:
+            raise
+        except Exception:  # noqa: BLE001  (an unwritable log, say: told, and the line goes on)
+            self._send(error("failed", "That did not work: see the core's log.", asked))
+
+    def _watching(self, on: bool) -> None:
+        """Look at the desk every two seconds and send it when it changed. Nothing is looked at while nobody watches."""
+        if self._watch is not None:
+            self._watch.set()
+            self._watch = None
+        if not on:
+            return
+        stop = self._watch = threading.Event()
+
+        def look() -> None:
+            while not stop.wait(WATCH_EVERY_S):
+                try:
+                    self._tell(always=False)
+                except DeskError:
+                    continue
+                except Exception:  # noqa: BLE001  (the window has gone, or the log cannot be written)
+                    return
+
+        threading.Thread(target=look, daemon=True).start()

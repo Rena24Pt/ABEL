@@ -54,6 +54,8 @@ from abel_core.commands import (  # noqa: F401  (HELP and the parser are part of
 )
 from abel_core.confirm import TerminalConfirmer
 from abel_core.context import Context
+from abel_core.desk import Desk
+from abel_core.desk_store import DeskStore
 from abel_core.ipc import VOICE_SOCKET_NAME, IpcError, IpcServer, default_notify_path, default_socket_path
 from abel_core.keys import check_name, has_key, keys_path, save_key
 from abel_core.keys import migrate as migrate_keys
@@ -64,6 +66,7 @@ from abel_core.permissions import Policy, PolicyError
 from abel_core.reminders import Reminders
 from abel_core.session import Session
 from abel_core.text import sanitize
+from abel_core.tmux import Tmux
 from abel_core.tools.opening import Opener
 
 MAX_INPUT_CHARS = 4000
@@ -118,9 +121,12 @@ def serve(agent: Agent, out: TextIO) -> int:
     """--serve: no terminal; wait for the avatar on the Unix socket until Ctrl-C."""
     try:
         home = agent.policy.home if agent.policy is not None else Path.home()
+        state, runtime = agent.audit.path.parent, default_socket_path().parent
+        desk = Desk(DeskStore(state / "desk.db"), Tmux(runtime / "abel" / "tmux.sock"), agent.audit,
+                    terminal=agent.policy.terminal if agent.policy is not None else None)  # fmt: skip
         server = IpcServer(agent, default_socket_path(), notify_path=default_notify_path(),
                            voice_path=default_socket_path().with_name(VOICE_SOCKET_NAME),
-                           files=Files.default(home), rebuild=build_agent)  # settings can be changed from the avatar
+                           files=Files.default(home), rebuild=build_agent, desk=desk)  # settings can be changed from the avatar
         server.start()
     except IpcError as exc:
         print(f"[error] {sanitize(str(exc))}", file=out)

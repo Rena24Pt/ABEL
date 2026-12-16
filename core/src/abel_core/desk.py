@@ -19,7 +19,7 @@ from typing import Any
 from abel_core.audit import AuditLog
 from abel_core.desk_store import DeskError, DeskStore, Project, Terminal
 from abel_core.terminal_stream import Line, TerminalStream
-from abel_core.tmux import Pane, Tmux
+from abel_core.tmux import Pane, Tmux, plain_env
 
 MAX_STREAMS = 4
 TYPED_EVERY_S = 60.0
@@ -42,7 +42,7 @@ def usable(folder: str) -> str:
 
 
 def _run(argv: list[str]) -> None:
-    subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, env=plain_env())
 
 
 class Desk:

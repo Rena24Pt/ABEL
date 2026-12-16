@@ -1,12 +1,13 @@
 # IPC protocol: avatar ↔ core
 
-Version 17. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
+Version 18. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
 user typed or clicked. They talk over a Unix socket.
 
 - **Socket:** `$XDG_RUNTIME_DIR/abel.sock`, created by the core with mode 600. Start the core with
   `uv run python -m abel_core --serve`.
 - **Framing:** one JSON object per line (UTF-8, `\n` at the end). A line may be at most 64 KB.
-- **One avatar at a time.** A second connection gets `{"type":"error","code":"busy",...}` and is closed.
+- **One avatar at a time.** A second connection gets `{"type":"error","code":"busy",...}` and is closed, unless its
+  first line, sent within a second, opens the desk or a terminal (see "The desk").
 - **Text is data.** Message texts can contain anything, including newlines and control characters (they are
   escaped by JSON on the wire). The avatar must draw them as plain text and never interpret them.
 
@@ -505,6 +506,68 @@ the user's own scripts. It is what `abel notify "..."` and a due reminder use.
   other message type, and a `notify` message on the avatar's own socket is refused.
 - More than six notices in a minute are dropped (`too_many`). A sender that says nothing is cut off after
   two seconds. The audit log records that a notice came and whether it was shown, not its text.
+
+## The desk (protocol 18)
+
+The owner's projects and their terminals. Only the owner's own clicks and keys come this way: no model has a tool, a
+command or any other path to it.
+
+**Connections of their own.** The avatar's conversation is not read while a question is answered, and a terminal can
+print without end. So the desk has a connection of its own on the main socket, and so has each terminal that is shown.
+They exist only beside a connected avatar, at most eight of them, and end when it goes. The terminals go on.
+
+**The desk's connection** begins with any of these messages and takes only these. Each is answered with `desk`, or with
+an `error` (`code`, `message`, and the `terminal` or `project` it is about).
+
+| Message | Fields | Does |
+|---|---|---|
+| `desk_get` | | |
+| `desk_watch` | `on` | while on, the desk is looked at every two seconds and sent when it changed |
+| `project_new` | `folder`, `name` (may be empty: the folder's own) | |
+| `project_forget` | `project` | off the list, once its terminals have ended; no file is touched |
+| `terminal_new` | `project`, `kind` (`shell`), `title`, `command` (the last two may be empty) | the answer has `new`, its id |
+| `terminal_again` | `terminal` | one that has ended starts as it was |
+| `terminal_rename` | `terminal`, `title` | |
+| `terminal_outside` | `terminal` | shows it in the owner's own terminal program too |
+| `terminal_close` | `terminal`, `sure` (false) | ends it and takes it off the list. While something runs in it: `still_running`, whose message names the program, until it is sent with `sure` true |
+
+```json
+{"type": "desk", "away": false,
+ "projects": [{"id": 1, "name": "lab", "folder": "/srv/lab", "there": true, "terminals": [
+   {"id": "t7", "kind": "shell", "title": "shell 1", "folder": "/srv/lab", "command": "", "state": "prompt",
+    "program": "bash", "started": "2026-12-16T10:00:00+00:00", "ended": null, "code": null}]}],
+ "found": [{"id": "t3", "program": "bash"}]}
+```
+
+`state` is `prompt`, `running` or `ended`. `away`: tmux did not answer, so the states are as they were last seen.
+`there`: whether the project's folder still exists. `found`: terminals that run but are not on the list; they are only shown.
+
+Codes: `bad_message`, `bad_text`, `bad_folder`, `not_found`, `exists`, `full`, `still_running`, `no_tmux`, `no_terminal`,
+`io_error`, `failed`, `unavailable`.
+
+**A terminal's connection** begins with `{"type": "terminal_stream", "terminal": "t7", "columns": 120, "rows": 34}` (20 to
+500 columns, 5 to 200 rows). It is answered with an `error`, or with the screen as it is and then whatever is printed:
+
+| Down | |
+|---|---|
+| `{"out": BASE64}` | bytes for a terminal widget. A whole screen begins with a reset, so it can be fed like the rest |
+| `{"gap": true}` | output was skipped, because the window did not keep up; a whole screen follows |
+| `{"end": CODE}` | the program has ended (null: the code is not known, or the terminal was closed); the connection closes |
+
+| Up | |
+|---|---|
+| `{"in": BASE64}` | keys, at most 48 KB at a time |
+| `{"size": [COLUMNS, ROWS]}` | the new size, when it has settled; a whole screen follows |
+
+Anything else ends the stream. So does a window that reads nothing for ten seconds: then there is no `end`, and the window
+may open the stream again. At most four at a time. What passes is neither kept nor logged, only how many bytes were typed.
+
+**A widget that answers programs' questions** (VTE does: "where is the cursor?", "which colours?") must not send those
+answers up: tmux has answered already, and they would arrive as typed text.
+
+**On the notice socket:** `{"type": "term", "folder": "/srv/lab"}` (`abel term`) starts a shell there and answers
+`{"type": "term_ready", "terminal": "t7", "attach": ["tmux", ...]}`, the command that shows it; or an `error`. At most ten a minute. It
+takes no command to run.
 
 ## Not in this version yet
 

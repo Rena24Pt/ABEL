@@ -254,6 +254,9 @@ are argument lists, read from the owner's file, never from a model.
 
 ## New protocol messages (version 18)
 
+The messages of the desk and its shells are built (2026-12-16); `ipc-protocol.md` has them as they are. They go over a connection of
+their own, because the conversation's is not read while a question is answered.
+
 **Avatar to core, main socket**
 
 | Message | Carries | Answer |
