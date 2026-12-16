@@ -17,10 +17,10 @@ pub const CSS: &str = "
 .abel-lesson { padding: 6px 26px 14px 26px; }
 .abel-outer label.abel-lesson-over { color: #8b93a1; font-size: 12.5px; }
 .abel-lesson-steps { margin-top: 2px; }
-.abel-outer label.abel-lesson-phase { color: #6f7785; font-size: 12.5px; padding: 2px 0; }
+.abel-outer label.abel-lesson-phase { color: #808897; font-size: 12.5px; padding: 2px 0; }
 .abel-outer label.abel-lesson-phase.now { color: @abel_accent; font-weight: 600; }
 .abel-outer label.abel-lesson-phase.done { color: #aab1bd; }
-.abel-outer label.abel-lesson-arrow { color: #4d5461; font-size: 12px; }
+.abel-outer label.abel-lesson-arrow { color: #808897; font-size: 12px; }
 .abel-lesson-turns { padding: 4px 2px 10px 2px; }
 .abel-outer label.abel-lesson-say { color: #e4e8ee; font-size: 14.5px; }
 .abel-outer label.abel-lesson-step { color: #f2f5f9; font-size: 16px; font-weight: 650; margin-top: 14px; }

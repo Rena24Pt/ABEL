@@ -33,6 +33,7 @@ button.abel-flat:disabled { opacity: 0.45; }
 .abel-outer label.abel-say-head { color: #b4bac6; font-size: 12px; }
 .abel-outer label.abel-say-text { font-size: 13px; }
 .abel-list .abel-pages { border-top: 1px solid rgba(255,255,255,0.07); padding-top: 6px; }
+.abel-fresh { background-color: rgba(0,0,0,0.012); }
 popover.abel-menu contents { background-color: #151a22; border-radius: 11px; box-shadow: 0 0 0 1px rgba(255,255,255,0.10), 0 12px 32px rgba(0,0,0,0.6); padding: 5px; }
 popover.abel-menu button.abel-flat label { color: inherit; }
 ";
@@ -62,6 +63,20 @@ pub struct DeskList {
     pages: Vec<(Section, gtk::Button)>,
     told: Told,
     drawn: RefCell<(Vec<Row>, Vec<String>)>,
+}
+
+/// Have all of this drawn again. GTK redraws one row of pixels too few when a text changes, and leaves the
+/// tops of the old letters standing; a background that comes and goes, too faint to see, takes in the whole box.
+pub fn freshen(widget: &impl IsA<gtk::Widget>) {
+    if widget.has_css_class("abel-fresh") { widget.remove_css_class("abel-fresh") } else { widget.add_css_class("abel-fresh") }
+}
+
+/// Another text in a label.
+pub fn retext(label: &gtk::Label, text: &str) {
+    if label.text() != text {
+        label.set_text(text);
+        freshen(label);
+    }
 }
 
 /// A button that looks like its text.
@@ -185,6 +200,7 @@ impl DeskList {
             self.rows.append(&self.row(row, &chosen));
         }
         self.drawn.replace((rows, chosen));
+        freshen(&self.rows);
         if let Some(name) = focused {
             let found = each(self.rows.upcast_ref()).into_iter().find(|one| one.widget_name() == name);
             if let Some(widget) = found {

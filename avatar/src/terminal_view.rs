@@ -27,7 +27,7 @@ const FONT: &str = "JetBrainsMono Nerd Font Mono, JetBrains Mono, Adwaita Mono, 
 const GROUND: &str = "#07090c";
 const TEXT: &str = "#d5dae3";
 const COLOURS: [&str; 16] = ["#1b2029", "#ff7b72", "#5fd98a", "#e3c06a", "#6cb0ff", "#c99bff", "#5ad1d6", "#c3cad6",
-                             "#6a7384", "#ff9d95", "#86eaa9", "#f2d58d", "#94c6ff", "#dcbcff", "#86e6ea", "#f3f5f9"]; // fmt: skip
+                             "#808897", "#ff9d95", "#86eaa9", "#f2d58d", "#94c6ff", "#dcbcff", "#86e6ea", "#f3f5f9"]; // fmt: skip
 
 /// What the window has to know of it.
 #[derive(Debug, Clone, PartialEq)]

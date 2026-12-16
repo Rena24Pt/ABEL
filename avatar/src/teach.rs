@@ -34,7 +34,7 @@ pub const CSS: &str = "
 .abel-teach button.abel-teach-picker:hover { background-color: rgba(255,255,255,0.05); }
 .abel-outer label.abel-teach-name { color: #eceff4; font-size: 14px; font-weight: 600; }
 .abel-outer label.abel-teach-dim { color: #7d8594; font-size: 12px; }
-.abel-outer label.abel-teach-small { color: #6f7786; font-size: 11.5px; }
+.abel-outer label.abel-teach-small { color: #808897; font-size: 11.5px; }
 .abel-outer label.abel-teach-title { color: #f2f5f9; font-size: 23px; font-weight: 650; }
 .abel-outer label.abel-teach-head { color: #eceff4; font-size: 14.5px; font-weight: 600; margin-top: 18px; }
 .abel-outer label.abel-teach-text { color: #c5cad4; font-size: 13.5px; }
@@ -86,7 +86,7 @@ pub const CSS: &str = "
 .abel-dialog { background-color: #0d1014; border-radius: 18px; padding: 22px 24px 18px 24px; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.08), 0 24px 60px -20px rgba(0,0,0,0.9); font-family: 'Adwaita Sans', Inter, sans-serif; }
 .abel-outer label.abel-dialog-title, label.abel-dialog-title { color: #f2f5f9; font-size: 18px; font-weight: 650; }
 label.abel-dialog-label { color: #dfe3ea; font-size: 13px; font-weight: 500; margin-top: 12px; }
-label.abel-dialog-note { color: #6f7786; font-size: 12px; }
+label.abel-dialog-note { color: #808897; font-size: 12px; }
 .abel-drop { border-radius: 12px; padding: 16px; background-color: rgba(255,255,255,0.025); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.09); transition: background-color 150ms ease, box-shadow 150ms ease; }
 .abel-drop.over { background-color: alpha(@abel_accent, 0.08); box-shadow: inset 0 0 0 1px alpha(@abel_accent, 0.55); }
 .abel-drop image { color: #7d8594; -gtk-icon-size: 20px; }

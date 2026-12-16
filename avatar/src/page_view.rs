@@ -41,7 +41,7 @@ pub type Tell = Rc<dyn Fn(Act)>;
 
 pub const CSS: &str = "
 .abel-tabs { padding: 2px 0 10px 0; }
-.abel-tabs button { background: none; border: none; box-shadow: none; border-radius: 0; color: #5d6574; font-size: 12.5px; padding: 2px 0; margin: 0 11px; min-height: 0; transition: color 140ms ease; }
+.abel-tabs button { background: none; border: none; box-shadow: none; border-radius: 0; color: #808897; font-size: 12.5px; padding: 0; margin: 0 11px; min-height: 28px; transition: color 140ms ease; }
 .abel-outer .abel-tabs button label { color: inherit; }
 .abel-tabs button:hover { color: #b4bac6; }
 .abel-tabs button.shown { color: #eceff4; }
@@ -53,7 +53,7 @@ pub const CSS: &str = "
 .abel-outer label.abel-page-text.dim, .abel-page-row.dim label.abel-row-text { color: #7d8594; }
 .abel-page-row { padding: 9px 0; box-shadow: inset 0 1px 0 rgba(255,255,255,0.045); }
 .abel-outer label.abel-row-text { color: #dfe3ea; font-size: 13.5px; }
-.abel-outer label.abel-row-note { color: #6f7786; font-size: 12px; }
+.abel-outer label.abel-row-note { color: #808897; font-size: 12px; }
 .abel-page button.act, .abel-side button.act { background-image: none; background-color: rgba(255,255,255,0.045); color: #eceff4; border: none; border-radius: 9px; padding: 0 13px; min-height: 28px; font-size: 12.5px; font-weight: 500; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.10); outline: none; transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease; }
 .abel-page button.act:active, .abel-side button.act:active { background-color: rgba(255,255,255,0.03); }
 .abel-page button.act:focus-visible, .abel-side button.act:focus-visible { box-shadow: inset 0 0 0 1px alpha(@abel_accent, 0.7), 0 0 0 3px alpha(@abel_accent, 0.18); }
@@ -88,14 +88,14 @@ pub const CSS: &str = "
 .abel-fold { padding: 0; }
 .abel-tile { background: none; border: none; padding: 0; }
 .abel-outer label.abel-tile-title { color: #eceff4; font-size: 15px; font-weight: 600; margin-bottom: 2px; }
-.abel-outer label.abel-tile-help { color: #6f7786; font-size: 12.5px; margin-bottom: 6px; }
+.abel-outer label.abel-tile-help { color: #808897; font-size: 12.5px; margin-bottom: 6px; }
 .abel-tile .abel-page-row { padding: 9px 0; }
 .abel-field { padding: 11px 0; box-shadow: inset 0 1px 0 rgba(255,255,255,0.045); }
 .abel-tile > box > .abel-field:first-child, .abel-tile > box > .abel-page-row:first-child { box-shadow: none; }
-.abel-outer label.abel-badge { font-size: 11px; color: #5d6574; }
+.abel-outer label.abel-badge { font-size: 11px; color: #808897; }
 .abel-outer label.abel-badge.amber { color: #c79d57; }
 .abel-outer label.abel-badge.accent { color: @abel_accent; }
-.abel-outer label.abel-badge.help { font-size: 10px; font-weight: 600; color: #5d6574; border-radius: 999px; min-width: 15px; min-height: 15px; padding: 0; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.12); transition: color 140ms ease, box-shadow 140ms ease; }
+.abel-outer label.abel-badge.help { font-size: 10px; font-weight: 600; color: #808897; border-radius: 999px; min-width: 15px; min-height: 15px; padding: 0; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.12); transition: color 140ms ease, box-shadow 140ms ease; }
 .abel-outer label.abel-badge.help:hover { color: @abel_accent; box-shadow: inset 0 0 0 1px alpha(@abel_accent, 0.45); }
 .abel-seg { background-color: rgba(255,255,255,0.035); border: none; border-radius: 10px; padding: 3px; }
 .abel-seg button { background: none; border: none; box-shadow: none; border-radius: 7px; color: #7d8594; font-size: 12.5px; padding: 3px 12px; min-height: 0; transition: background-color 150ms, color 150ms; }
@@ -146,7 +146,7 @@ pub const CSS: &str = "
 .abel-page button.abel-fchip.on { color: @abel_accent; background-color: alpha(@abel_accent, 0.14); }
 .abel-timeline .abel-page-row { padding: 6px 10px; margin: 0 -10px; box-shadow: none; border-radius: 9px; }
 .abel-timeline .abel-page-row:hover { background-color: rgba(255,255,255,0.035); }
-.abel-outer label.abel-row-when { color: #5d6574; font-family: 'JetBrainsMono Nerd Font', 'JetBrains Mono', 'Adwaita Mono', monospace; font-size: 11.5px; }
+.abel-outer label.abel-row-when { color: #808897; font-family: 'JetBrainsMono Nerd Font', 'JetBrains Mono', 'Adwaita Mono', monospace; font-size: 11.5px; }
 .abel-outer label.abel-row-result { color: #7d8594; font-size: 12px; }
 .abel-outer .abel-page-row.warn label.abel-row-result { color: #e9b866; }
 .abel-outer label.abel-row-more { color: #7d8594; font-family: 'JetBrainsMono Nerd Font', 'JetBrains Mono', 'Adwaita Mono', monospace; font-size: 11.5px; padding: 2px 0 2px 0; }
@@ -156,7 +156,7 @@ pub const CSS: &str = "
 .abel-outer label.abel-mark.violet { color: #b48cff; }
 .abel-outer label.abel-mark.white { color: #eceff4; }
 .abel-outer label.abel-mark.amber { color: #e9b866; }
-.abel-outer label.abel-mark.off { color: #4d5462; }
+.abel-outer label.abel-mark.off { color: #808897; }
 .abel-outer .abel-page label.abel-key { color: #b4bac6; font-family: 'JetBrainsMono Nerd Font', 'JetBrains Mono', 'Adwaita Mono', monospace; font-size: 11px; background-color: rgba(255,255,255,0.06); border: none; border-radius: 6px; padding: 1px 7px; }
 .abel-headline { padding: 2px 0 12px 0; box-shadow: inset 0 -1px 0 rgba(255,255,255,0.045); }
 .abel-outer label.abel-bar-title { color: #eceff4; font-size: 14px; font-weight: 600; }
@@ -168,7 +168,7 @@ pub const CSS: &str = "
 .abel-chips flowboxchild { padding: 0; min-width: 0; }
 .abel-chip { background-color: rgba(255,255,255,0.05); border: none; border-radius: 8px; padding: 2px 2px 2px 10px; }
 .abel-chip label { color: #dfe3ea; font-size: 12.5px; }
-.abel-chip button { background: none; border: none; box-shadow: none; color: #5d6574; padding: 0 6px; min-height: 0; min-width: 0; }
+.abel-chip button { background: none; border: none; box-shadow: none; color: #808897; padding: 0 6px; min-height: 0; min-width: 0; }
 .abel-chip button { border-radius: 5px; transition: background-color 140ms ease, color 140ms ease; }
 .abel-chip button:hover { color: #ff6b6b; background-color: alpha(#ff6b6b, 0.16); }
 .abel-page entry.abel-chip-add { border-radius: 999px; min-height: 22px; font-size: 12.5px; padding: 0 11px; }

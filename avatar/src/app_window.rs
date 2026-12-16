@@ -477,7 +477,7 @@ impl AppWindow {
         self.split.set_visible(!on_page && !shape.chooser);
         if wish.split { self.split.add_css_class("on") } else { self.split.remove_css_class("on") }
         self.list.show_page(Section::of(tab));
-        self.title.set_text(&if on_page { Section::of(tab).label().to_string() } else { self.place_name() });
+        desk_list::retext(&self.title, &if on_page { Section::of(tab).label().to_string() } else { self.place_name() });
 
         let nothing = self.panes[0].shown.borrow().is_none();
         self.empty.set_visible(nothing);
@@ -539,9 +539,9 @@ impl AppWindow {
             return if at == 1 { self.draw_choice(pane) } else { empty_out(&pane.body) };
         };
         pane.head.set_tooltip_text(Some(&one.folder));
-        pane.says.set_text(&one.says());
+        desk_list::retext(&pane.says, &one.says());
         if pane.name.text() != one.title || pane.more.first_child().is_none() {
-            pane.name.set_text(&one.title);
+            desk_list::retext(&pane.name, &one.title);
             empty_out(&pane.more);
             let act = |act: fn(&AppWindow, &str)| {
                 let (weak, id) = (self.me.clone(), one.id.clone());

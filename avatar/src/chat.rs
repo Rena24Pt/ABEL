@@ -59,10 +59,10 @@ window.abel-chat { background: none; }
 .abel-top label.abel-tag { font-size: 12px; padding: 0 6px; color: #7d8594; }
 .abel-top label.abel-tag.on-air { color: @abel_accent; }
 .abel-top label.abel-tag.no-signal { color: #e9b866; }
-.abel-top label.abel-meter { color: #4d5462; font-size: 11px; }
+.abel-top label.abel-meter { color: #808897; font-size: 11px; }
 .abel-sizer { background: none; border: none; box-shadow: none; color: #7d8594; padding: 4px 5px; border-radius: 7px; min-height: 0; min-width: 0; font-size: 12px; }
 .abel-sizer:hover { color: #eceff4; background-color: rgba(255,255,255,0.06); }
-.abel-outer label.abel-grip { color: #4d5462; font-size: 12px; padding: 0 3px; }
+.abel-outer label.abel-grip { color: #808897; font-size: 12px; padding: 0 3px; }
 .abel-outer label.abel-grip:hover { color: @abel_accent; }
 .abel-panel { padding: 8px 12px 12px 12px; }
 .abel-panel.abel-paper { padding: 4px 28px 16px 28px; }
@@ -78,8 +78,8 @@ window.abel-chat { background: none; }
 .abel-palette .abel-place.on { background-color: alpha(@abel_accent, 0.08); box-shadow: inset 2px 0 0 @abel_accent; }
 .abel-palette label.abel-place-name { color: #b4bac6; font-size: 14px; }
 .abel-palette .abel-place.on label.abel-place-name { color: #eceff4; }
-.abel-palette label.abel-place-where { color: #4d5462; font-size: 12px; }
-.abel-palette label.abel-place-none { color: #5d6574; font-size: 13px; padding: 12px 18px; }
+.abel-palette label.abel-place-where { color: #808897; font-size: 12px; }
+.abel-palette label.abel-place-none { color: #808897; font-size: 13px; padding: 12px 18px; }
 .abel-field.found { background-color: alpha(@abel_accent, 0.07); box-shadow: inset 2px 0 0 @abel_accent; }
 .abel-studio { box-shadow: inset 1px 0 0 rgba(255,255,255,0.045); padding: 12px 14px 14px 14px; }
 .abel-outer label.abel-readout { color: #7d8594; font-size: 12px; }
@@ -105,19 +105,19 @@ window.abel-chat { background: none; }
 .abel-outer label.abel-live-text, .abel-outer label.abel-step-text { color: #7d8594; font-size: 0.86em; font-style: italic; }
 .abel-outer .abel-fold { margin-bottom: 5px; }
 .abel-outer .abel-fold title { min-height: 0; padding: 0; }
-.abel-outer .abel-fold title label.abel-facts { color: #4d5462; }
+.abel-outer .abel-fold title label.abel-facts { color: #808897; }
 .abel-outer .abel-fold title label { color: #7d8594; font-size: 0.84em; }
 .abel-outer .abel-fold title:hover label { color: #b4bac6; }
-.abel-outer .abel-fold title expander { color: #4d5462; min-width: 12px; min-height: 12px; -gtk-icon-size: 12px; margin-right: 5px; }
+.abel-outer .abel-fold title expander { color: #808897; min-width: 12px; min-height: 12px; -gtk-icon-size: 12px; margin-right: 5px; }
 .abel-outer .abel-fold .abel-steps { box-shadow: inset 1px 0 0 alpha(@abel_accent, 0.3); margin: 5px 0 7px 5px; padding-left: 13px; }
 .abel-outer label.abel-step-head { color: #b4bac6; font-family: 'JetBrainsMono Nerd Font', 'Adwaita Mono', monospace; font-size: 0.76em; }
 .abel-outer label.abel-step-head.bad { color: #e9b866; }
-.abel-outer label.abel-facts { color: #4d5462; font-family: 'JetBrainsMono Nerd Font', 'Adwaita Mono', monospace; font-size: 0.72em; padding-left: 3px; }
+.abel-outer label.abel-facts { color: #808897; font-family: 'JetBrainsMono Nerd Font', 'Adwaita Mono', monospace; font-size: 0.72em; padding-left: 3px; }
 .abel-copy { background: none; border: none; box-shadow: none; color: #7d8594; font-size: 0.78em; padding: 0 8px; min-height: 0; opacity: 0; transition: opacity 150ms; }
 .abel-turn:hover .abel-copy { opacity: 1; }
 .abel-copy:hover { color: @abel_accent; }
 .abel-quick { padding: 0 10px 0 10px; }
-.abel-quick button { background: none; border: none; box-shadow: none; color: #5d6574; font-size: 12px; padding: 0 6px; min-height: 0; }
+.abel-quick button { background: none; border: none; box-shadow: none; color: #808897; font-size: 12px; padding: 0 6px; min-height: 28px; }
 .abel-quick button:hover { color: #b4bac6; }
 .abel-notice { background-color: #0d1015; box-shadow: inset 2px 0 0 @abel_accent; border-radius: 4px 12px 12px 4px; padding: 8px 13px; }
 .abel-notice .key { color: @abel_accent; font-size: 0.82em; }
@@ -146,8 +146,8 @@ window.abel-chat { background: none; }
 .abel-panel .abel-line entry, .abel-panel .abel-line entry:focus-within { background: none; box-shadow: none; min-height: 32px; padding: 0 4px; font-size: 14px; }
 .abel-plus { background: none; color: #7d8594; border: none; border-radius: 999px; padding: 0; min-width: 30px; min-height: 30px; font-size: 18px; box-shadow: none; }
 .abel-plus:hover { background-color: rgba(255,255,255,0.07); color: #eceff4; }
-.abel-outer label.abel-key { color: #5d6574; font-family: 'JetBrainsMono Nerd Font', 'Adwaita Mono', monospace; font-size: 11px; padding: 1px 6px; border-radius: 5px; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.09); }
-.abel-outer label.abel-key-what { color: #4d5462; font-size: 12px; padding-right: 4px; }
+.abel-outer label.abel-key { color: #808897; font-family: 'JetBrainsMono Nerd Font', 'Adwaita Mono', monospace; font-size: 11px; padding: 1px 6px; border-radius: 5px; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.09); }
+.abel-outer label.abel-key-what { color: #808897; font-size: 12px; padding-right: 4px; }
 .abel-send { background-image: none; background-color: @abel_accent; color: #05100b; border: none; border-radius: 999px; padding: 0; min-width: 32px; min-height: 32px; font-size: 15px; font-weight: bold; box-shadow: 0 0 16px alpha(@abel_accent, 0.42); }
 .abel-send:hover { box-shadow: 0 0 22px alpha(@abel_accent, 0.7); }
 ";
