@@ -877,6 +877,13 @@ login: ABEL starts it, shows what it is doing, and helps you write to it. She ne
   another terminal or answer a card by accident. Because of how that is done, `sudo` does not work in an agent's terminal. A project in a folder you keep
   local (see PRIVACY) cannot be given to one, unless that brain's profile opens the folder.
 - No model can start, see or write to an agent: there is no tool and no slash command for it. The log says that one was started and that a prompt was sent, with its length, never the text.
+- **Windows an agent opens** (a browser, an app it is trying) appear on a screen of the agents' own that no monitor shows, never on yours and never with your
+  keyboard. It is a `sway` with no monitor (install `sway`), started when an agent needs it and stopped a minute after the last one ended. The **Workspace** tab (beside
+  Files, listed while there are windows) shows live pictures of them with what each agent is doing; "Close this window" asks one to close. Pictures are taken only while
+  the tab is in front of you, and none on a timer with less motion. Without sway an agent can open no window at all, rather than open it on your screen.
+- **Agents you start in a terminal of your own** go there too once your shell loads `contrib/shell/abel-agents.sh` (bash) or `abel-agents.fish`: their `claude`,
+  `codex` and `agy` ask `abel screen` where windows go. Without ABEL running they start as before. Links an agent opens in a browser that is already running open
+  there, as a tab of yours: agents are told to start their own.
 
 Another program, or other options, go into `~/.config/abel/agents.toml`:
 

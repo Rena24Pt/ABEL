@@ -40,12 +40,21 @@ def test_the_brief_is_whole(plan):
         "- the names found in O3 label the bars\n\n"
         "Done before this:\n"
         "- O3 Find names in DNS and TLS (branch abel/packet-lab-names)\n\n"
-        "It is a part of this goal: See who talked to whom in a capture"
+        "It is a part of this goal: See who talked to whom in a capture\n\n" + handoff.WINDOWS
     )
     wanted = handoff.brief(dataclasses.replace(plan, wants="Only Python.\nNo cloud."), "O5")
-    assert wanted.endswith("It is a part of this goal: See who talked to whom in a capture\n\nWhat the owner wants for the whole project:\nOnly Python.\nNo cloud.")
+    assert wanted.endswith("It is a part of this goal: See who talked to whom in a capture\n\nWhat the owner wants for the whole project:\nOnly Python.\nNo cloud.\n\n" + handoff.WINDOWS)
     bare = dataclasses.replace(plan, goal="", objectives=(objective("O1", "Alone", goal=""),))
-    assert handoff.brief(bare, "O1") == "Objective O1: Alone\n\nIt is done when:\n- it runs"
+    assert handoff.brief(bare, "O1") == "Objective O1: Alone\n\nIt is done when:\n- it runs\n\n" + handoff.WINDOWS
+
+
+def test_a_brief_says_where_windows_go(plan):
+    assert handoff.WINDOWS == (
+        "Windows you open appear on a screen of your own, not on the user's. To look at one, take a picture with grim (it sees only "
+        "your screen). For a web page, use a headless browser. Start your own copy of a browser or app (its own profile in a "
+        "temporary folder), never one that is already running."
+    )
+    assert handoff.brief(plan, "O5").endswith("\n\n" + handoff.WINDOWS)
 
 
 @pytest.fixture

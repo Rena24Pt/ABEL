@@ -41,6 +41,12 @@ def _before(plan: Plan, o: Objective) -> list[Objective]:
     return [_find(plan, key) for key in dict.fromkeys(keys)]
 
 
+# Every brief ends with this: an agent ABEL starts draws on the agents' screen (agents_screen.py), never on the owner's.
+WINDOWS = ("Windows you open appear on a screen of your own, not on the user's. To look at one, take a picture with grim (it sees only "
+           "your screen). For a web page, use a headless browser. Start your own copy of a browser or app (its own profile in a "
+           "temporary folder), never one that is already running.")  # fmt: skip
+
+
 def brief(plan: Plan, key: str) -> str:
     """The text an agent is given, made from the plan alone."""
     o = _find(plan, key)
@@ -55,6 +61,7 @@ def brief(plan: Plan, key: str) -> str:
         parts.append(f"It is a part of this goal: {plan.goal}")
     if plan.wants:
         parts.append(f"What the owner wants for the whole project:\n{plan.wants}")
+    parts.append(WINDOWS)
     return "\n\n".join(parts)
 
 

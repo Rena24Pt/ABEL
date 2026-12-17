@@ -296,6 +296,9 @@ Claude Code and Codex can run in those terminals too, each in a git worktree of 
 **needs you** (told by their own hooks), and Files shows what each has changed. A prompt can be written with the local model's help; it is sent by your click and only
 when the agent waits for one. She never answers an agent's questions.
 
+Windows the agents open never come to my screen: they appear on a screen of their own (a `sway` with no monitor), and the Workspace tab shows live
+pictures of them beside what each agent is doing. Agents I start in my own terminal go there too, through the shell functions in `contrib/shell`.
+
 ![Three coding agents in her window: one needs an answer, one is working, and a prompt for the third is being written](docs/screenshots/agents.png)
 
 A project can have **a plan**: one goal split into objectives, each with what makes it done and what it needs first. The local model may

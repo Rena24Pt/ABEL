@@ -962,3 +962,18 @@ Protocol 20 ([plan](plans/2026-12-16-agents.md)). Built with a stand-in program;
   only while an agent works and the window is seen, and not at all with less motion; the picture without them is kept
   and drawn again only when the plan or the view changes (about half a millisecond for one moving picture). A
   proposal stays a list, because it must be read whole before it is accepted.
+
+## 2026-12-17: The agents' workspace
+
+- **Windows that agents open appear on a screen of their own, a headless `sway`, never on mine.** They took my screen and my keyboard while I worked. I first
+  tried to keep them in Hyprland, on a hidden workspace, sorted out by a Lua hook that reads each window's environment for the agent's marker: the hook always
+  found the marker, but Hyprland 0.57 decides a new window's workspace and focus before a hook can change them (a tag, a move, a move to an unseen workspace and a
+  rule made for that one window all came too late). So agents are pointed at another compositor instead (`WAYLAND_DISPLAY`, and `DISPLAY` for X11), and their
+  windows never reach Hyprland. The agents ABEL starts also have Hyprland's sockets covered in their sandbox, so they cannot take pictures of my screen or reach
+  my windows; one limit stays: an agent that sets `DISPLAY=:0` itself can still reach Hyprland's Xwayland through its abstract socket.
+- **When the screen cannot run, agents get no display at all,** so their windows fail instead of opening on my screen.
+- **The Workspace tab shows pictures, not the windows themselves.** Moving a window from one compositor to another is not possible, so "bring it to my screen"
+  went with the Hyprland idea. Pictures are taken with `grim` against the agents' screen only while the tab is in front of me, one at a time, never kept on
+  disk. Measured: sway idle uses no measurable CPU and 65 MB; the tab with three windows about 3% of a core, plus about 3% for `grim` and sway while they copy.
+- **Agents I start myself** carry a marker with their own process id (`ABEL_AGENT=pid:N`, from the shell functions), so a window can be told apart, and
+  `abel screen` keeps the screen running while they live.
