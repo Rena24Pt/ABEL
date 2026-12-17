@@ -39,6 +39,8 @@ pub struct Remembered {
     pub folded: Vec<i64>,
     pub terminal: Option<String>,
     pub chat_folded: bool,
+    /// A project's plan is shown as lines (else as a list).
+    pub plan_lines: bool,
 }
 
 /// The app window's size when it is opened for the first time, and the least it can be.
@@ -57,7 +59,7 @@ pub fn zoomed(now: i32, steps: i32) -> i32 {
 impl Default for Remembered {
     fn default() -> Self {
         Remembered { chat_width: 380, chat_height: 340, corner_left: false, zoom: 100, vitals_folded: false, less_motion: false, plan_width: crate::teach::PLAN,
-                     app_width: APP.0, app_height: APP.1, folded: Vec::new(), terminal: None, chat_folded: false }
+                     app_width: APP.0, app_height: APP.1, folded: Vec::new(), terminal: None, chat_folded: false, plan_lines: true }
     }
 }
 
@@ -76,12 +78,13 @@ impl Remembered {
                      app_width: number("app_width", usual.app_width).clamp(APP_LEAST.0, 8000), app_height: number("app_height", usual.app_height).clamp(APP_LEAST.1, 8000),
                      folded: found.get("folded").and_then(serde_json::Value::as_array).map(|all| all.iter().filter_map(serde_json::Value::as_i64).take(200).collect()).unwrap_or_default(),
                      terminal: found.get("terminal").and_then(serde_json::Value::as_str).filter(|id| id.len() <= 20).map(str::to_string),
-                     chat_folded: found.get("chat_folded").and_then(serde_json::Value::as_bool).unwrap_or(false) }
+                     chat_folded: found.get("chat_folded").and_then(serde_json::Value::as_bool).unwrap_or(false),
+                     plan_lines: found.get("plan_lines").and_then(serde_json::Value::as_bool).unwrap_or(true) }
     }
 
     pub fn to_json(&self) -> String {
         serde_json::json!({ "chat_width": self.chat_width, "chat_height": self.chat_height, "corner_left": self.corner_left, "zoom": self.zoom, "vitals_folded": self.vitals_folded, "less_motion": self.less_motion, "plan_width": self.plan_width,
-                            "app_width": self.app_width, "app_height": self.app_height, "folded": self.folded, "terminal": self.terminal, "chat_folded": self.chat_folded }).to_string()
+                            "app_width": self.app_width, "app_height": self.app_height, "folded": self.folded, "terminal": self.terminal, "chat_folded": self.chat_folded, "plan_lines": self.plan_lines }).to_string()
     }
 }
 
@@ -111,7 +114,7 @@ mod tests {
 
     #[test]
     fn what_is_remembered_survives_a_round_trip_and_odd_files() {
-        let mine = Remembered { chat_width: 500, chat_height: 300, corner_left: true, zoom: 130, vitals_folded: true, less_motion: true, plan_width: 500, app_width: 1800, app_height: 1000, folded: vec![3, -1], terminal: Some("t7".to_string()), chat_folded: true };
+        let mine = Remembered { chat_width: 500, chat_height: 300, corner_left: true, zoom: 130, vitals_folded: true, less_motion: true, plan_width: 500, app_width: 1800, app_height: 1000, folded: vec![3, -1], terminal: Some("t7".to_string()), chat_folded: true, plan_lines: false };
         assert_eq!(Remembered::parse(&mine.to_json()), mine);
         assert_eq!(Remembered::parse("not json"), Remembered::default());
         assert_eq!(Remembered::parse(r#"{"chat_width": 99999, "chat_height": -4, "corner_left": "yes"}"#), Remembered { chat_width: CHAT_WIDTH.1, chat_height: CHAT_HEIGHT.0, corner_left: false, zoom: 100, ..Default::default() });

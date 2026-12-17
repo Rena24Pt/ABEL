@@ -303,7 +303,7 @@ draft one from your goal and the project's README; you read it before it is your
 get, who can take it and which branch it begins from, and checks all of it again at your yes. Only you mark an objective done. No model
 has any way to a plan, a hand-off or a terminal. Which agent is offered which kind of work is `kinds` in `~/.config/abel/agents.toml`.
 
-![A project's plan: twelve objectives, each with a mark and words for where it is, and the chosen one beside them with its checks and its next step](docs/screenshots/plan.png)
+![A project's plan as lines of light: objectives as stations on coloured lines that meet at the goal, agents as small trains on them, one waiting in amber, and the chosen objective beside it with its checks and its next step](docs/screenshots/plan.png)
 
 The full user guide is [`core/src/abel_core/guide.md`](core/src/abel_core/guide.md); the same text is shown
 inside the terminal by `/guide` and `/guide TOPIC`.

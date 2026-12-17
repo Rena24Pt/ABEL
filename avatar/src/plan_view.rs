@@ -12,12 +12,15 @@ use crate::agent_card::{text_of, writing};
 use crate::desk::{Ask, Desk, Project, State};
 use crate::desk_list::{dressed, flat, picture};
 use crate::icons::icon;
+use crate::lines_view::LinesView;
 use crate::menu;
 use crate::plan::{self, mark, rows, says, steps, Edit, Mark, Objective, Plan, Status, Step};
 use crate::sheet::label;
 
 /// Under this width the chosen objective takes the list's place, with a way back.
 pub const NARROW: i32 = 760;
+/// The chosen objective's place beside the lines.
+const PANEL: i32 = 380;
 const KINDS: [&str; 5] = ["build", "fix", "review", "research", "write"];
 
 pub const CSS: &str = "
@@ -120,6 +123,8 @@ pub enum Act {
     TellAgent { terminal: String, text: String },
     /// Throw the plan away: asked first.
     Clear { project: i64, revision: i64 },
+    /// Something to remember changed (lines or list).
+    Remember,
 }
 
 /// What was asked, so that its answer is read right.
@@ -161,7 +166,6 @@ impl Form {
     }
 }
 
-/// What the list shows of the desk: the chosen project's terminals, their state and title. Only a change in it draws the list again.
 /// What a proposal says of one objective under its title: its goal, what makes it done, and its kind and agent.
 pub fn read_out(o: &Objective) -> String {
     let who = if o.agent.is_empty() { "any agent" } else { o.agent.as_str() };
@@ -170,6 +174,7 @@ pub fn read_out(o: &Objective) -> String {
     [o.goal.as_str(), &done, &kind].iter().filter(|part| !part.is_empty()).copied().collect::<Vec<_>>().join("\n")
 }
 
+/// What the list shows of the desk: the chosen project's terminals, their state and title. Only a change in it draws the list again.
 pub fn seen(desk: &Desk, project: Option<i64>) -> Vec<(String, State, String)> {
     let terminals = desk.projects.iter().filter(|one| Some(one.id) == project).flat_map(|one| &one.terminals);
     terminals.map(|one| (one.id.clone(), one.state, one.title.clone())).collect()
@@ -199,6 +204,12 @@ pub struct PlanView {
     notes: (gtk::Box, gtk::TextView),
     /// The goal and what the owner wants, being edited over the plan: the editor and its problem line.
     editor: RefCell<Option<(gtk::Box, gtk::Label)>>,
+    /// The plan as lines, shown in the list's place where there is room for it.
+    lines: Rc<LinesView>,
+    lines_on: Cell<bool>,
+    /// While the lines are shown: the head above them and the chosen objective beside them, drawn again on their own.
+    top: RefCell<Option<gtk::Box>>,
+    panel: RefCell<Option<gtk::ScrolledWindow>>,
     act: Box<dyn Fn(Act)>,
     me: Weak<PlanView>,
 }
@@ -222,7 +233,21 @@ impl PlanView {
         goal.set_placeholder_text(Some("The goal, in a sentence"));
         let notes = writing("What you want for the whole project", 90);
         notes.0.set_vexpand(false);
-        Rc::new_cyclic(|me| PlanView {
+        Rc::new_cyclic(|me: &Weak<PlanView>| PlanView {
+            lines: {
+                let weak = me.clone();
+                LinesView::new(move |key, next| {
+                    if let Some(view) = weak.upgrade() {
+                        view.chosen.replace(Some(key.to_string()));
+                        view.open.set(true);
+                        view.panel_again();
+                        if next {
+                            view.next_button();
+                        }
+                    }
+                })
+            },
+            lines_on: Cell::new(true), top: RefCell::default(), panel: RefCell::default(),
             root, chooser, body, project: Cell::default(), projects: RefCell::default(), desk: RefCell::default(), plan: RefCell::default(), asked: Cell::new((0, -1)),
             chosen: RefCell::default(), form: RefCell::default(), open: Cell::new(false), narrow: Cell::new(false), width: Cell::new(1000), seen: RefCell::default(), problem: RefCell::default(),
             waiting: RefCell::new(Waiting::Nothing), goal, notes, editor: RefCell::default(), act: Box::new(act), me: me.clone(),
@@ -454,6 +479,85 @@ impl PlanView {
             plain(problem, &why);
             return root.set_visible(true); // left in place: taken out and put back, what has the keyboard would lose it
         }
+        if form.is_none() && self.soft() {
+            return;
+        }
+        let kept = self.lines.has_focus();
+        self.top.take();
+        self.panel.take();
+        if self.lines.root.parent().is_some() {
+            self.lines.root.unparent(); // put back below if they are still shown
+        }
+        self.draw_all(form);
+        if kept && self.lines.root.parent().is_some() {
+            self.lines.focus();
+        }
+    }
+
+    /// The lines are on screen already: they keep their place, a drag and the keyboard; the head and the chosen one are new.
+    fn soft(&self) -> bool {
+        let (top, panel) = (self.top.borrow().clone(), self.panel.borrow().clone());
+        let (Some(top), Some(panel), Some(project)) = (top, panel, self.project.get()) else { return false };
+        let plan = self.plan.borrow().clone();
+        let Some(plan) = plan.filter(|plan| plan.draft.is_none() && !plan.objectives.is_empty() && plan.project == project) else { return false };
+        if top.parent().as_ref() != Some(self.body.upcast_ref()) || self.editor.borrow().is_some() || !self.lines_shown() {
+            return false;
+        }
+        while let Some(child) = top.first_child() {
+            top.remove(&child);
+        }
+        self.fill_top(&top, project, &plan);
+        let desk = self.desk.borrow().clone();
+        self.lines.take(&plan, &desk);
+        self.lines.choose(self.chosen.borrow().as_deref());
+        panel.set_child(Some(&self.objective(project, &plan)));
+        true
+    }
+
+    /// Lines in the list's place: chosen, and room for them.
+    fn lines_shown(&self) -> bool {
+        self.lines_on.get() && self.width.get() >= NARROW
+    }
+
+    pub fn lines_on(&self) -> bool {
+        self.lines_on.get()
+    }
+
+    pub fn set_lines_on(&self, on: bool) {
+        self.lines_on.set(on);
+    }
+
+    /// The chosen objective beside the lines, drawn again.
+    fn panel_again(&self) {
+        let panel = self.panel.borrow().clone();
+        let plan = self.plan.borrow().clone();
+        if let (Some(panel), Some(plan), Some(project)) = (panel, plan, self.project.get()) {
+            panel.set_child(Some(&self.objective(project, &plan)));
+        }
+    }
+
+    /// Enter on the lines: the keyboard goes to the chosen objective's next button (it is not pressed).
+    fn next_button(&self) {
+        fn find(widget: &gtk::Widget) -> Option<gtk::Widget> {
+            if widget.is::<gtk::Button>() && widget.has_css_class("yes") {
+                return Some(widget.clone());
+            }
+            let mut child = widget.first_child();
+            while let Some(one) = child {
+                if let Some(found) = find(&one) {
+                    return Some(found);
+                }
+                child = one.next_sibling();
+            }
+            None
+        }
+        let panel = self.panel.borrow().clone();
+        if let Some(button) = panel.and_then(|panel| find(panel.upcast_ref())) {
+            button.grab_focus();
+        }
+    }
+
+    fn draw_all(&self, form: Option<(gtk::Box, gtk::Label)>) {
         while let Some(child) = self.body.first_child() {
             self.body.remove(&child);
         }
@@ -573,35 +677,30 @@ impl PlanView {
     }
 
     fn draw_plan(&self, project: i64, plan: &Plan) {
-        let head = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-        let goal = label(if plan.goal.is_empty() { "No goal written" } else { &plan.goal }, "abel-plan-head");
-        goal.set_hexpand(true);
-        head.append(&goal);
-        head.append(&label(&progress(plan), "abel-plan-small"));
-        let add = dressed("plus", "Add an objective", "");
-        self.press(&add, |view, _| view.open_form(""));
-        head.append(&add);
-        let more = picture("dots", "The plan");
-        let revision = plan.revision;
-        self.press(&more, move |view, button| {
-            let (edit, weak) = (view.me.clone(), view.me.clone());
-            menu::show(button, None, vec![
-                menu::one("pen", "The goal, and what you want…", move || { if let Some(view) = edit.upgrade() { view.edit_goal() } }).into(),
-                menu::one("bin", "Throw the plan away…", move || { if let Some(view) = weak.upgrade() { (view.act)(Act::Clear { project, revision }) } }).away().into(),
-            ], || {}); // fmt: skip
-        });
-        head.append(&more);
-        self.body.append(&head);
-        if !plan.wants.is_empty() {
-            let wants = label(&plan.wants, "abel-plan-small");
-            wants.set_lines(3);
-            wants.set_ellipsize(gtk::pango::EllipsizeMode::End); // the whole of it is in the editor, and in every brief
-            self.body.append(&wants);
-        }
-        self.problem_line();
+        let top = gtk::Box::new(gtk::Orientation::Vertical, 10);
+        self.fill_top(&top, project, plan);
+        self.body.append(&top);
         let narrow = self.narrow.get();
         let both = gtk::Box::new(gtk::Orientation::Horizontal, 16);
         both.set_vexpand(true);
+        if self.lines_shown() {
+            if self.lines.root.parent().is_some() {
+                self.lines.root.unparent();
+            }
+            both.append(&self.lines.root);
+            let one = gtk::ScrolledWindow::new();
+            one.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+            one.set_size_request(PANEL, -1);
+            one.set_child(Some(&self.objective(project, plan)));
+            both.append(&one);
+            self.body.append(&both);
+            let desk = self.desk.borrow().clone();
+            self.lines.take(plan, &desk);
+            self.lines.choose(self.chosen.borrow().as_deref());
+            self.top.replace(Some(top));
+            self.panel.replace(Some(one));
+            return;
+        }
         if !narrow || !self.open.get() {
             let list = gtk::ScrolledWindow::new();
             list.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
@@ -621,6 +720,57 @@ impl PlanView {
             both.append(&one);
         }
         self.body.append(&both);
+    }
+
+    /// The goal, how far along it is, the buttons for the whole plan, what the owner wants, and a problem.
+    fn fill_top(&self, top: &gtk::Box, project: i64, plan: &Plan) {
+        let head = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        let goal = label(if plan.goal.is_empty() { "No goal written" } else { &plan.goal }, "abel-plan-head");
+        goal.set_hexpand(true);
+        head.append(&goal);
+        head.append(&label(&progress(plan), "abel-plan-small"));
+        if self.width.get() >= NARROW {
+            let switch = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+            for (words, on) in [("Map", true), ("List", false)] {
+                let button = flat(words, if on { "The plan as lines" } else { "The plan as a list" });
+                if self.lines_on.get() == on {
+                    button.add_css_class("on");
+                }
+                self.press(&button, move |view, _| {
+                    if view.lines_on.replace(on) != on {
+                        (view.act)(Act::Remember);
+                        view.top.take();
+                        view.draw();
+                    }
+                });
+                switch.append(&button);
+            }
+            head.append(&switch);
+        }
+        let add = dressed("plus", "Add an objective", "");
+        self.press(&add, |view, _| view.open_form(""));
+        head.append(&add);
+        let more = picture("dots", "The plan");
+        let revision = plan.revision;
+        self.press(&more, move |view, button| {
+            let (edit, weak) = (view.me.clone(), view.me.clone());
+            menu::show(button, None, vec![
+                menu::one("pen", "The goal, and what you want…", move || { if let Some(view) = edit.upgrade() { view.edit_goal() } }).into(),
+                menu::one("bin", "Throw the plan away…", move || { if let Some(view) = weak.upgrade() { (view.act)(Act::Clear { project, revision }) } }).away().into(),
+            ], || {}); // fmt: skip
+        });
+        head.append(&more);
+        top.append(&head);
+        if !plan.wants.is_empty() {
+            let wants = label(&plan.wants, "abel-plan-small");
+            wants.set_lines(3);
+            wants.set_ellipsize(gtk::pango::EllipsizeMode::End); // the whole of it is in the editor, and in every brief
+            top.append(&wants);
+        }
+        let problem = self.problem.borrow().clone();
+        if !problem.is_empty() {
+            top.append(&label(&problem, "abel-plan-problem"));
+        }
     }
 
     fn list(&self, plan: &Plan) -> gtk::Box {
@@ -1149,6 +1299,7 @@ pub(crate) mod by_hand {
             Act::HandOver { key, .. } => format!("hand {key}"),
             Act::TellAgent { terminal, text } => format!("tell {terminal} {}", text.len()),
             Act::Clear { .. } => "clear".into(),
+            Act::Remember => "remember".into(),
         })); // fmt: skip
         let frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
         frame.add_css_class("abel-outer");
@@ -1156,8 +1307,8 @@ pub(crate) mod by_hand {
         frame.append(&view.root);
         let window = gtk::Window::builder().default_width(1500).default_height(860).child(&frame).build();
         let css = gtk::CssProvider::new();
-        css.load_from_string(&format!("@define-color abel_accent #45e0a0; .abel-app {{ background: #07090c; color: #eceff4; }} {}{}{}{}{}{}{}", crate::chat::CSS, crate::app_window::CSS,
-                                      crate::desk_list::CSS, crate::menu::CSS, crate::sheet::CSS, crate::agent_card::CSS, CSS)); // fmt: skip
+        css.load_from_string(&format!("@define-color abel_accent #45e0a0; .abel-app {{ background: #07090c; color: #eceff4; }} {}{}{}{}{}{}{}{}", crate::chat::CSS, crate::app_window::CSS,
+                                      crate::desk_list::CSS, crate::menu::CSS, crate::sheet::CSS, crate::agent_card::CSS, CSS, crate::lines_view::CSS)); // fmt: skip
         gtk::style_context_add_provider_for_display(&WidgetExt::display(&window), &css, 900);
         window.present();
         view.root.set_visible(true);
@@ -1171,6 +1322,7 @@ pub(crate) mod by_hand {
                 save(&frame, &format!("{folder}/{name}.png"));
             }
         };
+        view.set_lines_on(false); // the list first; the lines at the end
         let root: gtk::Widget = view.root.clone().upcast();
         let press = |words: &str| button(&root, words).unwrap_or_else(|| panic!("no button {words}: {:?}", texts(&root))).emit_clicked();
 
@@ -1286,6 +1438,103 @@ pub(crate) mod by_hand {
         }
         eprintln!("a desk with forty objectives shown: {:.1} ms", began.elapsed().as_secs_f64() * 1000.0 / 20.0);
         assert_eq!(progress(view.plan.borrow().as_ref().unwrap()), "13 of 40 done");
+
+        // The lines: the switch is remembered, the picture takes the list's place, the chosen one stands beside it.
+        press("Map");
+        assert_eq!(asked.borrow().last().unwrap(), "remember");
+        assert!(view.lines_on() && view.lines.root.parent().is_some());
+        view.take(plan(11));
+        for width in [1640, 1500, 1000, 760] {
+            picture(&format!("lines-{width}"), width);
+        }
+        picture("lines-620", 620);
+        assert!(view.lines.root.parent().is_none(), "under 760 only the list");
+        assert!(button(&root, "All objectives").is_some() || button(&root, "Find names in DNS and TLS").is_some());
+        picture("lines-1000", 1000);
+        // Chosen on the lines: the place beside shows it; Enter takes the keyboard to its next button.
+        view.lines.focus();
+        (view.lines.chosen)("O5", true);
+        assert!(texts(&root).iter().any(|text| text.contains("O5  Count bytes each way")));
+        let next = button(&root, "Show terminal").unwrap();
+        assert!(next.has_focus(), "Enter: the keyboard on the next button");
+        // A desk that moves while the lines have the keyboard: they keep it, and stay where they are.
+        view.lines.focus();
+        wait(50);
+        let mut moved = desk(11);
+        moved.projects[0].terminals[1].state = State::Working;
+        view.show(&moved, Some("t1"));
+        wait(50);
+        assert!(view.lines.has_focus(), "a desk that moves leaves the lines and their keyboard alone");
+        picture("lines-moved-1000", 1000);
+        // One objective, and the goal.
+        view.take(Plan { objectives: plan(11).objectives.into_iter().take(1).collect(), stamp: 12, ..plan(12) });
+        picture("lines-one-1000", 1000);
+        // Forty objectives: it opens where the work is, at full size.
+        view.take(Plan { objectives: (1..=40).map(|n| one(&format!("O{n}"), &format!("Objective number {n} of the plan"), if n < 14 { Status::Done } else if n == 14 { Status::InProgress } else { Status::Pending }, if n == 14 { "t1" } else { "" }, if n > 1 { &[][..] } else { &[] }, "")).enumerate().map(|(i, mut o)| { if i > 0 { o.needs = vec![format!("O{}", if i % 4 == 0 { i / 2 } else { i })]; } o }).collect(), stamp: 14, ..plan(14) });
+        picture("lines-forty-1640", 1640);
+        {
+            let state = view.lines.state.borrow();
+            let x = state.view.x + 5.0 * crate::lines_view::GAP.0 * state.view.k;
+            assert!(x > 0.0 && x < state.size.0 && state.view.k >= 0.75, "the work is in view, large enough to read: {x} {:?}", state.view);
+        }
+
+        // A hand-off, filmed: O3's train travels, waits for the owner in amber, arrives.
+        view.take(plan(11));
+        for (n, state) in [State::Working, State::Waiting, State::Done].into_iter().enumerate() {
+            let mut now = desk(11);
+            now.projects[0].terminals[0].state = state;
+            view.show(&now, Some("t1"));
+            picture(&format!("lines-train-{}", n + 1), 1000);
+        }
+        view.show(&desk(11), Some("t1"));
+        let lines = view.lines.clone();
+        let at = |key: &str| {
+            let state = lines.state.borrow();
+            let v = view.plan.borrow().as_ref().unwrap().objectives.iter().position(|o| o.key == key).unwrap();
+            state.screen(state.place(v))
+        };
+        // Choosing with the pointer, and the core answers in the middle of the click.
+        lines.pointed(Some(at("O2")));
+        lines.pressed();
+        view.take(plan(11));
+        lines.released();
+        assert_eq!(view.chosen.borrow().as_deref(), Some("O2"));
+        assert!(texts(&root).iter().any(|text| text.contains("O2  Group packets into flows")));
+        // Dragging, with an answer in the middle: the drag goes on from where it began.
+        lines.pointed(Some((30.0, 30.0)));
+        lines.pressed();
+        let began = lines.state.borrow().view;
+        lines.dragged(60.0, 10.0);
+        view.take(plan(11));
+        view.show(&moved, Some("t1"));
+        lines.dragged(90.0, 20.0);
+        lines.released();
+        let after = lines.state.borrow().view;
+        assert!((after.x - began.x - 90.0).abs() < 1e-6 && (after.y - began.y - 20.0).abs() < 1e-6, "{began:?} {after:?}");
+        assert_eq!(view.chosen.borrow().as_deref(), Some("O2"), "a drag chooses nothing");
+        // Zooming, with an answer in the middle: it stays as zoomed.
+        lines.zoom_by(1.3, Some(at("O3")));
+        let zoomed = lines.state.borrow().view;
+        view.take(plan(11));
+        assert_eq!(lines.state.borrow().view, zoomed);
+        // Less motion: one still picture, no clock.
+        if let Some(settings) = gtk::Settings::default() {
+            settings.set_gtk_enable_animations(false);
+            lines.fit_all();
+            picture("lines-still-1000", 1000);
+            assert!(lines.clock.borrow().is_none(), "with less motion nothing runs");
+            settings.set_gtk_enable_animations(true);
+        }
+        // What one moving picture costs, three trains on it (the standing picture is kept).
+        let surface = gtk::cairo::ImageSurface::create(gtk::cairo::Format::ARgb32, 1204, 750).unwrap();
+        let cr = gtk::cairo::Context::new(&surface).unwrap();
+        lines.paint(&cr, 1204.0, 750.0);
+        let began = Instant::now();
+        for _ in 0..60 {
+            lines.state.borrow_mut().time += 0.033;
+            lines.paint(&cr, 1204.0, 750.0);
+        }
+        eprintln!("a moving picture of the lines: {:.2} ms", began.elapsed().as_secs_f64() * 1000.0 / 60.0);
         window.destroy();
     }
 }

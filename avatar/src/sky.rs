@@ -26,7 +26,7 @@ const AMBER: Rgb = (0.90, 0.71, 0.31);
 /// What is still ahead: cold and far away.
 const COLD: Rgb = (0.36, 0.44, 0.75);
 const DUST: Rgb = (0.56, 0.65, 0.82);
-const FONT: &str = "Adwaita Sans";
+pub const FONT: &str = "Adwaita Sans";
 /// How large everything is drawn at this many pixels to a galaxy's radius.
 const USUAL: f64 = 420.0;
 /// From here on what goes round a star has names too, without being asked about.
@@ -518,7 +518,7 @@ fn bodies(to: &Snapshot, scene: &Scene, spots: &[Option<Spot>], shine: &[f64]) {
 }
 
 /// Words in lines no wider than this (a single longer word has a line of its own).
-fn wrapped(text: &str, width: f64, measure: impl Fn(&str) -> f64) -> Vec<String> {
+pub fn wrapped(text: &str, width: f64, measure: impl Fn(&str) -> f64) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     for word in text.split_whitespace() {
         match lines.last_mut() {

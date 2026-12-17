@@ -207,7 +207,7 @@ impl Pane {
 impl AppWindow {
     pub fn new(app: &gtk::Application, chat: Rc<Chat>, orb: &Rc<Orb>, stage: &gtk::DrawingArea, kept: &Remembered, told: impl Fn(Told) + 'static) -> Rc<AppWindow> {
         let css = gtk::CssProvider::new();
-        css.load_from_string(&[CSS, desk_list::CSS, sheet::CSS, menu::CSS, agent_card::CSS, handoff_card::CSS, composer::CSS, files::CSS, plan_view::CSS].concat());
+        css.load_from_string(&[CSS, desk_list::CSS, sheet::CSS, menu::CSS, agent_card::CSS, handoff_card::CSS, composer::CSS, files::CSS, plan_view::CSS, crate::lines_view::CSS].concat());
         if let Some(display) = gdk::Display::default() {
             gtk::style_context_add_provider_for_display(&display, &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
         }
@@ -339,6 +339,7 @@ impl AppWindow {
                     app.planned(act);
                 }
             });
+            plan_view.set_lines_on(kept.plan_lines);
             middle.append(&plan_view.root);
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
             row.append(&list.root);
@@ -519,6 +520,7 @@ impl AppWindow {
             (kept.app_width, kept.app_height) = (width, height);
         }
         kept.folded = self.folded.borrow().iter().copied().collect();
+        kept.plan_lines = self.plan_view.lines_on();
         kept.folded.sort_unstable();
         kept.terminal = self.panes[0].shows();
         if self.width.get() >= rules::ROOMY {
@@ -1098,6 +1100,7 @@ impl AppWindow {
                     self.composer.open_with(&one, &text);
                 }
             }
+            plan_view::Act::Remember => (self.told)(Told::Keep),
             plan_view::Act::Clear { project, revision } => {
                 let link = self.link.clone();
                 let ask = sheet::Ask { title: "Throw the plan away?".into(), says: "Its objectives go; their numbers are not used again. Nothing in the project's folder is touched.".into(),

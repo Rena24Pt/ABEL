@@ -55,6 +55,7 @@ mod state;
 mod steps;
 mod lesson;
 mod lines;
+mod lines_view;
 mod map;
 mod map_view;
 mod teach;

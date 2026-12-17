@@ -957,3 +957,8 @@ Protocol 20 ([plan](plans/2026-12-16-agents.md)). Built with a stand-in program;
   should still carry everything they want). The notes beside the goal are no longer thrown away after a draft: they are
   the plan's `wants` (at most 4,000 characters), shown under the goal, edited with it, and added to every hand-off's
   brief, so each agent gets them too. Protocol 22.
+- **The plan as lines of light** (the owner chose this look from three mockups, 2026-12-17). The layout is worked out in the
+  window (`avatar/src/lines.rs`, a few milliseconds for forty objectives), never by a model. Moving things are drawn
+  only while an agent works and the window is seen, and not at all with less motion; the picture without them is kept
+  and drawn again only when the plan or the view changes (about half a millisecond for one moving picture). A
+  proposal stays a list, because it must be read whole before it is accepted.

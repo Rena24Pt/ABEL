@@ -1,4 +1,3 @@
-#![allow(dead_code)] // until lines_view.rs (task 5) draws it
 //! Where a plan's lines run, as on an underground map: a column for how far along each objective is, a line for each
 //! chain of objectives that build on each other, and the rows chosen so that tracks cross and meet as little as
 //! possible. No window code: `lines_view.rs` draws it.
@@ -279,17 +278,15 @@ pub fn lay_out(needs: &[Vec<usize>]) -> Laid {
     Laid { stations: (0..n).map(|v| (col[v], row[lane[v]])).collect(), line_of: lane, tracks, goal }
 }
 
-/// The corners of a track, `gap` apart for a column and a row; drawn with a radius of 16.
-pub fn path(track: &Track, laid: &Laid, gap: (f64, f64)) -> Vec<(f64, f64)> {
-    let at = |(c, r): (usize, i32)| (c as f64 * gap.0, r as f64 * gap.1);
-    let a = at(laid.stations[track.from]);
-    let b = at(track.to.map_or((laid.goal, 0), |v| laid.stations[v]));
-    if a.1 == b.1 {
+/// The corners of a track between two places, `column` apart for a column (drawn with a radius of 16); places, not
+/// stations, so that while stations glide their tracks go with them.
+pub fn corners(a: (f64, f64), b: (f64, f64), early: bool, column: f64) -> Vec<(f64, f64)> {
+    if (a.1 - b.1).abs() < 0.5 {
         return vec![a, b];
     }
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let climb = dy.abs().min(dx * 0.8);
-    let lead = if track.early { (gap.0 * 0.22).min((dx - climb) / 2.0) } else { (gap.0 * 0.07).max(dx - climb - gap.0 * 0.22) };
+    let lead = if early { (column * 0.22).min((dx - climb) / 2.0) } else { (column * 0.07).max(dx - climb - column * 0.22) };
     vec![a, (a.0 + lead, a.1), (a.0 + lead + climb, b.1), b]
 }
 
@@ -441,7 +438,8 @@ mod tests {
         // A real track: it begins at its station and ends at the next, and turns on the way.
         let laid = lay_out(&mockup());
         let track = laid.tracks.iter().find(|t| t.from == 1 && t.to == Some(3)).unwrap();
-        let corners = path(track, &laid, (118.0, 86.0));
+        let at = |v: usize| (laid.stations[v].0 as f64 * 118.0, f64::from(laid.stations[v].1) * 86.0);
+        let corners = super::corners(at(track.from), at(3), track.early, 118.0);
         assert_eq!((corners[0], *corners.last().unwrap()), ((118.0, 0.0), (236.0, 86.0 * row(&laid, 3) as f64)));
         assert!(corners.len() == 4);
     }

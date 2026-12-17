@@ -4,7 +4,7 @@ Status: approved by the owner on 2026-12-15. Part 3 (the avatar), the shells and
 ([plan](plans/2026-12-16-app-window.md)) are built, with the right button's menus and the Activity tab (the tool and how it went;
 no page shows what it was given, so not which file). Agents in terminals, the composer and Files
 ([plan](plans/2026-12-16-agents.md)) are built and not yet tried with a real agent; the plan and hand-offs
-([plan](plans/2026-12-17-project-plan.md)) are built as a list, not yet tried by the owner; its picture of lines of light and "Summarise" are not built. The mockups are kept on the owner's
+([plan](plans/2026-12-17-project-plan.md)) are built, drawn as lines of light or as a list, not yet tried by the owner; "Summarise" is not built. The mockups are kept on the owner's
 machine (not in git): the window in three directions, the chosen one refined, and the avatar's storyboard.
 
 ## Intent
@@ -435,6 +435,10 @@ and the reserved keys against the programs the owner uses.
 
 - **A new look for the knowledge map and for a project's plan.** Chosen by the owner from three mockups: a galaxy for the map, lines of light for the plan
   ([plan](plans/2026-12-17-two-maps.md)). So the plan is no longer drawn by the knowledge map's drawing, as part 1b and part 2 above still say.
+  Both are built. The plan's lines: one line from each first objective to the goal, an objective on the line it continues, a
+  train where an agent is (it waits in amber when it needs the owner); a switch "Map | List" that is remembered, only the
+  list under 760 px, and the chosen objective in the list's own place beside the picture, so every button is there once.
+  A proposal is still read as a list.
 - **A workspace for what agents open.** An agent that tries a program or takes a picture of a window opens it on the workspace the
   owner is looking at, and gets in their way. Such windows are to open somewhere else, without taking the focus, where the owner can look
   when they want to. To be designed after the plan and the hand-offs: how a window is known to come from an agent, and where it goes.

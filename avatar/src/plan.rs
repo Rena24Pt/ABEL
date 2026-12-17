@@ -256,6 +256,11 @@ fn agent<'a>(objective: &Objective, desk: &'a Desk) -> Option<&'a crate::desk::T
     desk.terminal(&objective.terminal).filter(|row| objective.there && row.state != State::Ended)
 }
 
+/// The name of the agent on it, while there is one.
+pub fn who(objective: &Objective, desk: &Desk) -> Option<String> {
+    agent(objective, desk).map(|row| row.title.clone())
+}
+
 pub fn mark(objective: &Objective, desk: &Desk) -> Mark {
     match objective.status {
         Status::Pending if !objective.waits.is_empty() => Mark::Waits,
