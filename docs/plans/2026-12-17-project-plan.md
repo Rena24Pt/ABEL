@@ -12,10 +12,10 @@
 
 **Not in this plan:**
 
-- **The picture.** The owner chose lines of light for a project's plan, and a galaxy for the knowledge map (2026-12-17); both are in [a plan of their own](2026-12-17-two-maps.md), whose part two comes after task 6 here. Here the Plan tab is a list with the chosen objective beside it. The design needs that list anyway, for narrow windows, long plans and the keyboard.
+- **The picture.** I chose lines of light for a project's plan, and a galaxy for the knowledge map (2026-12-17); both are in [a plan of their own](2026-12-17-two-maps.md), whose part two comes after task 6 here. Here the Plan tab is a list with the chosen objective beside it. The design needs that list anyway, for narrow windows, long plans and the keyboard.
 - **A cloud brain that drafts.** It needs the card and the rules a cloud "Improve it" needs too: one plan for both. Until then the local brain drafts.
 - "Summarise", and ABEL answering "what are my agents doing?".
-- **A workspace for the windows agents open** (the owner, 2026-12-17): the phase after this one. It needs a design first.
+- **A workspace for the windows agents open** (2026-12-17): the phase after this one. It needs a design first.
 
 ## Global Constraints
 

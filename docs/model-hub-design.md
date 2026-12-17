@@ -1,6 +1,6 @@
 # Model hub: design
 
-Status: approved by the owner (2026-12-14) and built: part 1 (search, browsing, files, the fit estimate,
+Status: approved by me (2026-12-14) and built: part 1 (search, browsing, files, the fit estimate,
 download) and part 2 (adding a pack to the server's config, restarting the server, removing a pack).
 
 ## What it is
@@ -55,14 +55,14 @@ others.
 Top to bottom, in the look of the other pages:
 
 - **A search line** ("Search model packs"), sent on Enter, never while typing.
-- **Browse** (the owner's wish after the first try): with no search text, every repository with packs, most
+- **Browse** (my wish after the first try): with no search text, every repository with packs, most
   downloaded first, eight to a page, with Next and Previous. The site's mark for the next page is taken from
   its `Link` header and checked; the address is built by us. Fetched pages are kept, so going back asks nothing.
   The page still asks the site nothing by being drawn: Browse is a button.
 - **Results**, one row per repository: name, downloads and likes, a "Web page" button that opens the
   repository's page on the site in the owner's browser (`/hub web REPO`: the address is built from the checked
   name, never taken from the site's answers), a quiet "server's author" note where it applies, a
-  note when its name or tags say uncensored or abliterated, and (the owner's wish at approval) **which of its
+  note when its name or tags say uncensored or abliterated, and (my wish at approval) **which of its
   packs run on this machine**, per precision: "NVFP4 34 GB: tight, MXFP8 62 GB: too large", with a light that is
   green when one fits, amber when the best is tight. For that, a search also asks for each result's file list
   (at most eight, four at a time).
@@ -145,7 +145,7 @@ Private or gated repositories (they need a token), other formats (GGUF), convert
 versions of an installed pack, downloading the voice models through the hub, and servers other than Basalt
 (the page says so when the local server is another one).
 
-## Decisions (the owner, 2026-12-14)
+## Decisions (2026-12-14)
 
 1. ABEL may restart the model server herself, after a card each time.
 2. She may edit the server's config file: a text insert that keeps the comments, with a dated backup.

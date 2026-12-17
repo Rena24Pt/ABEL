@@ -1,20 +1,20 @@
 # App mode, project terminals, the plan, and a new avatar: design
 
-Status: approved by the owner on 2026-12-15. Part 3 (the avatar), the shells and the window
+Status: approved by me on 2026-12-15. Part 3 (the avatar), the shells and the window
 ([plan](plans/2026-12-16-app-window.md)) are built, with the right button's menus and the Activity tab (the tool and how it went;
 no page shows what it was given, so not which file). Agents in terminals, the composer and Files
 ([plan](plans/2026-12-16-agents.md)) are built and not yet tried with a real agent; the plan and hand-offs
-([plan](plans/2026-12-17-project-plan.md)) are built, drawn as lines of light or as a list, not yet tried by the owner; "Summarise" is not built. The mockups are kept on the owner's
+([plan](plans/2026-12-17-project-plan.md)) are built, drawn as lines of light or as a list, not yet tried by me; "Summarise" is not built. The mockups are kept on my
 machine (not in git): the window in three directions, the chosen one refined, and the avatar's storyboard.
 
 ## Intent
 
-The owner works in many terminals for many projects and loses track of where they are. ABEL gets a real
+I work in many terminals for many projects and lose track of where they are. ABEL gets a real
 window in which every project has its terminals in one place: ordinary shells and coding agents alike. For
 work that is worth planning, a small plan says what is to be done, in what order, and which agent is on it.
-This is for all the owner's projects, not only for this one.
+This is for all my projects, not only for this one.
 
-## Decisions (the owner, 2026-12-15)
+## Decisions (2026-12-15)
 
 1. Points replace the mist everywhere: a loose cloud when she is calm, a sphere only while she thinks (part 3). The mist stays until the
    points are approved on the screen at both sizes.
@@ -388,7 +388,7 @@ drawn as an arrow), which the mockup's browser shows, are not promised.
 
 ## Part 3: the avatar
 
-**A cloud that becomes a sphere to think.** Calm, she has no shape: points that wander, a mix of flat and deep (the owner's choice, over a
+**A cloud that becomes a sphere to think.** Calm, she has no shape: points that wander, a mix of flat and deep (my choice, over a
 sphere at all times). Thinking gathers the same points into a sphere, so that the form itself says she is at work.
 
 Drawn on the CPU: for each picture the points are moved, sorted by depth and written into a picture that cairo puts on the screen. No GL, no video, no new library.
@@ -419,26 +419,26 @@ Drawn on the CPU: for each picture the points are moved, sorted by depth and wri
 | 72 px | above the list | 130 | 0.16 ms | 0.5% | 0.2% |
 | 36 px | a small window | 60 | 0.06 ms | 0.2% | 0.1% |
 
-Calm was designed with 10 pictures a second and has 30 as built, at the owner's word. These are the figures of the design, with every dot filled by cairo. As built the dots are written by hand, at a tenth of that; what the whole
-program costs is in `DECISIONS.md`. Measured with cairo alone on the owner's machine; what GTK adds to put the picture on the screen is not in it and has to be measured when it is built. For comparison: the mist costs about 2% all the time she is shown.
+Calm was designed with 10 pictures a second and has 30 as built, at my word. These are the figures of the design, with every dot filled by cairo. As built the dots are written by hand, at a tenth of that; what the whole
+program costs is in `DECISIONS.md`. Measured with cairo alone on my machine; what GTK adds to put the picture on the screen is not in it and has to be measured when it is built. For comparison: the mist costs about 2% all the time she is shown.
 
-## To be checked before building, with the owner
+## To be checked before building
 
-These need a real agent, which an AI agent working on this does not start (the owner, 2026-12-15): that each one takes a first prompt as an argument in a
+These need a real agent, which an AI agent working on this does not start (2026-12-15): that each one takes a first prompt as an argument in a
 folder it has not seen (it may ask first whether the folder is trusted); that a pasted block and Enter are taken as one prompt; what
 Antigravity's hooks report; what each needs in memory.
 
 Also to be measured or tried when it is built: VTE fed by the core instead of a process, with full-screen programs, selection and scrolling; her whole cost on the screen; whether the cloud still reads as her at 36 px;
-and the reserved keys against the programs the owner uses.
+and the reserved keys against the programs I use.
 
-## Asked for after this (the owner, 2026-12-17)
+## Asked for after this (2026-12-17)
 
-- **A new look for the knowledge map and for a project's plan.** Chosen by the owner from three mockups: a galaxy for the map, lines of light for the plan
+- **A new look for the knowledge map and for a project's plan.** Chosen from three mockups: a galaxy for the map, lines of light for the plan
   ([plan](plans/2026-12-17-two-maps.md)). So the plan is no longer drawn by the knowledge map's drawing, as part 1b and part 2 above still say.
   Both are built. The plan's lines: one line from each first objective to the goal, an objective on the line it continues, a
   train where an agent is (it waits in amber when it needs the owner); a switch "Map | List" that is remembered, only the
   list under 760 px, and the chosen objective in the list's own place beside the picture, so every button is there once.
   A proposal is still read as a list.
-- **A workspace for what agents open.** An agent that tries a program or takes a picture of a window opens it on the workspace the
-  owner is looking at, and gets in their way. Such windows are to open somewhere else, without taking the focus, where the owner can look
-  when they want to. To be designed after the plan and the hand-offs: how a window is known to come from an agent, and where it goes.
+- **A workspace for what agents open.** An agent that tries a program or takes a picture of a window opens it on the workspace
+  I am looking at, and gets in my way. Such windows are to open somewhere else, without taking the focus, where I can look
+  when I want to. To be designed after the plan and the hand-offs: how a window is known to come from an agent, and where it goes.

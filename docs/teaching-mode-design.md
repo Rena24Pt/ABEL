@@ -1,6 +1,6 @@
 # Teaching mode: design
 
-Status: approved by the owner (2026-12-14) and built. Where the build differs from the design, the sections
+Status: approved by me (2026-12-14) and built. Where the build differs from the design, the sections
 "as built" near the end hold.
 
 ## What it is
@@ -286,7 +286,7 @@ Every model call of part 2 uses the same request.
 
 ## What the probes showed (2026-12-14, Qwen4 on this machine)
 
-Three throwaway probes, on five pages of made-up notes with planted differences and on the owner's own notes
+Three throwaway probes, on five pages of made-up notes with planted differences and on my own notes
 for a certification (51 files, 1.6 million characters).
 
 | Part | Result | What the design takes from it |
@@ -302,7 +302,7 @@ for a certification (51 files, 1.6 million characters).
 | The plan again, with those rules | 3 of 3: 36 to 37 steps, six deep, no such steps, titles in the course's language | Built this way. |
 
 Limits of the probes: few runs of each case; the learners were played by the same model; nobody has yet read
-a whole plan against the subject as a teacher would. The owner's own use is the real test.
+a whole plan against the subject as a teacher would. My own use is the real test.
 
 ## Build order
 
@@ -313,7 +313,7 @@ a whole plan against the subject as a teacher would. The owner's own use is the 
 3. Practice with hints.
 4. Export, the line in the chat's top bar, polish.
 
-Each part is usable alone and ends with tests, a review of the result on screen, and the owner's look.
+Each part is usable alone and ends with tests, a review of the result on screen, and my look.
 
 ## Part 2 as built (2026-12-14)
 
@@ -374,7 +374,7 @@ from what comes first to what builds on it. Built so far, in the core:
   here" and "Practice this"). A lesson is refused when the step builds on steps that are not behind the
   owner, and names them; practice takes only a checked step.
 
-In the avatar, since 2026-12-17, **a galaxy** (the owner's choice from three mockups). `galaxy.rs` says where
+In the avatar, since 2026-12-17, **a galaxy** (my choice from three mockups). `galaxy.rs` says where
 everything is, `map.rs` makes the points and links, `sky.rs` paints them, `map_view.rs` is the widget.
 
 - **A course is one long arm.** It begins at the rim with what needs nothing first and winds in to the middle, all
@@ -417,10 +417,10 @@ linked by adding its folder again: a file of the same name and size gets its ori
 - Several learners, sharing a course, or importing somebody's course.
 - Making flashcards, or a link to Anki.
 - Reading scanned PDFs (OCR).
-- Later, not now (the owner): an optional exam date per course, which practice uses to choose what comes
+- Later, not now (my call): an optional exam date per course, which practice uses to choose what comes
   first.
 
-## Decisions (the owner, 2026-12-14)
+## Decisions (2026-12-14)
 
 1. Course tools run without a card per turn; the first plan asks, every change is shown and can be undone.
 2. No desktop tools during a lesson.

@@ -6,7 +6,7 @@
 
 **Architecture:** The avatar stays one process and gains a second, ordinary window. There is still one conversation and one set of pages: their widgets are moved between the small box and the window, not built twice. The desk and every shown terminal have connections of their own to the core (built: protocol 18). Rules and parsing stand in files without any GTK in them, so that they are tested without a screen.
 
-**Tech Stack:** Rust, GTK 4 (0.11), `vte4` 0.10 (new, approved by the owner, package installed), Python core as it is.
+**Tech Stack:** Rust, GTK 4 (0.11), `vte4` 0.10 (new, approved by me, package installed), Python core as it is.
 
 **Spec:** `docs/app-mode-design.md`, "How the screen reaches the window", "Keys the window keeps for itself" and part 2. Messages: `docs/ipc-protocol.md`, "The desk".
 

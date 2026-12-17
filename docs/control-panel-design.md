@@ -4,12 +4,12 @@
 > the names of that time (`kiri`, "he", the studio, sitting on the panel). What it describes was built and
 > most of it is still how ABEL works; the README and `docs/ipc-protocol.md` describe the present state.
 
-Status: approved by the owner. Built in five parts; the plans are in `docs/plans/`.
+Status: approved by me. Built in five parts; the plans are in `docs/plans/`.
 
 ## Intent
 
 Today Mr. Kiri is controlled by typed chat commands (`/model NAME`, `/brain`, `/memory forget 3`) and by
-hand-edited files in `~/.config/kiri/`. The owner wants one place for all of it: a panel opened with a key and
+hand-edited files in `~/.config/kiri/`. I want one place for all of it: a panel opened with a key and
 closed with Esc, which is also his chat, only bigger and more complete, and in which he himself has a place.
 Image and video brains come after this, and will show their results in the panel's chat.
 
@@ -72,10 +72,10 @@ Image and video brains come after this, and will show their results in the panel
 3. **A web page in an embedded browser.** Easiest rich layout and video, but a browser engine costs hundreds of
    MB and a local web server is reachable by other programs: against the resource rule and the security design.
 
-The owner chose 1, with layout A (studio on the left, channels across the top, chat on the right), from a mockup
-kept on the owner's machine (not in git).
+I chose 1, with layout A (studio on the left, channels across the top, chat on the right), from a mockup
+kept on my machine (not in git).
 
-## Decided by the owner
+## Decided by me
 
 - Every setting is changeable from the panel; widening asks with a card and is logged; tightening does not ask.
 - Interactive pickers for most commands, like a model picker in a coding assistant.
@@ -153,13 +153,12 @@ back. The panel only ever learns "stored, sealed" or "none".
 **While he is busy.** The core reads nothing from the avatar while a request runs (up to 15 minutes in full
 mode) and refuses other messages while a card is open. So the panel loads every page's data when it opens and
 when he becomes idle, shows that copy while he is busy with a "busy" mark, and holds a change made meanwhile
-until he is idle, then sends it (the card, if one is due, appears then). My call; serving both at once is a
+until he is idle, then sends it (the card, if one is due, appears then). Serving both at once is a
 larger rebuild kept for later.
 
 Settings messages travel on the main socket only (one avatar, same user checked); the notice socket keeps
 refusing everything but notices, voice and session events.
 
-My calls here:
 - Files the owner wrote by hand lose their comments when the core rewrites them (the standard TOML reader
   drops comments). The core keeps the hand-written original once as `NAME.toml.by-hand` and writes a file with
   a standard explanatory header. Keeping comments would need a new library.
@@ -175,12 +174,12 @@ My calls here:
 
 A new `[dont_ask]` part of `policy.toml`: one switch per tool, accepted only for the tools the owner listed
 (`open_app`, `open_path`, `add_reminder`, `cancel_reminder`, `add_note`, `remember`, `forget`; opening a link was
-on the list at first and was taken off by the owner after the review, because a link can carry data out); any
+on the list at first and was taken off by me after the review, because a link can carry data out); any
 other name in it is an error when the file is read, so a hand edit cannot switch off the card for pushing. With
 a switch on, the tool's own checks still run (what it refuses, it still refuses), the action is logged with
 `asked: false`, and his answer says what he did. A call that the model makes in a turn that read a file or a
 page still asks, whatever the switch says: read content must never be able to trigger a change by itself
-(principle 6). My call, and the one place where "don't ask" is narrower than it sounds.
+(principle 6). It is the one place where "don't ask" is narrower than it sounds.
 
 ### Saved chats and folders
 
@@ -197,7 +196,7 @@ page still asks, whatever the switch says: read content must never be able to tr
   whose brain is not on this machine asks as that brain's profile says, like any switch to it.
 - **Each chat has its own context.** A saved chat sees its own history and its folder's instructions, not other
   chats. It writes no conversation note into his general memory and is given none. Facts about the owner
-  (the ones confirmed with `remember`) stay shared, on local brains only as today (my call: they are about
+  (the ones confirmed with `remember`) stay shared, on local brains only as today (they are about
   the person, not about a conversation).
 - **Resuming**: `/chats` (a picker: folders, then chats) or the CHATS page. The current conversation ends
   first. The model gets the chat's recent part, within the same history limit as today, and a summary of the
@@ -208,7 +207,7 @@ page still asks, whatever the switch says: read content must never be able to tr
 
 ### Part 3: the panel window
 
-- Opened and closed by `kiri panel` (bound to a key; proposed Super+M, to be checked against the owner's
+- Opened and closed by `kiri panel` (bound to a key; proposed Super+M, to be checked against my
   existing binds; adding the bind edits `hyprland.lua`, which is asked at that step). Esc closes it; with a
   picker or card open, Esc closes that first.
 - An overlay surface, not a normal window (Hyprland would tile one), on the monitor in use. Two sizes, switched

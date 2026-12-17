@@ -3,14 +3,14 @@
 > **History.** Written when the project was still Mr. Kiri, a sprite character, and uses the names of that
 > time (`kiri`, "he"). Nothing in it was built.
 
-Status: **parked by the owner (2026-11-30)**: written and reviewed, not approved for building and not built.
+Status: **parked by me (2026-11-30)**: written and reviewed, not approved for building and not built.
 It would be used too rarely to be worth it now. Kept so it can be picked up later; the service's API should be
 read again first, since it will have changed.
 
 ## Intent
 
-Now and then the owner wants a picture or a short video made from a description: inspiration for a design, a
-quick idea made visible. They have a Venice AI subscription and want to reach it through Mr. Kiri, in the
+Now and then I want a picture or a short video made from a description: inspiration for a design, a
+quick idea made visible. I have a Venice AI subscription and want to reach it through Mr. Kiri, in the
 panel's chat, where a result can be seen properly. It will be used rarely, so it has to be small, safe with
 money, and need no upkeep. It must not cost anything (context, memory, attention) on the days it is not used.
 
@@ -82,11 +82,11 @@ money, and need no upkeep. It must not cost anything (context, memory, attention
 - **A. Two commands, the owner's only (chosen).** `/image` and `/video`, a card with the price, a tile in the
   chat, a file on disk. No tool for the model. Smallest, and nothing a model reads can spend money.
 - **B. A plus a tool the local model may propose.** More natural, especially by voice, but it adds a tool to
-  every request and lets read content suggest spending. Not worth it for rare use. Rejected by the owner.
+  every request and lets read content suggest spending. Not worth it for rare use. Rejected by me.
 - **C. A studio page with a gallery, model picker and history.** A lot of interface for something used rarely.
-  Rejected by the owner.
+  Rejected by me.
 
-The owner chose A, with images and video both. Images are built first; video is a second step of the same design.
+I chose A, with images and video both. Images are built first; video is a second step of the same design.
 
 ## The design
 

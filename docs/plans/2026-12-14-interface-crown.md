@@ -1,7 +1,7 @@
 # The front-end redesign: direction A, "Crown"
 
-Status: approved direction (the owner chose A of three mockups, 2026-12-13), built one area at a time.
-After each step: a screenshot of the real app, a critique against the brief, fixes, and the owner's look
+Status: approved direction (I chose A of three mockups, 2026-12-13), built one area at a time.
+After each step: a screenshot of the real app, a critique against the brief, fixes, and my look
 before the next step.
 
 ## What it is

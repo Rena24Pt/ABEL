@@ -300,7 +300,7 @@ Expected: 10 passed. If a bound in a test is missed narrowly, look at the pictur
 
 Add one `#[ignore]` test, `a_sheet_for_the_eye`: for each mood a row of seven pictures of 190 px (thinking at 0, 0.2, 0.32, 0.5, 0.69, 0.86 s and still; the others over their own time), dots drawn with cairo as in Task 2, written as a binary PPM to the path in `ABEL_SHEET`; then 300 pictures of 190 px while thinking, printing milliseconds for each.
 
-Run: `ABEL_SHEET=<scratchpad>/sheet.ppm cargo test --release a_sheet -- --ignored --nocapture`, turn it into PNG, and compare it by eye with the owner's storyboard (`.superpowers/brainstorm/mockups/abel-sphere.html`).
+Run: `ABEL_SHEET=<scratchpad>/sheet.ppm cargo test --release a_sheet -- --ignored --nocapture`, turn it into PNG, and compare it by eye with my storyboard (`.superpowers/brainstorm/mockups/abel-sphere.html`).
 Expected: the same states; a time near 0.8 ms a picture.
 
 - [ ] **Step 6: Break each guard once and see a test fail** (the 0.2 s limit, the edge, the finite check of the level, "no turn before the sphere is whole"), and put it back.
@@ -436,7 +436,7 @@ git commit -m "Avatar: she gathers when she comes and drifts apart when she goes
 
 ---
 
-### Task 4: What it costs, the words, and the owner's look
+### Task 4: What it costs, the words, and my look
 
 **Files:**
 - Modify: `avatar/src/state.rs:31`, `avatar/src/protocol.rs:587`, `avatar/src/pages.rs:212`, `README.md` ("The orb"), `core/src/abel_core/guide.md` ("Panel"), `docs/DECISIONS.md`

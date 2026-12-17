@@ -1,17 +1,17 @@
 # Interface redesign: live pages, visible reasoning, the listening pill
 
-Status: approved by the owner (2026-12-10). All four parts are built (see `docs/DECISIONS.md` for what
+Status: approved by me (2026-12-10). All four parts are built (see `docs/DECISIONS.md` for what
 differs from this text).
 
 ## Intent
 
-The owner finds the chat window "a bit dead", and is bothered most by how every setting looks: a label
-with a drop-down, a row of buttons, or a text field with an Apply button. They want pages that are good to
-look at and more interactive; to see how a model reasons, not only its answer; and, when they talk to ABEL,
-to see that she hears them and to watch their words form.
+I find the chat window "a bit dead", and am bothered most by how every setting looks: a label
+with a drop-down, a row of buttons, or a text field with an Apply button. I want pages that are good to
+look at and more interactive; to see how a model reasons, not only its answer; and, when I talk to ABEL,
+to see that she hears me and to watch my words form.
 
-Mockups the owner chose from are kept on the owner's machine (not in git): two styles for three screens
-(chat, the voice page, the brains page) and three variants of the listening pill. The owner chose **style B,
+Mockups I chose from are kept on my machine (not in git): two styles for three screens
+(chat, the voice page, the brains page) and three variants of the listening pill. I chose **style B,
 "live tiles", for everything**, and **the pill with the words inside it**.
 
 ## Goals
@@ -67,7 +67,7 @@ of settings outside the core, where the checks live, and makes every new setting
 **Chosen: (a).**
 
 **Reasoning.** (a) Ask the model server for a stream and pass thoughts and tool steps on as they happen.
-(b) Keep the single request and show the reasoning after the answer. Probed on the owner's local server and
+(b) Keep the single request and show the reasoning after the answer. Probed on my local server and
 model (2026-12-10): a streamed request with tools sends the reasoning piece by piece first (81 pieces from
 1.4 s), then the tool call; without tools, reasoning and then the answer. The model already reasons on
 every request today and the core discards it, so showing it costs no extra time or context. (b) is
@@ -82,7 +82,7 @@ more lag, and the text jumps more. **Chosen: (a).**
 **Sensitivity.** (a) A fixed threshold the owner sets (with help), below which sound is ignored. (b) Echo
 cancellation. **Chosen: (a)**; (b) is a non-goal above.
 
-These were the writer's calls, made because the owner described outcomes and left the how; the owner saw
+These calls were made because I described outcomes and left the how; I saw
 them listed before this document was written.
 
 ## Part 1: pages in style B
