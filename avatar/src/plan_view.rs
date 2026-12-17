@@ -924,7 +924,7 @@ mod tests {
 /// The real widget, worked by its own buttons, on a display nobody sees, with pictures of it:
 /// `gtk4-broadwayd :7 & GDK_BACKEND=broadway BROADWAY_DISPLAY=:7 PLAN_SHOTS=folder cargo test plan_view::by_hand -- --ignored --nocapture`
 #[cfg(test)]
-mod by_hand {
+pub(crate) mod by_hand {
     use std::time::{Duration, Instant};
 
     use gtk::glib;
@@ -933,7 +933,7 @@ mod by_hand {
     use crate::desk::{PlanLine, State, Terminal};
     use crate::plan::Draft;
 
-    fn wait(ms: u64) {
+    pub(crate) fn wait(ms: u64) {
         let (until, turning) = (Instant::now() + Duration::from_millis(ms), glib::MainContext::default());
         while Instant::now() < until {
             if !turning.iteration(false) {
@@ -942,7 +942,7 @@ mod by_hand {
         }
     }
 
-    fn texts(widget: &gtk::Widget) -> Vec<String> {
+    pub(crate) fn texts(widget: &gtk::Widget) -> Vec<String> {
         let mut found = widget.downcast_ref::<gtk::Label>().map(|label| vec![label.text().to_string()]).unwrap_or_default();
         let mut child = widget.first_child();
         while let Some(one) = child {
@@ -953,7 +953,7 @@ mod by_hand {
     }
 
     /// The innermost button with these words: a button holds its menu, whose buttons come first.
-    fn button(widget: &gtk::Widget, words: &str) -> Option<gtk::Button> {
+    pub(crate) fn button(widget: &gtk::Widget, words: &str) -> Option<gtk::Button> {
         let mut child = widget.first_child();
         while let Some(one) = child {
             if let Some(found) = button(&one, words) {
@@ -972,6 +972,17 @@ mod by_hand {
             child = one.next_sibling();
         }
         found
+    }
+
+    /// A picture of the widget as it is drawn, through cairo: no screen is read.
+    pub(crate) fn save(widget: &impl IsA<gtk::Widget>, path: &str) {
+        let paintable = gtk::WidgetPaintable::new(Some(widget));
+        let renderer = gtk::gsk::CairoRenderer::new();
+        renderer.realize_for_display(&WidgetExt::display(widget)).unwrap();
+        let snapshot = gtk::Snapshot::new();
+        paintable.snapshot(&snapshot, f64::from(widget.width()), f64::from(widget.height()));
+        renderer.render_texture(snapshot.to_node().unwrap(), None).save_to_png(path).unwrap();
+        renderer.unrealize();
     }
 
     fn agent(id: &str, state: State, objective: &str) -> Terminal {
@@ -1045,14 +1056,9 @@ mod by_hand {
             window.set_default_size(width, 860);
             frame.set_size_request(width, 860);
             wait(400);
-            let Some(folder) = &shots else { return };
-            let paintable = gtk::WidgetPaintable::new(Some(&frame));
-            let renderer = gtk::gsk::CairoRenderer::new();
-            renderer.realize_for_display(&WidgetExt::display(&window)).unwrap();
-            let snapshot = gtk::Snapshot::new();
-            paintable.snapshot(&snapshot, f64::from(frame.width()), f64::from(frame.height()));
-            renderer.render_texture(snapshot.to_node().unwrap(), None).save_to_png(format!("{folder}/{name}.png")).unwrap();
-            renderer.unrealize();
+            if let Some(folder) = &shots {
+                save(&frame, &format!("{folder}/{name}.png"));
+            }
         };
         let root: gtk::Widget = view.root.clone().upcast();
         let press = |words: &str| button(&root, words).unwrap_or_else(|| panic!("no button {words}: {:?}", texts(&root))).emit_clicked();

@@ -240,3 +240,20 @@ def test_only_the_kinds_the_owner_listed(tmp_path):
         with pytest.raises(DeskError) as e:
             agents.load(path)
         assert e.value.code == "bad_agents"
+
+
+def test_the_whole_way(desk, lab, two, log, home):  # noqa: F811
+    """Handed over, it works, it asks, its turn ends; marked done, the next one is free and goes to the same agent."""
+    assert [c["ok"] for c in card(desk, lab, "O2")["checks"]] == [True, True, True, False]
+    name = go(desk, lab, place="folder")["terminal"]
+    started(log)
+    for event, state in [("working", "working"), ("waiting", "waiting"), ("working", "working"), ("done", "done")]:
+        desk.report(name, "claude-code", "s1", event)
+        assert rows(desk)[name]["state"] == state
+    assert rows(desk)[name]["objective"] == "O1"
+    desk.objective_status(lab, "O1", "done")
+    assert rows(desk)[name]["objective"] == ""
+    told = card(desk, lab, "O2")
+    assert [c["ok"] for c in told["checks"]] == [True] * 4 and told["running"] == [{"terminal": name, "title": "Claude Code 1", "why": ""}]
+    wait_for(lambda: desk.tmux.takes_a_block(name))
+    assert (go(desk, lab, "O2", terminal=name)["sent"], desk.plans.get(lab).objectives[1].terminal) == (True, name)

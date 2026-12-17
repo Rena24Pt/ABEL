@@ -316,7 +316,9 @@ class DeskLine:
                 self._send(self.desk.handoff_card(asked.project, asked.key))
                 return
             if isinstance(asked, HandoffStart):
-                self._send(self.desk.handoff(asked.project, asked.key, asked.revision, asked.text, asked.agent, asked.place, asked.start, asked.terminal, asked.sure))
+                handed = self.desk.handoff(asked.project, asked.key, asked.revision, asked.text, asked.agent, asked.place, asked.start, asked.terminal, asked.sure)
+                self._send(handed)
+                more["new"] = handed["terminal"]  # shown once the desk has it
             elif isinstance(asked, DeskWatch):
                 self._watching(asked.on)
             elif isinstance(asked, ProjectNew):

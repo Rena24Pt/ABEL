@@ -412,3 +412,12 @@ def test_a_handoff_is_asked_and_refused_over_the_line(up, tmp_path):
     assert (answer["code"], answer["project"]) == ("old_plan", project)
     assert line.ask(type="handoff_start", project=project, key="O1", revision=1, text="x", terminal="t1;x")["code"] == "bad_message"
     assert line.ask(type="handoff_card", project=project, key="O9")["code"] == "not_found"
+
+
+def test_a_handoff_names_its_terminal_as_new(up, desk, tmp_path, monkeypatch):
+    _, _, _, line = up()
+    project = line.ask(type="project_new", folder=str(tmp_path / "lab"), name="")["projects"][0]["id"]
+    handed = {"type": "handed", "project": project, "key": "O1", "terminal": "t7", "sent": True, "why": ""}
+    monkeypatch.setattr(desk, "handoff", lambda *_: handed)
+    assert line.ask(type="handoff_start", project=project, key="O1", revision=1, text="x", agent="claude") == handed
+    assert line.read()["new"] == "t7"  # the window shows it once the desk has it

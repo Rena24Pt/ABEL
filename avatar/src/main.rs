@@ -43,6 +43,7 @@ mod palette;
 mod panel;
 mod picker;
 mod plan;
+mod handoff_card;
 mod plan_view;
 mod points;
 mod protocol;

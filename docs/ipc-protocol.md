@@ -633,7 +633,7 @@ At most 40 objectives, on two levels. Codes: `bad_plan` (its message names the o
 | Message | Fields | Does |
 |---|---|---|
 | `handoff_card` | `project`, `key` | answered with `handoff`, the card |
-| `handoff_start` | `project`, `key`, `revision`, `text`, `agent`, `place` (`worktree`), `start` (""), `terminal` (""), `sure` (false) | the owner's yes: a new agent with `text` as its first prompt, or, with `terminal`, the text into a running agent's line. Answered with `handed`, then `desk` |
+| `handoff_start` | `project`, `key`, `revision`, `text`, `agent`, `place` (`worktree`), `start` (""), `terminal` (""), `sure` (false) | the owner's yes: a new agent with `text` as its first prompt, or, with `terminal`, the text into a running agent's line. Answered with `handed`, then `desk` with its terminal as `new` |
 
 ```json
 {"type": "handoff", "project": 1, "key": "O5", "revision": 6, "objective": {"key": "O5", "title": "Draw the timeline", "status": "pending", "leaf": true},

@@ -15,6 +15,7 @@ use gtk::{gdk, gio, glib};
 use gtk4 as gtk;
 
 use crate::agent_card::{self, AgentCard};
+use crate::handoff_card::{self, HandoffCard};
 use crate::app_rules::{self as rules, App, Chord, Home, Key, Wish};
 use crate::chat::Chat;
 use crate::composer::{self, why_send_is_off, Composer};
@@ -101,6 +102,7 @@ pub struct AppWindow {
     sheet: Rc<Sheet>,
     /// The card for a new agent, while it is open.
     starts: RefCell<Option<Rc<AgentCard>>>,
+    handing: RefCell<Option<Rc<HandoffCard>>>,
     composer: Rc<Composer>,
     files: Rc<Files>,
     plan_view: Rc<PlanView>,
@@ -205,7 +207,7 @@ impl Pane {
 impl AppWindow {
     pub fn new(app: &gtk::Application, chat: Rc<Chat>, orb: &Rc<Orb>, stage: &gtk::DrawingArea, kept: &Remembered, told: impl Fn(Told) + 'static) -> Rc<AppWindow> {
         let css = gtk::CssProvider::new();
-        css.load_from_string(&[CSS, desk_list::CSS, sheet::CSS, menu::CSS, agent_card::CSS, composer::CSS, files::CSS, plan_view::CSS].concat());
+        css.load_from_string(&[CSS, desk_list::CSS, sheet::CSS, menu::CSS, agent_card::CSS, handoff_card::CSS, composer::CSS, files::CSS, plan_view::CSS].concat());
         if let Some(display) = gdk::Display::default() {
             gtk::style_context_add_provider_for_display(&display, &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
         }
@@ -447,7 +449,7 @@ impl AppWindow {
             });
             panes[0].shown.replace(kept.terminal.clone());
             AppWindow {
-                window, chat, link, list, sheet, starts: RefCell::default(), composer, files, plan_view, middle, chooser, title, bar, split, back, away_button: away, stage: stage.clone(), talk_button, desk_place, paper_place, pair, panes,
+                window, chat, link, list, sheet, starts: RefCell::default(), handing: RefCell::default(), composer, files, plan_view, middle, chooser, title, bar, split, back, away_button: away, stage: stage.clone(), talk_button, desk_place, paper_place, pair, panes,
                 active: Cell::new(0), empty, empty_words, talk, elsewhere, desk: RefCell::default(), known: Cell::new(false), away: Cell::new(false), others: RefCell::default(),
                 folded: RefCell::new(kept.folded.iter().copied().collect()), news: RefCell::default(), expects: RefCell::default(), app: Cell::new(App::default()), open: Cell::new(false),
                 width: Cell::new(kept.app_width), pane_width: Cell::new(terminal_view::width_of(80)), split_now: Cell::new(false), tab: Cell::new(Tab::Chat), online: Cell::new(false), strip, wish: Cell::new(Wish { chat: kept.chat_folded.then_some(false), ..Wish::default() }),
@@ -1002,6 +1004,36 @@ impl AppWindow {
         let link = self.link.clone();
         let shown = AgentCard::show(&self.sheet, &name, card, move |agent, own_branch, prompt| link.ask(&Ask::AgentStart { project, agent, own_branch, prompt }));
         self.starts.replace(Some(shown));
+        self.handing.take();
+    }
+
+    /// The card for handing an objective over. One for the same objective takes the place of the last, and keeps its edited brief.
+    fn show_handoff(&self, card: crate::plan::Handoff) {
+        let kept = self.handing().filter(|old| old.of() == (card.project, card.key.as_str())).and_then(|old| old.edited());
+        let (project, key, revision) = (card.project, card.key.clone(), card.revision);
+        let (link, again) = (self.link.clone(), self.link.clone());
+        let asked = key.clone();
+        let send = move |chosen: handoff_card::Chosen| {
+            link.ask(&Ask::HandoffStart { project, key: key.clone(), revision, text: chosen.text, agent: chosen.agent, own_branch: chosen.own_branch, start: chosen.start,
+                                          terminal: chosen.terminal, sure: chosen.sure }) // fmt: skip
+        };
+        let shown = HandoffCard::show(&self.sheet, card, kept, send, move || again.ask(&Ask::HandoffCard { project, key: asked.clone() }));
+        self.handing.replace(Some(shown));
+        self.starts.take();
+    }
+
+    fn handing(&self) -> Option<Rc<HandoffCard>> {
+        self.handing.borrow().clone().filter(|_| self.sheet.is_open())
+    }
+
+    /// Handed over: the desk that follows names its terminal as new, and shows it. A text that did not go in is said.
+    fn handed(&self, sent: bool, why: &str) {
+        if self.handing.take().is_some_and(|card| card.waits()) {
+            self.sheet.close();
+        }
+        if !sent {
+            self.note(why, true);
+        }
     }
 
     /// The card for a new agent, if Start was pressed on it and it is still open.
@@ -1447,11 +1479,15 @@ impl AppWindow {
             desk_link::Told::Message(Message::ComposeSent { terminal, sent, why }) => return if sent { self.sent(terminal) } else { self.composer.failed(&terminal, &why) },
             desk_link::Told::Message(Message::AgentCard(card)) => return self.show_agent_card(card),
             desk_link::Told::Message(Message::Oplan(plan)) => return self.plan_view.take(plan),
-            desk_link::Told::Message(Message::Handoff(_) | Message::Handed { .. }) => return, // the card for a hand-off's
+            desk_link::Told::Message(Message::Handoff(card)) => return self.show_handoff(card),
+            desk_link::Told::Message(Message::Handed { sent, why, .. }) => return self.handed(sent, &why),
             desk_link::Told::Message(Message::Windows { windows }) => {
                 self.others.replace(windows);
             }
             desk_link::Told::Message(Message::Error { code, message, terminal, project }) => {
+                if let Some(card) = self.handing().filter(|card| card.waits()) {
+                    return card.failed(&code, &message);
+                }
                 if project.is_some_and(|project| self.plan_view.failed(project, &message)) {
                     return;
                 }

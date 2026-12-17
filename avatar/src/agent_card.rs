@@ -101,7 +101,7 @@ pub struct AgentCard {
 }
 
 /// One of several: a full dot for the chosen one, a ring for the others.
-fn choice(name: &str, says: &str, able: bool) -> gtk::Button {
+pub fn choice(name: &str, says: &str, able: bool) -> gtk::Button {
     let button = flat("", "");
     button.add_css_class("abel-choice");
     let face = gtk::Box::new(gtk::Orientation::Horizontal, 10);
@@ -118,7 +118,7 @@ fn choice(name: &str, says: &str, able: bool) -> gtk::Button {
     button
 }
 
-fn choose(buttons: &[gtk::Button], chosen: usize) {
+pub fn choose(buttons: &[gtk::Button], chosen: usize) {
     for (at, button) in buttons.iter().enumerate() {
         let Some(face) = button.child().and_downcast::<gtk::Box>() else { continue };
         if let Some(old) = face.first_child() {
