@@ -329,6 +329,7 @@ impl AppWindow {
                     match act {
                         files::Act::Look(id) => app.link.ask(&Ask::Files(id)),
                         files::Act::Folder(id) => app.ask(&Ask::Folder(id)),
+                        files::Act::Diff(id, path) => app.link.ask(&Ask::Diff(id, path)),
                     }
                 }
             });
@@ -1479,6 +1480,7 @@ impl AppWindow {
             }
             desk_link::Told::Message(Message::Desk(now)) => return self.take(now),
             desk_link::Told::Message(Message::DeskFiles(changes)) => return self.files.take(changes),
+            desk_link::Told::Message(Message::DeskDiff(diff)) => return self.files.take_diff(diff),
             desk_link::Told::Message(Message::ComposeText { n, text, problem }) => return self.composer.improved(n, &text, &problem),
             desk_link::Told::Message(Message::ComposeSent { terminal, sent, why }) => return if sent { self.sent(terminal) } else { self.composer.failed(&terminal, &why) },
             desk_link::Told::Message(Message::AgentCard(card)) => return self.show_agent_card(card),
@@ -1500,8 +1502,13 @@ impl AppWindow {
                 if let Some(id) = terminal.as_ref().filter(|id| !asks && self.composer.waits(id)) {
                     return if code == "half_typed" { self.send_anyway(id.clone(), message) } else { self.composer.failed(id, &message) };
                 }
-                if self.chat.tab() == Tab::Files && code == "git" && terminal == self.files.chosen() {
-                    return self.files.failed(&message);
+                if self.chat.tab() == Tab::Files && terminal == self.files.chosen() {
+                    if matches!(code.as_str(), "unknown" | "private" | "not_text") && self.files.diff_failed(&message) {
+                        return;
+                    }
+                    if code == "git" {
+                        return self.files.failed(&message);
+                    }
                 }
                 if let (true, Some(id)) = (asks, terminal) {
                     if code == "not_sure" {

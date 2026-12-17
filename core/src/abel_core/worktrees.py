@@ -7,18 +7,23 @@ A repository's hooks do not run for what is done here: nobody asked for them.
 
 from __future__ import annotations
 
+import fnmatch
 import os
 import re
+import stat
 import subprocess
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 from abel_core.desk_store import DeskError
 from abel_core.pages import clean
+from abel_core.permissions import DEFAULT_DENY_NAMES
 from abel_core.tmux import plain_env
 from abel_core.tools.git import LIST_FILTERS, filters_off
 
 MAX_FILES = 300
+MAX_DIFF_LINES, MAX_LINE = 3000, 400  # what one file's change shows: lines, and characters a line
+MAX_NEW_BYTES = 2_000_000  # a new file larger than this is not read
 INSTRUCTIONS = ("AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", "GEMINI.md", ".claude", ".codex", ".env")
 QUICK_S, SLOW_S = 10.0, 60.0  # slow: every file of the repository is written
 _COMMIT = re.compile(r"[0-9a-f]{40,64}")
@@ -66,6 +71,21 @@ def _ask(folder: str, *args: str, more: dict[str, str] | None = None) -> str:
 def _no_filters(folder: str) -> dict[str, str]:
     """For a look at the files themselves: no program runs that the repository's own config names for them."""
     return filters_off(_ask(folder, *LIST_FILTERS))
+
+
+def _new_lines(top: str, path: str) -> list[str] | None:
+    """A new file's lines; None when it is a link, not text or too large. A link is never followed."""
+    try:
+        handle = os.open(os.path.join(top, path), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    with os.fdopen(handle, "rb") as file:
+        if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+            return None
+        data = file.read(MAX_NEW_BYTES + 1)
+    if len(data) > MAX_NEW_BYTES or b"\0" in data[:8000]:
+        return None
+    return data.decode("utf-8", "replace").replace("\r\n", "\n").splitlines()
 
 
 def _slug(text: str, limit: int) -> str:
@@ -167,6 +187,39 @@ class Worktrees:
         for line in filter(None, lines.split("\0")):
             added, removed, path = line.split("\t", 2)
             found.append(Changed(clean(path), int(added) if added.isdigit() else None, int(removed) if removed.isdigit() else None, False))
-        new = _ask(top, "ls-files", "-o", "--exclude-standard", "-z").split("\0")
-        found += [Changed(clean(path), None, None, True) for path in new if path]
+        new = sorted(path for path in _ask(top, "ls-files", "-o", "--exclude-standard", "-z").split("\0") if path)
+        for n, path in enumerate(new):
+            lines = _new_lines(top, path) if n < MAX_FILES else None
+            found.append(Changed(clean(path), None if lines is None else len(lines), None if lines is None else 0, True))
         return sorted(found, key=lambda one: one.path)[:MAX_FILES], len(found)
+
+    def diff(self, worktree: str, since: str, path: str) -> tuple[list[str], bool]:
+        """One file's change since `since`, as git shows it without its head ("@@", "+", "-", " " lines), and whether it was cut.
+        Only a file that changed() lists, and never a private one (the denylist's names)."""
+        if not _COMMIT.fullmatch(since):
+            raise DeskError("git", "It is not known what this agent began with.")
+        top = _ask(worktree, "rev-parse", "--show-toplevel") if os.path.isdir(worktree) else ""
+        code, listed = _git(top, "diff", "--name-only", "--no-renames", "--ignore-submodules=dirty", "-z", since, "--", more=_no_filters(top)) if top else (1, "")
+        if code:
+            raise DeskError("git", "git could not say what changed there.")
+        new = _ask(top, "ls-files", "-o", "--exclude-standard", "-z").split("\0")
+        if not path or (path not in listed.split("\0") and path not in new):
+            raise DeskError("unknown", "That file is not among what changed there.")
+        if any(fnmatch.fnmatchcase(part.casefold(), pattern) for part in path.split("/") for pattern in DEFAULT_DENY_NAMES):
+            raise DeskError("private", "Not shown: a private file (keys, passwords, .env and the like).")
+        if path in new:
+            lines = _new_lines(top, path)
+            if lines is None:
+                raise DeskError("not_text", "Not shown: it is not text, or too large.")
+            shown = ["+" + line for line in lines]
+        else:
+            code, text = _git(top, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--ignore-submodules=dirty", since, "--",
+                              f":(literal){path}", more=_no_filters(top))  # fmt: skip
+            if code:
+                raise DeskError("git", "git could not show that file's change.")
+            body = text.split("\n")
+            start = next((n for n, line in enumerate(body) if line.startswith("@@")), len(body))
+            if start == len(body):
+                raise DeskError("not_text", "Not shown: it is not text.")
+            shown = [line for line in body[start:] if line and line[0] in "@+- "]
+        return [line[: MAX_LINE + 1] for line in shown[:MAX_DIFF_LINES]], len(shown) > MAX_DIFF_LINES

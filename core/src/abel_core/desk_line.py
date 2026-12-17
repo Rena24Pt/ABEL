@@ -92,6 +92,12 @@ class TerminalAct(_Strict):
     terminal: str = _TERMINAL
 
 
+class DeskDiff(_Strict):
+    type: Literal["desk_diff"]
+    terminal: str = _TERMINAL
+    path: str = Field(min_length=1, max_length=4096)
+
+
 class TerminalRename(_Strict):
     type: Literal["terminal_rename"]
     terminal: str = _TERMINAL
@@ -217,7 +223,7 @@ class StreamOpen(_Strict):
 
 _KINDS: dict[str, type[_Strict]] = {
     "desk_get": DeskGet, "desk_watch": DeskWatch, "project_new": ProjectNew, "project_forget": ProjectForget, "terminal_new": TerminalNew,
-    "terminal_again": TerminalAct, "terminal_outside": TerminalAct, "terminal_like": TerminalAct, "terminal_folder": TerminalAct, "worktree_remove": TerminalClose, "desk_files": TerminalAct, "terminal_move": TerminalMove,
+    "terminal_again": TerminalAct, "terminal_outside": TerminalAct, "terminal_like": TerminalAct, "terminal_folder": TerminalAct, "worktree_remove": TerminalClose, "desk_files": TerminalAct, "desk_diff": DeskDiff, "terminal_move": TerminalMove,
     "agent_card": AgentCard, "agent_start": AgentStart, "terminal_rename": TerminalRename, "terminal_close": TerminalClose,
     "compose_send": ComposeSend, "compose_improve": ComposeImprove, "compose_stop": ComposeStop,
     "terminal_stream": StreamOpen, "windows_get": WindowsGet, "window_go": WindowGo, "window_here": WindowGo,
@@ -338,6 +344,9 @@ class DeskLine:
                 self.desk.terminal_move(asked.terminal, asked.project)
             elif isinstance(asked, TerminalClose):
                 getattr(self.desk, asked.type)(asked.terminal, asked.sure)  # one of the two the message may have
+            elif isinstance(asked, DeskDiff):
+                self._send(self.desk.desk_diff(asked.terminal, asked.path))
+                return
             elif isinstance(asked, TerminalAct):
                 done = getattr(self.desk, asked.type)(asked.terminal)  # one of the few names the message may have
                 if asked.type == "desk_files":

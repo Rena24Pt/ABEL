@@ -234,7 +234,17 @@ def test_desk_files_are_what_it_changed_since_it_began(desk, lab, log):
     Path(row.folder, "a").write_text("one\ntwo\n")
     commit(row.folder)
     Path(row.folder, "b").write_text("x\n")
-    assert changes(desk, row.name)[1:] == ({"a": (1, 0, False), "b": (None, None, True)}, 2)
+    assert changes(desk, row.name)[1:] == ({"a": (1, 0, False), "b": (1, 0, True)}, 2)
+
+
+def test_a_files_change_is_shown_on_asking(desk, lab, home, log):
+    row = desk.agent_start(lab, "claude", "worktree")
+    Path(row.folder, "b").write_text("x\n")
+    assert desk.desk_diff(row.name, "b") == {"type": "desk_diff", "terminal": row.name, "path": "b", "lines": ["+x"], "more": False}
+    assert "not among" in refused("unknown", desk.desk_diff, row.name, "a")
+    shell = desk.terminal_new(lab).name
+    (home / "lab" / "a").write_text("two\n")
+    assert desk.desk_diff(shell, "a")["lines"][1:] == ["-one", "+two"]
 
 
 def test_desk_files_in_the_real_folder_too(desk, lab, home, log):
@@ -249,7 +259,7 @@ def test_desk_files_of_a_shell_are_what_is_not_committed(desk, lab, home):
     assert changes(desk, name) == ("", {}, 0)
     (home / "lab" / "a").write_text("two\n")
     (home / "lab" / "b").write_text("x\n")
-    assert changes(desk, name) == ("", {"a": (1, 1, False), "b": (None, None, True)}, 2)
+    assert changes(desk, name) == ("", {"a": (1, 1, False), "b": (1, 0, True)}, 2)
     commit(home / "lab")
     assert changes(desk, name) == ("", {}, 0)
     (home / "plain").mkdir()
@@ -480,6 +490,7 @@ def test_each_message_about_a_folder_does_what_it_says(desk, lab, log):
         return told.pop()
 
     assert ask(type="desk_files", terminal=row.name)["count"] == 0
+    assert ask(type="desk_diff", terminal=row.name, path="nothing")["code"] == "unknown"
     assert ask(type="worktree_remove", terminal=row.name)["code"] == "not_sure"
     assert ask(type="worktree_remove", terminal=row.name, sure=True)["type"] == "desk"
     assert not Path(row.folder).exists() and row.name not in rows(desk)

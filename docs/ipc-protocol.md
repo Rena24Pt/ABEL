@@ -1,6 +1,6 @@
 # IPC protocol: avatar ↔ core
 
-Version 22. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
+Version 23. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
 user typed or clicked. They talk over a Unix socket.
 
 - **Socket:** `$XDG_RUNTIME_DIR/abel/abel.sock`, in a folder of its own (mode 700, hidden from the coding agents ABEL starts), created by the core with mode 600. Start the core with
@@ -569,6 +569,7 @@ is. It works where `here` is true; else `bad_folder`. Only the compositor's list
 | `agent_start` | `project`, `agent`, `place` (`worktree` or `folder`), `prompt` (may be empty) | starts one; the answer is `desk` with `new`, its id |
 | `worktree_remove` | `terminal`, `sure` (false) | removes the folder of an agent that has ended, and its row; the branch stays. Never forced: `unsaved` when there is work in it. Without `sure`: `not_sure`, whose message says what stays and which ignored files go |
 | `desk_files` | `terminal` | answered with `desk_files`: for an agent, what differs from the commit it began at; for a shell, what is not committed in its folder (`branch` is then "") |
+| `desk_diff` | `terminal`, `path` | (since version 23) one file of that list, its lines as they changed: answered with `desk_diff`. `unknown` for a path the list does not hold, `private` for a file the denylist names (never shown), `not_text` |
 | `compose_improve` | `terminal`, `n`, `text` | the local brain rewrites the text; `compose_text` with the same `n` comes when it is done, other answers may come before it. A new one ends the one before |
 | `compose_stop` | | ends that; no answer |
 | `compose_send` | `terminal`, `text`, `sure` (false), `helped` | puts the text into the agent's line and presses Enter: `compose_sent` |
@@ -578,12 +579,15 @@ is. It works where `here` is true; else `bad_folder`. Only the compositor's list
  "unsaved": 2, "taken": "", "room": 3, "agents": [{"key": "codex", "name": "Codex", "prompt": true, "why": ""}]}
 {"type": "desk_files", "terminal": "t7", "branch": "abel/lab-codex-1", "count": 412,
  "files": [{"path": "a.py", "added": 3, "removed": 1, "new": false}, {"path": "b.py", "added": null, "removed": null, "new": true}]}
+{"type": "desk_diff", "terminal": "t7", "path": "a.py", "more": false, "lines": ["@@ -1,2 +1,2 @@", " import os", "-x = 1", "+x = 2"]}
 {"type": "compose_text", "n": 4, "text": "...", "problem": ""}
 {"type": "compose_sent", "terminal": "t7", "sent": true, "why": ""}
 ```
 
 `agents[].why` says why one cannot be started. `taken`: why the real folder cannot be used now. `missing`: instruction files git ignores, which a worktree will not
-have. `unsaved`: changes that are not committed, which it will not have either. `files` holds at most 300, `count` is the true number; `added` and `removed` are null for what is not text.
+have. `unsaved`: changes that are not committed, which it will not have either. `files` holds at most 300, `count` is the true number; `added` and `removed` are null for what is not text; a new file has its lines in `added` (since version 23). `desk_diff`'s
+`lines` are git's, without its head: hunks (`@@`), then lines that begin with `+`, `-` or a space; a new file's are all `+`. At most 3,000
+lines of at most 400 characters; `more` says that some were left out.
 
 In `desk` such a terminal has `kind` `agent` and also `agent` (its name), `branch` (empty in the real folder), `since` (when its state began) and `reports` (whether its
 hooks tell anything). Its `state` is `starting`, `working`, `waiting`, `done`, `error`, `unknown` or `ended`, and `running` for one that reports nothing. After a restart of the core it is `unknown` until the next report.

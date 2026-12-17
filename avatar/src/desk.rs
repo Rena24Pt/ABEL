@@ -144,6 +144,16 @@ pub struct Change {
     pub new: bool,
 }
 
+/// One file's lines as they changed: git's hunks and lines.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct Diff {
+    pub terminal: String,
+    pub path: String,
+    pub lines: Vec<String>,
+    pub more: bool,
+}
+
 /// What can be started in a project, and how.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(default)]
@@ -180,6 +190,7 @@ pub enum Message {
     Desk(Desk),
     AgentCard(Card),
     DeskFiles(Changes),
+    DeskDiff(Diff),
     /// `sent`: Enter was pressed after it.
     ComposeSent { terminal: String, sent: bool, #[serde(default)] why: String },
     /// Her answer to question `n`.
@@ -226,6 +237,8 @@ pub enum Ask {
     AgentStart { project: i64, agent: String, own_branch: bool, prompt: String },
     WorktreeRemove { terminal: String, sure: bool },
     Files(String),
+    /// One file of what Files listed: the terminal, the path.
+    Diff(String, String),
     Send { terminal: String, text: String, sure: bool, helped: bool },
     Improve { terminal: String, number: u32, text: String },
     ImproveStop,
@@ -266,6 +279,7 @@ pub fn line(ask: &Ask) -> String {
         Ask::AgentStart { project, agent, own_branch, prompt } => json!({ "type": "agent_start", "project": project, "agent": agent, "place": if *own_branch { "worktree" } else { "folder" }, "prompt": prompt }),
         Ask::WorktreeRemove { terminal, sure } => json!({ "type": "worktree_remove", "terminal": terminal, "sure": sure }),
         Ask::Files(terminal) => json!({ "type": "desk_files", "terminal": terminal }),
+        Ask::Diff(terminal, path) => json!({ "type": "desk_diff", "terminal": terminal, "path": path }),
         Ask::Send { terminal, text, sure, helped } => json!({ "type": "compose_send", "terminal": terminal, "text": text, "sure": sure, "helped": helped }),
         Ask::Improve { terminal, number, text } => json!({ "type": "compose_improve", "terminal": terminal, "n": number, "text": text }),
         Ask::ImproveStop => json!({ "type": "compose_stop" }),
@@ -461,6 +475,8 @@ mod tests {
         assert_eq!(parse(r#"{"type":"compose_text","n":4,"text":"b","problem":""}"#), Some(Message::ComposeText { n: 4, text: "b".into(), problem: String::new() }));
         let files = parse(r#"{"type":"desk_files","terminal":"t7","branch":"abel/x","files":[{"path":"a","added":1,"removed":null,"new":false}],"count":9}"#);
         assert!(matches!(files, Some(Message::DeskFiles(Changes { count: 9, files, .. })) if files[0].added == Some(1) && files[0].removed.is_none()));
+        let diff = parse(r#"{"type":"desk_diff","terminal":"t7","path":"a","lines":["+x"],"more":true}"#);
+        assert_eq!(diff, Some(Message::DeskDiff(Diff { terminal: "t7".into(), path: "a".into(), lines: vec!["+x".into()], more: true })));
         let card = parse(r#"{"type":"agent_card","project":1,"folder":"/x","agents":[{"key":"codex","name":"Codex","prompt":true,"why":""}],"own_branch":true,"repository":true,"from":"main","missing":[],"unsaved":0,"taken":"","room":3}"#);
         assert!(matches!(card, Some(Message::AgentCard(Card { room: 3, own_branch: true, agents, .. })) if agents[0].prompt));
     }
@@ -486,7 +502,7 @@ mod tests {
             (Ask::Outside(t()), r#"{"type":"terminal_outside","terminal":"t7"}"#), (Ask::Close { terminal: t(), sure: true }, r#"{"type":"terminal_close","terminal":"t7","sure":true}"#),
             (Ask::Move(t(), 2), r#"{"type":"terminal_move","terminal":"t7","project":2}"#), (Ask::Like(t()), r#"{"type":"terminal_like","terminal":"t7"}"#),
             (Ask::Folder(t()), r#"{"type":"terminal_folder","terminal":"t7"}"#),
-            (Ask::Files(t()), r#"{"type":"desk_files","terminal":"t7"}"#), (Ask::ImproveStop, r#"{"type":"compose_stop"}"#),
+            (Ask::Files(t()), r#"{"type":"desk_files","terminal":"t7"}"#), (Ask::Diff(t(), "a b".into()), r#"{"type":"desk_diff","terminal":"t7","path":"a b"}"#), (Ask::ImproveStop, r#"{"type":"compose_stop"}"#),
             (Ask::Send { terminal: t(), text: "a".into(), sure: false, helped: true }, r#"{"type":"compose_send","terminal":"t7","text":"a","sure":false,"helped":true}"#),
             (Ask::Improve { terminal: t(), number: 4, text: "a".into() }, r#"{"type":"compose_improve","terminal":"t7","n":4,"text":"a"}"#),
             (Ask::AgentCard(2), r#"{"type":"agent_card","project":2}"#), (Ask::WorktreeRemove { terminal: t(), sure: false }, r#"{"type":"worktree_remove","terminal":"t7","sure":false}"#),

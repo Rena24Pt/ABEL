@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from abel_core.desk_store import DeskError
-from abel_core.worktrees import MAX_FILES, Worktrees
+from abel_core.worktrees import MAX_DIFF_LINES, MAX_FILES, MAX_LINE, Worktrees
 
 
 def git(folder, *args):
@@ -117,7 +117,7 @@ def test_changes_committed_or_not_and_new_files(trees, repo):
     Path(folder, "pic").write_bytes(b"\0\1")
     git(folder, "add", "pic")
     found, count = trees.changed(folder, since)
-    assert told(found) == [("a", 2, 0, False), ("new.txt", None, None, True), ("pic", None, None, False)] and count == 3
+    assert told(found) == [("a", 2, 0, False), ("new.txt", 1, 0, True), ("pic", None, None, False)] and count == 3
 
 
 def test_a_name_with_a_line_break_is_one_line(trees, repo):
@@ -236,3 +236,60 @@ def test_a_branch_from_another_branch(trees, repo):
     for start in ("--orphan", "no-such-branch", "abel/o1 x"):
         with pytest.raises(DeskError):
             trees.make(str(repo), "lab", "x", start=start)
+
+
+def test_a_new_file_counts_its_lines(trees, repo):
+    folder, _, since = trees.make(str(repo), "p", "a")
+    Path(folder, "two.txt").write_text("x\ny")
+    Path(folder, "pic").write_bytes(b"\0\1")
+    os.symlink("/etc/hostname", Path(folder, "link"))
+    assert told(trees.changed(folder, since)[0]) == [("link", None, None, True), ("pic", None, None, True), ("two.txt", 2, 0, True)]
+
+
+def test_a_files_lines_as_git_shows_them(trees, repo):
+    folder, _, since = trees.make(str(repo), "p", "a")
+    Path(folder, "a").write_text("one\ntwo\n")
+    commit(folder)
+    Path(folder, "a").write_text("one\nTWO\nthree\n")
+    Path(folder, "new.txt").write_text("x\ny\n")
+    lines, more = trees.diff(folder, since, "a")
+    assert lines[0].startswith("@@") and lines[1:] == [" one", "+TWO", "+three"] and not more
+    assert trees.diff(folder, since, "new.txt") == (["+x", "+y"], False)
+
+
+def test_only_a_listed_file_is_shown(trees, repo, tmp_path):
+    folder, _, since = trees.make(str(repo), "p", "a")
+    (tmp_path / "outside").write_text("secret\n")
+    for path in ("a", "../outside", str(tmp_path / "outside"), "*", ":(glob)*"):
+        refused("unknown", trees.diff, folder, since, path)
+
+
+def test_a_private_file_is_never_shown(trees, repo):
+    folder, _, since = trees.make(str(repo), "p", "a")
+    Path(folder, "keys").mkdir()
+    for path in (".env", "keys/id_rsa", "x.PEM"):
+        Path(folder, path).write_text("TOKEN=1\n")
+        refused("private", trees.diff, folder, since, path)
+
+
+def test_a_long_change_is_cut(trees, repo):
+    folder, _, since = trees.make(str(repo), "p", "a")
+    Path(folder, "big").write_text("".join(f"{n}\n" for n in range(5000)) + "y" * 5000)
+    lines, more = trees.diff(folder, since, "big")
+    assert len(lines) == MAX_DIFF_LINES and more
+    Path(folder, "a").write_text("y" * 5000 + "\n")
+    assert max(map(len, trees.diff(folder, since, "a")[0])) <= MAX_LINE + 1
+
+
+def test_showing_a_file_runs_no_program_the_repository_names(trees, repo, tmp_path):
+    since = git(repo, "rev-parse", "HEAD")
+    (repo / ".gitattributes").write_text("* filter=bad diff=bad\n")
+    commit(repo)
+    git(repo, "config", "filter.bad.clean", f"touch {tmp_path}/ran-clean; cat")
+    git(repo, "config", "diff.bad.textconv", f"touch {tmp_path}/ran-textconv; cat")
+    git(repo, "config", "diff.external", f"{tmp_path}/ext")
+    (tmp_path / "ext").write_text(f"#!/bin/sh\ntouch {tmp_path}/ran-ext\n")
+    (tmp_path / "ext").chmod(0o755)
+    (repo / "a").write_text("two\n")
+    assert "+two" in trees.diff(str(repo), since, "a")[0]
+    assert not list(tmp_path.glob("ran-*"))

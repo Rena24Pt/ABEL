@@ -514,12 +514,21 @@ class Desk:
         """What an agent changed since it was started, as git tells it; for a shell (an agent may have been typed into it), what is
         not committed in its folder. In the project's own folder the owner's changes are among them."""
         row = self.store.terminal(name)
+        files, count = self.trees.changed(row.folder, *self._since(row))
+        return {"type": "desk_files", "terminal": name, "branch": row.branch, "files": [asdict(one) for one in files], "count": count}
+
+    def desk_diff(self, name: str, path: str) -> dict[str, Any]:
+        """One file of desk_files' list, its lines as they changed."""
+        row = self.store.terminal(name)
+        lines, more = self.trees.diff(row.folder, *self._since(row), path)
+        return {"type": "desk_diff", "terminal": name, "path": path, "lines": lines, "more": more}
+
+    def _since(self, row: Any) -> tuple[str]:
         since = row.since if row.kind == "agent" else self.trees.ground(row.folder).commit
         if not since:
             raise DeskError("git", "This folder was not in a git repository with a commit when the agent began, so what it changed is not known."
                             if row.kind == "agent" else "This folder is not in a git repository with a commit.")  # fmt: skip
-        files, count = self.trees.changed(row.folder, since)
-        return {"type": "desk_files", "terminal": name, "branch": row.branch, "files": [asdict(one) for one in files], "count": count}
+        return (since,)
 
     def changed(self) -> None:
         for watcher in list(self.watchers):
