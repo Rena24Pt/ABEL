@@ -68,6 +68,25 @@ class AgentStart(_Strict):
     prompt: str = Field(default="", max_length=20000)  # what is too long is said, not dropped
 
 
+class HandoffCard(_Strict):
+    type: Literal["handoff_card"]
+    project: int
+    key: str = Field(max_length=10)
+
+
+class HandoffStart(_Strict):
+    type: Literal["handoff_start"]
+    project: int
+    key: str = Field(max_length=10)
+    revision: int
+    text: str = Field(max_length=20000)  # what is too long is said, not dropped
+    agent: str = Field(default="", max_length=20)
+    place: Literal["worktree", "folder"] = "worktree"
+    start: str = Field(default="", max_length=200)
+    terminal: str = Field(default="", pattern=r"^(t[1-9][0-9]{0,8})?\z")
+    sure: bool = False
+
+
 class TerminalAct(_Strict):
     type: Literal["terminal_again", "terminal_outside", "terminal_like", "terminal_folder", "desk_files"]
     terminal: str = _TERMINAL
@@ -203,6 +222,7 @@ _KINDS: dict[str, type[_Strict]] = {
     "terminal_stream": StreamOpen, "windows_get": WindowsGet, "window_go": WindowGo, "window_here": WindowGo,
     "plan_get": PlanGet, "plan_goal": PlanGoal, "plan_clear": PlanClear, "objective_save": ObjectiveSave, "objective_drop": ObjectiveDrop,
     "objective_status": ObjectiveStatus, "plan_draft": PlanDraft, "plan_draft_stop": PlanDraftStop, "plan_accept": PlanAccept,
+    "handoff_card": HandoffCard, "handoff_start": HandoffStart,
 }  # fmt: skip
 
 
@@ -292,7 +312,12 @@ class DeskLine:
             if isinstance(asked, PlanGet | PlanGoal | PlanClear | ObjectiveSave | ObjectiveDrop | ObjectiveStatus | PlanDraft | PlanDraftStop | PlanAccept):
                 self._send(self._plan(asked))
                 return
-            if isinstance(asked, DeskWatch):
+            if isinstance(asked, HandoffCard):
+                self._send(self.desk.handoff_card(asked.project, asked.key))
+                return
+            if isinstance(asked, HandoffStart):
+                self._send(self.desk.handoff(asked.project, asked.key, asked.revision, asked.text, asked.agent, asked.place, asked.start, asked.terminal, asked.sure))
+            elif isinstance(asked, DeskWatch):
                 self._watching(asked.on)
             elif isinstance(asked, ProjectNew):
                 self.desk.project_new(asked.folder, asked.name)

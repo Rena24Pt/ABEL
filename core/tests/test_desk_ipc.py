@@ -399,3 +399,16 @@ def test_what_is_not_a_plan_message_is_refused(up, tmp_path, message):
     answer = line.ask(**message)
     assert answer["type"] == "error" and answer["code"] in ("bad_message", "bad_text")
     assert line.ask(type="plan_get", project=1)["revision"] == 0
+
+
+def test_a_handoff_is_asked_and_refused_over_the_line(up, tmp_path):
+    _, _, _, line = up()
+    project = line.ask(type="project_new", folder=str(tmp_path / "lab"), name="")["projects"][0]["id"]
+    new = {"key": "", "title": "Find names", "goal": "g", "done_when": ["c"], "needs": [], "parent": "", "kind": "build", "agent": ""}
+    line.ask(type="objective_save", project=project, revision=0, objective=new)
+    told = line.ask(type="handoff_card", project=project, key="O1")
+    assert told["type"] == "handoff" and told["brief"].startswith("Objective O1: Find names") and told["objective"]["key"] == "O1"
+    answer = line.ask(type="handoff_start", project=project, key="O1", revision=0, text="x", agent="claude")
+    assert (answer["code"], answer["project"]) == ("old_plan", project)
+    assert line.ask(type="handoff_start", project=project, key="O1", revision=1, text="x", terminal="t1;x")["code"] == "bad_message"
+    assert line.ask(type="handoff_card", project=project, key="O9")["code"] == "not_found"

@@ -221,3 +221,18 @@ def test_looking_does_not_go_into_a_submodule(trees, repo, tmp_path):
     trees.ground(str(repo))
     trees.changed(str(repo), git(repo, "rev-parse", "HEAD"))
     assert not (tmp_path / "ran").exists()
+
+
+def test_a_branch_from_another_branch(trees, repo):
+    git(repo, "switch", "-q", "-c", "abel/o1")
+    (repo / "o1").write_text("made\n")
+    commit(repo)
+    git(repo, "switch", "-q", "main")
+    folder, branch, since = trees.make(str(repo), "lab", "O2 draw", start="abel/o1")
+    assert since == git(repo, "rev-parse", "abel/o1") and (Path(folder) / "o1").exists()
+    assert not trees.merged(str(repo), "abel/o1") and trees.merged(str(repo), "gone-branch")
+    trees.undo(folder, str(repo), branch, since)
+    assert git(repo, "branch", "--list", "abel/o1") and not git(repo, "branch", "--list", branch)
+    for start in ("--orphan", "no-such-branch", "abel/o1 x"):
+        with pytest.raises(DeskError):
+            trees.make(str(repo), "lab", "x", start=start)

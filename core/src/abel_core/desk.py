@@ -23,6 +23,7 @@ from abel_core.agents import AgentKind, States
 from abel_core.audit import AuditLog
 from abel_core.compose import Improver, checked, is_typing
 from abel_core.desk_store import MAX_AGENTS, DeskError, DeskStore, Project, Terminal
+from abel_core import handoff
 from abel_core.drafting import Drafts
 from abel_core.objectives import Objective, Objectives, Plan, is_leaf, waits_for
 from abel_core.permissions import SHELLS, shells
@@ -400,8 +401,11 @@ class Desk:
                 "from": ground.branch or ground.commit[:8], "missing": list(ground.missing), "unsaved": ground.unsaved, "taken": taken,
                 "room": max(0, MAX_AGENTS - running)}  # fmt: skip
 
-    def agent_start(self, project: int, agent: str, place: str, prompt: str = "") -> Terminal:
-        """The owner's button on that card. ``place``: "worktree" (a branch and folder of its own) or "folder" (the project's)."""
+    def agent_start(self, project: int, agent: str, place: str, prompt: str = "", *, title: str = "", start: str = "",
+                    tie: Callable[[Terminal], None] | None = None) -> Terminal:  # fmt: skip
+        """The owner's button on that card. ``place``: "worktree" (a branch and folder of its own) or "folder" (the project's).
+        A hand-off also gives ``title`` (names the branch only), ``start`` (the branch it begins from) and ``tie``, called
+        once the row exists and before the program starts."""
         kind = self._kind(agent)
         prompt = checked(prompt) if prompt.strip() else ""
         path = agents.login_path(self.shell)
@@ -412,15 +416,15 @@ class Desk:
             folder = usable(owner.folder)
             self.store.room("agent")
             self._may_use(folder, kind)
-            title = self.store.free_title(project, kind.name)
+            named = self.store.free_title(project, kind.name)
             if place == "folder":
                 self._alone_in(folder)
-                return self._begin(project, kind, title, folder, program, path, since=self.trees.ground(folder).commit)
+                return self._begin(project, kind, named, folder, program, path, since=self.trees.ground(folder).commit, tie=tie)
         repo = self.trees.ground(folder).repo or ""  # not under the lock: a large repository takes a while to write
-        tree, branch, since = self.trees.make(folder, owner.name, title)
+        tree, branch, since = self.trees.make(folder, owner.name, title or named, start)
         try:
             with self._lock:
-                return self._begin(project, kind, title, tree, program, path, branch, since, repo)
+                return self._begin(project, kind, named, tree, program, path, branch, since, repo, tie=tie)
         except Late:
             raise
         except Exception:
@@ -430,9 +434,12 @@ class Desk:
                 pass  # what went wrong first is what the owner reads
             raise
 
-    def _begin(self, project: int, kind: AgentKind, title: str, folder: str, program: list[str], path: str, branch: str = "", since: str = "", repo: str = "") -> Terminal:
+    def _begin(self, project: int, kind: AgentKind, title: str, folder: str, program: list[str], path: str, branch: str = "", since: str = "", repo: str = "",
+               tie: Callable[[Terminal], None] | None = None) -> Terminal:  # fmt: skip
         row = self.store.add_agent(project, kind.key, title, folder, branch, since, repo)
         try:
+            if tie is not None:
+                tie(row)
             self._start(row, program, path)
         except Late:
             raise  # it stays on the list: the next look says whether it runs
@@ -492,6 +499,13 @@ class Desk:
             sent = same and self.tmux.enter(name)
             self.audit.log("compose_send", terminal=name, chars=len(text), helped=helped, sent=sent)
         return {"type": "compose_sent", "terminal": name, "sent": sent, "why": "" if sent else "The text stands in its line, not sent: something changed there meanwhile. Look at it first."}
+
+    def handoff_card(self, project: int, key: str) -> dict[str, Any]:
+        return handoff.card(self, project, key)
+
+    def handoff(self, project: int, key: str, revision: int, text: str, agent: str = "", place: str = "worktree", start: str = "", terminal: str = "",
+                sure: bool = False) -> dict[str, Any]:  # fmt: skip
+        return handoff.hand(self, project, key, revision, text, agent, place, start, terminal, sure)
 
     def compose_improve(self, name: str, number: int, text: str, tell: Callable[[dict[str, Any]], None]) -> None:
         self.improver.ask(number, text, self._project(self.store.terminal(name).project).name, tell)

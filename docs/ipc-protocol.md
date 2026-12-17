@@ -628,6 +628,36 @@ the folder and the first 8 KB of its README, each through the owner's rules for 
 `waits`: what it needs that is not done. `changed`: edited since it was handed over. `there`: its terminal is still on the list.
 At most 40 objectives, on two levels. Codes: `bad_plan` (its message names the objective), `old_plan`, `bad_status`.
 
+**Handing an objective over**, on the same connection:
+
+| Message | Fields | Does |
+|---|---|---|
+| `handoff_card` | `project`, `key` | answered with `handoff`, the card |
+| `handoff_start` | `project`, `key`, `revision`, `text`, `agent`, `place` (`worktree`), `start` (""), `terminal` (""), `sure` (false) | the owner's yes: a new agent with `text` as its first prompt, or, with `terminal`, the text into a running agent's line. Answered with `handed`, then `desk` |
+
+```json
+{"type": "handoff", "project": 1, "key": "O5", "revision": 6, "objective": {"key": "O5", ...}, "brief": "Objective O5: Draw the timeline\n\n...",
+ "folder": "/srv/lab", "agents": [{"key": "codex", "name": "Codex", "prompt": true, "why": ""}], "own_branch": true, "repository": true,
+ "from": "main", "missing": [], "unsaved": 0, "taken": "", "room": 2,
+ "running": [{"terminal": "t7", "title": "Codex 1", "why": ""}],
+ "starts": [{"branch": "abel/lab-o3-find-names", "says": "O3: abel/lab-o3-find-names"}, {"branch": "", "says": "main"}],
+ "notes": [], "checks": [{"says": "The plan is as you see it.", "ok": true}, ...]}
+{"type": "handed", "project": 1, "key": "O5", "terminal": "t8", "sent": true, "why": ""}
+```
+
+The card has all that `agent_card` has; an agent's `why` also says when the objective is for another agent, when the
+owner's `agents.toml` does not give it this kind of work (`kinds = ["review", "research"]`), or when it takes no first
+prompt. `running`: the project's agents, `why` empty for one that waits for its next prompt and is on no objective.
+`starts`: where a new branch may begin. The branch of an objective it builds on that is not merged comes first when
+it is the only one; with more, what is checked out comes first and `notes` says what a new branch will miss. `start`
+must be one of these. `checks`: the plan the card was made from, a leaf, waiting, what it needs done.
+
+At the yes every check is made again, in this order, and the first failure is the answer: `old_plan`, `bad_status`
+(it has parts), `not_ready` (not waiting, or it waits for another), `denied` (the wrong agent or kind, or the folder is
+closed to it), `full`, `busy_folder`, and for a running agent `not_ready` and the composer's own. Then the objective is
+`in-progress` and tied to the terminal, and the agent starts. If it does not start, the objective waits again and
+nothing of it is left. `sent` false: the text stands in the agent's line, not sent; the objective stays taken.
+
 In `desk` each project has `plan`: `{"stamp": 11, "done": 2, "of": 8}` (objectives without parts that are not cancelled),
 or null without objectives; and each terminal has `objective`, the one it is on (else empty). The plan itself is not
 in `desk`: the window asks for it with `plan_get` when the stamp it shows has changed.

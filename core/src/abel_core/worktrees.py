@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from abel_core.desk_store import DeskError
@@ -22,6 +22,7 @@ MAX_FILES = 300
 INSTRUCTIONS = ("AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", "GEMINI.md", ".claude", ".codex", ".env")
 QUICK_S, SLOW_S = 10.0, 60.0  # slow: every file of the repository is written
 _COMMIT = re.compile(r"[0-9a-f]{40,64}")
+_BRANCH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]{0,199}")  # never an option, never a range
 
 
 @dataclass(frozen=True)
@@ -86,11 +87,17 @@ class Worktrees:
         return Ground(repo, _ask(repo, "branch", "--show-current"), _ask(repo, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"),
                       tuple(name for name in INSTRUCTIONS if name in names), unsaved.count("\0"))  # fmt: skip
 
-    def make(self, folder: str, project: str, title: str) -> tuple[str, str, str]:
-        """A new branch in a folder of its own: where to work in it, the branch, and the commit it began at."""
+    def make(self, folder: str, project: str, title: str, start: str = "") -> tuple[str, str, str]:
+        """A new branch in a folder of its own: where to work in it, the branch, and the commit it began at. ``start``: a
+        branch of this repository to begin from; "" is what is checked out."""
         ground = self.ground(folder)
         if not ground.repo or not ground.commit:
             raise DeskError("no_commit", "A branch of its own needs a git repository with at least one commit.")
+        if start:
+            commit = _ask(ground.repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{start}^{{commit}}") if _BRANCH.fullmatch(start) else ""
+            if not commit:
+                raise DeskError("git", f"There is no branch {start[:60]} to begin from.")
+            ground = replace(ground, commit=commit)
         self.base.mkdir(parents=True, exist_ok=True, mode=0o700)
         # git cannot have both a branch "abel" and one "abel/x"
         under = "abel/" if _git(ground.repo, "show-ref", "--verify", "--quiet", "refs/heads/abel")[0] else "abel-"
@@ -108,6 +115,13 @@ class Worktrees:
             raise DeskError("git", "git could not make the branch and its folder.")
         inside = place / os.path.relpath(os.path.realpath(folder), os.path.realpath(ground.repo))
         return str(inside.resolve() if inside.is_dir() else place), branch, ground.commit
+
+    def merged(self, folder: str, branch: str) -> bool:
+        """Is all of that branch in what the folder has checked out? A branch that is gone counts as merged."""
+        repo = _ask(folder, "rev-parse", "--show-toplevel")
+        if not repo or not _BRANCH.fullmatch(branch) or not _ask(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"):
+            return True
+        return _git(repo, "merge-base", "--is-ancestor", f"refs/heads/{branch}", "HEAD")[0] == 0
 
     def check(self, worktree: str) -> str:
         """Its top folder, when it was made here and no work in it would be lost."""

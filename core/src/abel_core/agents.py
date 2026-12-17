@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from abel_core.desk_store import DeskError
+from abel_core.objectives import KINDS
 from abel_core.sessions import SOURCES
 from abel_core.tmux import plain_env
 
@@ -37,6 +38,7 @@ class AgentKind:
     prompt: tuple[str, ...] | None = None  # goes before a first prompt; None: it takes none
     resume: tuple[str, ...] | None = None  # goes before a conversation's id; None: it cannot go on with one
     brain: str | None = None  # its profile in brains.toml: only that can open a local-only folder to it
+    kinds: tuple[str, ...] = KINDS  # the kinds of objective the owner hands it
 
 
 BUILT_IN = {
@@ -85,6 +87,10 @@ def _value(key: str, name: str, value: Any) -> Any:
         if not isinstance(value, list) or not all(isinstance(one, str) and one and one.isprintable() for one in value):
             raise wrong("is a list of arguments, or false")
         return tuple(value)
+    if name == "kinds":
+        if not isinstance(value, list) or not value or not all(one in KINDS for one in value):
+            raise wrong(f"is a list of {', '.join(KINDS)}")
+        return tuple(dict.fromkeys(value))
     if name in ("source", "brain") and value is False:
         return None
     if not isinstance(value, str) or not value.strip() or not value.isprintable() or len(value) > 200:
