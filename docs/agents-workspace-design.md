@@ -150,9 +150,14 @@ agent's state. The marker names whose a window is; the display settings below de
 - My try by hand: an agent in ABEL and one in my own terminal each open a browser window and a GTK window; I watch the tab
   and close one. Nothing appears on my screen.
 
+## Tried before building (2026-12-17)
+
+Sway 1.12 with the headless backend and the pixman renderer runs without a seat. Its tree gives each window's process and
+a capture identifier, and `grim -T` photographs one window even when it is not shown, because it keeps drawing. Sway used
+65 MB of memory and no GPU memory, no measurable CPU with three windows, and about 2% of a core while two pictures a second
+were taken. Each window gets about the whole screen (tabbed), as it would on a real one. When Xwayland cannot start, agents
+get no `DISPLAY` at all rather than mine, so an X11 program fails instead of opening on my screen.
+
 ## Left to the builder
 
-- Sway's exact options for headless and pixman, and how to learn the socket names it picks (an `exec` in its
-  configuration that writes them).
-- Whether sway 1.12 offers per-window capture to `grim -T`; if not, the output cropped to the window's rectangle.
-- The protocol's field names, the tab's layout within the mockup, the six colours.
+- The protocol's field names and the tab's layout within the mockup.

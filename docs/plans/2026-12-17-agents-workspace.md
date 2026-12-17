@@ -150,7 +150,9 @@ git commit -m "Agents carry a marker"
     `alive() -> bool`, `stop() -> None` (stops the process it started, by its pid, `SIGTERM` then after 2 s `SIGKILL`).
   - Sway's configuration ends with `exec` of a one-line `sh -c` that writes `WAYLAND_DISPLAY`, `DISPLAY` and `SWAYSOCK` to
     `<folder>/env` through a temporary file and `mv`; `need()` reads it and checks each value (`WAYLAND_DISPLAY` a socket
-    inside `<folder>` or a bare `wayland-<N>` made absolute with it, `DISPLAY` `^:[0-9]{1,3}$`, `SWAYSOCK` inside `<folder>`).
+    inside `<folder>` or a bare `wayland-<N>` made absolute with it, `DISPLAY` `^:[0-9]{1,3}$` or empty when Xwayland did not
+    start, `SWAYSOCK` inside `<folder>`). An empty `DISPLAY` reaches agents as unset (`abel screen` prints `unset DISPLAY`),
+    never as mine, so an X11 program fails instead of opening on my screen. The configuration has `workspace_layout tabbed`.
   - Agents ABEL starts: `tmux.start(env=…)` gains these three and `HYPRLAND_INSTANCE_SIGNATURE=` (empty); `agents.argv`
     adds `--tmpfs $XDG_RUNTIME_DIR/hypr` so they cannot reach Hyprland's sockets.
   - `abel screen` (cli, on the main socket as `abel term` is): sends `{"type": "agents_screen"}`, the core answers
@@ -200,7 +202,7 @@ git commit -m "Agents get a screen of their own"
   reading (reuse, do not copy).
 - Produces:
   - `@dataclass(frozen=True) class AgentWindow: id: int; capture: str; program: str; title: str; width: int; height: int; agent: str`
-    (`id` sway's container id; `capture` what task 4 gives `grim` for this window, as the spike ruled; `agent` the marker, or
+    (`id` sway's container id; `capture` its `foreign_toplevel_identifier`, 32 hex, for `grim -T`; `agent` the marker, or
     `""` when none is found).
   - `class Workspace(swaymsg=_swaymsg, proc=Path("/proc"), changed: Callable[[], None] = lambda: None)` with `look() ->
     list[AgentWindow]` (from `get_tree`, newest first by id, at most 60, cached), `refresh()` (calls `changed` when the list
