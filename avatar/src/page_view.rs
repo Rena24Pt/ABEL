@@ -1412,11 +1412,17 @@ mod by_hand {
         own + children(widget).iter().filter(|child| !child.is::<gtk::Popover>()).map(wheels).sum::<usize>() // its open list scrolls itself
     }
 
+    /// GTK is started once in a process, on one thread: the checks run one after another in this one test.
     #[test]
     #[ignore]
-    fn the_wheel_over_a_slider_scrolls_the_page_and_a_drop_down_never_takes_it() {
+    fn by_hand() {
         assert_eq!(std::env::var("GDK_BACKEND").as_deref(), Ok("broadway"), "never on the screen that is worked on");
         gtk::init().unwrap();
+        the_wheel_over_a_slider_scrolls_the_page_and_a_drop_down_never_takes_it();
+        a_setting_named_like_its_group_keeps_its_shield_beside_its_words();
+    }
+
+    fn the_wheel_over_a_slider_scrolls_the_page_and_a_drop_down_never_takes_it() {
         // Item 57, settled by looking: GTK's drop-down has no scroll handler at all, so the wheel goes past it to the page.
         assert_eq!(wheels(gtk::DropDown::from_strings(&["a", "b"]).upcast_ref()), 0);
         let tell: Tell = Rc::new(|_| {});
@@ -1445,11 +1451,7 @@ mod by_hand {
         window.destroy();
     }
 
-    #[test]
-    #[ignore]
     fn a_setting_named_like_its_group_keeps_its_shield_beside_its_words() {
-        assert_eq!(std::env::var("GDK_BACKEND").as_deref(), Ok("broadway"), "never on the screen that is worked on");
-        gtk::init().unwrap();
         let tell: Tell = Rc::new(|_| {});
         let one = Field { id: "voice.engine".into(), label: "Voice".into(), kind: "choice".into(), help: "How answers are said.".into(), badges: vec!["asks_first".into()], ..Field::default() };
         let whole = field(&one, "Voice", 60, false, &tell);

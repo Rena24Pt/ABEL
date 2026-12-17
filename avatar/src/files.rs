@@ -537,11 +537,7 @@ mod by_hand {
     use crate::desk::Group;
     use crate::plan_view::by_hand::{save, wait};
 
-    #[test]
-    #[ignore]
     fn looking_ends_when_the_core_is_away() {
-        assert_eq!(std::env::var("GDK_BACKEND").as_deref(), Ok("broadway"), "never on the screen that is worked on");
-        gtk::init().unwrap();
         let files = Files::new(|_| {});
         files.look("t1");
         files.toggle(None, "a.rs");
@@ -560,6 +556,7 @@ mod by_hand {
     fn by_hand() {
         assert_eq!(std::env::var("GDK_BACKEND").as_deref(), Ok("broadway"), "never on the screen that is worked on");
         gtk::init().unwrap();
+        looking_ends_when_the_core_is_away(); // GTK starts once per process: the checks share this test
         let asked: Rc<RefCell<Vec<String>>> = Rc::default();
         let into = asked.clone();
         let files = Files::new(move |act| {
