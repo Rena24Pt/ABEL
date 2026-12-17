@@ -243,3 +243,30 @@ def test_a_screen_that_will_not_start_is_not_tried_at_every_look(tmp_path):
     clock[0] = 61.0
     screen.settle(True)
     assert len(calls) == 2
+
+
+def test_after_a_failed_start_agents_do_not_wait_for_another_try(tmp_path):
+    calls = []
+
+    def missing(folder, config):
+        calls.append(folder)
+        raise FileNotFoundError("sway")
+
+    clock = [0.0]
+    screen = Screen(tmp_path / "abel-agents", start=missing, now=lambda: clock[0])
+    for _ in range(3):
+        assert screen.for_agents()["WAYLAND_DISPLAY"] == ""
+    assert len(calls) == 1
+    clock[0] = 61.0
+    screen.for_agents()
+    assert len(calls) == 2
+
+
+def test_sways_complaints_go_to_the_cores_log(monkeypatch, tmp_path):
+    import abel_core.agents_screen as agents_screen
+
+    seen = {}
+    monkeypatch.setattr(agents_screen.shutil, "which", lambda name: "/usr/bin/sway")
+    monkeypatch.setattr(agents_screen.subprocess, "Popen", lambda argv, **kw: seen.update(kw))
+    agents_screen._start_sway(tmp_path, tmp_path / "config")
+    assert seen["stderr"] is None and seen["stdout"] == agents_screen.subprocess.DEVNULL

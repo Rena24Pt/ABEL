@@ -38,8 +38,8 @@ def _start_sway(folder: Path, config: Path) -> subprocess.Popen:
         raise FileNotFoundError("sway")
     keep = {key: os.environ[key] for key in ("HOME", "PATH", "USER", "LANG") if key in os.environ}  # never the owner's display
     env = {**keep, "XDG_RUNTIME_DIR": str(folder), "WLR_BACKENDS": "headless", "WLR_RENDERER": "pixman", "WLR_LIBINPUT_NO_DEVICES": "1"}
-    return subprocess.Popen([program, "-c", str(config)], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL, start_new_session=True)  # fmt: skip
+    # its complaints (it logs errors only) go to the core's own log: `journalctl --user -u abel-core`
+    return subprocess.Popen([program, "-c", str(config)], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=None, start_new_session=True)
 
 
 def hyprland_paths(environ: Mapping[str, str] = os.environ) -> list[Path]:
@@ -87,6 +87,8 @@ class Screen:
                 self._outside.add(int(agent[4:]))
             self._idle_since = None
             if not self.alive():
+                if self._failed_at is not None and self._now() - self._failed_at < IDLE_S:  # each try can take seconds, under the desk's lock
+                    raise DeskError("no_screen", "The agents' screen could not start a moment ago: is sway installed?")
                 self._told = self._started()
             return dict(self._told)
 
