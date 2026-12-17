@@ -28,6 +28,7 @@ pub const CSS: &str = "
 .abel-teach .abel-map-list button { background-image: none; background-color: transparent; border: none; outline: none; box-shadow: none; border-radius: 8px; padding: 6px 9px; min-height: 0; transition: background-color 150ms ease; }
 .abel-teach .abel-map-list button:hover { background-color: rgba(255, 255, 255, 0.045); }
 .abel-teach .abel-map-list button.on { background-color: rgba(255, 255, 255, 0.08); }
+.abel-map-chain { padding: 2px 9px 8px 9px; }
 .abel-map-list button label.abel-map-line { color: #b4bac6; font-size: 12.5px; }
 .abel-map-list button.on label.abel-map-line { color: #eceff4; }
 .abel-outer label.abel-map-title { color: #eceff4; font-size: 16px; font-weight: 650; }
@@ -61,12 +62,16 @@ const CARD: f64 = 84.0;
 /// The nearest a view of everything, and one of a few points, comes.
 const WHOLE: f64 = 900.0;
 const CLOSE: f64 = 1150.0;
+/// The statements of a chain go round one step, close together.
+const CHAIN: f64 = 2800.0;
+/// A place of a galaxy: the galaxy's middle, and the place in it.
+type At = ((f64, f64), galaxy::P3);
 
 /// What the pointer is doing to the map: where the view was, and what was pressed.
 #[derive(Clone, Copy)]
 enum Drag {
     None,
-    Turn { was: Eye, on: Option<Hit>, moved: bool },
+    Turn { was: Eye, on: Option<Hit>, about: Option<At>, moved: bool },
     Move { was: Eye },
 }
 
@@ -151,6 +156,28 @@ impl State {
         self.chosen.as_ref().and_then(|id| self.graph.nodes.iter().position(|node| &node.id == id))
     }
 
+    /// Points that are drawn and clicked however small they are.
+    fn kept(&self, at: usize) -> bool {
+        self.lit.contains(&at) || (self.seeking() && self.found.binary_search(&at).is_ok()) || self.graph.nodes.get(at).is_some_and(|node| self.chosen.as_ref() == Some(&node.id))
+    }
+
+    fn pick(&self, at: (f64, f64)) -> Option<Hit> {
+        sky::pick(&self.graph, &self.eye, self.only, |at| self.kept(at), at)
+    }
+
+    /// What a drag turns the map about: nothing in particular while all of it is in view; close up the chosen
+    /// point, else the one nearest to the middle of the map, so that what is looked at does not fly off.
+    fn looked_at(&self) -> Option<At> {
+        if self.eye.k <= self.fitted(None).k * FAR_ENOUGH {
+            return None;
+        }
+        let spots = sky::spots(&self.graph, &self.eye, self.only, |at| self.kept(at));
+        let off = |at: usize| spots[at].map(|spot| (spot.x - self.size.0 / 2.0).hypot(spot.y - self.size.1 / 2.0));
+        let chosen = self.chosen_at().filter(|&at| spots[at].is_some_and(|spot| spot.x >= 0.0 && spot.y >= 0.0 && spot.x <= self.size.0 && spot.y <= self.size.1));
+        let at = chosen.or_else(|| (0..spots.len()).filter_map(|at| off(at).map(|off| (at, off))).min_by(|a, b| a.1.total_cmp(&b.1)).map(|one| one.0))?;
+        Some((galaxy::centre(self.graph.nodes[at].course), self.graph.nodes[at].place))
+    }
+
     fn seeking(&self) -> bool {
         self.typed.chars().count() >= 2
     }
@@ -159,7 +186,7 @@ impl State {
     fn fitted(&self, these: Option<&[usize]>) -> Eye {
         let bottom = if self.graph.bare() { CARD } else { BOTTOM };
         let spots = sky::outline(&self.graph, &self.eye, self.only, these);
-        let eye = self.eye.fitted(&spots, (self.size.0, self.size.1 - TOP - bottom), if these.is_some() { CLOSE } else { WHOLE });
+        let eye = self.eye.fitted(&spots, (self.size.0, self.size.1 - TOP - bottom), match these { None => WHOLE, Some(these) if these == self.lit => CHAIN, _ => CLOSE });
         if spots.is_empty() { eye } else { Eye { y: eye.y + TOP, ..eye } }
     }
 
@@ -223,8 +250,10 @@ glib::wrapper! {
 pub struct MapView {
     pub root: gtk::Box,
     area: Canvas,
-    /// What lies over the map, where no name may be written.
+    /// What lies over the map, where no name may be written; the legend is the first.
     over: [gtk::Widget; 2],
+    /// How wide the legend is: hidden it has no width.
+    legend: Cell<i32>,
     list: gtk::Box,
     heading: gtk::Label,
     count: gtk::Label,
@@ -268,6 +297,16 @@ fn short(text: &str, chars: usize) -> String {
     format!("{}…", cut.trim_end())
 }
 
+/// What the numbers on the map say: the picked chain's statements, the base first.
+fn statements(graph: &Graph, nodes: &[usize], chars: i32) -> gtk::Box {
+    let all = gtk::Box::new(gtk::Orientation::Vertical, 5);
+    all.add_css_class("abel-map-chain");
+    for (n, node) in nodes.iter().filter_map(|&at| graph.nodes.get(at)).enumerate() {
+        all.append(&label(&format!("{}. {}", n + 1, short(&node.label, 160)), "abel-teach-small", chars));
+    }
+    all
+}
+
 impl MapView {
     pub fn new(tell: Tell) -> Rc<MapView> {
         let root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -303,6 +342,7 @@ impl MapView {
         area.set_hexpand(true);
         area.set_vexpand(true);
         area.set_focusable(true);
+        area.set_overflow(gtk::Overflow::Hidden); // GTK's nodes are not cut at the edge by themselves
         area.add_css_class("abel-map-sky");
         area.update_property(&[gtk::accessible::Property::Label("Knowledge map"), gtk::accessible::Property::Description("Arrow keys go from step to step, plus and minus zoom, 0 shows everything")]);
         let over = gtk::Overlay::new();
@@ -374,7 +414,7 @@ impl MapView {
             size: (0.0, 0.0), accent: (0.27, 0.88, 0.63), fitted: false, whole: true,
         };
         let map = Rc::new(MapView {
-            over: [legend.upcast(), keys.upcast()], root, area, list, heading, count, panel, card, card_words, said, search, state: RefCell::new(state), painter: RefCell::new(Painter::new()), clock: RefCell::new(None), last: Cell::new(None), watch: RefCell::new(None), troubled: Cell::new(false), tell, me: RefCell::new(std::rc::Weak::new()),
+            over: [legend.upcast(), keys.upcast()], legend: Cell::new(0), root, area, list, heading, count, panel, card, card_words, said, search, state: RefCell::new(state), painter: RefCell::new(Painter::new()), clock: RefCell::new(None), last: Cell::new(None), watch: RefCell::new(None), troubled: Cell::new(false), tell, me: RefCell::new(std::rc::Weak::new()),
         });
         *map.me.borrow_mut() = Rc::downgrade(&map);
 
@@ -434,6 +474,10 @@ impl MapView {
                 map.rest();
             }
         });
+        if let Some(settings) = gtk::Settings::default() {
+            let weak = Rc::downgrade(&map);
+            settings.connect_gtk_enable_animations_notify(move |_| weak.upgrade().into_iter().for_each(|map| map.tick()));
+        }
         map.pointer_and_keys();
         map.lists();
         map
@@ -510,7 +554,7 @@ impl MapView {
         let mut state = self.state.borrow_mut();
         state.motion.glide = None;
         state.drag = match button {
-            gtk::gdk::BUTTON_PRIMARY if !shift => Drag::Turn { was: state.eye, on: sky::pick(&state.graph, &state.eye, state.only, at), moved: false },
+            gtk::gdk::BUTTON_PRIMARY if !shift => Drag::Turn { was: state.eye, on: state.pick(at), about: state.looked_at(), moved: false },
             gtk::gdk::BUTTON_PRIMARY | gtk::gdk::BUTTON_MIDDLE => Drag::Move { was: state.eye },
             _ => Drag::None,
         };
@@ -521,9 +565,9 @@ impl MapView {
             let mut state = self.state.borrow_mut();
             let drag = state.drag;
             match drag {
-                Drag::Turn { was, on, moved } if moved || dx.abs() + dy.abs() >= 4.0 => {
-                    state.eye = was.turned(dx, dy);
-                    state.drag = Drag::Turn { was, on, moved: true };
+                Drag::Turn { was, on, about, moved } if moved || dx.abs() + dy.abs() >= 4.0 => {
+                    state.eye = was.turned(dx, dy, about);
+                    state.drag = Drag::Turn { was, on, about, moved: true };
                 }
                 Drag::Move { was } => {
                     state.eye = Eye { x: was.x + dx, y: was.y + dy, ..was };
@@ -544,6 +588,16 @@ impl MapView {
             Drag::Turn { on: Some(Hit::Point(at)), moved: false, .. } => self.choose(Some(at)),
             Drag::Turn { on: Some(Hit::Core(course)), moved: false, .. } if several => self.alone(Some(course)),
             Drag::Turn { moved: false, .. } => self.choose(None), // a click on nothing: nothing is chosen
+            Drag::Turn { .. } => {
+                // Seen more from above it is higher: what was whole is whole again.
+                let mut state = self.state.borrow_mut();
+                if state.whole {
+                    let to = state.fitted(None);
+                    state.glide(to);
+                }
+                drop(state);
+                self.tick();
+            }
             _ => self.tick(),
         }
     }
@@ -556,7 +610,7 @@ impl MapView {
                 return;
             }
             let several = state.only.is_none() && state.graph.courses.len() > 1;
-            let over = sky::pick(&state.graph, &state.eye, state.only, at).filter(|hit| several || matches!(hit, Hit::Point(_)));
+            let over = state.pick(at).filter(|hit| several || matches!(hit, Hit::Point(_)));
             if std::mem::replace(&mut state.hover, over) == over {
                 return;
             }
@@ -572,6 +626,7 @@ impl MapView {
             sky::next(&state.graph, state.chosen_at(), go, state.only)
         };
         if to.is_some() {
+            self.state.borrow_mut().hover = None; // the keys lead now, wherever the pointer was left
             self.choose(to);
         }
     }
@@ -645,12 +700,30 @@ impl MapView {
             let lit: Vec<usize> = chain.iter().filter_map(|id| graph.nodes.iter().position(|node| &node.id == id)).collect();
             state.lit = if lit.len() == chain.len() { lit } else { Vec::new() };
             let moved = only != state.only || courses.len() != state.courses.len();
+            // A course that was there is gone or stands elsewhere: what was looked at is no longer in that place.
+            let displaced = state.courses.iter().enumerate().any(|(at, was)| courses.get(at).map(|course| course.id) != Some(was.id));
+            let place = |graph: &Graph, at: usize| (graph.nodes[at].course, graph.nodes[at].place);
+            let chosen_was = state.chosen_at().map(|at| place(&state.graph, at));
+            if let Drag::Turn { was, on, about, moved } = state.drag {
+                // The same point again: the numbers are new.
+                let on = match on {
+                    Some(Hit::Point(at)) => graph.nodes.iter().position(|node| node.id == state.graph.nodes[at].id).map(Hit::Point),
+                    Some(Hit::Core(at)) => graph.courses.iter().position(|course| course.0 == state.graph.courses[at].0).map(Hit::Core),
+                    None => None,
+                };
+                state.drag = Drag::Turn { was, on, about, moved: moved || on.is_none() };
+            }
+            if displaced {
+                state.whole = true;
+                state.drag = Drag::None;
+            }
             state.graph = graph;
             state.courses = courses;
             state.only = only;
             state.hover = None; // a point by its number, and the numbers are new
-            if let Drag::Turn { was, .. } = state.drag {
-                state.drag = Drag::Turn { was, on: None, moved: true };
+            let chosen = state.chosen_at();
+            if chosen.is_none() {
+                state.chosen = None; // it was forgotten, or its course is gone
             }
             let typed = state.typed.clone();
             state.found = state.graph.found(&typed, state.only);
@@ -658,9 +731,11 @@ impl MapView {
                 if !state.fitted {
                     state.eye = state.fitted(None);
                     state.fitted = !state.graph.courses.is_empty();
-                } else if moved && state.whole {
+                } else if (moved || displaced) && state.whole {
                     let to = state.fitted(None);
                     state.glide(to);
+                } else if let Some(at) = chosen.filter(|&at| chosen_was != Some(place(&state.graph, at)) && matches!(state.drag, Drag::None)) {
+                    state.bring_in(at);
                 }
             }
         }
@@ -763,7 +838,8 @@ impl MapView {
             let Some(map) = weak.upgrade() else { return };
             // A legend wider than the map would run over the panel beside it.
             let legend = &map.over[0];
-            legend.set_visible(f64::from(legend.measure(gtk::Orientation::Horizontal, -1).1) + 28.0 <= size.0);
+            map.legend.set(map.legend.get().max(legend.measure(gtk::Orientation::Horizontal, -1).1));
+            legend.set_visible(f64::from(map.legend.get()) + 28.0 <= size.0);
             map.tick();
         });
     }
@@ -782,6 +858,9 @@ impl MapView {
     fn zoom_by(&self, factor: f64, at: Option<(f64, f64)>) {
         {
             let mut state = self.state.borrow_mut();
+            if !matches!(state.drag, Drag::None) {
+                return; // the drag goes on from the view it began with
+            }
             let at = at.unwrap_or((state.size.0 / 2.0, state.size.1 / 2.0));
             state.motion.glide = None;
             state.whole = false;
@@ -820,7 +899,12 @@ impl MapView {
             nodes
         };
         let weak = self.me.borrow().clone();
-        crate::teach::soon(move || weak.upgrade().into_iter().for_each(|map| map.lists()));
+        crate::teach::soon(move || {
+            if let Some(map) = weak.upgrade() {
+                map.lists();
+                map.details();
+            }
+        });
         self.fit(Some(nodes));
     }
 
@@ -894,6 +978,9 @@ impl MapView {
                     weak.upgrade().into_iter().for_each(|map| map.pick_chain(at));
                 });
                 self.list.append(&button);
+                if state.lit == chain.nodes {
+                    self.list.append(&statements(&state.graph, &chain.nodes, 30));
+                }
             }
             return;
         }
@@ -1021,7 +1108,11 @@ impl MapView {
             show.connect_clicked(move |_| {
                 weak.upgrade().into_iter().for_each(|map| map.pick_chain(number));
             });
-            self.panel.append(&show);
+            if state.lit == chain.nodes {
+                self.panel.append(&statements(&state.graph, &chain.nodes, 38));
+            } else {
+                self.panel.append(&show);
+            }
         }
         self.panel.set_visible(true);
     }
@@ -1038,7 +1129,10 @@ impl MapView {
             graph: &state.graph, sky: &state.sky, eye: state.eye, size: state.size, only: state.only, hover: point(state.hover), chosen: state.chosen_at(), chain: &state.lit,
             found: state.seeking().then_some(&state.found[..]), accent: state.accent, time: state.motion.time, arrived: state.motion.light(), fresh: &fresh, taken: &taken,
         };
-        self.painter.borrow_mut().paint(to, &scene, self.area.scale_factor());
+        if self.painter.borrow_mut().paint(to, &scene, self.area.scale_factor()) {
+            let area = self.area.clone();
+            glib::idle_add_local_once(move || area.queue_draw());
+        }
     }
 }
 
@@ -1117,7 +1211,7 @@ mod tests {
             while quiet < 5 { wait(100); quiet = if map.state.borrow().motion.glide.is_some() { 0 } else { quiet + 1 }; }
         };
         let eye = || map.state.borrow().eye;
-        let place = |at: usize| { let state = map.state.borrow(); let spot = sky::spots(&state.graph, &state.eye, state.only)[at].unwrap(); (spot.x, spot.y) };
+        let place = |at: usize| { let state = map.state.borrow(); let spot = sky::spots(&state.graph, &state.eye, state.only, |_| true)[at].unwrap(); (spot.x, spot.y) };
         println!("size {:?} active {} k {:.0} arrived {:.2} clock {}", map.state.borrow().size, window.is_active(), eye().k, map.state.borrow().motion.light(), map.clock.borrow().is_some());
         assert!(map.state.borrow().size.0 > 500.0 && map.state.borrow().fitted && map.state.borrow().motion.light() == 1.0);
         // Turned, with an answer in the middle of it: the view stays and nothing is chosen by it.
@@ -1189,6 +1283,51 @@ mod tests {
         let (size, is, fits) = state_is();
         println!("size {size:?} k {:.1}, fits {:.1}", is.k, fits.k);
         assert!((is.k - fits.k).abs() < 1.0);
+        // Turned until it is seen from above: it is whole again once it is let go.
+        map.pressed(1, false, (300.0, 200.0));
+        map.dragged(0.0, 130.0);
+        map.released();
+        settle();
+        let (_, is, fits) = state_is();
+        assert!((is.k - fits.k).abs() < 1.0 && map.state.borrow().turns());
+        // Close up, a drag turns about the chosen star; the wheel waits until it is let go.
+        map.alone(Some(0));
+        map.choose(Some(4));
+        map.zoom_by(5.0, Some(place(4)));
+        settle();
+        let star = place(4);
+        map.pressed(1, false, (20.0, 400.0));
+        map.dragged(40.0, 12.0);
+        let k = eye().k;
+        map.zoom_by(1.5, None);
+        assert!(eye().k == k && (place(4).0 - star.0).hypot(place(4).1 - star.1) < 0.01);
+        map.released();
+        // The keys lead, not the pointer that was left somewhere.
+        map.pointed(place(4));
+        map.go(Go::On);
+        assert!(map.state.borrow().hover.is_none() && map.state.borrow().chosen.as_deref() == Some("1:s:k5"));
+        // An answer between the press and the click does not swallow it.
+        settle();
+        map.pressed(1, false, place(5));
+        answer(7);
+        map.released();
+        assert_eq!(map.state.borrow().chosen.as_deref(), Some("1:s:k5"));
+        // The course that is looked at goes: the rest is in view, nothing is chosen, and it turns again.
+        map.part(Part { at: 1, of: 1, course: Some(plan(2, 12, 3)), ..Part::default() });
+        settle();
+        let (_, is, fits) = state_is();
+        assert!((is.k - fits.k).abs() < 1.0 && (is.x - fits.x).abs() < 1.0 && map.state.borrow().chosen.is_none() && map.state.borrow().turns());
+        answer(6);
+        map.alone(None);
+        settle();
+        // A legend that does not fit stays away, however often the size changes.
+        for wide in [740, 720, 700] {
+            window.set_default_size(wide, 600);
+            settle();
+            assert_eq!(map.over[0].is_visible(), f64::from(map.legend.get()) + 28.0 <= map.state.borrow().size.0);
+        }
+        window.set_default_size(800, 600);
+        settle();
         // Away and back: the clock rests, and the light comes in again.
         map.show(false);
         wait(50);

@@ -385,18 +385,21 @@ everything is, `map.rs` makes the points and links, `sky.rs` paints them, `map_v
   an amber ring; the current step is white, with orbits. Each time the map opens the light comes in from the rim, and
   a step that became known since lights up after it.
 - **Links show only for the point that is chosen or pointed at:** white from what it builds on, in the brain's
-  colour to what builds on it. The panel names both.
+  colour to what builds on it, each with an arrowhead. The panel names both.
 - **By hand:** drag turns, Shift or the middle button moves, the wheel zooms, a click chooses, a click on the middle of a
   galaxy shows that course alone. With the keyboard: left and right along the arm, up to what a step builds on, down
   to what builds on it, plus, minus and 0.
-- It turns slowly while nothing is looked at, and only in the window that is being used. With less motion it is one
-  still picture. Names are written whole or not at all, never over each other.
+- It turns slowly while all of it is in view and nothing is looked at, and only in the window that is being used. With
+  less motion it is one still picture. Names are written whole or not at all, and not over each other; of a search with
+  very many hits the first 150 have their names.
+- Close up, a drag turns it about the chosen point, or about the one nearest to the middle of the map.
+- A picked chain goes round one step, so its points have numbers only, and the statements are beside the map in that order.
 
 The list of courses (one can be shown alone), the chains (a picked one is joined and numbered, the base first),
 the search, and the panel with its buttons, each a `/course` command of the open course, are as before. No places
 are kept any more: `map4.json` is neither read nor written.
 
-The plan column has a switch between its list and a small map along the same arm, seen from above: a dot a step in
+The plan column has a switch between its list and a small map along the same kind of arm, in the plan's order and seen from above: a dot a step in
 the list's states, the one being asked white, a click chooses a step as a click on its row does.
 
 A place opens its file. A course keeps where each file was read from (`files.source`, in the store only:

@@ -1,6 +1,6 @@
 //! The knowledge map as a galaxy: where a course's steps stand on its arm, what goes round them, the
 //! dust between them, the eye that looks at it, and which names have room. No window code in it, so all
-//! of it is unit tested; the drawing is in `map_view.rs`.
+//! of it is unit tested; the drawing is in `sky.rs`.
 //!
 //! A galaxy lies flat, with its middle at 0 and its rim at 1: x to the right, y up out of the plane, z
 //! towards the eye. A course's arm winds from the rim, where nothing is needed yet, in to the middle.
@@ -203,9 +203,13 @@ impl Eye {
         Eye { k, x: size.0 / 2.0 - (l + r) / 2.0 * k, y: size.1 / 2.0 - (t + b) / 2.0 * k, ..self }
     }
 
-    /// Turned by a drag of so many pixels.
-    pub fn turned(self, dx: f64, dy: f64) -> Eye {
-        Eye { yaw: self.yaw - dx * 0.006, tilt: (self.tilt - dy * 0.005).clamp(TILT.0, TILT.1), ..self }
+    /// Turned by a drag of so many pixels: each galaxy about its own middle, and all of it moved so that the
+    /// place `about` (in the galaxy with that middle) stays where it was on the widget.
+    pub fn turned(self, dx: f64, dy: f64, about: Option<((f64, f64), P3)>) -> Eye {
+        let eye = Eye { yaw: self.yaw - dx * 0.006, tilt: (self.tilt - dy * 0.005).clamp(TILT.0, TILT.1), ..self };
+        let Some((centre, place)) = about else { return eye };
+        let (was, is) = (self.project(centre, place), eye.project(centre, place));
+        Eye { x: eye.x + was.0 - is.0, y: eye.y + was.1 - is.1, ..eye }
     }
 
     /// Nearer or further, with what is under the pointer staying under it.
@@ -245,14 +249,15 @@ pub struct Named {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Written {
     pub of: usize,
-    /// Under its point, right, left or above.
+    /// Under its point, right, left or above; from 4 on the same further away.
     pub side: usize,
     pub x: f64,
     pub y: f64,
 }
 
 /// Which names are written, and where each begins: under its point, or right, left or above, whichever is
-/// free. None lies over another or over what is `taken` (left, top, right, bottom).
+/// free. None lies over another or over what is `taken` (left, top, right, bottom): one that must be there goes
+/// further from its point instead, and only where that has no room either is it written over others.
 pub fn names(all: &[Named], size: (f64, f64), taken: &[(f64, f64, f64, f64)]) -> Vec<Written> {
     let mut order: Vec<usize> = (0..all.len()).collect();
     order.sort_by(|&a, &b| all[b].must.cmp(&all[a].must).then(all[b].rank.total_cmp(&all[a].rank)).then(a.cmp(&b)));
@@ -260,13 +265,17 @@ pub fn names(all: &[Named], size: (f64, f64), taken: &[(f64, f64, f64, f64)]) ->
     let mut written = Vec::new();
     for of in order {
         let Named { x, y, reach, wide, high, must, side, .. } = all[of];
-        let places = [(x - wide / 2.0, y + reach), (x + reach, y - high / 2.0), (x - reach - wide, y - high / 2.0), (x - wide / 2.0, y - reach - high)];
+        let place = |side: usize| {
+            let reach = reach + (side / 4) as f64 * 16.0;
+            [(x - wide / 2.0, y + reach), (x + reach, y - high / 2.0), (x - reach - wide, y - high / 2.0), (x - wide / 2.0, y - reach - high)][side % 4]
+        };
         let free = |&(l, t): &(f64, f64)| {
             l >= 2.0 && t >= 2.0 && l + wide <= size.0 - 2.0 && t + high <= size.1 - 2.0
                 && !taken.iter().any(|other| l < other.2 + 4.0 && other.0 < l + wide + 4.0 && t < other.3 + 1.0 && other.1 < t + high + 1.0)
         };
-        let Some((side, at)) = side.into_iter().chain(0..4).map(|side| (side, places[side])).find(|one| free(&one.1)).or(must.then(|| {
-            (0, (places[0].0.clamp(2.0, (size.0 - wide - 2.0).max(2.0)), places[0].1.clamp(2.0, (size.1 - high - 2.0).max(2.0))))
+        let Some((side, at)) = side.into_iter().chain(0..if must { 32 } else { 4 }).map(|side| (side, place(side))).find(|one| free(&one.1)).or(must.then(|| {
+            let under = place(0);
+            (0, (under.0.clamp(2.0, (size.0 - wide - 2.0).max(2.0)), under.1.clamp(2.0, (size.1 - high - 2.0).max(2.0))))
         })) else { continue };
         taken.push((at.0, at.1, at.0 + wide, at.1 + high));
         written.push(Written { of, side, x: at.0, y: at.1 });
@@ -374,8 +383,12 @@ mod tests {
     #[test]
     fn the_eye_never_goes_over_the_top_and_turns_the_shorter_way() {
         let eye = Eye::default();
-        assert_eq!((eye.turned(0.0, 1e6).tilt, eye.turned(0.0, -1e6).tilt), (TILT.0, TILT.1));
-        assert!(eye.turned(100.0, 0.0).yaw < eye.yaw);
+        assert_eq!((eye.turned(0.0, 1e6, None).tilt, eye.turned(0.0, -1e6, None).tilt), (TILT.0, TILT.1));
+        assert!(eye.turned(100.0, 0.0, None).yaw < eye.yaw);
+        // Close up, what is looked at stays where it is.
+        let (near, about) = (Eye { k: 1169.0, ..eye }, ((2.9, 0.0), (0.7, 0.02, -0.6)));
+        let (was, is) = (near.project(about.0, about.1), near.turned(40.0, 130.0, Some(about)).project(about.0, about.1));
+        assert!((was.0 - is.0).hypot(was.1 - is.1) < 1e-9);
         let (from, to) = (Eye { yaw: 0.1, ..eye }, Eye { yaw: 6.2, k: 800.0, ..eye });
         assert!(from.towards(to, 0.5).yaw < 0.1);
         let there = from.towards(to, 1.0);
@@ -434,6 +447,10 @@ mod tests {
         assert!(of.len() < 6 && of[1] == 1);
         // One that was on the left stays there while there is room.
         assert_eq!(names(&[Named { side: Some(2), ..crowd[1] }], (400.0, 400.0), &[])[0].side, 2);
+        // Eight that must all be there, on one spot: none covers another.
+        let numbers: Vec<Named> = (0..8).map(|n| Named { wide: 24.0, high: 24.0, ..named(200.0 + f64::from(n), 200.0, 1.0, true) }).collect();
+        let written = names(&numbers, (400.0, 400.0), &[]);
+        assert!(written.len() == 8 && written.iter().enumerate().all(|(n, a)| written[..n].iter().all(|b| (a.x - b.x).abs() >= 24.0 || (a.y - b.y).abs() >= 24.0)));
         let at_the_edge = names(&[named(2.0, 2.0, 1.0, true)], (400.0, 400.0), &[]);
         assert!(at_the_edge[0].x >= 0.0 && at_the_edge[0].y >= 0.0);
         assert!(names(&[named(200.0, 200.0, 1.0, false)], (400.0, 400.0), &[(0.0, 0.0, 400.0, 400.0)]).is_empty()); // something else is there

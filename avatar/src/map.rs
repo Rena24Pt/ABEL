@@ -2,7 +2,7 @@
 //! galaxy whose steps stand on one arm, from what comes first in to what builds on it.
 //!
 //! This file is the map's rules and has no window in it: what the core sends, and the points and links
-//! made from it. Where they stand is in `galaxy.rs`, the drawing in `map_view.rs`.
+//! made from it. Where they stand is in `galaxy.rs`, the drawing in `sky.rs`.
 
 use std::collections::HashMap;
 

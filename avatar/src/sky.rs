@@ -5,7 +5,7 @@
 //! quarter as many pixels to work out and to bring to the screen. Discs, rings and lines are
 //! GTK's own nodes, and a name is a small picture that is made once.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::f64::consts::TAU;
 
 use gtk4::prelude::*;
@@ -31,6 +31,12 @@ const FONT: &str = "Adwaita Sans";
 const USUAL: f64 = 420.0;
 /// From here on what goes round a star has names too, without being asked about.
 pub const NEAR: f64 = USUAL * 2.6;
+/// Several galaxies smaller than this have their own names only, and of what goes round their stars only what matters is drawn.
+const TINY: f64 = 230.0;
+/// No more names than this are looked at for one picture (what is asked about comes on top), and no more than this
+/// many are drawn anew for it: the rest come with the next ones.
+const NAMES: usize = 150;
+const NEW_NAMES: usize = 8;
 
 fn mix(a: Rgb, b: Rgb, part: f64) -> Rgb {
     (a.0 + (b.0 - a.0) * part, a.1 + (b.1 - a.1) * part, a.2 + (b.2 - a.2) * part)
@@ -120,11 +126,16 @@ fn size_of(node: &Node) -> f64 {
     }
 }
 
-/// Where each point is drawn; none for a course that is not shown.
-pub fn spots(graph: &Graph, eye: &Eye, only: Option<usize>) -> Vec<Option<Spot>> {
-    let scale = scale_of(eye);
+/// Whether the galaxies are so small that each is looked at as a whole.
+fn tiny(graph: &Graph, eye: &Eye, only: Option<usize>) -> bool {
+    only.is_none() && graph.courses.len() > 1 && eye.k <= TINY
+}
+
+/// Where each point is drawn; none for a course that is not shown, nor for what is too small to matter, unless it is to be kept (`keep`).
+pub fn spots(graph: &Graph, eye: &Eye, only: Option<usize>, keep: impl Fn(usize) -> bool) -> Vec<Option<Spot>> {
+    let (scale, tiny) = (scale_of(eye), tiny(graph, eye, only));
     graph.nodes.iter().enumerate().map(|(at, node)| {
-        graph.shown(at, only).then(|| {
+        (graph.shown(at, only) && (!tiny || node.star || matches!(node.look, Look::Repair | Look::Current) || keep(at))).then(|| {
             let (x, y, near) = eye.project(galaxy::centre(node.course), node.place);
             Spot { x, y, r: size_of(node) * near * scale, near }
         })
@@ -132,9 +143,9 @@ pub fn spots(graph: &Graph, eye: &Eye, only: Option<usize>) -> Vec<Option<Spot>>
 }
 
 /// What is at this place of the map: the nearest point, else the middle of a galaxy.
-pub fn pick(graph: &Graph, eye: &Eye, only: Option<usize>, at: (f64, f64)) -> Option<Hit> {
+pub fn pick(graph: &Graph, eye: &Eye, only: Option<usize>, keep: impl Fn(usize) -> bool, at: (f64, f64)) -> Option<Hit> {
     let mut best: Option<(usize, f64)> = None;
-    for (n, spot) in spots(graph, eye, only).iter().enumerate() {
+    for (n, spot) in spots(graph, eye, only, keep).iter().enumerate() {
         let Some(spot) = spot else { continue };
         let far = (spot.x - at.0).hypot(spot.y - at.1) - spot.r;
         if far <= 7.0 && best.is_none_or(|(_, least)| far < least) {
@@ -180,20 +191,22 @@ impl Painter {
         Painter { glow: Stamp::glow(), dot: Stamp::dot(), names: HashMap::new(), scale: 1.0, sides: HashMap::new() }
     }
 
-    /// `scale`: how many pixels of the screen a unit of the widget is.
-    pub fn paint(&mut self, to: &Snapshot, scene: &Scene, scale: i32) {
+    /// `scale`: how many pixels of the screen a unit of the widget is. Whether names are still to come: then another
+    /// picture is needed.
+    pub fn paint(&mut self, to: &Snapshot, scene: &Scene, scale: i32) -> bool {
         let (wide, high) = ((scene.size.0 / SOFT).ceil() as usize, (scene.size.1 / SOFT).ceil() as usize);
         if wide == 0 || high == 0 {
-            return;
+            return false;
         }
-        let (spots, shine) = (spots(scene.graph, &scene.eye, scene.only), lights(scene));
+        let keep = |at: usize| Some(at) == scene.hover || Some(at) == scene.chosen || scene.chain.contains(&at) || is_found(scene, at);
+        let (spots, shine) = (spots(scene.graph, &scene.eye, scene.only, keep), lights(scene));
         let mut picture = self.wide_lights(scene, &spots, &shine).stretched((WIDE / SOFT) as usize, wide, high);
         self.far_lights(&mut picture, scene, &spots, &shine);
         self.near_lights(&mut picture, scene, &spots, &shine);
         to.append_scaled_texture(&texture(picture.pixels, wide, high), gsk::ScalingFilter::Linear, &graphene::Rect::new(0.0, 0.0, (wide as f64 * SOFT) as f32, (high as f64 * SOFT) as f32));
         lines(to, scene, &spots);
         bodies(to, scene, &spots, &shine);
-        self.words(to, scene, &spots, f64::from(scale.max(1)));
+        self.words(to, scene, &spots, f64::from(scale.max(1)))
     }
 
     /// The ground and the wide glows, smaller still: stretched they are as soft, and cost a tenth.
@@ -270,54 +283,74 @@ impl Painter {
         }
     }
 
-    /// The courses' names and then the points', each whole or not at all.
-    fn words(&mut self, to: &Snapshot, scene: &Scene, spots: &[Option<Spot>], scale: f64) {
-        if self.scale != scale || self.names.len() > 800 {
+    /// The courses' names and then the points', each whole or not at all. Whether some are still to be made.
+    fn words(&mut self, to: &Snapshot, scene: &Scene, spots: &[Option<Spot>], scale: f64) -> bool {
+        if self.scale != scale {
             self.names.clear();
             self.scale = scale;
         }
         let graph = scene.graph;
-        let mut texts: Vec<(String, Look, bool)> = Vec::new();
-        let mut all: Vec<Named> = Vec::new();
+        let (tiny, linked) = (tiny(graph, &scene.eye, scene.only), links_of(scene).iter().flat_map(|link| [link.0, link.1]).collect::<Vec<usize>>());
+        // Which points would have a name: rank, whether it must be there, the point.
+        let mut wanted: Vec<(f64, bool, usize)> = Vec::new();
+        for (at, node) in graph.nodes.iter().enumerate() {
+            let Some(spot) = spots[at] else { continue };
+            if out_of_view(scene, spot.x, spot.y) {
+                continue;
+            }
+            let asked = Some(at) == scene.hover || Some(at) == scene.chosen || scene.chain.contains(&at);
+            let (sought, aside) = (is_found(scene, at), aside(scene, at));
+            let plain = !aside && if node.star { !tiny } else { scene.eye.k > NEAR };
+            // A statement close up may be a paragraph: that much is written only when it is asked for.
+            if !asked && (!(sought || plain) || node.label.len() > 400) {
+                continue;
+            }
+            let rank = 2.0 * f64::from(u8::from(sought) * 4 + u8::from(linked.contains(&at)) * 2 + u8::from(node.look != Look::Dim)) + spot.near + if node.star { 2.0 } else { 0.0 };
+            let rank = if Some(at) == scene.hover { 99.0 } else if Some(at) == scene.chosen { 98.0 } else { rank };
+            wanted.push((rank, asked || (node.look == Look::Current && !aside), at));
+        }
+        wanted.sort_by(|a, b| b.1.cmp(&a.1).then(b.0.total_cmp(&a.0)).then(a.2.cmp(&b.2)));
+        let musts = wanted.iter().filter(|one| one.1).count();
+        wanted.truncate(musts + NAMES);
+
+        let (mut texts, mut all, mut made): (Vec<(String, Look, bool)>, Vec<Named>, usize) = (Vec::new(), Vec::new(), 0);
+        let mut more = false;
         let mut want = |painter: &mut Painter, text: String, look: Look, must: bool, (x, y, reach, rank): (f64, f64, f64, f64)| {
             let key = (text, look, must);
             if !painter.names.contains_key(&key) {
-                let Some(made) = plate(&key.0, look, must, scale) else { return };
-                painter.names.insert(key.clone(), made);
+                if !must && made >= NEW_NAMES {
+                    more = true;
+                    return;
+                }
+                made += 1;
+                let Some(name) = plate(&key.0, look, must, scale) else { return };
+                painter.names.insert(key.clone(), name);
             }
             let (_, wide, high) = painter.names[&key];
-            // A statement close up may be a paragraph: that much is written only when it is asked for.
-            if !must && high > 70.0 {
-                return;
+            if must || high <= 70.0 {
+                let side = painter.sides.get(&key.0).copied();
+                all.push(Named { x, y, reach, wide, high, rank: rank + if side.is_some() { 1.0 } else { 0.0 }, must, side });
             }
-            let side = painter.sides.get(&key.0).copied();
-            all.push(Named { x, y, reach, wide, high, rank: rank + if side.is_some() { 1.0 } else { 0.0 }, must, side });
             texts.push(key);
         };
         for course in shown_courses(scene) {
             let (x, y, _) = scene.eye.project(galaxy::centre(course), (0.0, 0.0, 0.0));
+            if out_of_view(scene, x, y) {
+                continue; // its name would stick to the edge
+            }
             want(self, graph.courses[course].1.clone(), Look::Current, true, (x, y, scene.eye.k * 0.05 + 4.0, 0.0));
         }
-        // Several small galaxies beside each other have their own names only, until one is nearer.
-        let several = if shown_courses(scene).count() > 1 { 230.0 } else { 0.0 };
-        let linked: Vec<usize> = links_of(scene).iter().flat_map(|link| [link.0, link.1]).collect();
-        for (at, node) in graph.nodes.iter().enumerate() {
-            let Some(spot) = spots[at] else { continue };
-            if spot.x < -20.0 || spot.y < -20.0 || spot.x > scene.size.0 + 20.0 || spot.y > scene.size.1 + 20.0 {
-                continue;
-            }
-            let asked = Some(at) == scene.hover || Some(at) == scene.chosen || scene.chain.contains(&at);
-            let sought = scene.found.is_some_and(|found| found.contains(&at));
-            let plain = !aside(scene, at) && if node.star { scene.eye.k > several } else { scene.eye.k > NEAR };
-            if !(asked || sought || plain) {
-                continue;
-            }
-            // A statement of the picked chain says which place it has in it: 1 is the base.
-            let place = scene.chain.iter().position(|&one| one == at).map_or(String::new(), |place| format!("{}. ", place + 1));
-            let rank = 2.0 * f64::from(u8::from(sought) * 4 + u8::from(linked.contains(&at)) * 2 + u8::from(node.look != Look::Dim)) + spot.near + if node.star { 2.0 } else { 0.0 };
-            let must = asked || (node.look == Look::Current && !aside(scene, at));
-            let rank = if Some(at) == scene.hover { 99.0 } else if Some(at) == scene.chosen { 98.0 } else { rank };
-            want(self, format!("{place}{}", node.label), node.look, must, (spot.x, spot.y, spot.r + if node.look == Look::Repair { 9.0 } else { 5.0 }, rank));
+        for (rank, must, at) in wanted {
+            let (Some(spot), node) = (spots[at], &graph.nodes[at]) else { continue };
+            // A statement of the picked chain has its number there (1 is the base): they stand close together, so the
+            // words are in the list, and here for the one that is asked about.
+            let place = scene.chain.iter().position(|&one| one == at).map(|place| place + 1);
+            let text = match place {
+                Some(place) if Some(at) == scene.hover || Some(at) == scene.chosen => format!("{place}. {}", node.label),
+                Some(place) => place.to_string(),
+                None => node.label.clone(),
+            };
+            want(self, text, node.look, must, (spot.x, spot.y, spot.r + if node.look == Look::Repair { 9.0 } else { 5.0 }, rank));
         }
         let written = galaxy::names(&all, scene.size, scene.taken);
         self.sides = written.iter().map(|one| (texts[one.of].0.clone(), one.side)).collect();
@@ -326,7 +359,17 @@ impl Painter {
             let whole = |at: f64| ((at * scale).round() / scale) as f32;
             to.append_texture(name, &graphene::Rect::new(whole(one.x), whole(one.y), *wide as f32, *high as f32));
         }
+        // What this picture did not need goes, once there are many.
+        if self.names.len() > 800 {
+            let used: HashSet<&(String, Look, bool)> = texts.iter().collect();
+            self.names.retain(|key, _| used.contains(key));
+        }
+        more
     }
+}
+
+fn out_of_view(scene: &Scene, x: f64, y: f64) -> bool {
+    x < -20.0 || y < -20.0 || x > scene.size.0 + 20.0 || y > scene.size.1 + 20.0
 }
 
 fn shown_courses(scene: &Scene) -> impl Iterator<Item = usize> {
@@ -345,8 +388,13 @@ fn reading(scene: &Scene) -> bool {
     scene.found.is_some() || !scene.chain.is_empty()
 }
 
+/// What was found is in the order of the points.
+fn is_found(scene: &Scene, at: usize) -> bool {
+    scene.found.is_some_and(|found| found.binary_search(&at).is_ok())
+}
+
 fn aside(scene: &Scene, at: usize) -> bool {
-    scene.found.is_some_and(|found| !found.contains(&at)) || (!scene.chain.is_empty() && !scene.chain.contains(&at))
+    (scene.found.is_some() && !is_found(scene, at)) || (!scene.chain.is_empty() && !scene.chain.contains(&at))
 }
 
 fn colour_of(node: &Node, accent: Rgb) -> Rgb {
@@ -422,7 +470,16 @@ fn lines(to: &Snapshot, scene: &Scene, spots: &[Option<Spot>]) {
         orbit(at, 0.046 * far, 0.18);
     }
     for (from, on, onwards) in links_of(scene) {
-        line(to, (0..=28).map(|n| arc(scene, from, on, f64::from(n) / 28.0)), 1.5, ink(if onwards { scene.accent } else { WHITE }, 0.6));
+        let (colour, way): (_, Vec<(f64, f64)>) = (ink(if onwards { scene.accent } else { WHITE }, 0.6), (0..=28).map(|n| arc(scene, from, on, f64::from(n) / 28.0)).collect());
+        line(to, way.iter().copied(), 1.5, colour);
+        // Which way it leads is told by more than its colour and the light on it: an arrowhead before the point it leads to.
+        let end = way[28];
+        let room = spots[on].map_or(0.0, |spot| spot.r) + 5.0;
+        if let Some(&tip) = way[..28].iter().rev().find(|at| (at.0 - end.0).hypot(at.1 - end.1) > room) {
+            let long = (end.0 - tip.0).hypot(end.1 - tip.1);
+            let (x, y) = ((end.0 - tip.0) / long * 7.0, (end.1 - tip.1) / long * 7.0);
+            line(to, [(tip.0 - x - y * 0.6, tip.1 - y + x * 0.6), tip, (tip.0 - x + y * 0.6, tip.1 - y - x * 0.6)].into_iter(), 1.8, colour);
+        }
     }
     if scene.chain.len() > 1 {
         line(to, scene.chain.iter().filter_map(|&at| spots.get(at).copied().flatten()).map(|spot| (spot.x, spot.y)), 2.0, ink(scene.accent, 0.95));
@@ -597,15 +654,19 @@ mod tests {
     fn the_nearest_of_two_points_is_the_one_pointed_at() {
         let graph = small();
         let eye = Eye { k: 500.0, x: 600.0, y: 400.0, ..Eye::default() };
-        let spots = spots(&graph, &eye, None);
+        let spots = spots(&graph, &eye, None, |_| false);
         for (n, spot) in spots.iter().enumerate() {
             let spot = spot.unwrap();
-            assert_eq!(pick(&graph, &eye, None, (spot.x, spot.y)), Some(Hit::Point(n)));
+            assert_eq!(pick(&graph, &eye, None, |_| false, (spot.x, spot.y)), Some(Hit::Point(n)));
         }
         let other = spots[at(&graph, "2:s:x")].unwrap();
-        assert_eq!(pick(&graph, &eye, Some(0), (other.x, other.y)), None); // the other course is not there to be clicked
-        assert_eq!(pick(&graph, &eye, None, (600.0, 400.0)), Some(Hit::Core(0)));
-        assert_eq!(pick(&graph, &eye, Some(1), (600.0, 400.0)), None);
+        assert_eq!(pick(&graph, &eye, Some(0), |_| false, (other.x, other.y)), None); // the other course is not there to be clicked
+        assert_eq!(pick(&graph, &eye, None, |_| false, (600.0, 400.0)), Some(Hit::Core(0)));
+        assert_eq!(pick(&graph, &eye, Some(1), |_| false, (600.0, 400.0)), None);
+        // Two small galaxies: what goes round their stars is not drawn, nor clicked, unless it is asked about.
+        let (far, record) = (Eye { k: 150.0, ..eye }, at(&graph, "1:r:1"));
+        assert!(super::spots(&graph, &far, None, |_| false)[record].is_none() && super::spots(&graph, &far, None, |at| at == record)[record].is_some());
+        assert!(super::spots(&graph, &far, Some(0), |_| false)[record].is_some() && super::spots(&graph, &far, None, |_| false)[at(&graph, "1:s:a")].is_some());
     }
 
     #[test]
@@ -661,7 +722,7 @@ mod tests {
             let mut steps: Vec<Step> = (0..many).map(|n| { let need = [key(n.saturating_sub(1)), key(n.saturating_sub(3))]; step(&key(n), TITLES[n % 28], "", state(n), &if n == 0 { vec![] } else { vec![need[0].as_str(), need[1].as_str()] }) }).collect();
             for n in 0..many { for part in 0..parts { steps.push(step(&format!("{}.{part}", key(n)), &format!("Part {} of it", part + 1), &key(n), if n < known || (n == known && part < 2) { "checked" } else { "" }, &[])); } }
             let mut records: Vec<Record> = (0..known * 3).map(|n| Record { id: n as u64 + 1, step: key(n / 3), kind: if n % 7 == 5 { "confusion" } else { "proposition" }.into(), repaired: n % 2 == 0, text: format!("Statement {n}: each frame is forwarded only on the port where its address was last seen."), ..Record::default() }).collect();
-            if known > 3 { records.push(Record { id: 900, step: key(1), kind: "chain".into(), text: "Why a switch forwards".into(), members: vec![1, 4, 7, 11], ..Record::default() }); }
+            if known > 3 { records.extend((901..=902).map(|id| Record { id, step: key(1), kind: "proposition".into(), text: format!("Statement {id} of the same step, one line of reasoning."), ..Record::default() })); records.push(Record { id: 900, step: key(1), kind: "chain".into(), text: "Why a switch forwards".into(), members: vec![4, 5, 901, 902], ..Record::default() }); }
             Course { id, title: title.into(), units: parts > 0, open: true, steps, records }
         };
         let one = |known: usize| vec![course(3, "Pass Network+", 28, known, 0)];
@@ -687,8 +748,10 @@ mod tests {
             let eye = eye.fitted(&outline(&graph, &eye, None, None), size, 900.0);
             let mut scene = Scene { graph: &graph, sky: &sky, eye, size, only: None, hover: None, chosen: None, chain: &[], found: None, accent: green, time: 1.0, arrived: 1.0, fresh: &none, taken: &[] };
             change(&graph, &mut scene);
+            let mut painter = Painter::new();
+            while painter.paint(&Snapshot::new(), &scene, 1) {} // until every name is there
             let snapshot = Snapshot::new();
-            Painter::new().paint(&snapshot, &scene, 1);
+            painter.paint(&snapshot, &scene, 1);
             let bounds = graphene::Rect::new(0.0, 0.0, size.0 as f32, size.1 as f32);
             renderer.render_texture(snapshot.to_node().unwrap(), Some(&bounds)).save_to_png(format!("{folder}/{name}.png")).unwrap();
         }
@@ -725,6 +788,27 @@ mod tests {
             }
             renderer.unrealize();
         }
+    }
+
+    /// Not a check: how long the longest picture of a search with hundreds of hits takes, and how many until all names are there.
+    #[test]
+    #[ignore]
+    fn crowd() {
+        gtk4::init().unwrap();
+        let records = (0..400u64).map(|id| Record { id, step: format!("k{}", id % 28), kind: "proposition".into(), text: format!("Statement {id}: the frame is forwarded only on the port where the address was last seen."), ..Record::default() }).collect();
+        let graph = Graph::build(&[Course { id: 3, title: "One".into(), steps: (0..28).map(|n| step(&format!("k{n}"), &format!("The step {n}"), "", "checked", &[])).collect(), records, ..Course::default() }]);
+        let (sky, none, size, found) = (Sky::of(&graph), HashMap::new(), (1640.0, 1000.0), graph.found("th", None));
+        let eye = Eye::default().fitted(&outline(&graph, &Eye::default(), None, None), size, 900.0);
+        let scene = Scene { graph: &graph, sky: &sky, eye, size, only: None, hover: None, chosen: None, chain: &[], found: Some(&found), accent: WHITE, time: 0.0, arrived: 1.0, fresh: &none, taken: &[] };
+        let (mut painter, mut times) = (Painter::new(), Vec::new());
+        loop {
+            let began = std::time::Instant::now();
+            let more = painter.paint(&Snapshot::new(), &scene, 1);
+            times.push(began.elapsed().as_secs_f64() * 1000.0);
+            if !more { break; }
+        }
+        println!("{} hits: {} pictures, the longest {:.1} ms, the last {:.1} ms", found.len(), times.len(), times.iter().copied().fold(0.0, f64::max), times[times.len() - 1]);
+        assert!(times.len() < 30);
     }
 
     #[test]

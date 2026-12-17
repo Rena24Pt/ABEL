@@ -185,7 +185,7 @@ Give her a goal and your own material (PDF, Markdown, text), and she makes a cou
 - **A knowledge map** across all courses: each is a galaxy whose steps wind in to the goal and light up as you learn
   them. Turn it, fly in, choose a step to see what it builds on and what it opens the way to. A place in your material opens its file.
 
-![The knowledge map: a course as a galaxy, what is known lit in green along its arm, the current step in white with lines to what it builds on and what it leads to, a step to repair ringed in amber](docs/screenshots/map.png)
+![The knowledge map: a course as a galaxy, what is known lit in green along its arm, the current step in white, what is ahead as small rings, a step to repair ringed in amber](docs/screenshots/map.png)
 
 The model words the lessons; the core decides what comes next, so a small local model cannot lose the thread.
 The local brain teaches by default and nothing leaves the machine. A course can be given to a cloud brain, for
