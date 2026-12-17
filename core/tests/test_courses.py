@@ -562,6 +562,16 @@ def test_a_place_opens_at_its_heading(tmp_path: Path, policy: Policy, home: Path
     run(agent, f"/course place 1 {files['b.md'].id} Second part")
     run(agent, f"/course place 1 {files['b.md'].id} Not a heading there")
     assert opened == ["obsidian://open?vault=vault&file=a%20note%23Public%20%26%20private", (str(home / "loose" / "b.md"), 3), str(home / "loose" / "b.md")]
+    # Material that is not text is opened at its top, never read through for a heading.
+    monkeypatch.setattr(opening, "heading_line", lambda *a: pytest.fail("a PDF read for a heading"))
+    (home / "loose" / "c.pdf").write_bytes(b"%PDF-1.4 " + b"x" * 400)
+    import sqlite3
+
+    with sqlite3.connect(course_plans.for_agent(agent).courses.path) as db:
+        db.execute("UPDATE files SET source = ? WHERE name = 'b.md'", (str(home / "loose" / "c.pdf"),))
+    opened.clear()
+    run(agent, f"/course place 1 {files['b.md'].id} Second part")
+    assert opened == [str(home / "loose" / "c.pdf")]
 
 
 def test_a_place_opens_the_file_it_was_read_from_and_an_older_course_is_linked_by_adding_again(tmp_path: Path, policy: Policy, home: Path, monkeypatch) -> None:

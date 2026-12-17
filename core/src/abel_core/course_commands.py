@@ -228,7 +228,8 @@ def run(agent: Any, line: str, out: TextIO) -> None:
                 raise CourseError("not_found", f"{shown} is no longer where it was added from.")
             note = real.suffix.lower() == ".md" and opening.vault_of(real) is not None
             opener = opening.Opener(agent.policy)
-            at = 0 if note or not heading else opening.heading_line(real, heading)
+            text = real.suffix.lower() in (".md", ".markdown", ".txt")  # only these have headings to find (never read a PDF through)
+            at = opening.heading_line(real, heading) if heading and text and not note else 0
             try:
                 if note:
                     opener.open(opening.note_address(real, heading))

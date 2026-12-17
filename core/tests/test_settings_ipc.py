@@ -431,8 +431,14 @@ def test_he_knows_that_the_conversation_is_a_saved_chat(world) -> None:
 class _Session:
     """Only what carrying the brain over uses."""
 
-    def __init__(self, brains: dict, asked=()) -> None:
-        self.brains, self._asked, self.switched = brains, set(asked), []
+    def __init__(self, brains: dict, asked=(), default="local", rest=None) -> None:
+        self.brains, self._asked, self.switched, self._default, self._rest = brains, set(asked), [], default, rest
+
+    def default_brain(self):
+        return self._default
+
+    def stand_in(self):
+        return self._rest
 
     def _chat_brain(self, name):
         return self.brains[name]
@@ -458,3 +464,19 @@ def test_a_rebuild_keeps_the_brain_she_thought_with(ask, said_yes, kept) -> None
     assert new.brain.name == ("far" if kept else "local")
     old = SimpleNamespace(brain=brains["local"], session=_Session(brains))
     assert _carry_brain(old, SimpleNamespace(brain=brains["local"], session=_Session(brains))) is True  # nothing to carry
+
+
+def test_a_new_default_brain_or_stand_in_is_taken_not_the_old_one() -> None:
+    from types import SimpleNamespace
+
+    from abel_core.ipc import _carry_brain
+
+    brains = {name: SimpleNamespace(name=name, location="local", ask="never") for name in ("qwen", "inkling", "far", "near")}
+    # She was on the old default: the new default is what the change was for.
+    old = SimpleNamespace(brain=brains["qwen"], session=_Session(brains, default="qwen"))
+    new = SimpleNamespace(brain=brains["inkling"], session=_Session(brains, default="inkling"))
+    assert _carry_brain(old, new) is False and new.brain.name == "inkling"
+    # Resting on the old stand-in: she rests on the new one.
+    old = SimpleNamespace(brain=brains["far"], session=_Session(brains, default="qwen", rest="far"))
+    new = SimpleNamespace(brain=brains["qwen"], session=_Session(brains, default="qwen", rest="near"))
+    assert _carry_brain(old, new) is True and new.brain.name == "near"

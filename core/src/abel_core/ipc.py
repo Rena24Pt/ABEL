@@ -469,7 +469,7 @@ class _Link:
         self._sock = sock
         self._buffer = b""
         self._write_lock = threading.Lock()
-        self.state = ""  # the last state sent: what she is doing, as the avatar was told
+        self.state = ""  # the last work state sent (not the voice's listening or speaking), as the avatar was told
         # One timeout for the socket, set once: the reader waits with select, so a writer on another thread never gets its deadline.
         sock.settimeout(SEND_TIMEOUT_S)
 
@@ -506,8 +506,8 @@ class _Link:
 
     def send(self, message: dict[str, Any]) -> None:
         data = (json.dumps(message, ensure_ascii=False) + "\n").encode("utf-8")
-        if message.get("type") == "state":
-            self.state = str(message.get("value", ""))
+        if message.get("type") == "state" and message.get("value") not in ("listening", "speaking"):
+            self.state = str(message.get("value", ""))  # her work's state: the voice's own come and go over it
         with self._write_lock:
             try:
                 self._sock.sendall(data)
@@ -581,10 +581,17 @@ def _carry_brain(old: Any, new: Any) -> bool:
         return True
     if getattr(new, "session", None) is None:
         return False
+    name = old.brain.name
     if getattr(old, "session", None) is not None:
         new.session._asked |= old.session._asked  # the yeses of this run of ABEL still hold
+        if name == old.session.default_brain():
+            return False  # she was on the default: the new settings say which that is now
+        if name == old.session.stand_in():
+            name = new.session.stand_in() or name  # resting: on the stand-in the new settings name
+            if name == new.brain.name:
+                return True
     try:
-        brain = new.session._chat_brain(old.brain.name)
+        brain = new.session._chat_brain(name)
         remote = brain.location != "local"
         if remote and new.session._must_ask(brain):
             return False

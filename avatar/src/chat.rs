@@ -3162,6 +3162,9 @@ impl Chat {
             return;
         }
         let at = picker::recalled(self.input_at.get(), older, inputs.len());
+        if at.is_none() && self.input_at.get().is_none() {
+            return; // from the new line to the new line: what is typed there stays
+        }
         self.input_at.set(at);
         self.entry.set_text(at.map_or("", |i| inputs[i].0.as_str()));
         self.quoted.set(at.is_some_and(|i| inputs[i].1));
@@ -3172,6 +3175,9 @@ impl Chat {
     fn recall_direct(&self, older: bool) {
         let typed = self.direct_inputs.borrow();
         let at = picker::recalled(self.direct_at.get(), older, typed.len());
+        if at.is_none() && self.direct_at.get().is_none() {
+            return; // from the new line to the new line: what is typed there stays
+        }
         self.direct_at.set(at);
         self.direct_line.set_text(at.map_or("", |i| typed[i].as_str()));
         self.direct_line.set_position(-1);

@@ -504,7 +504,9 @@ def test_the_voice_going_quiet_mid_request_keeps_her_thinking(served) -> None:
         time.sleep(0.01)
     server._avatar.send({"type": "state", "value": "thinking"})  # a request is at work
     assert her.until("state")["value"] == "thinking"
-    for event in ("quiet", "spoken"):
+    for before, event in (("listening", "quiet"), ("speaking", "spoken")):  # as the voice service sends them
+        notice(tmp_path, {"type": "voice", "event": before})
+        assert her.until("state")["value"] == before
         assert notice(tmp_path, {"type": "voice", "event": event})["shown"] is True
         assert her.until("state")["value"] == "thinking", "the live steps must not end"
     server._avatar.send({"type": "state", "value": "idle"})  # it is done
