@@ -175,7 +175,8 @@ class Desk:
         more = {}
         if self.screen is not None:
             windows = self.workspace.look()
-            more["workspace"] = {"windows": [asdict(one) for one in windows], "outside": self.workspace.outside(), "screen": "on" if self.screen.alive() else "off"}
+            more["workspace"] = {"windows": [asdict(one) for one in windows], "outside": self.workspace.outside(), "screen": "on" if self.screen.alive() else "off",
+                                 "display": self.screen.display() or ""}  # fmt: skip
         return {
             "type": "desk", "away": panes is None, **more,
             "projects": [{"id": project.id, "name": project.name, "folder": project.folder, "there": os.path.isdir(project.folder),

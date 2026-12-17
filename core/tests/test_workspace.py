@@ -1,4 +1,5 @@
 import json
+import time
 
 import pytest
 from test_desk import audit, events  # noqa: F401
@@ -119,7 +120,8 @@ def test_a_gone_outside_agent_is_ended(proc):
 def desk(tmp_path, tmux, audit, proc):  # noqa: F811
     process(proc, 40, env={"ABEL_AGENT": "t3"})
     made = Desk(DeskStore(tmp_path / "state" / "desk.db"), tmux, audit, shell="/bin/sh")
-    made.screen = type("Screen", (), {"settle": lambda self, running: None, "stop": lambda self: None, "alive": lambda self: True})()
+    made.screen = type("Screen", (), {"settle": lambda self, running: None, "stop": lambda self: None, "alive": lambda self: True,
+                                       "display": lambda self: "/run/abel-agents/wayland-1"})()
     made.workspace = Workspace(lambda: SOCK, run=Sway(node(5, 40, "secret title")), proc=proc)
     yield made
     made.close()
@@ -141,3 +143,38 @@ def test_the_close_message_is_read_as_the_protocol_says():
     for bad in (b'{"type": "workspace_close", "window": "5"}', b'{"type": "workspace_close", "window": 0}', b'{"type": "workspace_close"}'):
         assert parse(bad) is None
 
+
+
+def test_reports_can_come_while_the_desk_is_looked_at(proc):
+    import threading
+
+    for pid in range(30, 40):
+        process(proc, pid, env={"ABEL_AGENT": f"pid:{pid}"})
+    space = Workspace(lambda: SOCK, run=Sway(*[node(pid, pid) for pid in range(30, 40)]), proc=proc)
+    space.look()
+    done, failed = threading.Event(), []
+
+    def hear():
+        n = 0
+        while not done.is_set():
+            space.heard(f"pid:{2 + n % 50}", "codex", "working", "x")  # pids 2-29 are gone: dropped and heard again
+            n += 1
+            time.sleep(0)
+
+    thread = threading.Thread(target=hear)
+    thread.start()
+    try:
+        for _ in range(200):
+            try:
+                space.outside()
+            except RuntimeError as exc:
+                failed.append(exc)
+                break
+    finally:
+        done.set()
+        thread.join()
+    assert failed == []
+
+
+def test_the_desk_says_where_the_screen_is(desk):
+    assert desk.view()["workspace"]["display"] == "/run/abel-agents/wayland-1"

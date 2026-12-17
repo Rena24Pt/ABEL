@@ -199,10 +199,16 @@ impl WorkspaceView {
 
     /// The desk as it is now: the cards are made again only when something on them changed.
     pub fn show(self: &Rc<Self>, desk: &Desk) {
+        self.shots.set_display(&desk.workspace.display);
         let now = cards(desk);
         if *self.shown.borrow() == now {
             return;
         }
+        // Pictures and choices of windows that are gone go with them: a capture is never used again.
+        let captures: HashSet<&str> = now.iter().flat_map(|card| card.windows.iter().map(|one| one.capture.as_str())).collect();
+        self.pictures.borrow_mut().retain(|capture, _| captures.contains(capture.as_str()));
+        self.failed.borrow_mut().retain(|capture| captures.contains(capture.as_str()));
+        self.chosen.borrow_mut().retain(|agent, _| now.iter().any(|card| card.agent == *agent));
         self.shown.replace(now);
         self.build();
     }
@@ -247,6 +253,9 @@ impl WorkspaceView {
             }
             drop(shown);
             self.queue.replace(all);
+        }
+        if self.shots.busy() {
+            return; // the picture being taken carries on with the queue, or the next tick does
         }
         let Some(capture) = self.queue.borrow_mut().pop_front() else { return };
         let weak: Weak<WorkspaceView> = Rc::downgrade(self);
@@ -440,6 +449,7 @@ mod tests {
     use super::*;
     use crate::desk::{AgentWin, Desk, Outside, Project, Space, State, Terminal};
     use std::cell::RefCell;
+    use std::rc::Rc;
 
     fn window(id: i64, agent: &str) -> AgentWin {
         AgentWin { id, capture: format!("{id:032x}"), program: "chromium".into(), title: format!("w{id}"), width: 1920, height: 1050, agent: agent.into() }
@@ -449,7 +459,7 @@ mod tests {
         let agent = |id: &str, state| Terminal { id: id.into(), title: format!("Claude Code {id}"), agent: "claude".into(), state, objective: "O1 · the tab".into(), ..Default::default() };
         Desk {
             projects: vec![Project { id: 1, name: "lab".into(), terminals: vec![agent("t1", State::Working), agent("t2", State::Waiting), agent("t3", State::Ended)], ..Default::default() }],
-            workspace: Space { screen: "on".into(), windows, outside: vec![Outside { agent: "pid:77".into(), name: "Codex".into(), project: "home".into(), state: "working".into(), ended: false }] },
+            workspace: Space { screen: "on".into(), display: String::new(), windows, outside: vec![Outside { agent: "pid:77".into(), name: "Codex".into(), project: "home".into(), state: "working".into(), ended: false }] },
             ..Default::default()
         }
     }
@@ -475,7 +485,6 @@ mod tests {
     #[ignore]
     fn by_hand() {
         use crate::plan_view::by_hand::{save, wait};
-        use std::rc::Rc;
         assert_eq!(std::env::var("GDK_BACKEND").as_deref(), Ok("broadway"), "never on the screen that is worked on");
         gtk::init().unwrap();
         let picture = |w: usize, h: usize, tint: u8| {
@@ -546,6 +555,44 @@ mod tests {
         view.set_live(false);
         println!("tab with three windows: {} ticks of 10 ms in 10 s", cpu() - before);
         shown.destroy();
+    }
+
+    fn held() -> (Rc<WorkspaceView>, Rc<RefCell<Vec<crate::shots::Done>>>) {
+        let held: Rc<RefCell<Vec<crate::shots::Done>>> = Rc::default();
+        let into = held.clone();
+        let shots = crate::shots::Shots::new(move |_: &str, done: crate::shots::Done| into.borrow_mut().push(done));
+        (WorkspaceView::with(|_| (), shots), held)
+    }
+
+    /// Off screen (`GDK_BACKEND=broadway`), like `by_hand`.
+    #[test]
+    #[ignore]
+    fn pictures_of_windows_that_are_gone_are_dropped() {
+        assert_eq!(std::env::var("GDK_BACKEND").as_deref(), Ok("broadway"), "never on the screen that is worked on");
+        gtk::init().unwrap();
+        let (view, held) = held();
+        view.show(&desk(vec![window(9, "t1"), window(8, "t2")]));
+        view.look_once();
+        let first = held.borrow_mut().remove(0);
+        first(Some(b"P6\n1 1\n255\n\x01\x02\x03".to_vec()));
+        let second = held.borrow_mut().remove(0);
+        second(None);
+        assert_eq!((view.pictures.borrow().len(), view.failed.borrow().len()), (1, 1));
+        view.show(&desk(vec![window(7, "t1")]));
+        assert_eq!((view.pictures.borrow().len(), view.failed.borrow().len()), (0, 0));
+    }
+
+    /// Off screen (`GDK_BACKEND=broadway`), like `by_hand`.
+    #[test]
+    #[ignore]
+    fn a_picture_refused_while_another_is_taken_is_not_a_failed_one() {
+        assert_eq!(std::env::var("GDK_BACKEND").as_deref(), Ok("broadway"), "never on the screen that is worked on");
+        gtk::init().unwrap();
+        let (view, held) = held();
+        view.show(&desk(vec![window(9, "t1"), window(8, "t2")]));
+        view.look_once();
+        view.next(false); // the timer, while the first picture is being taken
+        assert_eq!((held.borrow().len(), view.failed.borrow().len(), view.queue.borrow().len()), (1, 0, 1));
     }
 
     #[test]

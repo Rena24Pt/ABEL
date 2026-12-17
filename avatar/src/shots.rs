@@ -1,7 +1,7 @@
 //! Pictures of the windows on the agents' screen, for the Workspace tab: `grim` against that screen (never the owner's),
 //! read from its output and never written to disk, one at a time.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ffi::OsStr;
 use std::path::Path;
 use std::rc::Rc;
@@ -19,20 +19,35 @@ pub type Done = Box<dyn FnOnce(Option<Vec<u8>>)>;
 
 pub struct Shots {
     busy: Rc<Cell<bool>>,
+    /// The agents' screen's socket, as the core checked it and sent it with the desk ("" while there is none).
+    display: Rc<RefCell<String>>,
     start: Box<dyn Fn(&str, Done)>,
 }
 
 impl Shots {
     pub fn new(start: impl Fn(&str, Done) + 'static) -> Shots {
-        Shots { busy: Rc::default(), start: Box::new(start) }
+        Shots { busy: Rc::default(), display: Rc::default(), start: Box::new(start) }
     }
 
     /// The real one: `grim` on the agents' screen, given up after 2 s.
     pub fn grim() -> Shots {
-        Shots::new(|capture: &str, done: Done| match display() {
-            Some(display) => run(&display, capture, done),
-            None => done(None),
-        })
+        let display: Rc<RefCell<String>> = Rc::default();
+        let at = display.clone();
+        let mut shots = Shots::new(move |capture: &str, done: Done| {
+            let display = at.borrow().clone();
+            if usable(&display) { run(&display, capture, done) } else { done(None) }
+        });
+        shots.display = display;
+        shots
+    }
+
+    pub fn set_display(&self, display: &str) {
+        self.display.replace(display.to_string());
+    }
+
+    /// A picture is being taken: another would be refused.
+    pub fn busy(&self) -> bool {
+        self.busy.get()
     }
 
     /// A picture of the window with this capture identifier. While one is being taken, the answer is None at once.
@@ -70,17 +85,14 @@ fn run(display: &str, capture: &str, done: Done) {
     });
 }
 
-/// The agents' screen's Wayland socket, from the file the core keeps beside it.
-pub fn display() -> Option<String> {
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR")?;
-    display_in(&Path::new(&runtime).join("abel-agents"))
-}
-
-pub fn display_in(folder: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(folder.join("env")).ok()?;
-    let value = text.lines().find_map(|line| line.strip_prefix("WAYLAND_DISPLAY="))?;
-    let path = Path::new(value);
-    (path.parent() == Some(folder) && path.file_name().is_some_and(|name| name.to_string_lossy().starts_with("wayland-"))).then(|| value.to_string())
+/// Only a socket of that name, and never a link: the folder is open to the agents, and a link could lead to the owner's
+/// screen. `grim` is given the full path, so a bare name can never be read against the owner's own runtime folder.
+pub fn usable(path: &str) -> bool {
+    use std::os::unix::fs::FileTypeExt;
+    let path = Path::new(path);
+    path.is_absolute()
+        && path.file_name().is_some_and(|name| name.to_string_lossy().starts_with("wayland-"))
+        && std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_socket())
 }
 
 /// A binary PPM (P6, 8 bits a colour), as `grim -t ppm` writes it; None for anything else.
@@ -158,19 +170,21 @@ mod tests {
     }
 
     #[test]
-    fn the_agents_display_is_read_from_their_folder_only() {
+    fn only_a_real_socket_is_photographed() {
         let folder = std::env::temp_dir().join(format!("abel-shots-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        let file = folder.join("env");
-        let read = |text: &str| {
-            std::fs::write(&file, text).unwrap();
-            display_in(&folder)
-        };
-        assert_eq!(read(&format!("WAYLAND_DISPLAY={}/wayland-1\nDISPLAY=\n", folder.display())), Some(format!("{}/wayland-1", folder.display())));
-        assert_eq!(read("WAYLAND_DISPLAY=/elsewhere/wayland-1\n"), None);
-        assert_eq!(read("WAYLAND_DISPLAY=\n"), None);
-        std::fs::remove_file(&file).unwrap();
-        assert_eq!(display_in(&folder), None);
+        let socket = folder.join("wayland-1");
+        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        std::os::unix::fs::symlink(&socket, folder.join("wayland-9")).unwrap();
+        std::fs::write(folder.join("plain"), "").unwrap();
+        let path = |name: &str| folder.join(name).to_string_lossy().into_owned();
+        assert!(usable(&path("wayland-1")));
+        assert!(!usable(&path("wayland-9")), "a link could lead to the owner's screen");
+        assert!(!usable(&path("plain")) && !usable("wayland-1") && !usable(""));
+        for name in ["wayland-1", "wayland-9", "plain"] {
+            std::fs::remove_file(folder.join(name)).unwrap();
+        }
         std::fs::remove_dir(&folder).unwrap();
     }
+
 }

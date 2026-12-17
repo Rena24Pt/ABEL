@@ -64,10 +64,16 @@ class Screen:
         self._told: dict[str, str] = {}
         self._outside: set[int] = set()  # the pids of agents started outside ABEL that asked for it
         self._idle_since: float | None = None
+        self._failed_at: float | None = None  # its last start failed then: not tried again at every look
         self._lock = threading.Lock()
 
     def alive(self) -> bool:
         return self._process is not None and self._process.poll() is None
+
+    def display(self) -> str | None:
+        """Its Wayland socket while it runs, checked: what the window's pictures are taken from."""
+        with self._lock:
+            return self._told.get("WAYLAND_DISPLAY") if self.alive() else None
 
     def socket(self) -> str | None:
         """Its IPC socket while it runs, for the window list; it is not started for this."""
@@ -96,6 +102,11 @@ class Screen:
         """From the desk's looks: stop it a minute after the last agent ended."""
         with self._lock:
             self._outside = {pid for pid in self._outside if Path(f"/proc/{pid}").exists()}
+            if agents_running and not self.alive() and (self._failed_at is None or self._now() - self._failed_at >= IDLE_S):
+                try:  # agents run without their screen: the core was restarted, or the screen died
+                    self._told = self._started()
+                except DeskError:
+                    pass
             if agents_running or self._outside or not self.alive():
                 self._idle_since = None
                 return
@@ -121,12 +132,13 @@ class Screen:
 
     def _started(self) -> dict[str, str]:
         self._stop()
-        self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self.folder.chmod(0o700)
-        (self.folder / "env").unlink(missing_ok=True)
-        config = self.folder / "config"
-        config.write_text(CONFIG)
+        self._failed_at = self._now()  # until it is known to run
         try:
+            self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+            self.folder.chmod(0o700)
+            (self.folder / "env").unlink(missing_ok=True)
+            config = self.folder / "config"
+            config.write_text(CONFIG)
             self._process = self._start(self.folder, config)
         except OSError:
             raise DeskError("no_screen", "The agents' screen could not start: is sway installed?") from None
@@ -141,6 +153,7 @@ class Screen:
             if told is None:
                 break
             threading.Thread(target=self._watch, args=(self._process,), daemon=True).start()
+            self._failed_at = None
             return told
         self._stop()
         raise DeskError("no_screen", "The agents' screen did not start properly.")

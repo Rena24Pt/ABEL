@@ -135,6 +135,8 @@ pub struct Space {
     pub windows: Vec<AgentWin>,
     /// The agents started outside ABEL that have windows there.
     pub outside: Vec<Outside>,
+    /// Its Wayland socket, a full path checked by the core; "" while it is off.
+    pub display: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]

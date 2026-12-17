@@ -44,7 +44,9 @@ class Workspace:
         self._socket = socket  # the agents' screen's SWAYSOCK; None while it does not run
         self._run, self._proc = run, proc
         self._windows: list[AgentWindow] = []
-        self._heard: dict[str, tuple[str, str, str]] = {}  # an outside agent's marker: its source, state, project
+        # An outside agent's marker: its source, state, project. Reports come on the notice socket's threads, looks on the
+        # desk's: it is only ever copied whole or changed one key at a time, never walked while it may change.
+        self._heard: dict[str, tuple[str, str, str]] = {}
 
     def look(self) -> list[AgentWindow]:
         """The windows now, newest first."""
@@ -78,13 +80,16 @@ class Workspace:
     def outside(self) -> list[dict]:
         """The agents started outside ABEL that have windows, from the last look."""
         told = []
+        heard = self._heard.copy()
         for agent in sorted({window.agent for window in self._windows if window.agent.startswith("pid:")}):
             pid = agent[4:]
-            source, state, project = self._heard.get(agent, ("", "", ""))
+            source, state, project = heard.get(agent, ("", "", ""))
             cwd = self._read_link(pid)
             told.append({"agent": agent, "name": NAMES.get(source) or self._comm(pid), "project": project or (clean(cwd.name, MAX_NAME) if cwd else ""),
                          "state": state, "ended": not (self._proc / pid).exists()})  # fmt: skip
-        self._heard = {agent: heard for agent, heard in self._heard.items() if (self._proc / agent[4:]).exists()}
+        gone = [agent for agent in heard if not (self._proc / agent[4:]).exists()]
+        for agent in gone:
+            self._heard.pop(agent, None)
         return told
 
     # --- what it goes by ------------------------------------------------------------------------

@@ -212,3 +212,34 @@ def test_while_it_runs_the_desk_is_asked_to_look(tmp_path, screens):
     count = len(looked)
     time.sleep(0.2)
     assert len(looked) <= count + 1
+
+
+def test_a_folder_that_cannot_be_made_gives_no_screen_never_mine(tmp_path, screens):
+    (tmp_path / "abel-agents").write_text("a file where the folder should be")
+    screen = screens(tmp_path / "abel-agents", fake_sway(GOOD))
+    with pytest.raises(DeskError):
+        screen.need()
+    assert screen.for_agents()["WAYLAND_DISPLAY"] == ""
+
+
+def test_running_agents_get_their_screen_back_after_a_restart(tmp_path, screens):
+    calls = []
+    screen = screens(tmp_path / "abel-agents", fake_sway(GOOD, calls))  # a new core: agents still run, no screen
+    screen.settle(True)
+    assert screen.alive() and len(calls) == 1 and screen.display() == str(tmp_path / "abel-agents" / "wayland-1")
+
+
+def test_a_screen_that_will_not_start_is_not_tried_at_every_look(tmp_path):
+    calls = []
+
+    def missing(folder, config):
+        calls.append(folder)
+        raise FileNotFoundError("sway")
+
+    clock = [0.0]
+    screen = Screen(tmp_path / "abel-agents", start=missing, now=lambda: clock[0])
+    screen.settle(True)
+    screen.settle(True)
+    clock[0] = 61.0
+    screen.settle(True)
+    assert len(calls) == 2

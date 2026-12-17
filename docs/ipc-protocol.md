@@ -554,14 +554,15 @@ an `error` (`code`, `message`, and the `terminal` or `project` it is about).
 sway with no output of its own). When the core has one, `desk` carries `workspace`:
 
 ```json
-"workspace": {"screen": "on",
+"workspace": {"screen": "on", "display": "/run/user/1000/abel-agents/wayland-1",
   "windows": [{"id": 9, "capture": "54d7bfa2ff891d5e8b5a4e3d575354ab", "program": "chromium", "title": "a page", "width": 1920, "height": 1050, "agent": "t3"}],
   "outside": [{"agent": "pid:4242", "name": "Claude Code", "project": "lab", "state": "waiting", "ended": false}]}
 ```
 
 `windows`: newest first, at most 60. `agent`: the marker of its agent (`t<N>`, one of ABEL's terminals; `pid:<N>`, an agent
 started outside ABEL), "" when not known whose. `capture`: what `grim -T` takes to photograph it, against the agents'
-screen (its `WAYLAND_DISPLAY` is in `$XDG_RUNTIME_DIR/abel-agents/env`). `outside`: the agents started outside ABEL that
+screen: `display`, its Wayland socket as a full path the core checked ("" while it is off). The avatar runs `grim` only when
+that path is a socket, never a link. `outside`: the agents started outside ABEL that
 have windows, with what their hooks last said. `{"type": "workspace_close", "window": 9}` asks that window to close, as its
 own close button would, and is answered with a fresh `desk`, or `not_found` when it is gone. The log keeps its program,
 never its title.
