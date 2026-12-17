@@ -334,6 +334,8 @@ pub struct Chat {
     picker: RefCell<Picker>,
     /// Itself, for timers started from plain methods.
     me: RefCell<std::rc::Weak<Chat>>,
+    /// The notice about each terminal that is still in the conversation: a newer one takes its place.
+    notices: RefCell<std::collections::HashMap<String, gtk::Box>>,
     /// What the user said aloud, while its answer is awaited with the box closed: the answer goes
     /// to her speech bubble.
     heard: RefCell<Option<String>>,
@@ -946,6 +948,7 @@ impl Chat {
             suggestions: RefCell::new(Vec::new()),
             picker: RefCell::new(Picker::new()),
             me: RefCell::new(std::rc::Weak::new()),
+            notices: RefCell::new(std::collections::HashMap::new()),
             heard: RefCell::new(None),
             bubble_asks: RefCell::new(None),
             outside: Cell::new(false),
@@ -3971,13 +3974,20 @@ impl Chat {
                     show.add_css_class("on");
                     show.set_halign(gtk::Align::Start);
                     show.set_margin_top(4);
-                    let weak = self.me.borrow().clone();
+                    let (weak, gone) = (self.me.borrow().clone(), card.downgrade());
                     show.connect_clicked(move |_| {
                         if let Some(chat) = weak.upgrade() {
                             chat.tell_body(Body::Terminal(id.clone()));
+                            if let Some(card) = gone.upgrade().filter(|card| card.parent().as_ref() == Some(chat.log.upcast_ref())) {
+                                chat.log.remove(&card); // looked at: it has been said
+                            }
                         }
                     });
                     card.append(&show);
+                    let older = self.notices.borrow_mut().insert(terminal.clone().unwrap_or_default(), card.clone());
+                    if let Some(older) = older.filter(|older| older.parent().as_ref() == Some(self.log.upcast_ref())) {
+                        self.log.remove(&older); // the newest about this terminal says it all
+                    }
                 }
                 self.add(&card);
                 if !self.seen() && self.pending.borrow().is_some() && !self.app.get().focused {
