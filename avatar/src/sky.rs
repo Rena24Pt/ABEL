@@ -517,7 +517,7 @@ fn bodies(to: &Snapshot, scene: &Scene, spots: &[Option<Spot>], shine: &[f64]) {
     }
 }
 
-/// Words in lines no wider than this (a single longer word has a line of its own).
+/// Words in lines no wider than this; a word wider than a whole line is broken where it reaches the edge.
 pub fn wrapped(text: &str, width: f64, measure: impl Fn(&str) -> f64) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     for word in text.split_whitespace() {
@@ -526,7 +526,19 @@ pub fn wrapped(text: &str, width: f64, measure: impl Fn(&str) -> f64) -> Vec<Str
                 line.push(' ');
                 line.push_str(word);
             }
-            _ => lines.push(word.to_string()),
+            _ => {
+                let mut rest = word;
+                while measure(rest) > width {
+                    // The longest start that fits, at least one letter.
+                    let cut = rest.char_indices().skip(1).map(|(at, _)| at).take_while(|&at| measure(&rest[..at]) <= width).last()
+                        .unwrap_or_else(|| rest.char_indices().nth(1).map_or(rest.len(), |(at, _)| at));
+                    lines.push(rest[..cut].to_string());
+                    rest = &rest[cut..];
+                }
+                if !rest.is_empty() {
+                    lines.push(rest.to_string());
+                }
+            }
         }
     }
     lines
@@ -591,6 +603,8 @@ pub enum Go {
     Base,
     /// To what builds on it.
     Over,
+    /// Into what goes round a star: its unit's first step, else its first record.
+    In,
 }
 
 /// The point a key leads to: along the arm (what goes round a star: among its like), or along a link.
@@ -616,6 +630,13 @@ pub fn next(graph: &Graph, from: Option<usize>, go: Go, only: Option<usize>) -> 
             (!node.star).then(|| graph.nodes.iter().position(|other| other.star && other.course == node.course && other.group == node.group)).flatten()
         }),
         Go::Over => link(|edge, from| (edge.from == from).then_some(edge.to)),
+        Go::In => (0..graph.nodes.len())
+            .filter(|&at| graph.shown(at, only))
+            .filter(|&at| {
+                let other = &graph.nodes[at];
+                other.step == Some(from) || (node.star && !other.star && other.kind == Kind::Step && other.course == node.course && other.group == node.group)
+            })
+            .min_by(|&a, &b| (graph.nodes[a].kind != Kind::Step).cmp(&(graph.nodes[b].kind != Kind::Step)).then(graph.nodes[a].along.total_cmp(&graph.nodes[b].along))),
     }
 }
 
@@ -681,6 +702,10 @@ mod tests {
         assert_eq!(next(&graph, None, Go::On, Some(1)), Some(at(&graph, "2:s:x")));
         assert_eq!(next(&Graph::default(), None, Go::On, None), None);
         assert_eq!(next(&graph, Some(999), Go::Back, None), Some(at(&graph, "1:s:b")));
+        // Into what goes round a star: its unit's first step, or its first record; nothing round it, nowhere.
+        assert_eq!((go("1:s:b", Go::In), go("1:s:a", Go::In), go("1:s:c", Go::In)), (Some("1:s:b.1".into()), Some("1:r:1".into()), None));
+        assert_eq!(go("1:s:c", Go::Over), None);
+        assert_eq!(go("1:r:1", Go::In), None);
     }
 
     #[test]
@@ -699,10 +724,11 @@ mod tests {
     }
 
     #[test]
-    fn a_name_is_wrapped_and_never_cut() {
+    fn a_name_is_wrapped_and_a_word_too_long_for_a_line_is_broken() {
         let measure = |text: &str| text.chars().count() as f64;
         assert_eq!(wrapped("Network access and management", 14.0, measure), ["Network access", "and management"]);
-        assert_eq!(wrapped("Elektrizitätswirtschaftsorganisationsgesetz now", 10.0, measure), ["Elektrizitätswirtschaftsorganisationsgesetz", "now"]);
+        assert_eq!(wrapped("Elektrizitätswirtschafts now", 10.0, measure), ["Elektrizit", "ätswirtsch", "afts now"]);
+        assert!(wrapped(&"w".repeat(140), 30.0, measure).iter().all(|line| line.chars().count() <= 30));
         assert!(wrapped("  ", 10.0, measure).is_empty());
     }
 

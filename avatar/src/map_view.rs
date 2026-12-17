@@ -344,7 +344,7 @@ impl MapView {
         area.set_focusable(true);
         area.set_overflow(gtk::Overflow::Hidden); // GTK's nodes are not cut at the edge by themselves
         area.add_css_class("abel-map-sky");
-        area.update_property(&[gtk::accessible::Property::Label("Knowledge map"), gtk::accessible::Property::Description("Arrow keys go from step to step, plus and minus zoom, 0 shows everything")]);
+        area.update_property(&[gtk::accessible::Property::Label("Knowledge map"), gtk::accessible::Property::Description("Arrow keys go from step to step, Enter goes into what circles a step, plus and minus zoom, 0 shows everything")]);
         let over = gtk::Overlay::new();
         over.set_child(Some(&area));
         over.set_hexpand(true);
@@ -539,6 +539,7 @@ impl MapView {
                 Key::Right | Key::KP_Right => map.go(Go::On),
                 Key::Up | Key::KP_Up => map.go(Go::Base),
                 Key::Down | Key::KP_Down => map.go(Go::Over),
+                Key::Return | Key::KP_Enter => map.go(Go::In),
                 Key::plus | Key::equal | Key::KP_Add => map.zoom_by(1.3, None),
                 Key::minus | Key::KP_Subtract => map.zoom_by(1.0 / 1.3, None),
                 Key::_0 | Key::KP_0 => map.fit(None),
