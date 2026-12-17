@@ -414,6 +414,8 @@ pub struct Chat {
     /// Which corner she is in (for the behaviour page), and whether her overlay wants the readouts.
     corner_left: Cell<bool>,
     less_motion: Cell<bool>,
+    /// Windows on the agents' screen: the Workspace tab is listed only while there are some.
+    workspace: Cell<usize>,
     overlay_watches: Cell<bool>,
     /// The core was asked for the microphone's levels (the Voice page's meter is on screen).
     metering: Cell<bool>,
@@ -788,7 +790,7 @@ impl Chat {
         for tab in Tab::ALL {
             let button = crate::desk_list::dressed(tab.icon(), tab.title(), tab.title());
             button.set_valign(gtk::Align::Center);
-            button.set_visible(pages::Section::Chat.tabs().contains(&tab));
+            button.set_visible(pages::Section::Chat.tabs().contains(&tab) && tab != Tab::Workspace);
             if tab == Tab::Chat {
                 button.add_css_class("on");
             }
@@ -994,6 +996,7 @@ impl Chat {
             page_blocks: RefCell::new(Vec::new()),
             corner_left: Cell::new(false),
             less_motion: Cell::new(false),
+            workspace: Cell::new(0),
             overlay_watches: Cell::new(false),
             metering: Cell::new(false),
             watching_server: Cell::new(false),
@@ -1349,6 +1352,21 @@ impl Chat {
         &self.tabs
     }
 
+    /// How many windows agents have open on their screen: the Workspace tab says so, and is listed only while there are some.
+    pub fn set_workspace(&self, count: usize) {
+        if self.workspace.replace(count) == count {
+            return;
+        }
+        let at = Tab::ALL.iter().position(|one| *one == Tab::Workspace).unwrap_or(0);
+        let button = std::iter::successors(self.tabs.first_child(), |one| one.next_sibling()).nth(at);
+        if let Some(label) = button.as_ref().and_then(|one| one.first_child()).and_then(|face| face.last_child()).and_then(|one| one.downcast::<gtk::Label>().ok()) {
+            label.set_text(&if count > 0 { format!("Workspace {count}") } else { "Workspace".to_string() });
+        }
+        if let Some(button) = button {
+            button.set_visible(count > 0 && pages::Section::of(self.tab.get()) == pages::Section::Chat);
+        }
+    }
+
     /// Is there anything in the conversation?
     pub fn has_talk(&self) -> bool {
         self.log.first_child().is_some()
@@ -1495,6 +1513,10 @@ impl Chat {
     }
 
     /// Whether less motion is asked for, for the behaviour page.
+    pub fn less_motion(&self) -> bool {
+        self.less_motion.get()
+    }
+
     pub fn set_less_motion(&self, less: bool) {
         self.less_motion.set(less);
         self.refresh_page();
@@ -1567,7 +1589,7 @@ impl Chat {
         let mut button = self.tabs.first_child();
         for one in Tab::ALL {
             let Some(widget) = button else { break };
-            widget.set_visible(section.tabs().contains(&one));
+            widget.set_visible(section.tabs().contains(&one) && (one != Tab::Workspace || self.workspace.get() > 0));
             if one == tab { widget.add_css_class("on") } else { widget.remove_css_class("on") }
             button = widget.next_sibling();
         }
@@ -1650,7 +1672,7 @@ impl Chat {
             }
             return;
         }
-        if !matches!(tab, Tab::Chat | Tab::Files | Tab::Plan) && self.app.get().open {
+        if !matches!(tab, Tab::Chat | Tab::Files | Tab::Plan | Tab::Workspace) && self.app.get().open {
             self.send(&ToCore::PageGet { page: tab.name().to_string(), filter: self.filter.text().trim().chars().take(100).collect() });
         }
     }

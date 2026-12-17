@@ -23,6 +23,7 @@ use crate::desk::{self, Ask, Desk, Message, Other, State};
 use crate::desk_link::{self, DeskLink};
 use crate::desk_list::{self, dressed, flat, picture, Act, DeskList};
 use crate::files::{self, Files};
+use crate::workspace_view::{self, WorkspaceView};
 use crate::plan_view::{self, PlanView};
 use crate::menu::{self, one as one_of, Item};
 use crate::orb::Orb;
@@ -105,6 +106,7 @@ pub struct AppWindow {
     handing: RefCell<Option<Rc<HandoffCard>>>,
     composer: Rc<Composer>,
     files: Rc<Files>,
+    workspace: Rc<WorkspaceView>,
     plan_view: Rc<PlanView>,
     middle: gtk::Box,
     chooser: gtk::Button,
@@ -207,7 +209,7 @@ impl Pane {
 impl AppWindow {
     pub fn new(app: &gtk::Application, chat: Rc<Chat>, orb: &Rc<Orb>, stage: &gtk::DrawingArea, kept: &Remembered, told: impl Fn(Told) + 'static) -> Rc<AppWindow> {
         let css = gtk::CssProvider::new();
-        css.load_from_string(&[CSS, desk_list::CSS, sheet::CSS, menu::CSS, agent_card::CSS, handoff_card::CSS, composer::CSS, files::CSS, plan_view::CSS, crate::lines_view::CSS].concat());
+        css.load_from_string(&[CSS, desk_list::CSS, sheet::CSS, menu::CSS, agent_card::CSS, handoff_card::CSS, composer::CSS, files::CSS, workspace_view::CSS, plan_view::CSS, crate::lines_view::CSS].concat());
         if let Some(display) = gdk::Display::default() {
             gtk::style_context_add_provider_for_display(&display, &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
         }
@@ -335,6 +337,16 @@ impl AppWindow {
             });
             middle.append(&files.root);
             let weak = me.clone();
+            let workspace = WorkspaceView::new(move |act| {
+                if let Some(app) = weak.upgrade() {
+                    match act {
+                        workspace_view::Act::Close(window) => app.link.ask(&Ask::WorkspaceClose(window)),
+                        workspace_view::Act::Terminal(id) => app.act(desk_list::Act::Terminal(id)),
+                    }
+                }
+            });
+            middle.append(&workspace.root);
+            let weak = me.clone();
             let plan_view = PlanView::new(move |act| {
                 if let Some(app) = weak.upgrade() {
                     app.planned(act);
@@ -451,7 +463,7 @@ impl AppWindow {
             });
             panes[0].shown.replace(kept.terminal.clone());
             AppWindow {
-                window, chat, link, list, sheet, starts: RefCell::default(), handing: RefCell::default(), composer, files, plan_view, middle, chooser, title, bar, split, back, away_button: away, stage: stage.clone(), talk_button, desk_place, paper_place, pair, panes,
+                window, chat, link, list, sheet, starts: RefCell::default(), handing: RefCell::default(), composer, files, workspace, plan_view, middle, chooser, title, bar, split, back, away_button: away, stage: stage.clone(), talk_button, desk_place, paper_place, pair, panes,
                 active: Cell::new(0), empty, empty_words, talk, elsewhere, desk: RefCell::default(), known: Cell::new(false), away: Cell::new(false), others: RefCell::default(),
                 folded: RefCell::new(kept.folded.iter().copied().collect()), news: RefCell::default(), expects: RefCell::default(), app: Cell::new(App::default()), open: Cell::new(false),
                 width: Cell::new(kept.app_width), pane_width: Cell::new(terminal_view::width_of(80)), split_now: Cell::new(false), tab: Cell::new(Tab::Chat), online: Cell::new(false), strip, wish: Cell::new(Wish { chat: kept.chat_folded.then_some(false), ..Wish::default() }),
@@ -610,7 +622,8 @@ impl AppWindow {
         let on_page = tab != Tab::Chat;
         let on_files = tab == Tab::Files;
         let on_plan = tab == Tab::Plan;
-        self.paper_place.set_visible(on_page && !on_files && !on_plan);
+        let on_workspace = tab == Tab::Workspace;
+        self.paper_place.set_visible(on_page && !on_files && !on_plan && !on_workspace);
         let first = self.panes[self.active.get()].shows().or_else(|| self.panes[0].shows());
         if on_files {
             let desk = self.desk.borrow().clone();
@@ -622,6 +635,19 @@ impl AppWindow {
             }
         } else {
             self.files.root.set_visible(false);
+        }
+        if on_workspace {
+            let came = !self.workspace.root.is_visible();
+            self.workspace.root.set_visible(true);
+            self.workspace.show(&self.desk.borrow().clone());
+            let live = self.window.is_active() && !self.chat.less_motion();
+            self.workspace.set_live(live);
+            if came && !live {
+                self.workspace.look_once();
+            }
+        } else {
+            self.workspace.root.set_visible(false);
+            self.workspace.set_live(false);
         }
         if on_plan {
             let desk = self.desk.borrow().clone();
@@ -1543,6 +1569,10 @@ impl AppWindow {
     fn take(&self, mut now: Desk) {
         let new = now.new.take();
         let was = self.desk.replace(now.clone());
+        self.chat.set_workspace(workspace_view::count(&now));
+        if workspace_view::count(&now) == 0 && self.chat.tab() == Tab::Workspace {
+            self.chat.show_tab(Tab::Chat); // its last window closed: the tab is no longer listed
+        }
         self.known.set(true);
         if self.away.replace(now.away) != now.away {
             self.note(if now.away { "The terminals' server did not answer. They are shown as they were." } else { "" }, false);
