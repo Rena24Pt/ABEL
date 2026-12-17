@@ -211,6 +211,7 @@ fn glow(cr: &cairo::Context, (x, y): (f64, f64), radius: f64, colour: Rgb, alpha
     let _ = cr.fill();
 }
 
+#[derive(PartialEq)]
 struct Station {
     key: String,
     /// Its number, title and who is on it, as written under it.
@@ -236,11 +237,12 @@ pub(crate) struct State {
     pub(crate) chosen: Option<usize>,
     hover: Option<usize>,
     /// The view when a drag began, and whether it has moved yet.
-    drag: Option<(View, bool)>,
+    /// The view when it was pressed, whether it moved since, and where it was pressed.
+    drag: Option<(View, bool, (f64, f64))>,
     pointer: (f64, f64),
     pub(crate) time: f64,
     /// Goes up with anything that changes the standing picture.
-    drawn: u64,
+    pub(crate) drawn: u64,
 }
 
 impl State {
@@ -430,7 +432,7 @@ impl LinesView {
                 state.glide = if was.is_empty() || less_motion() { GLIDE } else { 0.0 };
                 state.was = was;
             }
-            state.stations = plan.objectives.iter().map(|o| {
+            let stations: Vec<Station> = plan.objectives.iter().map(|o| {
                 let shown = mark(o, desk);
                 let mut name = format!("{}  {}", o.key, o.title);
                 if let Some(agent) = who(o, desk) {
@@ -438,13 +440,16 @@ impl LinesView {
                 }
                 Station { key: o.key.clone(), name, look: look(shown), status: o.status }
             }).collect(); // fmt: skip
-            state.goal = plan.goal.clone();
-            state.chosen = chosen.and_then(|key| state.stations.iter().position(|s| s.key == key));
-            state.hover = None;
-            if moved {
-                state.settle();
-            }
-            state.drawn += 1;
+            if moved || stations != state.stations || plan.goal != state.goal {
+                state.stations = stations;
+                state.goal = plan.goal.clone();
+                state.chosen = chosen.and_then(|key| state.stations.iter().position(|s| s.key == key));
+                if moved {
+                    state.hover = None;
+                    state.settle();
+                }
+                state.drawn += 1;
+            } // else nothing new: the standing picture stays
         }
         self.tick();
     }
@@ -476,9 +481,9 @@ impl LinesView {
 
     fn pointer_and_keys(&self) {
         let drag = gtk::GestureDrag::new();
-        drag.set_button(0);
+        drag.set_button(gtk::gdk::BUTTON_PRIMARY);
         let weak = self.me.clone();
-        drag.connect_drag_begin(move |_, _, _| weak.upgrade().into_iter().for_each(|view| view.pressed()));
+        drag.connect_drag_begin(move |_, x, y| weak.upgrade().into_iter().for_each(|view| view.pressed((x, y))));
         let weak = self.me.clone();
         drag.connect_drag_update(move |_, dx, dy| weak.upgrade().into_iter().for_each(|view| view.dragged(dx, dy)));
         let weak = self.me.clone();
@@ -545,20 +550,20 @@ impl LinesView {
         self.area.add_controller(keys);
     }
 
-    pub(crate) fn pressed(&self) {
+    pub(crate) fn pressed(&self, at: (f64, f64)) {
         self.area.grab_focus();
         let mut state = self.state.borrow_mut();
-        state.drag = Some((state.view, false));
+        state.drag = Some((state.view, false, at));
     }
 
     pub(crate) fn dragged(&self, dx: f64, dy: f64) {
         {
             let mut state = self.state.borrow_mut();
-            let Some((was, moved)) = state.drag else { return };
+            let Some((was, moved, at)) = state.drag else { return };
             if !moved && dx.abs() + dy.abs() < 4.0 {
                 return;
             }
-            state.drag = Some((was, true));
+            state.drag = Some((was, true, at));
             state.view = View { x: was.x + dx, y: was.y + dy, ..was };
             (state.own, state.all) = (true, false);
             state.drawn += 1;
@@ -571,7 +576,7 @@ impl LinesView {
         let clicked = {
             let mut state = self.state.borrow_mut();
             let was = state.drag.take();
-            was.is_some_and(|(_, moved)| !moved).then(|| state.pick(state.pointer)).flatten()
+            was.filter(|(_, moved, _)| !moved).and_then(|(_, _, at)| state.pick(at))
         };
         if let Some(v) = clicked {
             self.chose(v, false);
@@ -702,12 +707,23 @@ impl LinesView {
     pub(crate) fn paint(&self, cr: &cairo::Context, width: f64, height: f64) {
         let scale = self.area.scale_factor();
         let state = self.state.borrow();
-        let fresh = self.still.borrow().as_ref().is_some_and(|(surface, drawn, at)| *drawn == state.drawn && *at == scale && f64::from(surface.width()) == (width * f64::from(scale)).ceil());
-        if !fresh {
-            let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, (width * f64::from(scale)).ceil() as i32, (height * f64::from(scale)).ceil() as i32);
+        let (w, h) = ((width * f64::from(scale)).ceil() as i32, (height * f64::from(scale)).ceil() as i32);
+        let kept = self.still.take();
+        let fits = kept.as_ref().is_some_and(|(surface, _, at)| *at == scale && (surface.width(), surface.height()) == (w, h));
+        if fits && kept.as_ref().is_some_and(|(_, drawn, _)| *drawn == state.drawn) {
+            self.still.replace(kept);
+        } else {
+            // The same size: its memory is drawn over again, not taken anew.
+            let surface = match kept {
+                Some((surface, _, _)) if fits => Ok(surface),
+                _ => cairo::ImageSurface::create(cairo::Format::ARgb32, w, h),
+            };
             if let Ok(surface) = surface {
                 surface.set_device_scale(f64::from(scale), f64::from(scale));
                 if let Ok(still) = cairo::Context::new(&surface) {
+                    still.set_operator(cairo::Operator::Clear);
+                    let _ = still.paint();
+                    still.set_operator(cairo::Operator::Over);
                     self.paint_still(&still, &state, (width, height));
                 }
                 surface.flush();

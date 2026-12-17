@@ -133,6 +133,8 @@ enum Waiting {
     Plan,
     Save(Vec<String>),
     Drop(Plan, String),
+    /// The goal and what is wanted, as sent: the save's own answer carries them.
+    Goal(String, String),
     Other,
 }
 
@@ -178,6 +180,30 @@ pub fn read_out(o: &Objective) -> String {
 pub fn seen(desk: &Desk, project: Option<i64>) -> Vec<(String, State, String)> {
     let terminals = desk.projects.iter().filter(|one| Some(one.id) == project).flat_map(|one| &one.terminals);
     terminals.map(|one| (one.id.clone(), one.state, one.title.clone())).collect()
+}
+
+/// The panel beside the lines shows this, unless it already shows the same: then its keyboard and scroll stay.
+fn put(panel: &gtk::ScrolledWindow, new: &impl IsA<gtk::Widget>) {
+    fn words(widget: &gtk::Widget, out: &mut Vec<String>) {
+        if let Some(label) = widget.downcast_ref::<gtk::Label>() {
+            out.push(label.label().to_string());
+        }
+        out.push(format!("{}{}{:?}", widget.type_().name(), widget.is_sensitive(), widget.css_classes()));
+        let mut child = widget.first_child();
+        while let Some(one) = child {
+            words(&one, out);
+            child = one.next_sibling();
+        }
+    }
+    let (mut was, mut now) = (Vec::new(), Vec::new());
+    if let Some(child) = panel.child() {
+        let shown = child.downcast_ref::<gtk::Viewport>().and_then(|viewport| viewport.child()).unwrap_or(child);
+        words(&shown, &mut was);
+    }
+    words(new.upcast_ref(), &mut now);
+    if was.is_empty() || was != now {
+        panel.set_child(Some(new));
+    }
 }
 
 pub struct PlanView {
@@ -326,7 +352,7 @@ impl PlanView {
         self.press(&save, move |view, _| {
             let revision = view.plan.borrow().as_ref().map_or(0, |plan| plan.revision); // the latest: an agent's step meanwhile is no conflict
             let (goal, wants) = (view.goal.text().trim().to_string(), text_of(&view.notes.1.buffer()).trim().to_string());
-            view.send(Ask::PlanGoal { project, revision, goal, wants }, Waiting::Other);
+            view.send(Ask::PlanGoal { project, revision, goal: goal.clone(), wants: wants.clone() }, Waiting::Goal(goal, wants));
         });
         self.press(&cancel, |view, _| {
             view.close_editor();
@@ -354,7 +380,9 @@ impl PlanView {
 
     /// Open this objective (from a terminal's head).
     pub fn choose(&self, project: i64, key: &str) {
-        self.close_editor();
+        if self.project.get() != Some(project) {
+            self.close_editor(); // like the form: what is typed stays only within its own project
+        }
         if self.project.replace(Some(project)) != Some(project) {
             self.plan.take();
             self.form.take();
@@ -384,7 +412,9 @@ impl PlanView {
             return;
         }
         let waiting = self.waiting.replace(Waiting::Nothing);
-        let saved = matches!(waiting, Waiting::Other);
+        // shortcut: an answer is known as the save's by its words (the core trims them as Rust does); one it changed otherwise leaves the editor open
+        let pending = matches!(&waiting, Waiting::Goal(goal, wants) if (goal, wants) != (&plan.goal, &plan.wants));
+        let saved = !pending && matches!(waiting, Waiting::Goal(..) | Waiting::Other);
         match waiting {
             Waiting::Save(before) => {
                 let new = plan.objectives.iter().map(|o| o.key.clone()).find(|key| !before.contains(key));
@@ -393,6 +423,9 @@ impl PlanView {
             }
             Waiting::Drop(before, key) => {
                 self.chosen.replace(after_drop(&before, &key, &plan));
+            }
+            still @ Waiting::Goal(..) if pending => {
+                self.waiting.replace(still);
             }
             _ => {}
         }
@@ -470,6 +503,13 @@ impl PlanView {
 
     /// May what the form shows go? Asks when something typed is not saved.
     fn leave_form(&self) -> bool {
+        let kept = self.plan.borrow().as_ref().map(|plan| (plan.goal.clone(), plan.wants.clone())).unwrap_or_default();
+        let typed = (self.goal.text().trim().to_string(), text_of(&self.notes.1.buffer()).trim().to_string());
+        if self.editor.borrow().is_some() && typed != (kept.0.trim().to_string(), kept.1.trim().to_string()) {
+            self.problem.replace("Save or cancel what you changed first.".into());
+            self.draw();
+            return false;
+        }
         let unsaved = self.form.borrow().as_ref().filter(|form| form.fields() != form.saved).map(|form| form.question.clone());
         if let Some(question) = unsaved {
             question.set_visible(true);
@@ -517,7 +557,7 @@ impl PlanView {
         let desk = self.desk.borrow().clone();
         self.lines.take(&plan, &desk);
         self.lines.choose(self.chosen.borrow().as_deref());
-        panel.set_child(Some(&self.objective(project, &plan)));
+        put(&panel, &self.objective(project, &plan));
         true
     }
 
@@ -539,7 +579,7 @@ impl PlanView {
         let panel = self.panel.borrow().clone();
         let plan = self.plan.borrow().clone();
         if let (Some(panel), Some(plan), Some(project)) = (panel, plan, self.project.get()) {
-            panel.set_child(Some(&self.objective(project, &plan)));
+            put(&panel, &self.objective(project, &plan));
         }
     }
 
@@ -882,8 +922,11 @@ impl PlanView {
             words.set_hexpand(true);
             row.append(&words);
             let tell = flat("Tell the agent", "Opens the composer with the brief as it is now");
-            let (terminal, text) = (o.terminal.clone(), plan::brief(plan, &o.key));
-            self.press(&tell, move |view, _| (view.act)(Act::TellAgent { terminal: terminal.clone(), text: text.clone() }));
+            let (terminal, key) = (o.terminal.clone(), o.key.clone());
+            self.press(&tell, move |view, _| {
+                let text = view.plan.borrow().as_ref().map(|plan| plan::brief(plan, &key)).unwrap_or_default(); // as it is now: the button may be kept
+                (view.act)(Act::TellAgent { terminal: terminal.clone(), text });
+            });
             row.append(&tell);
             place.append(&row);
         }
@@ -1380,11 +1423,24 @@ pub(crate) mod by_hand {
         wait(50);
         assert!(view.notes.1.has_focus() && text_of(&view.notes.1.buffer()) == "Only Rust.", "an answer meanwhile keeps the editor and its keyboard");
         picture("goal-edit-1000", 1000);
+        // What is typed stays: an objective chosen from a terminal's head, another project asked for.
+        view.choose(1, "O3");
+        press("homelab");
+        assert!(button(&root, "Save").is_some() && text_of(&view.notes.1.buffer()) == "Only Rust." && view.project.get() == Some(1), "typed words are not dropped");
+        assert!(texts(&root).iter().any(|text| text.starts_with("Save or cancel")), "and it says why");
         press("Save");
         assert_eq!(asked.borrow().last().unwrap(), r#"{"goal":"See who talked to whom in a capture","project":1,"revision":7,"type":"plan_goal","wants":"Only Rust."}"#);
         view.take(Plan { wants: "Only Rust.".into(), ..plan(11) });
         assert!(button(&root, "Save").is_none() && texts(&root).iter().any(|text| text == "Only Rust."), "saved: the plan again");
+        // Saved while a plan asked for earlier is on its way: that answer is not the save's, and a refusal after it is shown.
         view.edit_goal();
+        view.notes.1.buffer().set_text("Only Rust.\tTabbed");
+        view.opened();
+        press("Save");
+        view.take(Plan { wants: "Only Rust.".into(), ..plan(11) });
+        assert!(button(&root, "Save").is_some(), "an answer that is not the save's leaves the editor open");
+        assert!(view.failed(1, "What you want is plain text, at most 4000 characters."));
+        assert!(texts(&root).iter().any(|text| text.starts_with("What you want is plain text")));
         press("Cancel");
         assert!(button(&root, "Save").is_none());
         // Chosen: the one with the changed brief.
@@ -1469,6 +1525,12 @@ pub(crate) mod by_hand {
         assert!(texts(&root).iter().any(|text| text.contains("O5  Count bytes each way")));
         let next = button(&root, "Show terminal").unwrap();
         assert!(next.has_focus(), "Enter: the keyboard on the next button");
+        let mut other = desk(11);
+        other.projects[0].terminals[1].state = State::Done;
+        other.projects[0].terminals[1].title = "Something else".into();
+        view.show(&other, Some("t1"));
+        wait(50);
+        assert!(button(&root, "Show terminal").unwrap() == next && next.has_focus(), "another agent that moves leaves the panel as it is");
         // A desk that moves while the lines have the keyboard: they keep it, and stay where they are.
         view.lines.focus();
         wait(50);
@@ -1506,15 +1568,14 @@ pub(crate) mod by_hand {
             state.screen(state.place(v))
         };
         // Choosing with the pointer, and the core answers in the middle of the click.
-        lines.pointed(Some(at("O2")));
-        lines.pressed();
+        lines.pressed(at("O2"));
+        lines.pointed(Some((30.0, 30.0))); // where the press was counts, not where the pointer went after
         view.take(plan(11));
         lines.released();
         assert_eq!(view.chosen.borrow().as_deref(), Some("O2"));
         assert!(texts(&root).iter().any(|text| text.contains("O2  Group packets into flows")));
         // Dragging, with an answer in the middle: the drag goes on from where it began.
-        lines.pointed(Some((30.0, 30.0)));
-        lines.pressed();
+        lines.pressed((30.0, 30.0));
         let began = lines.state.borrow().view;
         lines.dragged(60.0, 10.0);
         view.take(plan(11));
@@ -1537,6 +1598,12 @@ pub(crate) mod by_hand {
             assert!(lines.clock.borrow().is_none(), "with less motion nothing runs");
             settings.set_gtk_enable_animations(true);
         }
+        // A desk that brings nothing new leaves the standing picture as it is.
+        let same = view.plan.borrow().clone().unwrap();
+        lines.take(&same, &desk(11));
+        let drawn = lines.state.borrow().drawn;
+        lines.take(&same, &desk(11));
+        assert_eq!(lines.state.borrow().drawn, drawn, "nothing new, nothing drawn again");
         // What one moving picture costs, three trains on it (the standing picture is kept).
         let surface = gtk::cairo::ImageSurface::create(gtk::cairo::Format::ARgb32, 1204, 750).unwrap();
         let cr = gtk::cairo::Context::new(&surface).unwrap();

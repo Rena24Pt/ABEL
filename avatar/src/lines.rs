@@ -52,6 +52,31 @@ pub fn needs_of(objectives: &[Objective]) -> Vec<Vec<usize>> {
 }
 
 /// Needs before what needs them (a loop, which the core never sends, ends where it closes).
+/// The needs without those that cannot be drawn: on a missing objective, or closing a loop (the core refuses both, but a
+/// panic in the window would take it down).
+fn untangled(needs: &[Vec<usize>]) -> Vec<Vec<usize>> {
+    fn visit(v: usize, needs: &mut [Vec<usize>], state: &mut [u8]) {
+        state[v] = 1; // on the way
+        for u in std::mem::take(&mut needs[v]) {
+            if u < state.len() && state[u] != 1 {
+                if state[u] == 0 {
+                    visit(u, needs, state);
+                }
+                needs[v].push(u);
+            }
+        }
+        state[v] = 2;
+    }
+    let mut needs = needs.to_vec();
+    let mut state = vec![0u8; needs.len()];
+    for v in 0..needs.len() {
+        if state[v] == 0 {
+            visit(v, &mut needs, &mut state);
+        }
+    }
+    needs
+}
+
 fn order(needs: &[Vec<usize>]) -> Vec<usize> {
     fn visit(v: usize, needs: &[Vec<usize>], seen: &mut [bool], out: &mut Vec<usize>) {
         if seen[v] {
@@ -193,8 +218,9 @@ pub fn lay_out(needs: &[Vec<usize>]) -> Laid {
     if n == 0 {
         return Laid::default();
     }
-    let order = order(needs);
-    let needs = reduce(needs, &order);
+    let needs = untangled(needs);
+    let order = order(&needs);
+    let needs = reduce(&needs, &order);
     let opens: Vec<Vec<usize>> = (0..n).map(|u| (0..n).filter(|&v| needs[v].contains(&u)).collect()).collect();
     let mut col = vec![0; n];
     for &v in &order {
@@ -316,6 +342,14 @@ mod tests {
 
     fn row(laid: &Laid, n: usize) -> i32 {
         laid.stations[n].1
+    }
+
+    #[test]
+    fn a_loop_or_a_stray_need_is_dropped_not_a_crash() {
+        for needs in [vec![vec![1], vec![0]], vec![vec![0]], vec![vec![], vec![2, 0], vec![1]], vec![vec![7]]] {
+            let laid = lay_out(&needs);
+            assert_eq!(laid.stations.len(), needs.len(), "{needs:?}");
+        }
     }
 
     #[test]
