@@ -511,13 +511,14 @@ class Desk:
         self.improver.ask(number, text, self._project(self.store.terminal(name).project).name, tell)
 
     def desk_files(self, name: str) -> dict[str, Any]:
-        """What an agent changed since it was started, as git tells it. In the project's own folder the owner's changes are among them."""
+        """What an agent changed since it was started, as git tells it; for a shell (an agent may have been typed into it), what is
+        not committed in its folder. In the project's own folder the owner's changes are among them."""
         row = self.store.terminal(name)
-        if row.kind != "agent":
-            raise DeskError("bad_message", "That terminal is no agent.")
-        if not row.since:
-            raise DeskError("git", "This folder was not in a git repository with a commit when the agent began, so what it changed is not known.")
-        files, count = self.trees.changed(row.folder, row.since)
+        since = row.since if row.kind == "agent" else self.trees.ground(row.folder).commit
+        if not since:
+            raise DeskError("git", "This folder was not in a git repository with a commit when the agent began, so what it changed is not known."
+                            if row.kind == "agent" else "This folder is not in a git repository with a commit.")  # fmt: skip
+        files, count = self.trees.changed(row.folder, since)
         return {"type": "desk_files", "terminal": name, "branch": row.branch, "files": [asdict(one) for one in files], "count": count}
 
     def changed(self) -> None:

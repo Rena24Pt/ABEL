@@ -568,7 +568,7 @@ is. It works where `here` is true; else `bad_folder`. Only the compositor's list
 | `agent_card` | `project` | what can be started there: answered with `agent_card` |
 | `agent_start` | `project`, `agent`, `place` (`worktree` or `folder`), `prompt` (may be empty) | starts one; the answer is `desk` with `new`, its id |
 | `worktree_remove` | `terminal`, `sure` (false) | removes the folder of an agent that has ended, and its row; the branch stays. Never forced: `unsaved` when there is work in it. Without `sure`: `not_sure`, whose message says what stays and which ignored files go |
-| `desk_files` | `terminal` | answered with `desk_files`: what differs from the commit it began at |
+| `desk_files` | `terminal` | answered with `desk_files`: for an agent, what differs from the commit it began at; for a shell, what is not committed in its folder (`branch` is then "") |
 | `compose_improve` | `terminal`, `n`, `text` | the local brain rewrites the text; `compose_text` with the same `n` comes when it is done, other answers may come before it. A new one ends the one before |
 | `compose_stop` | | ends that; no answer |
 | `compose_send` | `terminal`, `text`, `sure` (false), `helped` | puts the text into the agent's line and presses Enter: `compose_sent` |

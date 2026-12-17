@@ -7,7 +7,7 @@ use std::rc::{Rc, Weak};
 use gtk::prelude::*;
 use gtk4 as gtk;
 
-use crate::desk::{Change, Changes, Desk, Project, Terminal};
+use crate::desk::{Change, Changes, Desk, Project, State, Terminal};
 use crate::desk_list::{dressed, flat};
 use crate::sheet::label;
 
@@ -20,9 +20,21 @@ pub const CSS: &str = "
 .abel-outer label.abel-file-says.less { color: #ff8a80; }
 ";
 
+/// What the page lists of a project: its agents, then one shell for each folder none of those is in (an agent may have been
+/// typed into it; what is not committed there is shown). An ended shell is left out.
+pub fn listed(project: &Project) -> Vec<&Terminal> {
+    let mut found: Vec<&Terminal> = project.terminals.iter().filter(|one| !one.agent.is_empty()).collect();
+    for one in project.terminals.iter().filter(|one| one.agent.is_empty() && one.state != State::Ended) {
+        if !found.iter().any(|known| known.folder == one.folder) {
+            found.push(one);
+        }
+    }
+    found
+}
+
 /// The project whose agents are listed: the one of the terminal that is shown, if it has any, else the first that has.
 pub fn project<'a>(desk: &'a Desk, shown: Option<&str>) -> Option<&'a Project> {
-    let has = |project: &&Project| project.terminals.iter().any(|one| !one.agent.is_empty());
+    let has = |project: &&Project| !listed(project).is_empty();
     shown.and_then(|id| desk.project_of(id)).filter(has).or_else(|| desk.projects.iter().find(has))
 }
 
@@ -35,8 +47,11 @@ pub fn says(change: &Change) -> Vec<(String, &'static str)> {
     }
 }
 
-pub fn summary(changes: &Changes) -> String {
-    let place = if changes.branch.is_empty() { "In your project's folder since it began, your own changes included".to_string() } else { format!("On {} since it began", changes.branch) };
+/// `shell`: a terminal of the owner's, whose folder's changes since the last commit are told.
+pub fn summary(changes: &Changes, shell: bool) -> String {
+    let place = if shell {
+        "Not committed in its folder, yours and any agent's".to_string()
+    } else if changes.branch.is_empty() { "In your project's folder since it began, your own changes included".to_string() } else { format!("On {} since it began", changes.branch) };
     match (changes.count, changes.files.len()) {
         (0, _) => format!("{place}: nothing has changed."),
         (1, _) => format!("{place}: 1 file."),
@@ -62,7 +77,7 @@ pub struct Files {
     inside: gtk::Box,
     chosen: RefCell<Option<String>>,
     told: RefCell<Told>,
-    agents: RefCell<Vec<(String, String)>>,
+    agents: RefCell<Vec<(String, String, bool)>>,
     act: Box<dyn Fn(Act)>,
     me: Weak<Files>,
 }
@@ -81,11 +96,11 @@ impl Files {
 
     /// The page is on the screen: these are the agents, and what is asked about is looked at.
     pub fn show(&self, desk: &Desk, shown: Option<&str>) {
-        let found: Vec<&Terminal> = project(desk, shown).map(|project| project.terminals.iter().filter(|one| !one.agent.is_empty()).collect()).unwrap_or_default();
-        let agents: Vec<(String, String)> = found.iter().map(|one| (one.id.clone(), one.title.clone())).collect();
+        let found: Vec<&Terminal> = project(desk, shown).map(listed).unwrap_or_default();
+        let agents: Vec<(String, String, bool)> = found.iter().map(|one| (one.id.clone(), one.title.clone(), one.agent.is_empty())).collect();
         let was = self.chosen.borrow().clone();
-        let there = |id: &str| agents.iter().any(|(one, _)| one == id);
-        let chosen = was.clone().filter(|id| there(id)).or_else(|| shown.filter(|id| there(id)).map(str::to_string)).or_else(|| agents.first().map(|(id, _)| id.clone()));
+        let there = |id: &str| agents.iter().any(|(one, ..)| one == id);
+        let chosen = was.clone().filter(|id| there(id)).or_else(|| shown.filter(|id| there(id)).map(str::to_string)).or_else(|| agents.first().map(|(id, ..)| id.clone()));
         let same = self.agents.replace(agents.clone()) == agents;
         match chosen {
             Some(id) if was.as_ref() != Some(&id) => self.look(&id),
@@ -101,7 +116,7 @@ impl Files {
 
     /// The page comes up: what was read before may be old. `prefer`: the terminal it was left from.
     pub fn opened(&self, prefer: Option<String>) {
-        let known = prefer.filter(|id| self.agents.borrow().iter().any(|(one, _)| one == id)).or_else(|| self.chosen.borrow().clone());
+        let known = prefer.filter(|id| self.agents.borrow().iter().any(|(one, ..)| one == id)).or_else(|| self.chosen.borrow().clone());
         if let Some(id) = known {
             self.look(&id);
         }
@@ -137,8 +152,9 @@ impl Files {
             self.inside.remove(&child);
         }
         let Some(chosen) = self.chosen.borrow().clone() else {
-            self.inside.append(&label("No agent in this project", "abel-empty-title"));
-            return self.inside.append(&label("What an agent changes in its branch is listed here.", "abel-empty-text"));
+            self.inside.append(&label("Nothing to show here yet", "abel-empty-title"));
+            return self.inside.append(&label("An agent started with + and \"Start an agent\" is listed with what it changed since it began. A terminal of yours, \
+                                              with an agent typed into it or not, is listed with what is not committed in its folder: yours and the agent's changes alike.", "abel-empty-text")); // fmt: skip
         };
         let press = |button: &gtk::Button, act: Box<dyn Fn(&Files)>| {
             let weak = self.me.clone();
@@ -149,7 +165,7 @@ impl Files {
             });
         };
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        for (id, title) in self.agents.borrow().iter() {
+        for (id, title, _) in self.agents.borrow().iter() {
             let button = flat(title, "");
             if *id == chosen {
                 button.add_css_class("on");
@@ -166,7 +182,7 @@ impl Files {
             Told::Nothing => String::new(),
             Told::Looking => "Looking…".to_string(),
             Told::Problem(why) => why.clone(),
-            Told::Changes(changes) => summary(changes),
+            Told::Changes(changes) => summary(changes, self.agents.borrow().iter().any(|(id, _, shell)| *shell && *id == changes.terminal)),
         };
         self.inside.append(&label(&says_all, "abel-empty-text"));
         let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 4);
@@ -213,13 +229,23 @@ mod tests {
 
     #[test]
     fn files_say_what_is_left_out() {
-        let of = |count, branch: &str| summary(&Changes { terminal: "t1".into(), branch: branch.into(), files: vec![change("a", None, None, true); 2], count });
+        let of = |count, branch: &str| summary(&Changes { terminal: "t1".into(), branch: branch.into(), files: vec![change("a", None, None, true); 2], count }, false);
         assert_eq!(of(412, "abel/x"), "On abel/x since it began: 2 of 412 files shown.");
         assert_eq!(of(2, "abel/x"), "On abel/x since it began: 2 files.");
         assert!(of(2, "").contains("your own changes included"));
-        assert!(summary(&Changes::default()).ends_with("nothing has changed."));
+        assert!(summary(&Changes::default(), false).ends_with("nothing has changed."));
+        assert_eq!(summary(&Changes { count: 1, ..Changes::default() }, true), "Not committed in its folder, yours and any agent's: 1 file.");
         assert_eq!([change("a", Some(3), Some(0), false), change("b", None, None, false), change("c", None, None, true)].map(|one| says(&one).into_iter().map(|(text, _)| text).collect::<Vec<_>>().join(" ")), ["+3 −0", "not text", "new"]);
         assert_eq!(says(&change("a", Some(3), Some(1), false)).iter().map(|one| one.1).collect::<Vec<_>>(), ["more", "less"]);
+    }
+
+    #[test]
+    fn agents_then_one_shell_for_each_other_folder() {
+        let one = |id: &str, agent: &str, folder: &str, state| Terminal { id: id.into(), agent: agent.into(), folder: folder.into(), state, ..Default::default() };
+        let project = Project { terminals: vec![one("t1", "", "/lab", State::Prompt), one("t2", "claude", "/tree", State::Working), one("t3", "", "/tree", State::Prompt),
+                                                one("t4", "", "/lab", State::Working), one("t5", "", "/docs", State::Ended), one("t6", "codex", "/lab2", State::Ended)], ..Default::default() }; // fmt: skip
+        let ids: Vec<&str> = listed(&project).iter().map(|one| one.id.as_str()).collect();
+        assert_eq!(ids, ["t2", "t6", "t1"]);
     }
 
     #[test]
@@ -227,7 +253,7 @@ mod tests {
         let of = |id, terminals: &[(&str, &str)]| Project { id, terminals: terminals.iter().map(|(id, agent)| Terminal { id: (*id).into(), agent: (*agent).into(), ..Default::default() }).collect(), ..Default::default() };
         let desk = Desk { projects: vec![of(1, &[("t1", "")]), of(2, &[("t2", "codex")]), of(3, &[("t3", ""), ("t4", "claude")])], ..Default::default() };
         let one = |shown| project(&desk, shown).map(|project| project.id);
-        assert_eq!((one(Some("t3")), one(Some("t1")), one(None)), (Some(3), Some(2), Some(2)));
+        assert_eq!((one(Some("t3")), one(Some("t1")), one(None)), (Some(3), Some(1), Some(1)), "a shell is listed too");
         assert!(project(&Desk::default(), None).is_none());
     }
 }

@@ -243,8 +243,21 @@ def test_desk_files_in_the_real_folder_too(desk, lab, home, log):
     assert changes(desk, row.name) == ("", {"a": (1, 1, False)}, 1)
 
 
+def test_desk_files_of_a_shell_are_what_is_not_committed(desk, lab, home):
+    """An agent typed into a shell is a shell to ABEL: its folder's changes since the last commit, the owner's among them."""
+    name = desk.terminal_new(lab).name
+    assert changes(desk, name) == ("", {}, 0)
+    (home / "lab" / "a").write_text("two\n")
+    (home / "lab" / "b").write_text("x\n")
+    assert changes(desk, name) == ("", {"a": (1, 1, False), "b": (None, None, True)}, 2)
+    commit(home / "lab")
+    assert changes(desk, name) == ("", {}, 0)
+    (home / "plain").mkdir()
+    shell = desk.terminal_new(desk.project_new(str(home / "plain")).id).name
+    assert "not in a git repository" in refused("git", desk.desk_files, shell)
+
+
 def test_desk_files_where_there_are_none_to_tell(desk, lab, home):
-    refused("bad_message", desk.desk_files, desk.terminal_new(lab).name)
     refused("not_found", desk.desk_files, "t99")
     (home / "plain").mkdir()
     row = desk.agent_start(desk.project_new(str(home / "plain")).id, "claude", "folder")
