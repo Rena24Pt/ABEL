@@ -46,7 +46,7 @@ const SERVER_AGAIN: std::time::Duration = std::time::Duration::from_secs(3);
 const SERVER_WAITS: std::time::Duration = std::time::Duration::from_secs(60);
 const METER_AGAIN: std::time::Duration = std::time::Duration::from_secs(240);
 
-const CSS: &str = "
+pub(crate) const CSS: &str = "
 @keyframes abel-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 window.abel-chat { background: none; }
 .abel-outer { background-color: #07090c; border-radius: 18px; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.055); font-family: 'Adwaita Sans', Inter, sans-serif; }
@@ -1647,7 +1647,7 @@ impl Chat {
             }
             return;
         }
-        if tab != Tab::Chat && tab != Tab::Files && self.app.get().open {
+        if !matches!(tab, Tab::Chat | Tab::Files | Tab::Plan) && self.app.get().open {
             self.send(&ToCore::PageGet { page: tab.name().to_string(), filter: self.filter.text().trim().chars().take(100).collect() });
         }
     }

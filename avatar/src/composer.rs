@@ -220,6 +220,21 @@ impl Composer {
         self.view.grab_focus();
     }
 
+    /// Open with this text in it, as if typed: what was written for it before is kept to go back to.
+    pub fn open_with(&self, one: &Terminal, text: &str) {
+        {
+            let mut drafts = self.drafts.borrow_mut();
+            let draft = drafts.entry(one.id.clone()).or_default();
+            if !draft.text.trim().is_empty() && draft.text != text {
+                draft.mine = Some(draft.text.clone());
+            }
+            draft.typed(text);
+        }
+        self.filling.set(true);
+        self.open(one);
+        self.filling.set(false);
+    }
+
     pub fn close(&self) {
         if self.one.take().is_some() {
             self.root.set_visible(false);

@@ -32,10 +32,12 @@ pub enum Tab {
     Done,
     /// What an agent changed. Not a page of the core's: the window draws it (files.rs).
     Files,
+    /// A project's plan: drawn by the window too (plan_view.rs).
+    Plan,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 16] = [Tab::Chat, Tab::Files, Tab::Done, Tab::Chats, Tab::Memory, Tab::Courses, Tab::Brains, Tab::Models, Tab::Server, Tab::Direct, Tab::Hub, Tab::Voice, Tab::Behaviour, Tab::Privacy, Tab::Log, Tab::About];
+    pub const ALL: [Tab; 17] = [Tab::Chat, Tab::Plan, Tab::Files, Tab::Done, Tab::Chats, Tab::Memory, Tab::Courses, Tab::Brains, Tab::Models, Tab::Server, Tab::Direct, Tab::Hub, Tab::Voice, Tab::Behaviour, Tab::Privacy, Tab::Log, Tab::About];
 
     /// The page's name for the core (the chat is not a page: it is the conversation itself).
     pub fn name(self) -> &'static str {
@@ -56,6 +58,7 @@ impl Tab {
             Tab::About => "about",
             Tab::Done => "activity",
             Tab::Files => "files",
+            Tab::Plan => "plan",
         }
     }
 
@@ -78,6 +81,7 @@ impl Tab {
             Tab::About => "About",
             Tab::Done => "Activity",
             Tab::Files => "Files",
+            Tab::Plan => "Plan",
         }
     }
 
@@ -99,6 +103,7 @@ impl Tab {
             Tab::About => "info",
             Tab::Done => "act",
             Tab::Files => "file",
+            Tab::Plan => "plan",
         }
     }
 
@@ -155,7 +160,7 @@ impl Section {
     /// The pages in this section, in the order they are offered; the first is shown when the section is chosen.
     pub fn tabs(self) -> &'static [Tab] {
         match self {
-            Section::Chat => &[Tab::Chat, Tab::Files, Tab::Done],
+            Section::Chat => &[Tab::Chat, Tab::Plan, Tab::Files, Tab::Done],
             Section::Teach => &[Tab::Courses],
             Section::Library => &[Tab::Chats, Tab::Memory],
             Section::Models => &[Tab::Brains, Tab::Models, Tab::Server, Tab::Direct, Tab::Hub],
@@ -692,7 +697,7 @@ mod tests {
     #[test]
     fn every_tab_has_its_own_name() {
         let names: std::collections::HashSet<_> = Tab::ALL.iter().map(|tab| tab.name()).collect();
-        assert_eq!((Tab::ALL.len(), names.len()), (16, 16));
+        assert_eq!((Tab::ALL.len(), names.len()), (17, 17));
         assert_eq!((Tab::Chat.title(), Tab::Chats.title(), Tab::Models.title()), ("Terminals", "Saved chats", "Local models"));
         assert!(Tab::Memory.filtered() && !Tab::Log.filtered() && Tab::Chats.filtered());
     }
@@ -701,7 +706,7 @@ mod tests {
     fn the_number_keys_and_tab_reach_every_tab() {
         assert_eq!((Section::from_key(1), Section::from_key(2), Section::from_key(6), Section::from_key(0), Section::from_key(7)), (Some(Section::Chat), Some(Section::Teach), Some(Section::Activity), None, None));
         assert_eq!((Section::of(Tab::Courses), Section::Teach.tabs().len(), Section::of(Tab::Memory)), (Section::Teach, 1, Section::Library));
-        assert_eq!((Tab::Chat.next(false), Tab::About.next(false), Tab::Chat.next(true), Tab::Chats.next(true)), (Tab::Files, Tab::Chat, Tab::About, Tab::Done));
+        assert_eq!((Tab::Chat.next(false), Tab::About.next(false), Tab::Chat.next(true), Tab::Chats.next(true)), (Tab::Plan, Tab::Chat, Tab::About, Tab::Done));
         let mut tab = Tab::Chat;
         for _ in 0..Tab::ALL.len() {
             tab = tab.next(false);
@@ -716,7 +721,7 @@ mod tests {
         assert!(Tab::ALL.iter().all(|tab| all.contains(tab)));
         assert_eq!((Section::of(Tab::Chat), Section::of(Tab::Memory), Section::of(Tab::Models), Section::of(Tab::Privacy), Section::of(Tab::About)),
                    (Section::Chat, Section::Library, Section::Models, Section::Settings, Section::Activity));
-        assert_eq!((Section::Library.tabs()[0], Section::Settings.tabs().len(), Section::Chat.tabs()), (Tab::Chats, 3, &[Tab::Chat, Tab::Files, Tab::Done][..]));
+        assert_eq!((Section::Library.tabs()[0], Section::Settings.tabs().len(), Section::Chat.tabs()), (Tab::Chats, 3, &[Tab::Chat, Tab::Plan, Tab::Files, Tab::Done][..]));
         assert!(Tab::ALL.iter().all(|tab| crate::icons::known(tab.icon())) && Section::ALL.iter().all(|section| crate::icons::known(section.icon())));
         assert!(Tab::ALL.iter().all(|tab| !tab.title().is_empty()) && Section::ALL.iter().all(|section| !section.label().is_empty()));
     }

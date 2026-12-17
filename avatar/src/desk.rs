@@ -237,7 +237,7 @@ pub enum Ask {
     PlanClear { project: i64, revision: i64 },
     ObjectiveSave { project: i64, revision: i64, objective: crate::plan::Edit },
     ObjectiveDrop { project: i64, revision: i64, key: String },
-    /// A status word of `plan::Status::word`; blocked and cancelled need the note.
+    /// A status word of the protocol's; blocked and cancelled need the note.
     ObjectiveStatus { project: i64, key: String, status: &'static str, note: String },
     PlanDraft { project: i64, goal: String, notes: String },
     PlanDraftStop(i64),
@@ -340,9 +340,17 @@ pub fn rows(desk: &Desk, others: &[Other], folded: &HashSet<i64>) -> Vec<Row> {
             () => String::new(),
         };
         let needs = project.terminals.iter().filter(|terminal| terminal.state == State::Waiting).count();
+        // Objectives whose agent is done: the owner's check waits. Counted, never in amber.
+        let checks = project.terminals.iter().filter(|terminal| !terminal.objective.is_empty() && terminal.state == State::Done).count();
+        let says = match (says.is_empty(), checks) {
+            (_, 0) => says,
+            (true, _) => format!("{checks} to check"),
+            (false, _) => format!("{says} · {checks} to check"),
+        };
         rows.push(Row::Project { id: project.id, name: project.name.clone(), folder: project.folder.clone(), folded: closed, there: project.there, says, done: running == 0, needs });
         if !closed {
-            rows.extend(project.terminals.iter().map(|terminal| Row::Shell { id: terminal.id.clone(), title: terminal.title.clone(), says: terminal.says(), state: terminal.state, agent: !terminal.agent.is_empty(), branch: terminal.branch.clone() }));
+            rows.extend(project.terminals.iter().map(|terminal| Row::Shell { id: terminal.id.clone(), title: terminal.title.clone(),
+                says: if terminal.objective.is_empty() { terminal.says() } else { format!("{} · {}", terminal.objective, terminal.says()) }, state: terminal.state, agent: !terminal.agent.is_empty(), branch: terminal.branch.clone() }));
         }
     }
     if !others.is_empty() {
@@ -547,6 +555,16 @@ mod tests {
         for folded in [HashSet::new(), HashSet::from([1])] {
             assert!(matches!(&rows(&desk, &[], &folded)[0], Row::Project { needs: 2, done: false, .. }));
         }
+    }
+
+    #[test]
+    fn a_terminal_names_its_objective_and_a_project_counts_its_checks() {
+        let on = |id: &str, state, objective: &str| Terminal { objective: objective.into(), agent: "codex".into(), ..terminal(id, state) };
+        let desk = Desk { projects: vec![Project { id: 1, there: true, terminals: vec![on("t1", State::Done, "O3"), on("t2", State::Done, ""), on("t3", State::Working, "O4")], ..Default::default() }], ..Default::default() };
+        let all = rows(&desk, &[], &HashSet::new());
+        assert!(matches!(&all[0], Row::Project { says, needs: 0, .. } if says == "1 to check"));
+        assert!(matches!(&all[1], Row::Shell { says, .. } if says == "O3 · your turn") && matches!(&all[3], Row::Shell { says, .. } if says == "O4 · working"));
+        assert!(matches!(&rows(&desk, &[], &HashSet::from([1]))[0], Row::Project { says, .. } if says == "3 · 1 to check"));
     }
 
     #[test]

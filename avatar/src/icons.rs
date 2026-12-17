@@ -6,7 +6,7 @@ use gtk::prelude::*;
 use gtk4 as gtk;
 
 /// Name and path, as an SVG has it.
-const PATHS: [(&str, &str); 57] = [
+const PATHS: [(&str, &str); 58] = [
     ("term", "M4 5h16v14H4z M7.5 9.5l3 2.5-3 2.5 M12.5 15h4"),
     ("teach", "M3 8l9-4 9 4-9 4z M7 10v5c3 2.5 7 2.5 10 0v-5 M21 8v5"),
     ("library", "M5 4v16 M9 4v16 M13 4l5 15.5"),
@@ -59,6 +59,7 @@ const PATHS: [(&str, &str); 57] = [
     ("failed", "M7.5 7.5l9 9 M16.5 7.5l-9 9"),
     ("unknown", "M12 17v.5 M9 9a3 3 0 1 1 4 3c-.8.4-1 1-1 2"),
     ("dot", "M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10"),
+    ("plan", "M7 5a2 2 0 1 0 0 4 2 2 0 0 0 0-4 M7 15a2 2 0 1 0 0 4 2 2 0 0 0 0-4 M7 9v6 M11 7h9 M11 17h9 M14 12h6"),
     // An objective's marks (plan.rs): the others are the terminals' own.
     ("o-pending", "M12 6a6 6 0 1 0 0 12 6 6 0 0 0 0-12"),
     ("o-waits", "M8 4h8 M8 20h8 M9 4c0 5 6 5 6 8s-6 3-6 8 M15 4c0 5-6 5-6 8s6 3 6 8"),

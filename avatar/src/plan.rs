@@ -22,18 +22,6 @@ pub enum Status {
     Unknown,
 }
 
-impl Status {
-    pub fn word(self) -> &'static str {
-        match self {
-            Status::Pending | Status::Unknown => "pending",
-            Status::InProgress => "in-progress",
-            Status::Done => "done",
-            Status::Blocked => "blocked",
-            Status::Cancelled => "cancelled",
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(default)]
 pub struct Objective {
@@ -70,13 +58,6 @@ pub struct Edit {
     pub parent: String,
     pub kind: String,
     pub agent: String,
-}
-
-impl Edit {
-    pub fn of(o: &Objective) -> Edit {
-        Edit { key: o.key.clone(), title: o.title.clone(), goal: o.goal.clone(), done_when: o.done_when.clone(), needs: o.needs.clone(),
-               parent: o.parent.clone(), kind: o.kind.clone(), agent: o.agent.clone() } // fmt: skip
-    }
 }
 
 /// A proposal of the brain's, while it is written and once it came.
@@ -153,6 +134,30 @@ pub struct Handoff {
     pub starts: Vec<Start>,
     pub notes: Vec<String>,
     pub checks: Vec<Checked>,
+}
+
+/// The brief an agent is given, as the core makes it (handoff.py): for telling an agent that its objective changed.
+pub fn brief(plan: &Plan, key: &str) -> String {
+    let Some(o) = plan.objective(key) else { return String::new() };
+    let mut parts = vec![format!("Objective {}: {}", o.key, o.title)];
+    if !o.goal.is_empty() {
+        parts.push(o.goal.clone());
+    }
+    parts.push(format!("It is done when:\n{}", o.done_when.iter().map(|check| format!("- {check}")).collect::<Vec<_>>().join("\n")));
+    let mut keys: Vec<&String> = o.needs.iter().collect();
+    if let Some(whole) = plan.objective(&o.parent) {
+        keys.extend(whole.needs.iter());
+    }
+    let mut seen = HashSet::new();
+    let done: Vec<String> = keys.into_iter().filter(|key| seen.insert(*key)).filter_map(|key| plan.objective(key))
+        .map(|d| format!("- {} {}{}", d.key, d.title, if d.branch.is_empty() { String::new() } else { format!(" (branch {})", d.branch) })).collect();
+    if !done.is_empty() {
+        parts.push(format!("Done before this:\n{}", done.join("\n")));
+    }
+    if !plan.goal.is_empty() {
+        parts.push(format!("It is a part of this goal: {}", plan.goal));
+    }
+    parts.join("\n\n")
 }
 
 /// What an objective shows. Each has a shape of its own: none is told by its colour alone.
@@ -404,6 +409,17 @@ mod tests {
             assert_eq!((mark(&o, &desk), says(&o, &desk).as_str(), steps(&o, &desk).0), (wanted, words, next), "{o:?}");
         }
         assert_eq!(steps(&on(Status::InProgress, "t7"), &desk_with(State::Done, false)).1[0], MarkDone);
+    }
+
+    #[test]
+    fn the_brief_is_the_cores() {
+        let plan = Plan { goal: "See who talked to whom in a capture".into(), objectives: vec![
+            Objective { key: "O3".into(), title: "Find names in DNS and TLS".into(), branch: "abel/packet-lab-names".into(), ..Default::default() },
+            Objective { key: "O5".into(), title: "Draw the timeline".into(), goal: "One bar for each flow, in the order the flows began.".into(), needs: vec!["O3".into()],
+                        done_when: vec!["every flow of a sample capture has one bar".into(), "the names found in O3 label the bars".into()], ..Default::default() }], ..Default::default() };
+        // letter for letter as core/tests/test_handoff.py::test_the_brief_is_whole
+        assert_eq!(brief(&plan, "O5"), "Objective O5: Draw the timeline\n\nOne bar for each flow, in the order the flows began.\n\nIt is done when:\n- every flow of a sample capture has one bar\n- the names found in O3 label the bars\n\nDone before this:\n- O3 Find names in DNS and TLS (branch abel/packet-lab-names)\n\nIt is a part of this goal: See who talked to whom in a capture");
+        assert_eq!(brief(&plan, "O9"), "");
     }
 
     #[test]

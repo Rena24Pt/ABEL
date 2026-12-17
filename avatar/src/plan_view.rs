@@ -1,0 +1,1132 @@
+//! The Plan tab: a project's objectives, the one that is chosen, the form to edit one, and the brain's proposal.
+//! It asks for the plan when the tab opens and when the stamp in `desk` moves, never on a clock. Nothing in it takes
+//! the focus from a terminal: only a click here moves it.
+
+use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
+
+use gtk::prelude::*;
+use gtk4 as gtk;
+
+use crate::agent_card::{text_of, writing};
+use crate::desk::{Ask, Desk, Project};
+use crate::desk_list::{dressed, flat, picture};
+use crate::icons::icon;
+use crate::menu;
+use crate::plan::{self, mark, rows, says, steps, Edit, Mark, Objective, Plan, Status, Step};
+use crate::sheet::label;
+
+/// Under this width the chosen objective takes the list's place, with a way back.
+pub const NARROW: i32 = 760;
+const KINDS: [&str; 5] = ["build", "fix", "review", "research", "write"];
+
+pub const CSS: &str = "
+.abel-plan { padding: 14px 20px; }
+.abel-plan-list { min-width: 300px; }
+.abel-plan button.abel-plan-row { padding: 5px 10px; min-height: 28px; border-radius: 8px; }
+.abel-plan button.abel-plan-row.on { background-color: rgba(255,255,255,0.07); }
+.abel-outer label.abel-plan-key { color: #9aa1ad; font-size: 12.5px; font-feature-settings: 'tnum'; }
+.abel-plan dropdown > button { background-image: none; background-color: #171b23; color: #eceff4; border: none; border-radius: 9px; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.09); min-height: 32px; }
+.abel-plan dropdown label { color: #eceff4; }
+.abel-plan checkbutton check { background-image: none; -gtk-icon-source: none; background-color: #171b23; border: 1px solid rgba(255,255,255,0.28); border-radius: 5px; min-width: 16px; min-height: 16px; color: #04140a; }
+.abel-plan checkbutton check:checked { background-color: @abel_accent; border-color: @abel_accent; -gtk-icon-source: -gtk-icontheme('object-select-symbolic'); }
+.abel-plan checkbutton { color: #d5dae3; padding: 3px 0; }
+.abel-outer label.abel-plan-who { color: #b4bac6; font-size: 12px; }
+.abel-outer label.abel-plan-head { font-size: 16px; font-weight: 600; }
+.abel-outer label.abel-plan-small { color: #b4bac6; font-size: 12.5px; }
+.abel-outer label.abel-plan-problem { color: #ff8a80; }
+.abel-plan-one { padding: 4px 6px 12px 22px; }
+.abel-plan .abel-icon.needs, .abel-outer label.abel-plan-who.needs { color: #f0bd6a; }
+.abel-plan .abel-icon.check { color: @abel_accent; }
+.abel-plan-note { background-color: rgba(255,255,255,0.05); border-radius: 9px; padding: 8px 12px; }
+.abel-plan entry { background-color: #171b23; color: #eceff4; border: none; border-radius: 9px; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.09); min-height: 32px; padding: 0 10px; }
+";
+
+/// What is typed in the form.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Fields {
+    pub title: String,
+    pub goal: String,
+    /// One a line.
+    pub checks: String,
+    pub kind: String,
+    pub agent: String,
+    pub parent: String,
+    pub needs: Vec<String>,
+}
+
+/// The form's text as the core takes it; or why it is not sent.
+pub fn form_ask(project: i64, revision: i64, key: &str, fields: &Fields) -> Result<Ask, String> {
+    let title = fields.title.trim();
+    if title.is_empty() {
+        return Err("An objective needs a title.".into());
+    }
+    let checks: Vec<String> = fields.checks.lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_string).collect();
+    if checks.is_empty() {
+        return Err("Write at least one check you can make yourself, one a line.".into());
+    }
+    if checks.len() > 6 {
+        return Err("At most six checks: what is more belongs to another objective.".into());
+    }
+    let kind = if fields.kind.is_empty() { "build" } else { fields.kind.as_str() };
+    let objective = Edit { key: key.into(), title: title.into(), goal: fields.goal.trim().into(), done_when: checks, needs: fields.needs.clone(),
+                           parent: fields.parent.clone(), kind: kind.into(), agent: fields.agent.trim().into() }; // fmt: skip
+    Ok(Ask::ObjectiveSave { project, revision, objective })
+}
+
+/// After `dropped` went: the one below it in the list, else the one above, else none.
+pub fn after_drop(before: &Plan, dropped: &str, after: &Plan) -> Option<String> {
+    let order: Vec<&str> = rows(before).into_iter().map(|(n, _)| before.objectives[n].key.as_str()).collect();
+    let at = order.iter().position(|key| *key == dropped)?;
+    let left = |key: &&&str| after.objective(key).is_some();
+    order[at + 1..].iter().find(left).or_else(|| order[..at].iter().rev().find(left)).map(|key| key.to_string())
+}
+
+/// Said when a project is forgotten.
+pub fn forget_note(project: &Project) -> &'static str {
+    if project.plan.is_some() { " Its plan goes too." } else { "" }
+}
+
+/// A step that only changes the status.
+pub fn status_ask(step: Step, project: i64, key: &str, note: &str) -> Option<Ask> {
+    let status = match step {
+        Step::MarkDone => "done",
+        Step::TakeBack | Step::OpenAgain => "pending",
+        Step::DoItMyself => "in-progress",
+        Step::Block => "blocked",
+        Step::Cancel => "cancelled",
+        _ => return None,
+    };
+    Some(Ask::ObjectiveStatus { project, key: key.into(), status, note: note.into() })
+}
+
+/// "2 of 8 done": the objectives without parts that are not cancelled.
+pub fn progress(plan: &Plan) -> String {
+    let leaves: Vec<&Objective> = plan.objectives.iter().filter(|o| o.leaf && o.status != Status::Cancelled).collect();
+    format!("{} of {} done", leaves.iter().filter(|o| o.status == Status::Done).count(), leaves.len())
+}
+
+/// The project shown: the one chosen before while it is there, else the shown terminal's, else the first.
+pub fn project_of(desk: &Desk, shown: Option<&str>, was: Option<i64>) -> Option<i64> {
+    was.filter(|id| desk.projects.iter().any(|project| project.id == *id))
+        .or_else(|| shown.and_then(|id| desk.project_of(id)).map(|project| project.id))
+        .or_else(|| desk.projects.first().map(|project| project.id))
+}
+
+pub enum Act {
+    Ask(Ask),
+    ShowTerminal(String),
+    HandOver { project: i64, key: String },
+    TellAgent { terminal: String, text: String },
+    /// Throw the plan away: asked first.
+    Clear { project: i64, revision: i64 },
+}
+
+/// What was asked, so that its answer is read right.
+enum Waiting {
+    Nothing,
+    Plan,
+    Save(Vec<String>),
+    Drop(Plan, String),
+    Other,
+}
+
+struct Form {
+    root: gtk::Box,
+    key: String,
+    title: gtk::Entry,
+    goal: gtk::TextView,
+    checks: gtk::TextView,
+    kind: gtk::DropDown,
+    agent: gtk::Entry,
+    parent: gtk::DropDown,
+    parents: Vec<String>,
+    needs: Vec<(String, gtk::CheckButton)>,
+    problem: gtk::Label,
+    question: gtk::Box,
+    saved: Fields,
+}
+
+impl Form {
+    fn fields(&self) -> Fields {
+        Fields {
+            title: self.title.text().to_string(),
+            goal: text_of(&self.goal.buffer()),
+            checks: text_of(&self.checks.buffer()),
+            kind: KINDS.get(self.kind.selected() as usize).unwrap_or(&"build").to_string(),
+            agent: self.agent.text().to_string(),
+            parent: self.parents.get(self.parent.selected() as usize).cloned().unwrap_or_default(),
+            needs: self.needs.iter().filter(|(_, tick)| tick.is_active()).map(|(key, _)| key.clone()).collect(),
+        }
+    }
+}
+
+pub struct PlanView {
+    pub root: gtk::Box,
+    chooser: gtk::Box,
+    body: gtk::Box,
+    project: Cell<Option<i64>>,
+    projects: RefCell<Vec<(i64, String)>>,
+    desk: RefCell<Desk>,
+    plan: RefCell<Option<Plan>>,
+    /// The project and stamp last asked for.
+    asked: Cell<(i64, i64)>,
+    chosen: RefCell<Option<String>>,
+    form: RefCell<Option<Form>>,
+    /// Where it is narrow: the objective is open in place of the list.
+    open: Cell<bool>,
+    narrow: Cell<bool>,
+    width: Cell<i32>,
+    problem: RefCell<String>,
+    waiting: RefCell<Waiting>,
+    goal: gtk::Entry,
+    notes: (gtk::Box, gtk::TextView),
+    act: Box<dyn Fn(Act)>,
+    me: Weak<PlanView>,
+}
+
+impl PlanView {
+    pub fn new(act: impl Fn(Act) + 'static) -> Rc<PlanView> {
+        let root = gtk::Box::new(gtk::Orientation::Vertical, 12);
+        root.add_css_class("abel-plan");
+        root.set_vexpand(true);
+        root.set_hexpand(true);
+        root.set_visible(false);
+        let chooser = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        let places = gtk::ScrolledWindow::new();
+        places.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Never);
+        places.set_child(Some(&chooser));
+        let body = gtk::Box::new(gtk::Orientation::Vertical, 10);
+        body.set_vexpand(true);
+        root.append(&places);
+        root.append(&body);
+        let goal = gtk::Entry::new();
+        goal.set_placeholder_text(Some("The goal, in a sentence"));
+        let notes = writing("Notes for ABEL", 90);
+        notes.0.set_vexpand(false);
+        Rc::new_cyclic(|me| PlanView {
+            root, chooser, body, project: Cell::default(), projects: RefCell::default(), desk: RefCell::default(), plan: RefCell::default(), asked: Cell::new((0, -1)),
+            chosen: RefCell::default(), form: RefCell::default(), open: Cell::new(false), narrow: Cell::new(false), width: Cell::new(1000), problem: RefCell::default(),
+            waiting: RefCell::new(Waiting::Nothing), goal, notes, act: Box::new(act), me: me.clone(),
+        }) // fmt: skip
+    }
+
+    /// The width it has.
+    pub fn fit(&self, width: i32) {
+        let moved = (self.width.replace(width) - width).abs() > 40;
+        if (self.narrow.replace(width < NARROW) != (width < NARROW) || moved) && self.root.is_visible() {
+            self.draw();
+        }
+    }
+
+    /// The tab is on the screen, or the desk changed while it is.
+    pub fn show(&self, desk: &Desk, shown: Option<&str>) {
+        self.desk.replace(desk.clone());
+        let projects: Vec<(i64, String)> = desk.projects.iter().map(|project| (project.id, project.name.clone())).collect();
+        let changed = self.projects.replace(projects.clone()) != projects;
+        let was = self.project.get();
+        let now = project_of(desk, shown, was);
+        if now != was {
+            self.project.set(now);
+            self.plan.take();
+            self.chosen.take();
+            self.form.take();
+        }
+        let stamp = now.and_then(|id| desk.projects.iter().find(|project| project.id == id)).and_then(|project| project.plan).map_or(0, |line| line.stamp);
+        match now {
+            Some(id) if self.asked.get() != (id, stamp) => {
+                self.asked.set((id, stamp));
+                self.ask_plan(id);
+            }
+            _ => {}
+        }
+        if changed || now != was {
+            self.draw_chooser();
+        }
+        self.draw();
+    }
+
+    /// The tab comes up: what was read before may be old.
+    pub fn opened(&self) {
+        if let Some(id) = self.project.get() {
+            self.ask_plan(id);
+        }
+    }
+
+    /// Open this objective (from a terminal's head).
+    pub fn choose(&self, project: i64, key: &str) {
+        if self.project.replace(Some(project)) != Some(project) {
+            self.plan.take();
+            self.form.take();
+            self.ask_plan(project);
+        }
+        self.chosen.replace(Some(key.to_string()));
+        self.open.set(true);
+        self.draw_chooser();
+        self.draw();
+    }
+
+    fn ask_plan(&self, project: i64) {
+        if matches!(*self.waiting.borrow(), Waiting::Nothing) {
+            self.waiting.replace(Waiting::Plan);
+        }
+        (self.act)(Act::Ask(Ask::PlanGet(project)));
+    }
+
+    fn send(&self, ask: Ask, waiting: Waiting) {
+        self.waiting.replace(waiting);
+        self.problem.borrow_mut().clear();
+        (self.act)(Act::Ask(ask));
+    }
+
+    pub fn take(&self, plan: Plan) {
+        if Some(plan.project) != self.project.get() {
+            return;
+        }
+        let waiting = self.waiting.replace(Waiting::Nothing);
+        match waiting {
+            Waiting::Save(before) => {
+                let new = plan.objectives.iter().map(|o| o.key.clone()).find(|key| !before.contains(key));
+                let key = self.form.take().map(|form| form.key).filter(|key| !key.is_empty());
+                self.chosen.replace(new.or(key));
+            }
+            Waiting::Drop(before, key) => {
+                self.chosen.replace(after_drop(&before, &key, &plan));
+            }
+            _ => {}
+        }
+        let known = self.chosen.borrow().as_ref().is_some_and(|key| plan.objective(key).is_some());
+        if !known {
+            self.chosen.replace(rows(&plan).first().map(|(n, _)| plan.objectives[*n].key.clone()));
+        }
+        self.problem.borrow_mut().clear();
+        self.plan.replace(Some(plan));
+        self.draw();
+    }
+
+    /// The core refused what this tab asked for. False: it was not this tab's.
+    pub fn failed(&self, project: i64, why: &str) -> bool {
+        if Some(project) != self.project.get() || matches!(*self.waiting.borrow(), Waiting::Nothing) {
+            return false;
+        }
+        self.waiting.replace(Waiting::Nothing);
+        self.problem.replace(why.to_string());
+        self.draw();
+        true
+    }
+
+    fn press(&self, button: &gtk::Button, act: impl Fn(&PlanView, &gtk::Button) + 'static) {
+        let weak = self.me.clone();
+        button.connect_clicked(move |button| {
+            if let Some(view) = weak.upgrade() {
+                act(&view, button);
+            }
+        });
+    }
+
+    fn draw_chooser(&self) {
+        while let Some(child) = self.chooser.first_child() {
+            self.chooser.remove(&child);
+        }
+        let chosen = self.project.get();
+        for (id, name) in self.projects.borrow().iter() {
+            let button = flat(name, "");
+            if Some(*id) == chosen {
+                button.add_css_class("on");
+            }
+            let id = *id;
+            self.press(&button, move |view, _| {
+                if view.project.get() != Some(id) && view.leave_form() {
+                    view.project.set(Some(id));
+                    view.plan.take();
+                    view.chosen.take();
+                    view.open.set(false);
+                    view.ask_plan(id);
+                    view.draw_chooser();
+                    view.draw();
+                }
+            });
+            self.chooser.append(&button);
+        }
+    }
+
+    /// May what the form shows go? Asks when something typed is not saved.
+    fn leave_form(&self) -> bool {
+        let unsaved = self.form.borrow().as_ref().filter(|form| form.fields() != form.saved).map(|form| form.question.clone());
+        if let Some(question) = unsaved {
+            question.set_visible(true);
+            return false;
+        }
+        self.form.take();
+        true
+    }
+
+    fn draw(&self) {
+        while let Some(child) = self.body.first_child() {
+            self.body.remove(&child);
+        }
+        let Some(project) = self.project.get() else {
+            self.body.append(&label("No project yet", "abel-empty-title"));
+            return self.body.append(&label("Add a project; its plan is made here.", "abel-empty-text"));
+        };
+        let form = self.form.borrow().as_ref().map(|form| (form.root.clone(), form.problem.clone()));
+        if let Some((root, problem)) = form {
+            let why = self.problem.borrow().clone();
+            plain(&problem, &why);
+            return self.body.append(&root);
+        }
+        let plan = self.plan.borrow().clone();
+        let Some(plan) = plan else { return self.body.append(&label("Looking…", "abel-empty-text")) };
+        if let Some(draft) = &plan.draft {
+            return self.draw_draft(project, &plan, draft);
+        }
+        if plan.objectives.is_empty() {
+            return self.draw_none(project);
+        }
+        self.draw_plan(project, &plan);
+    }
+
+    fn problem_line(&self) {
+        let problem = self.problem.borrow().clone();
+        if !problem.is_empty() {
+            self.body.append(&label(&problem, "abel-plan-problem"));
+        }
+    }
+
+    fn draw_none(&self, project: i64) {
+        self.body.append(&label("A plan splits a goal into objectives you can hand to agents one by one.", "abel-empty-text"));
+        self.body.append(&self.goal);
+        self.body.append(&label("Notes: what ABEL should know (optional)", "abel-plan-small"));
+        self.body.append(&self.notes.0);
+        self.problem_line();
+        let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let (draft, mine) = (flat("Draft it with ABEL", "The local brain proposes; nothing is kept until you accept it"), flat("Write it myself", ""));
+        draft.add_css_class("yes");
+        self.press(&draft, move |view, _| {
+            let (goal, notes) = (view.goal.text().trim().to_string(), text_of(&view.notes.1.buffer()));
+            if goal.is_empty() {
+                view.problem.replace("Say the goal first: what is there when it is done?".into());
+                return view.draw();
+            }
+            view.send(Ask::PlanDraft { project, goal, notes }, Waiting::Other);
+        });
+        self.press(&mine, move |view, _| {
+            let goal = view.goal.text().trim().to_string();
+            let revision = view.plan.borrow().as_ref().map_or(0, |plan| plan.revision);
+            if !goal.is_empty() {
+                view.send(Ask::PlanGoal { project, revision, goal }, Waiting::Other);
+            }
+            view.open_form("");
+        });
+        buttons.append(&draft);
+        buttons.append(&mine);
+        self.body.append(&buttons);
+    }
+
+    fn draw_draft(&self, project: i64, plan: &Plan, draft: &plan::Draft) {
+        if draft.working {
+            self.body.append(&label(&format!("ABEL drafts a plan for: {}", draft.goal), "abel-plan-head"));
+            let says = if draft.titles.is_empty() { "She is reading the project…".to_string() } else { draft.titles.iter().map(|title| format!("· {title}")).collect::<Vec<_>>().join("\n") };
+            self.body.append(&label(&says, "abel-empty-text"));
+            let stop = flat("Stop", "");
+            self.press(&stop, move |view, _| view.send(Ask::PlanDraftStop(project), Waiting::Other));
+            return self.body.append(&stop);
+        }
+        self.body.append(&label("ABEL's proposal", "abel-plan-head"));
+        self.body.append(&label(&format!("For: {}. Read it; you can change it once it is yours.", draft.goal), "abel-plan-small"));
+        if !draft.problem.is_empty() {
+            self.body.append(&label(&draft.problem, "abel-plan-problem"));
+        }
+        let shown = Plan { objectives: draft.objectives.clone(), ..Default::default() };
+        let list = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        for (n, depth) in rows(&shown) {
+            let o = &shown.objectives[n];
+            let line = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+            line.set_margin_start(if depth > 0 { 26 } else { 4 });
+            let number = label(&o.key, "abel-plan-key");
+            number.set_width_chars(4);
+            line.append(&number);
+            let title = label(&o.title, "abel-empty-text");
+            title.set_hexpand(true);
+            line.append(&title);
+            if !o.needs.is_empty() {
+                line.append(&label(&format!("after {}", o.needs.join(", ")), "abel-plan-small"));
+            }
+            list.append(&line);
+        }
+        let scroller = gtk::ScrolledWindow::new();
+        scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        scroller.set_vexpand(true);
+        scroller.set_propagate_natural_height(true);
+        scroller.set_child(Some(&list));
+        self.body.append(&scroller);
+        self.problem_line();
+        let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        if !draft.objectives.is_empty() {
+            let take = flat("Use this plan", "");
+            take.add_css_class("yes");
+            let revision = plan.revision;
+            self.press(&take, move |view, _| view.send(Ask::PlanAccept { project, revision }, Waiting::Other));
+            buttons.append(&take);
+        }
+        let away = flat("Discard", "");
+        self.press(&away, move |view, _| view.send(Ask::PlanDraftStop(project), Waiting::Other));
+        buttons.append(&away);
+        self.body.append(&buttons);
+    }
+
+    fn draw_plan(&self, project: i64, plan: &Plan) {
+        let head = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        let goal = label(if plan.goal.is_empty() { "No goal written" } else { &plan.goal }, "abel-plan-head");
+        goal.set_hexpand(true);
+        head.append(&goal);
+        head.append(&label(&progress(plan), "abel-plan-small"));
+        let add = dressed("plus", "Add an objective", "");
+        self.press(&add, |view, _| view.open_form(""));
+        head.append(&add);
+        let more = picture("dots", "The plan");
+        let revision = plan.revision;
+        self.press(&more, move |view, button| {
+            let weak = view.me.clone();
+            let goal = Rc::new(move |over: gtk::Button| {
+                if let Some(view) = weak.upgrade() {
+                    let weak = view.me.clone();
+                    menu::ask(&over, "The plan's goal", move |text| {
+                        if let Some(view) = weak.upgrade() {
+                            view.send(Ask::PlanGoal { project, revision, goal: text.to_string() }, Waiting::Other);
+                        }
+                    });
+                }
+            });
+            let over = button.clone();
+            let weak = view.me.clone();
+            menu::show(button, None, vec![
+                menu::one("pen", "Edit the goal", move || goal(over.clone())).into(),
+                menu::one("bin", "Throw the plan away…", move || { if let Some(view) = weak.upgrade() { (view.act)(Act::Clear { project, revision }) } }).away().into(),
+            ], || {}); // fmt: skip
+        });
+        head.append(&more);
+        self.body.append(&head);
+        self.problem_line();
+        let narrow = self.narrow.get();
+        let both = gtk::Box::new(gtk::Orientation::Horizontal, 16);
+        both.set_vexpand(true);
+        if !narrow || !self.open.get() {
+            let list = gtk::ScrolledWindow::new();
+            list.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+            list.add_css_class("abel-plan-list");
+            list.set_hexpand(narrow);
+            if !narrow {
+                list.set_size_request((self.width.get() * 2 / 5).clamp(320, 560), -1); // titles keep their words where there is room
+            }
+            list.set_child(Some(&self.list(plan)));
+            both.append(&list);
+        }
+        if !narrow || self.open.get() {
+            let one = gtk::ScrolledWindow::new();
+            one.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+            one.set_hexpand(true);
+            one.set_child(Some(&self.objective(project, plan)));
+            both.append(&one);
+        }
+        self.body.append(&both);
+    }
+
+    fn list(&self, plan: &Plan) -> gtk::Box {
+        let list = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        let desk = self.desk.borrow().clone();
+        let chosen = self.chosen.borrow().clone();
+        for (n, depth) in rows(plan) {
+            let o = &plan.objectives[n];
+            let shown = mark(o, &desk);
+            let face = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            face.set_margin_start(if depth > 0 { 22 } else { 0 });
+            let picture = icon(shown.icon(), 16);
+            picture.add_css_class(class(shown));
+            face.append(&picture);
+            let number = label(&o.key, "abel-plan-key");
+            number.set_width_chars(4);
+            face.append(&number);
+            let title = label(&o.title, "abel-empty-text");
+            title.set_wrap(false);
+            title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            title.set_hexpand(true);
+            face.append(&title);
+            let who = label(&says(o, &desk), "abel-plan-who");
+            who.set_wrap(false);
+            who.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            who.set_max_width_chars(22);
+            who.add_css_class(class(shown));
+            face.append(&who);
+            let row = flat("", "");
+            row.set_child(Some(&face));
+            row.add_css_class("abel-plan-row");
+            row.set_focus_on_click(true);
+            row.update_property(&[gtk::accessible::Property::Label(&format!("{} {}, {}", o.key, o.title, says(o, &desk)))]);
+            if chosen.as_deref() == Some(o.key.as_str()) {
+                row.add_css_class("on");
+            }
+            let key = o.key.clone();
+            self.press(&row, move |view, _| {
+                view.chosen.replace(Some(key.clone()));
+                view.open.set(true);
+                view.draw();
+            });
+            list.append(&row);
+        }
+        list
+    }
+
+    fn objective(&self, project: i64, plan: &Plan) -> gtk::Box {
+        let place = gtk::Box::new(gtk::Orientation::Vertical, 10);
+        place.add_css_class("abel-plan-one");
+        let Some(o) = self.chosen.borrow().as_ref().and_then(|key| plan.objective(key)).cloned() else {
+            place.append(&label("Choose an objective on the left.", "abel-empty-text"));
+            return place;
+        };
+        let desk = self.desk.borrow().clone();
+        if self.narrow.get() {
+            let back = dressed("left", "All objectives", "");
+            self.press(&back, |view, _| {
+                view.open.set(false);
+                view.draw();
+            });
+            place.append(&back);
+        }
+        let shown = mark(&o, &desk);
+        let head = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        let picture = icon(shown.icon(), 18);
+        picture.add_css_class(class(shown));
+        head.append(&picture);
+        head.append(&label(&format!("{}  {}", o.key, o.title), "abel-plan-head"));
+        place.append(&head);
+        let state = label(&says(&o, &desk), "abel-plan-who");
+        state.add_css_class(class(shown));
+        place.append(&state);
+        if !o.goal.is_empty() {
+            place.append(&label(&o.goal, "abel-empty-text"));
+        }
+        place.append(&label(&format!("It is done when:\n{}", o.done_when.iter().map(|check| format!("· {check}")).collect::<Vec<_>>().join("\n")), "abel-empty-text"));
+        if !o.needs.is_empty() {
+            let needs: Vec<String> = o.needs.iter().map(|key| match plan.objective(key) {
+                Some(n) => format!("· {} {}: {}", n.key, n.title, mark(n, &desk).word()),
+                None => format!("· {key}"),
+            }).collect(); // fmt: skip
+            place.append(&label(&format!("It needs:\n{}", needs.join("\n")), "abel-empty-text"));
+        }
+        if let Some(whole) = plan.objective(&o.parent) {
+            place.append(&label(&format!("A part of {} {}", whole.key, whole.title), "abel-plan-small"));
+        }
+        if !o.kind.is_empty() || !o.agent.is_empty() {
+            let who = if o.agent.is_empty() { "any agent".to_string() } else { o.agent.clone() };
+            place.append(&label(&format!("{} work, for {who}", o.kind), "abel-plan-small"));
+        }
+        if !o.note.is_empty() && matches!(o.status, Status::Blocked | Status::Cancelled) {
+            let note = label(&o.note, "abel-empty-text");
+            note.add_css_class("abel-plan-note");
+            place.append(&note);
+        }
+        let there = desk.terminal(&o.terminal).is_some() && o.there;
+        if o.changed && o.status == Status::InProgress && there {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+            row.add_css_class("abel-plan-note");
+            let words = label("Changed since it was handed over.", "abel-empty-text");
+            words.set_hexpand(true);
+            row.append(&words);
+            let tell = flat("Tell the agent", "Opens the composer with the brief as it is now");
+            let (terminal, text) = (o.terminal.clone(), plan::brief(plan, &o.key));
+            self.press(&tell, move |view, _| (view.act)(Act::TellAgent { terminal: terminal.clone(), text: text.clone() }));
+            row.append(&tell);
+            place.append(&row);
+        }
+        let (next, rest) = steps(&o, &desk);
+        let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        if let Some(step) = next {
+            let button = flat(step.word(), "");
+            button.add_css_class("yes");
+            button.set_focus_on_click(true);
+            let key = o.key.clone();
+            self.press(&button, move |view, button| view.step(step, project, &key, button));
+            buttons.append(&button);
+        }
+        if !rest.is_empty() {
+            let more = dressed("dots", "More", "");
+            let key = o.key.clone();
+            self.press(&more, move |view, button| {
+                let items = rest.iter().map(|step| {
+                    let (weak, key, step, over) = (view.me.clone(), key.clone(), *step, button.clone());
+                    let entry = menu::one(icon_of(step), step.word(), move || {
+                        if let Some(view) = weak.upgrade() {
+                            view.step(step, project, &key, &over);
+                        }
+                    });
+                    if matches!(step, Step::Remove | Step::Cancel) { entry.away().into() } else { entry.into() }
+                }).collect(); // fmt: skip
+                menu::show(button, None, items, || {});
+            });
+            buttons.append(&more);
+        }
+        place.append(&buttons);
+        place
+    }
+
+    fn step(&self, step: Step, project: i64, key: &str, over: &gtk::Button) {
+        let plan = self.plan.borrow().clone();
+        let Some(plan) = plan else { return };
+        let Some(o) = plan.objective(key).cloned() else { return };
+        match step {
+            Step::HandOver => (self.act)(Act::HandOver { project, key: key.into() }),
+            Step::ShowTerminal => (self.act)(Act::ShowTerminal(o.terminal)),
+            Step::TellAgent => (self.act)(Act::TellAgent { terminal: o.terminal, text: plan::brief(&plan, key) }),
+            Step::Edit => self.open_form(key),
+            Step::Remove => self.send(Ask::ObjectiveDrop { project, revision: plan.revision, key: key.into() }, Waiting::Drop(plan.clone(), key.into())),
+            Step::Block | Step::Cancel => {
+                let (weak, key) = (self.me.clone(), key.to_string());
+                menu::ask(over, if step == Step::Block { "What is it blocked by?" } else { "Why is it cancelled?" }, move |note| {
+                    if let Some(view) = weak.upgrade() {
+                        if let Some(ask) = status_ask(step, project, &key, note) {
+                            view.send(ask, Waiting::Other);
+                        }
+                    }
+                });
+            }
+            _ => {
+                if let Some(ask) = status_ask(step, project, key, "") {
+                    self.send(ask, Waiting::Other);
+                }
+            }
+        }
+    }
+
+    /// The form for this objective, or for a new one (`key` empty), in the objective's place.
+    fn open_form(&self, key: &str) {
+        let plan = self.plan.borrow().clone().unwrap_or_default();
+        let o = plan.objective(key).cloned().unwrap_or_else(|| Objective { kind: "build".into(), ..Default::default() });
+        let root = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        root.add_css_class("abel-plan-one");
+        let question = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        question.add_css_class("abel-plan-note");
+        question.set_visible(false);
+        let says = label("Your changes are not saved. Leave them?", "abel-empty-text");
+        says.set_hexpand(true);
+        let (leave, stay) = (flat("Leave them", ""), flat("Stay", ""));
+        question.append(&says);
+        question.append(&leave);
+        question.append(&stay);
+        root.append(&label(if key.is_empty() { "A new objective" } else { "Edit the objective" }, "abel-plan-head"));
+        let field = |name: &str| label(name, "abel-plan-small");
+        let title = gtk::Entry::new();
+        title.set_text(&o.title);
+        title.set_max_length(80);
+        root.append(&field("Title: a result somebody can check"));
+        root.append(&title);
+        let (goal_place, goal) = writing("Goal", 70);
+        goal.buffer().set_text(&o.goal);
+        root.append(&field("Goal"));
+        root.append(&goal_place);
+        let (checks_place, checks) = writing("Done when", 70);
+        checks.buffer().set_text(&o.done_when.join("\n"));
+        root.append(&field("It is done when: one check a line, at most six"));
+        root.append(&checks_place);
+        let kind = gtk::DropDown::from_strings(&KINDS);
+        kind.set_selected(KINDS.iter().position(|one| *one == o.kind).unwrap_or(0) as u32);
+        let agent = gtk::Entry::new();
+        agent.set_text(&o.agent);
+        agent.set_placeholder_text(Some("any agent"));
+        let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        for (name, widget) in [("Kind", kind.clone().upcast::<gtk::Widget>()), ("Agent", agent.clone().upcast())] {
+            let name = field(name);
+            name.set_wrap(false);
+            line.append(&name);
+            line.append(&widget);
+        }
+        root.append(&line);
+        let has_parts = plan.objectives.iter().any(|one| one.parent == key && !key.is_empty());
+        let mut parents = vec![String::new()];
+        parents.extend(plan.objectives.iter().filter(|one| one.parent.is_empty() && one.key != key && !has_parts).map(|one| one.key.clone()));
+        let names: Vec<String> = parents.iter().map(|k| if k.is_empty() { "no whole: it stands on its own".to_string() } else { format!("a part of {k} {}", plan.objective(k).map_or("", |one| one.title.as_str())) }).collect();
+        let parent = gtk::DropDown::from_strings(&names.iter().map(String::as_str).collect::<Vec<_>>());
+        parent.set_selected(parents.iter().position(|k| *k == o.parent).unwrap_or(0) as u32);
+        root.append(&field("Part of"));
+        root.append(&parent);
+        let mut needs = Vec::new();
+        let others: Vec<&Objective> = plan.objectives.iter().filter(|one| one.key != key).collect();
+        if !others.is_empty() {
+            root.append(&field("It needs the result of"));
+            for one in others {
+                let tick = gtk::CheckButton::with_label(&format!("{} {}", one.key, one.title));
+                tick.set_active(o.needs.contains(&one.key));
+                root.append(&tick);
+                needs.push((one.key.clone(), tick));
+            }
+        }
+        // Under what scrolls: the refusal and the buttons stay in sight.
+        let problem = label("", "abel-plan-problem");
+        problem.set_visible(false);
+        let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let (save, away) = (flat("Save", ""), flat("Discard", ""));
+        save.add_css_class("yes");
+        buttons.append(&save);
+        buttons.append(&away);
+        if !key.is_empty() && o.leaf && o.status != Status::InProgress && !has_parts {
+            let remove = flat("Remove", "");
+            remove.add_css_class("away");
+            let key = key.to_string();
+            self.press(&remove, move |view, button| {
+                view.form.take();
+                view.step(Step::Remove, view.project.get().unwrap_or_default(), &key, button);
+                view.draw();
+            });
+            buttons.append(&remove);
+        }
+        let scroller = gtk::ScrolledWindow::new();
+        scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        scroller.set_vexpand(true);
+        scroller.set_child(Some(&root));
+        let whole = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        whole.set_vexpand(true);
+        question.set_margin_start(22);
+        whole.append(&question);
+        whole.append(&scroller);
+        problem.set_margin_start(22);
+        buttons.set_margin_start(22);
+        whole.append(&problem);
+        whole.append(&buttons);
+        let form = Form { root: whole, key: key.to_string(), title, goal, checks, kind, agent, parent, parents, needs, problem, question, saved: Fields::default() };
+        let saved = form.fields();
+        self.form.replace(Some(Form { saved, ..form }));
+        self.press(&save, |view, _| {
+            let (Some(project), Some(revision)) = (view.project.get(), view.plan.borrow().as_ref().map(|plan| plan.revision)) else { return };
+            let asked = view.form.borrow().as_ref().map(|form| form_ask(project, revision, &form.key, &form.fields()));
+            match asked {
+                Some(Ok(ask)) => {
+                    let before = view.plan.borrow().as_ref().map(|plan| plan.objectives.iter().map(|o| o.key.clone()).collect()).unwrap_or_default();
+                    view.send(ask, Waiting::Save(before));
+                }
+                Some(Err(why)) => {
+                    view.problem.replace(why);
+                    view.draw();
+                }
+                None => {}
+            }
+        });
+        let close = |view: &PlanView, _: &gtk::Button| {
+            view.form.take();
+            view.problem.borrow_mut().clear();
+            view.draw();
+        };
+        self.press(&away, close);
+        self.press(&leave, close);
+        self.press(&stay, |view, _| {
+            let question = view.form.borrow().as_ref().map(|form| form.question.clone());
+            if let Some(question) = question {
+                question.set_visible(false);
+            }
+        });
+        self.problem.borrow_mut().clear();
+        self.draw();
+        let title = self.form.borrow().as_ref().map(|form| form.title.clone());
+        if let Some(title) = title {
+            title.grab_focus(); // the owner pressed Edit or Add: the typing goes here
+        }
+    }
+}
+
+fn plain(label: &gtk::Label, text: &str) {
+    label.set_text(text);
+    label.set_visible(!text.is_empty());
+}
+
+/// The class that colours a mark: amber only for "you are needed".
+fn class(mark: Mark) -> &'static str {
+    match mark {
+        Mark::Needs => "needs",
+        Mark::Check => "check",
+        _ => "plain",
+    }
+}
+
+fn icon_of(step: Step) -> &'static str {
+    match step {
+        Step::MarkDone => "check",
+        Step::TakeBack | Step::OpenAgain => "undo",
+        Step::DoItMyself => "pen",
+        Step::Block => "o-blocked",
+        Step::Cancel => "o-cancelled",
+        Step::Edit => "pen",
+        Step::Remove => "bin",
+        Step::TellAgent => "send",
+        Step::ShowTerminal => "term",
+        Step::HandOver => "send",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::desk::PlanLine;
+    use crate::plan::Objective;
+
+    fn o(key: &str, parent: &str, status: Status, leaf: bool) -> Objective {
+        Objective { key: key.into(), title: format!("Do {key}"), parent: parent.into(), status, leaf, ..Default::default() }
+    }
+
+    #[test]
+    fn the_form_becomes_the_line_the_core_takes() {
+        let typed = Fields { title: "  Find names ".into(), goal: "In DNS\nand TLS".into(), checks: " it lists them \n\n  each once\n".into(), kind: "build".into(), needs: vec!["O1".into()], ..Default::default() };
+        let Ok(Ask::ObjectiveSave { project: 2, revision: 5, objective }) = form_ask(2, 5, "O3", &typed) else { panic!() };
+        assert_eq!((objective.key.as_str(), objective.title.as_str(), objective.goal.as_str(), objective.done_when.clone(), objective.needs.clone()),
+                   ("O3", "Find names", "In DNS\nand TLS", vec!["it lists them".to_string(), "each once".to_string()], vec!["O1".to_string()]));
+        assert!(form_ask(2, 5, "", &Fields { title: " ".into(), ..typed.clone() }).unwrap_err().contains("title"));
+        assert!(form_ask(2, 5, "", &Fields { checks: " \n ".into(), ..typed.clone() }).unwrap_err().contains("check"));
+        assert!(form_ask(2, 5, "", &Fields { checks: "a\nb\nc\nd\ne\nf\ng".into(), ..typed.clone() }).unwrap_err().contains("six"));
+        assert!(form_ask(2, 5, "", &Fields { kind: String::new(), ..typed }).is_ok_and(|ask| crate::desk::line(&ask).contains("\"kind\":\"build\"")));
+    }
+
+    #[test]
+    fn after_a_drop_the_next_one_is_chosen() {
+        let plan = |keys: &[&str]| Plan { objectives: keys.iter().map(|key| o(key, "", Status::Pending, true)).collect(), ..Default::default() };
+        let before = plan(&["O1", "O2", "O3"]);
+        assert_eq!(after_drop(&before, "O2", &plan(&["O1", "O3"])), Some("O3".into()));
+        assert_eq!(after_drop(&before, "O3", &plan(&["O1", "O2"])), Some("O2".into()));
+        assert_eq!(after_drop(&plan(&["O1"]), "O1", &plan(&[])), None);
+    }
+
+    #[test]
+    fn forgetting_says_that_the_plan_goes_too() {
+        let with = Project { plan: Some(PlanLine { stamp: 3, done: 0, of: 2 }), ..Default::default() };
+        assert!(forget_note(&with).contains("plan"));
+        assert_eq!(forget_note(&Project::default()), "");
+    }
+
+    #[test]
+    fn steps_that_change_the_status() {
+        let line = |step, note| status_ask(step, 1, "O2", note).map(|ask| crate::desk::line(&ask));
+        assert!(line(Step::MarkDone, "").unwrap().contains("\"status\":\"done\""));
+        assert!(line(Step::TakeBack, "").unwrap().contains("\"status\":\"pending\"") && line(Step::OpenAgain, "").unwrap().contains("\"status\":\"pending\""));
+        assert!(line(Step::DoItMyself, "").unwrap().contains("\"status\":\"in-progress\""));
+        assert!(line(Step::Block, "no cable").unwrap().contains("\"note\":\"no cable\"") && line(Step::Cancel, "x").unwrap().contains("cancelled"));
+        assert!([Step::HandOver, Step::ShowTerminal, Step::TellAgent, Step::Edit, Step::Remove].iter().all(|step| line(*step, "").is_none()));
+    }
+
+    #[test]
+    fn progress_counts_leaves_that_are_not_cancelled() {
+        let plan = Plan { objectives: vec![o("O1", "", Status::Done, false), o("O2", "O1", Status::Done, true), o("O3", "O1", Status::Cancelled, true), o("O4", "", Status::Pending, true)], ..Default::default() };
+        assert_eq!(progress(&plan), "1 of 2 done");
+    }
+
+    #[test]
+    fn rows_are_the_lists_order() {
+        assert!(rows(&Plan::default()).is_empty());
+    }
+}
+
+/// The real widget, worked by its own buttons, on a display nobody sees, with pictures of it:
+/// `gtk4-broadwayd :7 & GDK_BACKEND=broadway BROADWAY_DISPLAY=:7 PLAN_SHOTS=folder cargo test plan_view::by_hand -- --ignored --nocapture`
+#[cfg(test)]
+mod by_hand {
+    use std::time::{Duration, Instant};
+
+    use gtk::glib;
+
+    use super::*;
+    use crate::desk::{PlanLine, State, Terminal};
+    use crate::plan::Draft;
+
+    fn wait(ms: u64) {
+        let (until, turning) = (Instant::now() + Duration::from_millis(ms), glib::MainContext::default());
+        while Instant::now() < until {
+            if !turning.iteration(false) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
+
+    fn texts(widget: &gtk::Widget) -> Vec<String> {
+        let mut found = widget.downcast_ref::<gtk::Label>().map(|label| vec![label.text().to_string()]).unwrap_or_default();
+        let mut child = widget.first_child();
+        while let Some(one) = child {
+            found.extend(texts(&one));
+            child = one.next_sibling();
+        }
+        found
+    }
+
+    /// The innermost button with these words: a button holds its menu, whose buttons come first.
+    fn button(widget: &gtk::Widget, words: &str) -> Option<gtk::Button> {
+        let mut child = widget.first_child();
+        while let Some(one) = child {
+            if let Some(found) = button(&one, words) {
+                return Some(found);
+            }
+            child = one.next_sibling();
+        }
+        widget.downcast_ref::<gtk::Button>().filter(|button| button.is_visible() && texts(widget).iter().any(|text| text == words)).cloned()
+    }
+
+    fn of<T: IsA<gtk::Widget>>(widget: &gtk::Widget) -> Vec<T> {
+        let mut found: Vec<T> = widget.clone().downcast::<T>().into_iter().collect();
+        let mut child = widget.first_child();
+        while let Some(one) = child {
+            found.extend(of::<T>(&one));
+            child = one.next_sibling();
+        }
+        found
+    }
+
+    fn agent(id: &str, state: State, objective: &str) -> Terminal {
+        Terminal { id: id.into(), title: format!("Codex {}", &id[1..]), agent: "codex".into(), state, objective: objective.into(), ..Default::default() }
+    }
+
+    fn desk(stamp: i64) -> Desk {
+        Desk { projects: vec![Project { id: 1, name: "packet-lab".into(), there: true, plan: Some(PlanLine { stamp, done: 1, of: 9 }), folder: String::new(), terminals: vec![
+            agent("t1", State::Working, "O3"), agent("t2", State::Waiting, "O4"), agent("t3", State::Done, "O5"), agent("t4", State::Failed, "O6")] },
+            Project { id: 2, name: "homelab".into(), there: true, ..Default::default() }], ..Default::default() } // fmt: skip
+    }
+
+    fn one(key: &str, title: &str, status: Status, terminal: &str, needs: &[&str], parent: &str) -> Objective {
+        Objective { key: key.into(), title: title.into(), goal: format!("What {title} means, said in a sentence or two so the agent knows where it ends."), kind: "build".into(),
+                    done_when: vec!["a sample capture shows it".into(), "the tests pass".into()], needs: needs.iter().map(|n| n.to_string()).collect(), parent: parent.into(),
+                    status, terminal: terminal.into(), there: !terminal.is_empty(), leaf: true, ..Default::default() } // fmt: skip
+    }
+
+    fn plan(stamp: i64) -> Plan {
+        let mut objectives = vec![
+            one("O1", "Read a capture file", Status::Done, "", &[], ""),
+            one("O2", "Group packets into flows", Status::Pending, "", &["O1"], ""),
+            one("O3", "Find names in DNS and TLS", Status::InProgress, "t1", &["O1"], ""),
+            one("O4", "Label flows by service", Status::InProgress, "t2", &["O1"], ""),
+            one("O5", "Count bytes each way", Status::InProgress, "t3", &["O1"], ""),
+            one("O6", "Spot retransmissions", Status::InProgress, "t4", &["O1"], ""),
+            one("O7", "Read pcapng too", Status::InProgress, "t9", &["O1"], ""),
+            one("O8", "Write the README", Status::InProgress, "", &[], ""),
+            one("O9", "The timeline", Status::Pending, "", &[], ""),
+            one("O10", "Draw one bar per flow", Status::Pending, "", &["O3"], "O9"),
+            one("O11", "Export the timeline as SVG", Status::Blocked, "", &[], "O9"),
+            one("O12", "A web page for it", Status::Cancelled, "", &[], ""),
+        ];
+        objectives[8].leaf = false;
+        objectives[9].waits = vec!["O3".into()];
+        objectives[1].waits = vec![];
+        objectives[2].changed = true;
+        objectives[10].note = "no cable to the lab switch".into();
+        objectives[11].note = "the owner has one already".into();
+        Plan { project: 1, goal: "See who talked to whom in a capture".into(), revision: 7, stamp, objectives, draft: None }
+    }
+
+    #[test]
+    #[ignore]
+    fn by_hand() {
+        assert_eq!(std::env::var("GDK_BACKEND").as_deref(), Ok("broadway"), "never on the screen that is worked on");
+        gtk::init().unwrap();
+        let asked: Rc<RefCell<Vec<String>>> = Rc::default();
+        let into = asked.clone();
+        let view = PlanView::new(move |act| into.borrow_mut().push(match act {
+            Act::Ask(ask) => crate::desk::line(&ask),
+            Act::ShowTerminal(id) => format!("show {id}"),
+            Act::HandOver { key, .. } => format!("hand {key}"),
+            Act::TellAgent { terminal, text } => format!("tell {terminal} {}", text.len()),
+            Act::Clear { .. } => "clear".into(),
+        })); // fmt: skip
+        let frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        frame.add_css_class("abel-outer");
+        frame.add_css_class("abel-app");
+        frame.append(&view.root);
+        let window = gtk::Window::builder().default_width(1500).default_height(860).child(&frame).build();
+        let css = gtk::CssProvider::new();
+        css.load_from_string(&format!("@define-color abel_accent #45e0a0; .abel-app {{ background: #07090c; color: #eceff4; }} {}{}{}{}{}{}{}", crate::chat::CSS, crate::app_window::CSS,
+                                      crate::desk_list::CSS, crate::menu::CSS, crate::sheet::CSS, crate::agent_card::CSS, CSS)); // fmt: skip
+        gtk::style_context_add_provider_for_display(&WidgetExt::display(&window), &css, 900);
+        window.present();
+        view.root.set_visible(true);
+        let shots = std::env::var("PLAN_SHOTS").ok();
+        let picture = |name: &str, width: i32| {
+            view.fit(width);
+            window.set_default_size(width, 860);
+            frame.set_size_request(width, 860);
+            wait(400);
+            let Some(folder) = &shots else { return };
+            let paintable = gtk::WidgetPaintable::new(Some(&frame));
+            let renderer = gtk::gsk::CairoRenderer::new();
+            renderer.realize_for_display(&WidgetExt::display(&window)).unwrap();
+            let snapshot = gtk::Snapshot::new();
+            paintable.snapshot(&snapshot, f64::from(frame.width()), f64::from(frame.height()));
+            renderer.render_texture(snapshot.to_node().unwrap(), None).save_to_png(format!("{folder}/{name}.png")).unwrap();
+            renderer.unrealize();
+        };
+        let root: gtk::Widget = view.root.clone().upcast();
+        let press = |words: &str| button(&root, words).unwrap_or_else(|| panic!("no button {words}: {:?}", texts(&root))).emit_clicked();
+
+        // No plan: it asks once, and the two ways in.
+        view.show(&Desk { projects: vec![Project { id: 1, name: "packet-lab".into(), there: true, ..Default::default() }], ..Default::default() }, None);
+        assert_eq!(asked.borrow().as_slice(), [r#"{"project":1,"type":"plan_get"}"#]);
+        view.take(Plan { project: 1, ..Default::default() });
+        picture("none-1000", 1000);
+        press("Draft it with ABEL");
+        assert!(texts(&root).iter().any(|text| text.starts_with("Say the goal first")), "an empty goal is said, not sent");
+        view.goal.set_text("See who talked to whom");
+        press("Draft it with ABEL");
+        assert!(asked.borrow().last().unwrap().contains("plan_draft"));
+        // Drafting, then a proposal.
+        view.take(Plan { project: 1, draft: Some(Draft { goal: "See who talked to whom".into(), working: true, titles: vec!["Read a capture file".into(), "Group packets into flows".into()], ..Default::default() }), ..Default::default() });
+        picture("drafting-1000", 1000);
+        let proposal = Plan { draft: Some(Draft { goal: "See who talked to whom".into(), objectives: plan(1).objectives.into_iter().map(|o| Objective { status: Status::Pending, terminal: String::new(), ..o }).collect(), ..Default::default() }), ..Plan { project: 1, ..Default::default() } };
+        view.take(proposal);
+        picture("proposal-1000", 1000);
+        press("Use this plan");
+        assert!(asked.borrow().last().unwrap().contains("plan_accept"));
+
+        // A plan, with every mark, at three widths. The stamp moves: asked again, once.
+        let before = asked.borrow().len();
+        view.show(&desk(11), Some("t1"));
+        view.show(&desk(11), Some("t1"));
+        assert_eq!(asked.borrow().len(), before + 1);
+        view.take(plan(11));
+        for width in [1500, 1000] {
+            picture(&format!("plan-{width}"), width);
+        }
+        // Chosen: the one with the changed brief.
+        press("Find names in DNS and TLS");
+        picture("chosen-1500", 1500);
+        press("Tell the agent");
+        assert!(asked.borrow().last().unwrap().starts_with("tell t1"));
+        // Narrow: the objective takes the list's place, and comes back.
+        picture("narrow-open-620", 620);
+        press("All objectives");
+        picture("narrow-list-620", 620);
+        press("Count bytes each way");
+        assert!(texts(&root).iter().any(|text| text == "ready for your check"));
+        press("More");
+        wait(200);
+        assert!(button(&root, "Mark done").unwrap().ancestor(gtk::Popover::static_type()).is_some());
+        press("Mark done");
+        assert!(asked.borrow().last().unwrap().contains(r#""status":"done""#), "{:?}", asked.borrow());
+        view.fit(1500);
+        // The form: typed text survives a desk and a plan that change meanwhile; a refusal stands above its buttons.
+        press("Add an objective");
+        let entry = of::<gtk::Entry>(&root).into_iter().find(|entry| WidgetExt::is_visible(entry)).unwrap();
+        entry.set_text("Check the timestamps");
+        view.show(&desk(12), Some("t1"));
+        view.take(plan(12));
+        assert_eq!(of::<gtk::Entry>(&root).into_iter().find(|entry| WidgetExt::is_visible(entry)).unwrap().text(), "Check the timestamps");
+        press("Save");
+        assert!(texts(&root).iter().any(|text| text.starts_with("Write at least one check")));
+        let views = of::<gtk::TextView>(&root);
+        views[1].buffer().set_text("every packet is in order\nnone is from the future");
+        press("Save");
+        assert!(asked.borrow().last().unwrap().contains("objective_save"));
+        assert!(view.failed(1, "O13 needs itself, its whole or one of its parts."));
+        picture("form-refused-1000", 1000);
+        // Leaving with changes not saved asks first.
+        press("homelab");
+        assert!(button(&root, "Leave them").is_some());
+        press("Stay");
+        press("Discard");
+        // Forty objectives.
+        let many = Plan { objectives: (1..=40).map(|n| one(&format!("O{n}"), &format!("Objective number {n} of the plan"), if n % 3 == 0 { Status::Done } else { Status::Pending }, "", if n > 1 { &["O1"] } else { &[] }, "")).collect(), stamp: 13, ..plan(13) };
+        view.take(many);
+        picture("forty-1500", 1500);
+        assert_eq!(progress(view.plan.borrow().as_ref().unwrap()), "13 of 40 done");
+        window.destroy();
+    }
+}

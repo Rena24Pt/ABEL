@@ -22,6 +22,7 @@ use crate::desk::{self, Ask, Desk, Message, Other, State};
 use crate::desk_link::{self, DeskLink};
 use crate::desk_list::{self, dressed, flat, picture, Act, DeskList};
 use crate::files::{self, Files};
+use crate::plan_view::{self, PlanView};
 use crate::menu::{self, one as one_of, Item};
 use crate::orb::Orb;
 use crate::pages::{Section, Tab};
@@ -36,7 +37,7 @@ const LOW: i32 = 640;
 const BEGINS_WITHIN: Duration = Duration::from_secs(10);
 const AWAY: &str = "ABEL's core is away. Your terminals go on.";
 
-const CSS: &str = "
+pub(crate) const CSS: &str = "
 .abel-outer label.abel-strip { background-color: #10141b; color: #b4bac6; font-size: 12.5px; padding: 7px 14px; }
 .abel-outer label.abel-strip.error { color: #ff9d95; }
 window.abel-app { background-color: #07090c; }
@@ -102,6 +103,7 @@ pub struct AppWindow {
     starts: RefCell<Option<Rc<AgentCard>>>,
     composer: Rc<Composer>,
     files: Rc<Files>,
+    plan_view: Rc<PlanView>,
     middle: gtk::Box,
     chooser: gtk::Button,
     title: gtk::Label,
@@ -203,7 +205,7 @@ impl Pane {
 impl AppWindow {
     pub fn new(app: &gtk::Application, chat: Rc<Chat>, orb: &Rc<Orb>, stage: &gtk::DrawingArea, kept: &Remembered, told: impl Fn(Told) + 'static) -> Rc<AppWindow> {
         let css = gtk::CssProvider::new();
-        css.load_from_string(&[CSS, desk_list::CSS, sheet::CSS, menu::CSS, agent_card::CSS, composer::CSS, files::CSS].concat());
+        css.load_from_string(&[CSS, desk_list::CSS, sheet::CSS, menu::CSS, agent_card::CSS, composer::CSS, files::CSS, plan_view::CSS].concat());
         if let Some(display) = gdk::Display::default() {
             gtk::style_context_add_provider_for_display(&display, &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
         }
@@ -329,6 +331,13 @@ impl AppWindow {
                 }
             });
             middle.append(&files.root);
+            let weak = me.clone();
+            let plan_view = PlanView::new(move |act| {
+                if let Some(app) = weak.upgrade() {
+                    app.planned(act);
+                }
+            });
+            middle.append(&plan_view.root);
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
             row.append(&list.root);
             row.append(&middle);
@@ -438,7 +447,7 @@ impl AppWindow {
             });
             panes[0].shown.replace(kept.terminal.clone());
             AppWindow {
-                window, chat, link, list, sheet, starts: RefCell::default(), composer, files, middle, chooser, title, bar, split, back, away_button: away, stage: stage.clone(), talk_button, desk_place, paper_place, pair, panes,
+                window, chat, link, list, sheet, starts: RefCell::default(), composer, files, plan_view, middle, chooser, title, bar, split, back, away_button: away, stage: stage.clone(), talk_button, desk_place, paper_place, pair, panes,
                 active: Cell::new(0), empty, empty_words, talk, elsewhere, desk: RefCell::default(), known: Cell::new(false), away: Cell::new(false), others: RefCell::default(),
                 folded: RefCell::new(kept.folded.iter().copied().collect()), news: RefCell::default(), expects: RefCell::default(), app: Cell::new(App::default()), open: Cell::new(false),
                 width: Cell::new(kept.app_width), pane_width: Cell::new(terminal_view::width_of(80)), split_now: Cell::new(false), tab: Cell::new(Tab::Chat), online: Cell::new(false), strip, wish: Cell::new(Wish { chat: kept.chat_folded.then_some(false), ..Wish::default() }),
@@ -595,7 +604,8 @@ impl AppWindow {
 
         let on_page = tab != Tab::Chat;
         let on_files = tab == Tab::Files;
-        self.paper_place.set_visible(on_page && !on_files);
+        let on_plan = tab == Tab::Plan;
+        self.paper_place.set_visible(on_page && !on_files && !on_plan);
         let first = self.panes[self.active.get()].shows().or_else(|| self.panes[0].shows());
         if on_files {
             let desk = self.desk.borrow().clone();
@@ -603,10 +613,22 @@ impl AppWindow {
             self.files.root.set_visible(true);
             self.files.show(&desk, first.as_deref());
             if came {
-                self.files.opened(first);
+                self.files.opened(first.clone());
             }
         } else {
             self.files.root.set_visible(false);
+        }
+        if on_plan {
+            let desk = self.desk.borrow().clone();
+            let came = !self.plan_view.root.is_visible();
+            self.plan_view.fit(self.width.get() - if shape.list { rules::LIST } else { 0 } - if shape.chat { rules::CHAT } else { 0 });
+            self.plan_view.root.set_visible(true);
+            self.plan_view.show(&desk, first.as_deref());
+            if came {
+                self.plan_view.opened();
+            }
+        } else {
+            self.plan_view.root.set_visible(false);
         }
         self.desk_place.set_visible(!on_page);
         self.split.set_visible(tab == Tab::Chat && !shape.chooser);
@@ -728,9 +750,11 @@ impl AppWindow {
             pane.state.append(&label);
         }
         desk_list::retext(&pane.name, &one.title);
-        if pane.more.first_child().is_none() || pane.more.widget_name() != one.id {
-            pane.more.set_widget_name(&one.id); // whose buttons these are
+        let whose = format!("{} {}", one.id, one.objective);
+        if pane.more.first_child().is_none() || pane.more.widget_name() != whose {
+            pane.more.set_widget_name(&whose); // whose buttons these are
             empty_out(&pane.more);
+
             let outside = picture("out", "Open in my own terminal");
             let (weak, id) = (self.me.clone(), one.id.clone());
             outside.connect_clicked(move |_| {
@@ -747,6 +771,17 @@ impl AppWindow {
             });
             pane.more.append(&outside);
             pane.more.append(&more);
+            let project = self.desk.borrow().project_of(&one.id).map(|project| project.id);
+            if let (false, Some(project)) = (one.objective.is_empty(), project) {
+                let on = flat(&one.objective, "Its objective, in the plan");
+                let (weak, key) = (self.me.clone(), one.objective.clone());
+                on.connect_clicked(move |_| {
+                    if let Some(app) = weak.upgrade() {
+                        app.open_objective(project, &key);
+                    }
+                });
+                pane.more.append(&on); // after the others: the first is the one hidden where it is tight
+            }
         }
         // Where it is tight the name comes first; the menu has the same.
         let room = self.width.get() - if self.talk.is_visible() { rules::CHAT } else { 0 } - if self.list.root.is_visible() { rules::LIST } else { 0 };
@@ -1018,12 +1053,39 @@ impl AppWindow {
         self.sheet.ask(ask, move |_| link.ask(&Ask::WorktreeRemove { terminal: id, sure: true }));
     }
 
+    fn planned(&self, act: plan_view::Act) {
+        match act {
+            plan_view::Act::Ask(ask) => self.ask(&ask),
+            plan_view::Act::ShowTerminal(id) => self.show_terminal(&id),
+            plan_view::Act::HandOver { project, key } => self.ask(&Ask::HandoffCard { project, key }),
+            plan_view::Act::TellAgent { terminal, text } => {
+                self.show_terminal(&terminal);
+                let one = self.desk.borrow().terminal(&terminal).cloned();
+                if let Some(one) = one {
+                    self.composer.open_with(&one, &text);
+                }
+            }
+            plan_view::Act::Clear { project, revision } => {
+                let link = self.link.clone();
+                let ask = sheet::Ask { title: "Throw the plan away?".into(), says: "Its objectives go; their numbers are not used again. Nothing in the project's folder is touched.".into(),
+                                       yes: "Throw it away".into(), no: "Keep it".into(), careful: true, ..Default::default() }; // fmt: skip
+                self.sheet.ask(ask, move |_| link.ask(&Ask::PlanClear { project, revision }));
+            }
+        }
+    }
+
+    /// Open the Plan tab at this objective.
+    fn open_objective(&self, project: i64, key: &str) {
+        self.plan_view.choose(project, key);
+        self.chat.show_tab(Tab::Plan);
+    }
+
     fn forget(&self, id: i64) {
         let Some(project) = self.desk.borrow().projects.iter().find(|one| one.id == id).cloned() else { return };
         let link = self.link.clone();
         let left = desk::left_behind(&project);
         let more = if left.is_empty() { "" } else { " These folders of its agents stay too, but nothing here will show them any more:" };
-        let ask = sheet::Ask { title: format!("Forget {}?", project.name), says: format!("It goes off this list. No file in its folder is touched.{more}"), text: left.join("\n"), yes: "Forget it".into(), no: "Keep it".into(), careful: true, ..Default::default() };
+        let ask = sheet::Ask { title: format!("Forget {}?", project.name), says: format!("It goes off this list. No file in its folder is touched.{}{more}", plan_view::forget_note(&project)), text: left.join("\n"), yes: "Forget it".into(), no: "Keep it".into(), careful: true, ..Default::default() };
         self.sheet.ask(ask, move |_| link.ask(&Ask::ProjectForget(id)));
     }
 
@@ -1102,6 +1164,10 @@ impl AppWindow {
             one_of("terminal-new", "New shell", self.later(move |app| app.act(Act::New(id)))).able(project.there).into(),
             one_of("pen", "New shell with a name or a command", self.later(move |app| app.new_asked(id))).able(project.there).into(),
             one_of("brain", "Start an agent", self.later(move |app| app.agent_asked(id))).able(project.there).into(),
+            one_of("plan", "Its plan", self.later(move |app| {
+                app.plan_view.choose(id, "");
+                app.chat.show_tab(Tab::Plan);
+            })).into(),
             Item::Line,
             one_of("copy", "Copy the folder's path", self.later(move |app| app.window.clipboard().set_text(&folder))).into(),
             Item::Line,
@@ -1380,11 +1446,15 @@ impl AppWindow {
             desk_link::Told::Message(Message::ComposeText { n, text, problem }) => return self.composer.improved(n, &text, &problem),
             desk_link::Told::Message(Message::ComposeSent { terminal, sent, why }) => return if sent { self.sent(terminal) } else { self.composer.failed(&terminal, &why) },
             desk_link::Told::Message(Message::AgentCard(card)) => return self.show_agent_card(card),
-            desk_link::Told::Message(Message::Oplan(_) | Message::Handoff(_) | Message::Handed { .. }) => return, // the Plan tab's
+            desk_link::Told::Message(Message::Oplan(plan)) => return self.plan_view.take(plan),
+            desk_link::Told::Message(Message::Handoff(_) | Message::Handed { .. }) => return, // the card for a hand-off's
             desk_link::Told::Message(Message::Windows { windows }) => {
                 self.others.replace(windows);
             }
-            desk_link::Told::Message(Message::Error { code, message, terminal, .. }) => {
+            desk_link::Told::Message(Message::Error { code, message, terminal, project }) => {
+                if project.is_some_and(|project| self.plan_view.failed(project, &message)) {
+                    return;
+                }
                 self.expects.take();
                 let asks = matches!(code.as_str(), "still_running" | "keeps_folder" | "not_sure"); // answers to a click elsewhere
                 if let Some(id) = terminal.as_ref().filter(|id| !asks && self.composer.waits(id)) {
