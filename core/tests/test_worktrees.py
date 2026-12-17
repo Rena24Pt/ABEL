@@ -332,3 +332,49 @@ def test_many_commits_are_cut(trees, repo):
         Path(folder, "a").write_text(f"{n}\n")
         commit(folder)
     assert len(trees.commits(folder, since)) == MAX_COMMITS
+
+
+def test_a_branch_that_took_too_long_leaves_nothing_behind(trees, repo, monkeypatch):
+    import abel_core.worktrees as worktrees
+
+    (repo / ".gitattributes").write_text("a filter=slow\n")
+    commit(repo)
+    git(repo, "config", "filter.slow.smudge", "sleep 2; cat")
+    monkeypatch.setattr(worktrees, "SLOW_S", 0.5)
+    refused("git", trees.make, str(repo), "p", "a")
+    assert git(repo, "branch", "--list", "abel*") == ""
+    assert len(git(repo, "worktree", "list", "--porcelain").split("worktree ")) == 2  # only the repository itself
+    assert not any(trees.base.iterdir())
+
+
+@pytest.mark.parametrize("place", ["build", "fresh"])
+def test_a_folder_the_repository_does_not_hold_gets_no_branch(trees, repo, place):
+    (repo / place).mkdir()
+    (repo / place / "x").write_text("x\n")  # build/ is ignored, fresh/ is new
+    assert trees.ground(str(repo / place)).repo is None
+    refused("no_commit", trees.make, str(repo / place), "p", "a")
+
+
+def test_a_slow_status_still_gives_the_ground(trees, repo, monkeypatch):
+    import abel_core.worktrees as worktrees
+
+    real = worktrees._git
+
+    def slow(folder, *args, **kw):
+        if "status" in args:
+            raise DeskError("git", "git took too long and was stopped.")
+        return real(folder, *args, **kw)
+
+    monkeypatch.setattr(worktrees, "_git", slow)
+    ground = trees.ground(str(repo))
+    assert ground.repo and ground.commit and ground.unsaved == -1
+
+
+def test_submodules_are_counted_for_the_card(trees, repo):
+    assert trees.ground(str(repo)).submodules == 0
+    git(repo / "inner", "init", "-q")
+    (repo / "inner" / "a").write_text("one\n")
+    commit(repo / "inner")
+    (repo / ".gitmodules").write_text('[submodule "inner"]\n\tpath = inner\n\turl = ./inner\n')
+    commit(repo)
+    assert trees.ground(str(repo)).submodules == 1

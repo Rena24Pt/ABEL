@@ -49,7 +49,7 @@ pub fn first(card: &Handoff) -> Who {
 fn as_card(card: &Handoff, start: usize) -> Card {
     let from = card.starts.get(start).filter(|one| !one.branch.is_empty()).map_or(card.from.clone(), |one| one.branch.clone());
     Card { project: card.project, agents: card.agents.clone(), own_branch: card.own_branch, repository: card.repository, from, missing: card.missing.clone(),
-           unsaved: card.unsaved, taken: card.taken.clone(), room: card.room } // fmt: skip
+           unsaved: card.unsaved, submodules: card.submodules, taken: card.taken.clone(), room: card.room } // fmt: skip
 }
 
 /// What the owner should know about where it works.

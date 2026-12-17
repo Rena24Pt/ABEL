@@ -245,9 +245,26 @@ def test_the_card(desk, lab, home):
     card = desk.agent_card(lab)
     assert {key: card[key] for key in ("own_branch", "repository", "from", "missing", "unsaved", "taken", "room")} == {
         "own_branch": True, "repository": True, "from": "main", "missing": [], "unsaved": 1, "taken": "", "room": 3}  # fmt: skip
+    assert card["submodules"] == 0
     assert [(one["key"], one["prompt"], one["why"]) for one in card["agents"]] == [("claude", True, ""), ("codex", True, ""), ("gone", False, "not installed"), ("mute", False, "")]
     vault = desk.agent_card(desk.project_new(str(home / "vault")).id)
     assert not vault["own_branch"] and "local-only" in vault["agents"][0]["why"] and vault["agents"][1]["why"] == ""
+
+
+def test_a_slow_status_neither_fails_the_card_nor_holds_a_start(desk, lab, monkeypatch):
+    import abel_core.worktrees as worktrees
+
+    real = worktrees._git
+
+    def slow(folder, *args, **kw):
+        if "status" in args:
+            raise DeskError("git", "git took too long and was stopped.")
+        return real(folder, *args, **kw)
+
+    monkeypatch.setattr(worktrees, "_git", slow)
+    card = desk.agent_card(lab)
+    assert card["own_branch"] and card["unsaved"] == -1
+    assert desk.agent_start(lab, "claude", "folder").since
 
 
 def changes(desk, name):
@@ -382,6 +399,12 @@ def test_after_a_lost_report_the_next_turn_is_seen(desk, one):
     desk.states.lost(one.name)  # it was the "gone" of a /clear
     one("working", session="s2")
     assert one.state() == "working"
+
+
+def test_an_agent_without_hooks_is_running_after_a_restart(desk, lab, tmux, audit):  # noqa: F811
+    name = desk.agent_start(lab, "mute", "folder").name
+    again = Desk(desk.store, tmux, audit, shell="/bin/sh", kinds=desk._kinds)
+    assert rows(again)[name]["state"] == "running"
 
 
 def test_an_id_that_could_be_an_option_is_not_kept(desk, one):

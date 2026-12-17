@@ -222,6 +222,8 @@ pub struct Card {
     /// Instruction files that are not in git, so not in its folder.
     pub missing: Vec<String>,
     pub unsaved: i64,
+    /// In the commit it starts from: empty folders in a branch of its own until updated there.
+    pub submodules: i64,
     /// Why the project's own folder is not free.
     pub taken: String,
     pub room: i64,

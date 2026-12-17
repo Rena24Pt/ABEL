@@ -39,7 +39,8 @@ class Ground:
     branch: str  # what a new branch starts from; "" when none is checked out
     commit: str  # "" without a commit: no worktree can be made
     missing: tuple[str, ...]  # instruction files git ignores here: a worktree will not have them
-    unsaved: int  # changes that are not committed: a worktree starts without them
+    unsaved: int  # changes that are not committed: a worktree starts without them; -1 when git was too slow to count
+    submodules: int = 0  # in the commit it starts from: their folders are empty in a worktree until updated there
 
 
 @dataclass(frozen=True)
@@ -127,14 +128,22 @@ class Worktrees:
 
     def ground(self, folder: str) -> Ground:
         repo = _ask(folder, "rev-parse", "--show-toplevel")
-        if not repo:
-            return Ground(None, "", "", (), 0)
+        if not repo or (os.path.realpath(folder) != os.path.realpath(repo) and not _ask(folder, "ls-files", "-z", "--", ".")):
+            return Ground(None, "", "", (), 0)  # a folder the repository holds nothing of (ignored, or new): a branch would lack it
         ignored = _ask(repo, "ls-files", "-oi", "--exclude-standard", "--directory", "-z").split("\0")
         places = {"", os.path.relpath(os.path.realpath(folder), os.path.realpath(repo)).removeprefix(".")}
         names = {os.path.basename(path.rstrip("/")) for path in ignored if os.path.dirname(path.rstrip("/")) in places}
-        unsaved = _ask(repo, "status", "--porcelain", "--no-renames", "--ignore-submodules=dirty", "-z", more=_no_filters(repo))
-        return Ground(repo, _ask(repo, "branch", "--show-current"), _ask(repo, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"),
-                      tuple(name for name in INSTRUCTIONS if name in names), unsaved.count("\0"))  # fmt: skip
+        try:
+            unsaved = _ask(repo, "status", "--porcelain", "--no-renames", "--ignore-submodules=dirty", "-z", more=_no_filters(repo)).count("\0")
+        except DeskError:
+            unsaved = -1  # git took too long: not known, and the card still comes
+        # read from the commit, as a worktree gets it; `config --blob` runs nothing the file could name
+        submodules = len(_ask(repo, "config", "--blob", "HEAD:.gitmodules", "--get-regexp", r"^submodule\..*\.path$").splitlines())
+        return Ground(repo, _ask(repo, "branch", "--show-current"), self.commit(repo), tuple(name for name in INSTRUCTIONS if name in names), unsaved, submodules)
+
+    def commit(self, folder: str) -> str:
+        """What is checked out there; "" when nothing is."""
+        return _ask(folder, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
 
     def make(self, folder: str, project: str, title: str, start: str = "") -> tuple[str, str, str]:
         """A new branch in a folder of its own: where to work in it, the branch, and the commit it began at. ``start``: a
@@ -158,7 +167,13 @@ class Worktrees:
         else:
             raise DeskError("git", "There are too many branches of that name already.")
         place, branch = self.base / name, under + name
-        code, _ = _git(ground.repo, "worktree", "add", "-q", "-b", branch, str(place), ground.commit, wait=SLOW_S)
+        try:
+            code, _ = _git(ground.repo, "worktree", "add", "-q", "-b", branch, str(place), ground.commit, wait=SLOW_S)
+        except DeskError:  # stopped half way: git leaves the folder locked and the branch checked out there
+            _git(ground.repo, "worktree", "remove", "--force", "--force", str(place), wait=SLOW_S)
+            _git(ground.repo, "worktree", "prune")
+            self._drop_branch(ground.repo, branch, ground.commit)
+            raise
         if code:
             self._drop_branch(ground.repo, branch, ground.commit)
             raise DeskError("git", "git could not make the branch and its folder.")

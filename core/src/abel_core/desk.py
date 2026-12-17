@@ -130,7 +130,9 @@ class Desk:
         if row.ended is not None:
             return "ended"
         if row.kind == "agent":
-            return self.states.of(row.name)[0]
+            kind = self._kinds().get(row.agent)
+            state = self.states.of(row.name)[0]
+            return "running" if state == "unknown" and (kind is None or kind.source is None) else state  # it never reports
         at_prompt = pane is not None and pane.own and not row.command and pane.program in {os.path.basename(self.shell), os.path.basename(login_shell()), *SHELLS, "sh"}  # another may have been chosen since
         return "prompt" if at_prompt else "running"
 
@@ -416,7 +418,7 @@ class Desk:
             taken = str(exc)
         running = sum(row.kind == "agent" and row.ended is None for row in self.store.terminals())
         return {"type": "agent_card", "project": project, "folder": folder, "agents": offered, "own_branch": bool(ground.commit), "repository": ground.repo is not None,
-                "from": ground.branch or ground.commit[:8], "missing": list(ground.missing), "unsaved": ground.unsaved, "taken": taken,
+                "from": ground.branch or ground.commit[:8], "missing": list(ground.missing), "unsaved": ground.unsaved, "submodules": ground.submodules, "taken": taken,
                 "room": max(0, MAX_AGENTS - running)}  # fmt: skip
 
     def agent_start(self, project: int, agent: str, place: str, prompt: str = "", *, title: str = "", start: str = "",
@@ -437,7 +439,7 @@ class Desk:
             named = self.store.free_title(project, kind.name)
             if place == "folder":
                 self._alone_in(folder)
-                return self._begin(project, kind, named, folder, program, path, since=self.trees.ground(folder).commit, tie=tie)
+                return self._begin(project, kind, named, folder, program, path, since=self.trees.commit(folder), tie=tie)
         repo = self.trees.ground(folder).repo or ""  # not under the lock: a large repository takes a while to write
         tree, branch, since = self.trees.make(folder, owner.name, title or named, start)
         try:

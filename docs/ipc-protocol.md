@@ -593,7 +593,7 @@ is. It works where `here` is true; else `bad_folder`. Only the compositor's list
 
 ```json
 {"type": "agent_card", "project": 1, "folder": "/srv/lab", "own_branch": true, "repository": true, "from": "main", "missing": ["AGENTS.md"],
- "unsaved": 2, "taken": "", "room": 3, "agents": [{"key": "codex", "name": "Codex", "prompt": true, "why": ""}]}
+ "unsaved": 2, "submodules": 0, "taken": "", "room": 3, "agents": [{"key": "codex", "name": "Codex", "prompt": true, "why": ""}]}
 {"type": "desk_files", "terminal": "t7", "branch": "abel/lab-codex-1", "count": 412,
  "files": [{"path": "a.py", "added": 3, "removed": 1, "new": false}, {"path": "b.py", "added": null, "removed": null, "new": true}]}
 {"type": "desk_diff", "terminal": "t7", "path": "a.py", "more": false, "lines": ["@@ -1,2 +1,2 @@", " import os", "-x = 1", "+x = 2"]}
@@ -602,7 +602,8 @@ is. It works where `here` is true; else `bad_folder`. Only the compositor's list
 ```
 
 `agents[].why` says why one cannot be started. `taken`: why the real folder cannot be used now. `missing`: instruction files git ignores, which a worktree will not
-have. `unsaved`: changes that are not committed, which it will not have either. `files` holds at most 300, `count` is the true number; `added` and `removed` are null for what is not text; a new file has its lines in `added` (since version 23). `commits` (since version 23): the same, one commit at a time,
+have. `unsaved`: changes that are not committed, which it will not have either (-1: git was too slow to count them). `submodules`: how many the
+commit it starts from has; their folders are empty in a worktree until they are updated there. `files` holds at most 300, `count` is the true number; `added` and `removed` are null for what is not text; a new file has its lines in `added` (since version 23). `commits` (since version 23): the same, one commit at a time,
 each `{"commit", "subject", "files", "count"}`, newest first, at most 30; what is not committed yet comes first with `commit` "", only when there is some. `desk_diff`'s
 `lines` are git's, without its head: hunks (`@@`), then lines that begin with `+`, `-` or a space; a new file's are all `+`. At most 3,000
 lines of at most 400 characters; `more` says that some were left out.
@@ -662,7 +663,7 @@ At most 40 objectives, on two levels. Codes: `bad_plan` (its message names the o
 {"type": "handoff", "project": 1, "key": "O5", "revision": 6, "objective": {"key": "O5", "title": "Draw the timeline", "status": "pending", "leaf": true},
  "brief": "Objective O5: Draw the timeline\n\nOne bar for each flow.",
  "folder": "/srv/lab", "agents": [{"key": "codex", "name": "Codex", "prompt": true, "why": ""}], "own_branch": true, "repository": true,
- "from": "main", "missing": [], "unsaved": 0, "taken": "", "room": 2,
+ "from": "main", "missing": [], "unsaved": 0, "submodules": 0, "taken": "", "room": 2,
  "running": [{"terminal": "t7", "title": "Codex 1", "why": ""}],
  "starts": [{"branch": "abel/lab-o3-find-names", "says": "O3: abel/lab-o3-find-names"}, {"branch": "", "says": "main"}],
  "notes": [], "checks": [{"says": "The plan is as you see it.", "ok": true}, {"says": "It waits for O3.", "ok": false}]}

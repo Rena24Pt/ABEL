@@ -40,11 +40,17 @@ pub fn notes(card: &Card, own_branch: bool) -> Vec<String> {
         notes.push(format!("It starts from the last commit of {}, in a folder beside your project.", card.from));
         match card.unsaved {
             0 => {}
+            ..0 => notes.push("Your unsaved changes could not be counted (git was too slow); they will not be in it.".to_string()),
             1 => notes.push("Your 1 unsaved change will not be in it.".to_string()),
             many => notes.push(format!("Your {many} unsaved changes will not be in it.")),
         }
         if !card.missing.is_empty() {
             notes.push(format!("Not in git, so it will not see: {}.", card.missing.join(", ")));
+        }
+        match card.submodules {
+            ..=0 => {}
+            1 => notes.push("Its submodule will be an empty folder until `git submodule update --init` is run in it.".to_string()),
+            many => notes.push(format!("Its {many} submodules will be empty folders until `git submodule update --init` is run in it.")),
         }
     } else {
         notes.push("It works on the same files as you, unsaved changes included.".to_string());
@@ -279,7 +285,7 @@ mod tests {
     fn card() -> Card {
         let offered = |key: &str, prompt, why: &str| Offered { key: key.into(), name: key.to_uppercase(), prompt, why: why.into() };
         Card { project: 1, agents: vec![offered("gone", true, "not installed"), offered("codex", true, ""), offered("mute", false, "")], own_branch: true, repository: true,
-               from: "main".into(), missing: vec!["AGENTS.md".into()], unsaved: 3, taken: String::new(), room: 3 }
+               from: "main".into(), missing: vec!["AGENTS.md".into()], unsaved: 3, submodules: 0, taken: String::new(), room: 3 }
     }
 
     #[test]
@@ -288,6 +294,11 @@ mod tests {
         let said = notes(&card(), true).join(" ");
         assert!(said.contains("commit of main") && said.contains("Your 3 unsaved changes will not") && said.contains("AGENTS.md") && said.contains("its maker"), "{said}");
         assert!(notes(&card(), false)[0].contains("same files as you"));
+        let inner = Card { submodules: 2, ..card() };
+        assert!(notes(&inner, true).join(" ").contains("2 submodules will be empty"));
+        assert!(!notes(&inner, false).join(" ").contains("submodule"), "the real folder has them");
+        let slow = Card { unsaved: -1, ..card() };
+        assert!(notes(&slow, true).join(" ").contains("could not be counted"), "git was too slow to count them");
         assert_eq!((why_not(&card(), 1, true, ""), why_not(&card(), 1, true, "fix it")), (String::new(), String::new()));
         assert_eq!(why_not(&card(), 0, true, ""), "GONE: not installed");
         assert!(!why_not(&Card::default(), 0, true, "").is_empty());

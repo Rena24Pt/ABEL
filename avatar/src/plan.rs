@@ -130,6 +130,7 @@ pub struct Handoff {
     pub from: String,
     pub missing: Vec<String>,
     pub unsaved: i64,
+    pub submodules: i64,
     pub taken: String,
     pub room: i64,
     pub running: Vec<Running>,
