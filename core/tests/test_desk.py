@@ -72,7 +72,7 @@ def test_the_view(desk, lab, tmp_path):
     assert (view["type"], view["away"], view["found"]) == ("desk", False, [])
     assert {k: view["projects"][0][k] for k in ("id", "name", "folder", "there")} == {"id": lab, "name": "lab", "folder": str(tmp_path / "lab"), "there": True}
     row = rows(desk)[name]
-    assert set(row) == {"id", "kind", "title", "folder", "command", "state", "program", "started", "ended", "code"}
+    assert set(row) == {"id", "kind", "title", "folder", "command", "state", "program", "started", "ended", "code", "objective"}
     assert (row["kind"], row["title"], row["program"], row["ended"], row["code"]) == ("shell", "shell 1", "sh", None, None)
 
 
@@ -424,3 +424,71 @@ def test_shells_are_those_of_the_system(tmp_path):
     listed.write_text("# x\n/bin/sh\n/usr/bin/git-shell\n/nowhere/zsh\n/bin/bash\n/usr/bin/bash\n")
     assert shells(listed) == {"bash": "/bin/bash"}
     assert shells(tmp_path / "none") == {}
+
+
+# --- the plan of a project ---------------------------------------------------------------------
+
+from abel_core.objectives import Objective  # noqa: E402
+
+
+def objective(key="", **more):
+    return Objective(key=key, title=more.pop("title", "Find names"), goal=more.pop("goal", "Names in DNS"), done_when=("It lists them",), **more)
+
+
+def plan_of(desk, lab):
+    return next(project["plan"] for project in desk.view()["projects"] if project["id"] == lab)
+
+
+def test_the_desk_says_that_a_plan_changed(desk, lab):
+    assert plan_of(desk, lab) is None
+    plan = desk.plans.accept(lab, 0, "See who talked", [objective("O1"), objective("O2")])
+    before = plan_of(desk, lab)
+    assert before == {"stamp": plan.stamp, "done": 0, "of": 2}
+    told = desk.objective_status(lab, "O1", "in-progress")
+    assert told["type"] == "oplan" and plan_of(desk, lab)["stamp"] > before["stamp"]
+    desk.objective_status(lab, "O1", "done")
+    assert plan_of(desk, lab)["done"] == 1
+
+
+def test_a_terminal_names_its_objective(desk, lab):
+    shell = desk.terminal_new(lab).name
+    plan = desk.plans.accept(lab, 0, "g", [objective("O1")])
+    assert rows(desk)[shell].get("objective", "") == ""
+    desk.plans.claim(lab, plan.revision, "O1", shell)
+    assert rows(desk)[shell]["objective"] == "O1"
+    told = desk.plan_view(lab)["objectives"][0]
+    assert (told["terminal"], told["there"], told["leaf"], told["waits"], told["changed"]) == (shell, True, True, [], False)
+
+
+def test_a_terminal_that_is_gone_leaves_nobody_on_it(desk, lab):
+    shell = desk.terminal_new(lab).name
+    plan = desk.plans.accept(lab, 0, "g", [objective("O1")])
+    desk.plans.claim(lab, plan.revision, "O1", shell)
+    desk.terminal_close(shell, sure=True)
+    told = desk.plan_view(lab)["objectives"][0]
+    assert (told["status"], told["terminal"], told["there"]) == ("in-progress", shell, False)
+
+
+def test_an_edit_says_since_when_it_changed(desk, lab):
+    plan = desk.plans.accept(lab, 0, "g", [objective("O1"), objective("O2")])
+    desk.plans.claim(lab, plan.revision, "O1", "t5")
+    told = desk.objective_save(lab, plan.revision, objective("O1", goal="More"))
+    assert [one["changed"] for one in told["objectives"]] == [True, False]
+
+
+def test_i_do_this_myself_names_no_terminal(desk, lab):
+    desk.plans.accept(lab, 0, "g", [objective("O1")])
+    told = desk.objective_status(lab, "O1", "in-progress")["objectives"][0]
+    assert (told["status"], told["terminal"]) == ("in-progress", "")
+
+
+def test_the_log_has_no_words_of_the_plan(desk, lab, audit):
+    plan = desk.plan_goal(lab, 0, "MARKER goal")
+    plan = desk.objective_save(lab, plan["revision"], objective(title="MARKER title", goal="MARKER aim"))
+    desk.objective_status(lab, "O1", "blocked", "MARKER note")
+    desk.objective_drop(lab, plan["revision"], "O1")
+    desk.plan_clear(lab, plan["revision"] + 1)
+    logged = [one for one in events(audit) if one["event"] == "plan_change"]
+    assert [one["what"] for one in logged] == ["goal", "save", "status", "drop", "clear"]
+    assert all(set(one) >= {"project", "what", "revision"} for one in logged)
+    assert "MARKER" not in audit.path.read_text()

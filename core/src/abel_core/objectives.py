@@ -209,6 +209,10 @@ class Objectives:
 
         return self.store._do(work)
 
+    def working(self) -> dict[str, str]:
+        """Terminal -> the objective it is on (in progress)."""
+        return self.store._do(lambda db: dict(db.execute("SELECT terminal, key FROM objectives WHERE status = 'in-progress' AND terminal != ''").fetchall()))
+
     # --- writing ------------------------------------------------------------------------------
 
     def _write(self, project: int, revision: int | None, change, content: bool = True) -> Plan:

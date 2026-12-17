@@ -361,3 +361,36 @@ def test_a_terminal_is_opened_where_a_window_is(up, desk, tmp_path, monkeypatch)
 
 def test_a_terminal_shown_by_abel_itself_is_no_window(desk, lab_shell):
     assert desk.shown_by() == []  # nobody is attached from outside
+
+
+def test_an_edit_goes_over_the_line(up, tmp_path):
+    _, _, _, line = up()
+    project = line.ask(type="project_new", folder=str(tmp_path / "lab"), name="")["projects"][0]["id"]
+    assert line.ask(type="plan_get", project=project) == {"type": "oplan", "project": project, "goal": "", "revision": 0, "stamp": 0, "objectives": [], "draft": None}
+    new = {"key": "", "title": "Find names", "goal": "In DNS and TLS", "done_when": ["It lists them"], "needs": [], "parent": "", "kind": "build", "agent": ""}
+    told = line.ask(type="objective_save", project=project, revision=0, objective=new)
+    assert (told["type"], told["revision"], [one["key"] for one in told["objectives"]]) == ("oplan", 1, ["O1"])
+    assert set(told["objectives"][0]) == {"key", "title", "goal", "done_when", "needs", "parent", "kind", "agent", "status", "note", "terminal", "branch", "leaf", "waits", "changed", "there"}
+    again = line.ask(type="objective_save", project=project, revision=0, objective=new)
+    assert (again["type"], again["code"], again["project"]) == ("error", "old_plan", project)
+    assert line.ask(type="objective_status", project=project, key="O1", status="blocked", note="no cable")["objectives"][0]["status"] == "blocked"
+    assert line.ask(type="objective_drop", project=project, revision=1, key="O1")["objectives"] == []
+    assert line.ask(type="plan_goal", project=project, revision=2, goal="See who talked")["goal"] == "See who talked"
+    assert line.ask(type="plan_clear", project=project, revision=3)["revision"] == 4
+    assert line.ask(type="desk_get")["projects"][0]["plan"] is None
+
+
+@pytest.mark.parametrize("message", [
+    {"type": "plan_get", "project": 1, "more": 1},
+    {"type": "objective_status", "project": 1, "key": "O1", "status": "finished", "note": ""},
+    {"type": "plan_goal", "project": 1, "revision": 0, "goal": "x" * 5000},
+    {"type": "objective_save", "project": 1, "revision": 0, "objective": {"key": "", "title": "t", "goal": "g", "done_when": ["c"], "needs": [], "parent": "", "kind": "dance", "agent": ""}},
+    {"type": "objective_save", "project": 1, "revision": 0, "objective": {"key": "O1;x", "title": "t", "goal": "g", "done_when": ["c"], "needs": [], "parent": "", "kind": "build", "agent": ""}},
+    {"type": "objective_drop", "project": 1, "revision": "0", "key": "O1"},
+])  # fmt: skip
+def test_what_is_not_a_plan_message_is_refused(up, tmp_path, message):
+    _, _, _, line = up()
+    line.ask(type="project_new", folder=str(tmp_path / "lab"), name="")
+    answer = line.ask(**message)
+    assert answer["type"] == "error" and answer["code"] in ("bad_message", "bad_text")
+    assert line.ask(type="plan_get", project=1)["revision"] == 0

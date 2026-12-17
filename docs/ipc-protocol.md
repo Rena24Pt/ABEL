@@ -1,6 +1,6 @@
 # IPC protocol: avatar ↔ core
 
-Version 20. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
+Version 21. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
 user typed or clicked. They talk over a Unix socket.
 
 - **Socket:** `$XDG_RUNTIME_DIR/abel/abel.sock`, in a folder of its own (mode 700, hidden from the coding agents ABEL starts), created by the core with mode 600. Start the core with
@@ -594,6 +594,36 @@ with `!`, `/`, `#` or `-`. `terminal_close` of an ended agent with a branch of i
 More codes: `no_agent`, `bad_agents`, `denied`, `busy_folder`, `no_commit`, `unsaved`, `git`.
 
 A `notice` about one of these terminals carries `terminal`, so that the window can show it.
+
+**A project's plan (since version 21),** on the desk's connection. Each of these is answered with `oplan`, or an `error`
+that carries `project`. Only the owner's clicks come this way; no model can write a plan.
+
+| Message | Fields | Does |
+|---|---|---|
+| `plan_get` | `project` | |
+| `plan_goal` | `project`, `revision`, `goal` | the plan's goal: plain text, at most 1,000 characters |
+| `plan_clear` | `project`, `revision` | throws the objectives away; their ids are never used again. Refused while one is in progress |
+| `objective_save` | `project`, `revision`, `objective`: `{key, title, goal, done_when, needs, parent, kind, agent}` | `key` empty: a new one. Its status and who is on it stay as they were |
+| `objective_drop` | `project`, `revision`, `key` | refused while it is in progress or has parts; it is taken out of every `needs` |
+| `objective_status` | `project`, `key`, `status`, `note` | a step of the design's table; `blocked` and `cancelled` need a `note`. `in-progress` from here means the owner does it, with no terminal on it |
+
+```json
+{"type": "oplan", "project": 1, "goal": "See who talked to whom", "revision": 6, "stamp": 11,
+ "objectives": [{"key": "O3", "title": "Find names in DNS and TLS", "goal": "...", "done_when": ["..."], "needs": ["O2"], "parent": "",
+                 "kind": "build", "agent": "", "status": "in-progress", "note": "", "terminal": "t7", "branch": "abel/packet-lab-names",
+                 "leaf": true, "waits": [], "changed": false, "there": true}],
+ "draft": null}
+```
+
+`revision` goes up with every change of content, and an edit names the revision it was made on: an older one is
+refused with `old_plan`. `stamp` goes up with statuses too. `kind` is `build`, `fix`, `review`, `research` or `write`;
+`status` is `pending`, `in-progress`, `done`, `blocked` or `cancelled`; the status of one with parts is worked out from them.
+`waits`: what it needs that is not done. `changed`: edited since it was handed over. `there`: its terminal is still on the list.
+At most 40 objectives, on two levels. Codes: `bad_plan` (its message names the objective), `old_plan`, `bad_status`.
+
+In `desk` each project has `plan`: `{"stamp": 11, "done": 2, "of": 8}` (objectives without parts that are not cancelled),
+or null without objectives; and each terminal has `objective`, the one it is on (else empty). The plan itself is not
+in `desk`: the window asks for it with `plan_get` when the stamp it shows has changed.
 
 Both kinds of connection exist only beside the conversation's. One that comes first (after a restart of the core, say) is told
 `bad_message` and closed, so that the conversation finds its place free: open them after its `hello`, and again after each new one.

@@ -23,6 +23,7 @@ from abel_core.agents import AgentKind, States
 from abel_core.audit import AuditLog
 from abel_core.compose import Improver, checked, is_typing
 from abel_core.desk_store import MAX_AGENTS, DeskError, DeskStore, Project, Terminal
+from abel_core.objectives import Objective, Objectives, Plan, is_leaf, waits_for
 from abel_core.permissions import SHELLS, shells
 from abel_core.sessions import Sessions
 from abel_core.terminal_stream import Line, TerminalStream
@@ -75,6 +76,7 @@ class Desk:
         self._run = run
         self.windows = Windows(self.shown_by)
         self.trees = Worktrees(store.path.parent / "worktrees")
+        self.plans = Objectives(store)
         self._kinds = kinds or (lambda: agents.load(agents.default_path(Path.home())))
         self.host: Callable[[], Any] = lambda: None  # ABEL's agent as it is now, with the owner's rules for folders (set by the server)
         self.improver = Improver(lambda: self.host(), audit.log)
@@ -141,6 +143,10 @@ class Desk:
         except DeskError:
             kinds = {}
         known = {row.name for row in rows}
+        try:
+            stamps, working = self.plans.stamps(), self.plans.working()
+        except DeskError:
+            stamps, working = {}, {}
 
         def told(row: Terminal) -> dict[str, Any]:
             pane = seen.get(row.name)
@@ -149,11 +155,12 @@ class Desk:
                 kind = kinds.get(row.agent)
                 more = {"agent": row.agent, "branch": row.branch, "since": int(self.states.of(row.name)[1]), "reports": bool(kind and kind.source)}
             return {"id": row.name, "kind": row.kind, "title": row.title, "folder": row.folder, "command": row.command, "state": self._state(row, pane),
-                    "program": self._program(row, pane) if pane and row.ended is None else "", "started": row.started, "ended": row.ended, "code": row.code, **more}  # fmt: skip
+                    "program": self._program(row, pane) if pane and row.ended is None else "", "started": row.started, "ended": row.ended, "code": row.code, "objective": working.get(row.name, ""), **more}  # fmt: skip
 
         return {
             "type": "desk", "away": panes is None,
             "projects": [{"id": project.id, "name": project.name, "folder": project.folder, "there": os.path.isdir(project.folder),
+                          "plan": dict(zip(("stamp", "done", "of"), stamps[project.id], strict=True)) if project.id in stamps else None,
                           "terminals": [told(row) for row in rows if row.project == project.id]} for project in projects],
             "found": [{"id": pane.name, "program": pane.program} for pane in seen.values() if pane.name not in known],
         }  # fmt: skip
@@ -175,6 +182,45 @@ class Desk:
             for row in rows:
                 self.tmux.kill(row.name)  # what is left of it: its last screen
             self.audit.log("project_forget", project=project)
+
+    # --- the plan -------------------------------------------------------------------------------
+
+    def plan_view(self, project: int, plan: Plan | None = None) -> dict[str, Any]:
+        """The plan as the window shows it: with each objective, whether it is a leaf, what it waits for, whether it
+        changed since it was handed over, and whether the terminal on it is still there."""
+        plan = plan or self.plans.get(project)
+        open_rows = {row.name for row in self.store.terminals(project) if row.ended is None}
+
+        def told(o: Objective) -> dict[str, Any]:
+            return {"key": o.key, "title": o.title, "goal": o.goal, "done_when": list(o.done_when), "needs": list(o.needs), "parent": o.parent,
+                    "kind": o.kind, "agent": o.agent, "status": o.status, "note": o.note, "terminal": o.terminal, "branch": o.branch,
+                    "leaf": is_leaf(plan, o.key), "waits": [w.key for w in waits_for(plan, o.key)], "changed": o.handed > 0 and o.changed > o.handed,
+                    "there": bool(o.terminal) and o.terminal in open_rows}  # fmt: skip
+
+        return {"type": "oplan", "project": project, "goal": plan.goal, "revision": plan.revision, "stamp": plan.stamp,
+                "objectives": [told(o) for o in plan.objectives], "draft": None}  # fmt: skip
+
+    def _planned(self, project: int, what: str, plan: Plan) -> dict[str, Any]:
+        """Logged without a word of it, and the watchers told."""
+        self.audit.log("plan_change", project=project, what=what, revision=plan.revision)
+        self.changed()
+        return self.plan_view(project, plan)
+
+    def plan_goal(self, project: int, revision: int, goal: str) -> dict[str, Any]:
+        return self._planned(project, "goal", self.plans.goal(project, revision, goal))
+
+    def plan_clear(self, project: int, revision: int) -> dict[str, Any]:
+        return self._planned(project, "clear", self.plans.clear(project, revision))
+
+    def objective_save(self, project: int, revision: int, objective: Objective) -> dict[str, Any]:
+        return self._planned(project, "save", self.plans.save(project, revision, objective))
+
+    def objective_drop(self, project: int, revision: int, key: str) -> dict[str, Any]:
+        return self._planned(project, "drop", self.plans.drop(project, revision, key))
+
+    def objective_status(self, project: int, key: str, status: str, note: str = "") -> dict[str, Any]:
+        """The owner's: from the window "in progress" means "I do this myself", with no terminal on it; a hand-off is handoff.py's."""
+        return self._planned(project, "status", self.plans.status(project, key, status, note))
 
     # --- terminals ------------------------------------------------------------------------------
 

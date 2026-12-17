@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from abel_core.desk import Desk
 from abel_core.desk_store import DeskError
+from abel_core.objectives import KINDS, STATUSES, Objective
 from abel_core.terminal_stream import Line, size_of
 
 WATCH_EVERY_S = 2.0
@@ -118,6 +119,57 @@ class ComposeStop(_Strict):
     type: Literal["compose_stop"]
 
 
+class PlanGet(_Strict):
+    type: Literal["plan_get"]
+    project: int
+
+
+class PlanGoal(_Strict):
+    type: Literal["plan_goal"]
+    project: int
+    revision: int
+    goal: str = Field(max_length=4000)
+
+
+class PlanClear(_Strict):
+    type: Literal["plan_clear"]
+    project: int
+    revision: int
+
+
+class ObjectiveIn(_Strict):
+    key: str = Field(pattern=r"^(O[1-9][0-9]{0,5})?\z")
+    title: str = Field(max_length=400)
+    goal: str = Field(max_length=4000)
+    done_when: list[str] = Field(max_length=6)
+    needs: list[str] = Field(max_length=40)
+    parent: str = Field(pattern=r"^(O[1-9][0-9]{0,5})?\z")
+    kind: Literal[KINDS]  # type: ignore[valid-type]
+    agent: str = Field(max_length=40)
+
+
+class ObjectiveSave(_Strict):
+    type: Literal["objective_save"]
+    project: int
+    revision: int
+    objective: ObjectiveIn
+
+
+class ObjectiveDrop(_Strict):
+    type: Literal["objective_drop"]
+    project: int
+    revision: int
+    key: str = Field(max_length=10)
+
+
+class ObjectiveStatus(_Strict):
+    type: Literal["objective_status"]
+    project: int
+    key: str = Field(max_length=10)
+    status: Literal[STATUSES]  # type: ignore[valid-type]
+    note: str = Field(default="", max_length=1000)
+
+
 class StreamOpen(_Strict):
     type: Literal["terminal_stream"]
     terminal: str = _TERMINAL
@@ -131,6 +183,8 @@ _KINDS: dict[str, type[_Strict]] = {
     "agent_card": AgentCard, "agent_start": AgentStart, "terminal_rename": TerminalRename, "terminal_close": TerminalClose,
     "compose_send": ComposeSend, "compose_improve": ComposeImprove, "compose_stop": ComposeStop,
     "terminal_stream": StreamOpen, "windows_get": WindowsGet, "window_go": WindowGo, "window_here": WindowGo,
+    "plan_get": PlanGet, "plan_goal": PlanGoal, "plan_clear": PlanClear, "objective_save": ObjectiveSave, "objective_drop": ObjectiveDrop,
+    "objective_status": ObjectiveStatus,
 }  # fmt: skip
 
 
@@ -217,6 +271,9 @@ class DeskLine:
             if isinstance(asked, ComposeStop):
                 self.desk.improver.stop()
                 return
+            if isinstance(asked, PlanGet | PlanGoal | PlanClear | ObjectiveSave | ObjectiveDrop | ObjectiveStatus):
+                self._send(self._plan(asked))
+                return
             if isinstance(asked, DeskWatch):
                 self._watching(asked.on)
             elif isinstance(asked, ProjectNew):
@@ -249,6 +306,21 @@ class DeskLine:
             raise
         except Exception:  # noqa: BLE001  (an unwritable log, say: told, and the line goes on)
             self._send(error("failed", "That did not work: see the core's log.", asked))
+
+    def _plan(self, asked: _Strict) -> dict[str, Any]:
+        desk = self.desk
+        if isinstance(asked, PlanGoal):
+            return desk.plan_goal(asked.project, asked.revision, asked.goal)
+        if isinstance(asked, PlanClear):
+            return desk.plan_clear(asked.project, asked.revision)
+        if isinstance(asked, ObjectiveSave):
+            o = asked.objective
+            return desk.objective_save(asked.project, asked.revision, Objective(o.key, o.title, o.goal, tuple(o.done_when), tuple(o.needs), o.parent, o.kind, o.agent))
+        if isinstance(asked, ObjectiveDrop):
+            return desk.objective_drop(asked.project, asked.revision, asked.key)
+        if isinstance(asked, ObjectiveStatus):
+            return desk.objective_status(asked.project, asked.key, asked.status, asked.note)
+        return desk.plan_view(asked.project)
 
     def _watching(self, on: bool) -> None:
         """Look at the desk every two seconds, and at once when an agent reports, and send it when it changed. Nothing is looked at while nobody watches."""
