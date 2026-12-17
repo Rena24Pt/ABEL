@@ -389,10 +389,11 @@ everything is, `map.rs` makes the points and links, `sky.rs` paints them, `map_v
 - **By hand:** drag turns, Shift or the middle button moves, the wheel zooms, a click chooses, a click on the middle of a
   galaxy shows that course alone. With the keyboard: left and right along the arm, up to what a step builds on, down
   to what builds on it, plus, minus and 0.
-- It turns slowly while all of it is in view and nothing is looked at, and only in the window that is being used. With
+- It turns slowly while nothing is chosen, pointed at or searched, and only in the window that is being used; close up
+  about what is in the middle, so that it stays there. With
   less motion it is one still picture. Names are written whole or not at all, and not over each other; of a search with
   very many hits the first 150 have their names.
-- Close up, a drag turns it about the chosen point, or about the one nearest to the middle of the map.
+- Close up, a drag turns it about the chosen point, else about the one nearest to the middle of the map.
 - A picked chain goes round one step, so its points have numbers only, and the statements are beside the map in that order.
 
 The list of courses (one can be shown alone), the chains (a picked one is joined and numbered, the base first),

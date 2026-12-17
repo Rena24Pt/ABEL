@@ -919,14 +919,14 @@ Protocol 20 ([plan](plans/2026-12-16-agents.md)). Built with a stand-in program;
 ## 2026-12-17: The knowledge map as a galaxy
 
 - **The owner chose the galaxy for knowledge and lines of light for a project's plan,** from three mockups. Of the old map one thing is given up: dragging a point to another place.
-- **The soft lights are added up by hand at half the size and stretched by GTK; discs, rings and lines are GTK's nodes; a name is a small picture made once.** The first version, one full-size picture,
-  cost 4.6 to 8 ms with everything; this one 3.8 ms at 1640 x 1000 with 25 of 28 steps lit (GTK's CPU renderer, the one the avatar uses).
+- **The lights are added up by hand at full size (at half size, stretched, the dust looked blurred next to the mockup: about 1 ms more a picture), the widest glows at an eighth; discs, rings and lines are GTK's nodes; a name is a small picture made once.** The first version, one full-size picture,
+  cost 4.6 to 8 ms with everything; this one 4.7 ms at 1640 x 1000 with 25 of 28 steps lit (GTK's CPU renderer, the one the avatar uses).
 - **So it turns at 12 pictures a second, 15 while the links of a point show and 30 while something is on its way.** Measured in the running window on the owner's desktop (the whole avatar, % of one core, the calm
-  points beside it included): 1.9 without the map, 4.4 with one course of 10 steps at 1500 x 866, 5.8 at 1880 x 1020, 5.3 to 6.1 with two courses, 1.8 with the map behind another page. Many records cost more:
+  points beside it included): 1.9 without the map, 4.7 with one course of 10 steps at 1500 x 866 (4.4 with the dust at half size), 5.8 at 1880 x 1020 and 5.3 to 6.1 with two courses (half size), 1.8 with the map behind another page. Many records cost more:
   about 5 ms a picture with 400.
 - **Names are drawn eight to a picture, 150 at most.** All at once, a search with 428 hits stopped the whole avatar for 0.7 s.
 - **The avatar's release build is `opt-level = 2`, no longer "s":** the hand-written loops are twice as fast, the program 0.4 MB larger.
 - **Courses stand in rows of two, not in one row** (the plan said one row): three in a row used a third of the window's height.
-- **It does not turn while zoomed in,** nor while something is chosen, pointed at, searched or held: what is looked at would drift away.
+- **Close up it turns about the point in the middle of the view,** so what is looked at stays (at first it stopped, and the owner had to zoom out for it to move). It does not turn while something is chosen, pointed at, searched or held.
 - **Trying it without a window on the owner's screen:** pictures are drawn off screen (`sky::tests::pictures`), and the widget is worked by its handlers on GTK's Broadway backend (`map_view::tests::by_hand`).
   Broadway's server crashes on the whole app window, and Hyprland does not start without a real display, so the whole app cannot be tried that way yet. It was tried on the owner's screen, with their leave.

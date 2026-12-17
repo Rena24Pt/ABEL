@@ -1,8 +1,8 @@
 //! The knowledge map's picture: the galaxies as `galaxy.rs` places them, lit by what is known. It knows
 //! nothing of the window (that is `map_view.rs`).
 //!
-//! The soft lights are added up by hand in a picture of half the size, which GTK stretches: there are a
-//! quarter as many pixels to work out and to bring to the screen. Discs, rings and lines are
+//! The lights are added up by hand in one picture the size of the map, the widest glows in one eight times
+//! smaller that GTK stretches (at half the size the dust was blurred); discs, rings and lines are GTK's own nodes. Discs, rings and lines are
 //! GTK's own nodes, and a name is a small picture that is made once.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -18,7 +18,7 @@ use crate::splat::{Picture, Stamp};
 type Rgb = (f64, f64, f64);
 
 /// How many units of the widget one pixel of the lights is wide, and one of the wide glows.
-const SOFT: f64 = 2.0;
+const SOFT: f64 = 1.0;
 const WIDE: f64 = 8.0;
 const GROUND: (u8, u8, u8) = (7, 9, 12);
 const WHITE: Rgb = (1.0, 1.0, 1.0);

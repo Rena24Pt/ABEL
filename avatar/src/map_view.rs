@@ -53,7 +53,7 @@ const ARRIVE: f64 = 2.2;
 const LIGHT_UP: f64 = 0.9;
 /// How fast it turns by itself, in radians a second.
 const TURN: f64 = 0.018;
-/// Nearer than this many times the view of all of it, it does not turn: what is looked at would drift away.
+/// Nearer than this many times the view of all of it, it turns about what is looked at, so that it does not drift away.
 const FAR_ENOUGH: f64 = 1.25;
 /// The legend along the top, and the buttons along the bottom.
 const TOP: f64 = 44.0;
@@ -192,7 +192,7 @@ impl State {
 
     /// Whether it turns by itself: not while something is looked at or held.
     fn turns(&self) -> bool {
-        self.hover.is_none() && self.chosen.is_none() && self.lit.is_empty() && !self.seeking() && matches!(self.drag, Drag::None) && self.eye.k <= self.fitted(None).k * FAR_ENOUGH
+        self.hover.is_none() && self.chosen.is_none() && self.lit.is_empty() && !self.seeking() && matches!(self.drag, Drag::None)
     }
 
     fn glide(&mut self, to: Eye) {
@@ -793,7 +793,8 @@ impl MapView {
                 let seconds = self.last.replace(Some(now)).map_or(0.0, |last| now.duration_since(last).as_secs_f64().min(0.1));
                 state.motion.pass(seconds, &mut state.eye);
                 if state.motion.glide.is_none() && state.turns() {
-                    state.eye.yaw += TURN * seconds;
+                    let about = state.looked_at();
+                    state.eye = state.eye.turned(-TURN * seconds / galaxy::TURNING, 0.0, about);
                 }
             }
             (state.motion.busy() || !matches!(state.drag, Drag::None), state.hover.is_some() || state.chosen.is_some())
@@ -1290,6 +1291,14 @@ mod tests {
         settle();
         let (_, is, fits) = state_is();
         assert!((is.k - fits.k).abs() < 1.0 && map.state.borrow().turns());
+        // Close up it turns too, about what is in the middle, which stays there.
+        map.zoom_by(4.0, None);
+        let middle = { let state = map.state.borrow(); let at = state.looked_at().unwrap(); state.eye.project(at.0, at.1) };
+        wait(600);
+        let now = { let state = map.state.borrow(); let at = state.looked_at().unwrap(); (state.eye.project(at.0, at.1), state.eye.yaw) };
+        assert!(map.state.borrow().turns() && now.1 != is.yaw && (now.0 .0 - middle.0).hypot(now.0 .1 - middle.1) < 40.0);
+        map.fit(None);
+        settle();
         // Close up, a drag turns about the chosen star; the wheel waits until it is let go.
         map.alone(Some(0));
         map.choose(Some(4));

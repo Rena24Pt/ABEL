@@ -153,6 +153,9 @@ const FAR: f64 = 4.2;
 pub const TILT: (f64, f64) = (0.2, 1.5);
 pub const ZOOM: (f64, f64) = (30.0, 6000.0);
 
+/// How far a pixel of a drag turns it.
+pub const TURNING: f64 = 0.006;
+
 /// How the map is looked at. (x, y) is where the first galaxy's middle is on the widget, k how many pixels its radius is.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Eye {
@@ -206,7 +209,7 @@ impl Eye {
     /// Turned by a drag of so many pixels: each galaxy about its own middle, and all of it moved so that the
     /// place `about` (in the galaxy with that middle) stays where it was on the widget.
     pub fn turned(self, dx: f64, dy: f64, about: Option<((f64, f64), P3)>) -> Eye {
-        let eye = Eye { yaw: self.yaw - dx * 0.006, tilt: (self.tilt - dy * 0.005).clamp(TILT.0, TILT.1), ..self };
+        let eye = Eye { yaw: self.yaw - dx * TURNING, tilt: (self.tilt - dy * 0.005).clamp(TILT.0, TILT.1), ..self };
         let Some((centre, place)) = about else { return eye };
         let (was, is) = (self.project(centre, place), eye.project(centre, place));
         Eye { x: eye.x + was.0 - is.0, y: eye.y + was.1 - is.1, ..eye }
