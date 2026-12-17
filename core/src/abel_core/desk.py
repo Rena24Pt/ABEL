@@ -11,7 +11,6 @@ import os
 import pwd
 import shutil
 import subprocess
-import tempfile
 import threading
 import time
 from collections.abc import Callable, Sequence
@@ -19,7 +18,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from abel_core import agents, fullmode, markers
+from abel_core import agents, agents_screen, fullmode, markers
 from abel_core.agents import AgentKind, States
 from abel_core.audit import AuditLog
 from abel_core.compose import Improver, checked, is_typing
@@ -72,7 +71,8 @@ _NOT_READY = {
 
 class Desk:
     def __init__(self, store: DeskStore, tmux: Tmux, audit: AuditLog, shell: str | None = None, terminal: Sequence[str] | None = None,
-                 run: Callable[[list[str]], None] = _run, kinds: Callable[[], dict[str, AgentKind]] | None = None) -> None:  # fmt: skip
+                 run: Callable[[list[str]], None] = _run, kinds: Callable[[], dict[str, AgentKind]] | None = None,
+                 screen: agents_screen.Screen | None = None) -> None:  # fmt: skip
         self.store, self.tmux, self.audit = store, tmux, audit
         self._shell = shell
         self._terminal = tuple(terminal) if terminal else None
@@ -90,7 +90,7 @@ class Desk:
         self._lock = threading.RLock()  # held by whatever changes rows or sessions
         self._streams: set[TerminalStream] = set()
         self._seen: dict[str, Pane] = {}  # as tmux last told it
-        self._alive_told: str | None = None  # what the agents file last said
+        self.screen = screen  # where agents' windows appear; None: on the owner's own (tests)
 
     @property
     def shell(self) -> str:
@@ -114,23 +114,9 @@ class Desk:
                 self.states.forget(row.name)
                 self.audit.log("terminal_end", terminal=row.name, code=code)
         self._seen = found
-        self._alive()
+        if self.screen is not None:
+            self.screen.settle(any(row.kind == "agent" and row.ended is None for row in self.store.terminals()))
         return found
-
-    def _alive(self) -> None:
-        """Write down the agents that have not ended, for the window hook: a marker counts only while its agent lives."""
-        alive = "".join(f"{row.name}\n" for row in self.store.terminals() if row.kind == "agent" and row.ended is None)
-        if alive == self._alive_told:
-            return
-        folder = self.tmux.socket.parent
-        try:
-            fd, temporary = tempfile.mkstemp(dir=folder, prefix=".agents-")
-            with os.fdopen(fd, "w") as file:
-                file.write(alive)
-            os.replace(temporary, folder / markers.ALIVE_FILE)
-            self._alive_told = alive
-        except OSError:
-            pass  # no folder yet: tmux makes it; the next look writes it
 
     def _state(self, row: Terminal, pane: Pane | None) -> str:
         if row.ended is not None:
@@ -277,8 +263,8 @@ class Desk:
             kind = self._kinds().get(row.agent)
             if kind is None or kind.source is None:
                 self.states.silent(row.name)
-        self.tmux.start(row.name, row.folder, program or shell, path=path, env={markers.NAME: row.name} if row.kind == "agent" else None)
-        self._alive()
+        env = {markers.NAME: row.name, **(self.screen.for_agents() if self.screen is not None else {})} if row.kind == "agent" else None
+        self.tmux.start(row.name, row.folder, program or shell, path=path, env=env)
 
     def terminal_new(self, project: int, title: str = "", command: str = "", folder: str | None = None) -> Terminal:
         """``folder``: the project's own when none is given."""
@@ -322,7 +308,7 @@ class Desk:
                 if not row.branch:
                     self._alone_in(row.folder)
                 path = agents.login_path(self.shell)
-                program = agents.argv(kind, self.tmux.socket.parent, path, resume=row.session)
+                program = agents.argv(kind, self.tmux.socket.parent, path, resume=row.session, covered=agents_screen.hyprland_paths())
             self.tmux.kill(name)  # its last screen
             try:
                 self._start(row, program, path)
@@ -428,7 +414,7 @@ class Desk:
         kind = self._kind(agent)
         prompt = checked(prompt) if prompt.strip() else ""
         path = agents.login_path(self.shell)
-        program = agents.argv(kind, self.tmux.socket.parent, path, prompt)
+        program = agents.argv(kind, self.tmux.socket.parent, path, prompt, covered=agents_screen.hyprland_paths())
         with self._lock:
             self._look()
             owner = self._project(project)
@@ -646,8 +632,10 @@ class Desk:
             typed(b"")  # what was not told yet
 
     def close(self) -> None:
-        """End the streams. The terminals go on."""
+        """End the streams and the agents' screen. The terminals go on."""
         self.improver.stop()
+        if self.screen is not None:
+            self.screen.stop()
         with self._lock:
             streams = list(self._streams)
         for stream in streams:

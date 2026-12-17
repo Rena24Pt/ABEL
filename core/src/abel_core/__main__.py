@@ -54,9 +54,10 @@ from abel_core.commands import (  # noqa: F401  (HELP and the parser are part of
 )
 from abel_core.confirm import TerminalConfirmer
 from abel_core.context import Context
+from abel_core.agents_screen import Screen
 from abel_core.desk import Desk
 from abel_core.desk_store import DeskStore
-from abel_core.ipc import IpcError, IpcServer, default_notify_path, default_socket_path, default_voice_path, private_dir
+from abel_core.ipc import IpcError, IpcServer, default_notify_path, default_socket_path, default_voice_path, private_dir, runtime_dir
 from abel_core.keys import check_name, has_key, keys_path, save_key
 from abel_core.keys import migrate as migrate_keys
 from abel_core.llm import LLMConfig, LocalLLM
@@ -123,7 +124,7 @@ def serve(agent: Agent, out: TextIO) -> int:
         home = agent.policy.home if agent.policy is not None else Path.home()
         state = agent.audit.path.parent
         desk = Desk(DeskStore(state / "desk.db"), Tmux(private_dir() / "tmux.sock"), agent.audit,
-                    terminal=agent.policy.terminal if agent.policy is not None else None)  # fmt: skip
+                    terminal=agent.policy.terminal if agent.policy is not None else None, screen=Screen(runtime_dir() / "abel-agents"))  # fmt: skip
         server = IpcServer(agent, default_socket_path(), notify_path=default_notify_path(),
                            voice_path=default_voice_path(),
                            files=Files.default(home), rebuild=build_agent, desk=desk)  # settings can be changed from the avatar

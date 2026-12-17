@@ -1,0 +1,150 @@
+"""The agents' screen: a sway with no monitor, where the windows that coding agents open appear instead of on the owner's.
+
+The core starts it when an agent needs it and stops it a minute after the last agent has ended. Agents reach it through
+three settings in their environment (WAYLAND_DISPLAY, DISPLAY, SWAYSOCK); its folder holds its sockets and an ``env``
+file that sway's configuration writes once it runs, so that the core learns the names it picked.
+"""
+
+import os
+import re
+import shutil
+import subprocess
+import threading
+import time
+from collections.abc import Callable, Mapping
+from pathlib import Path
+
+from abel_core import markers
+from abel_core.desk_store import DeskError
+
+NAMES = ("WAYLAND_DISPLAY", "DISPLAY", "SWAYSOCK")
+IDLE_S = 60.0  # it stops this long after the last agent ended
+_WAYLAND = re.compile(r"wayland-[0-9]{1,3}")
+_SWAYSOCK = re.compile(r"sway-ipc\.[0-9]{1,10}\.[0-9]{1,10}\.sock")
+_DISPLAY = re.compile(r"(:[0-9]{1,3})?")
+
+# No bar, no keys, no input: nobody works on this screen. Tabbed: each window gets about the whole screen, as on a real one.
+CONFIG = """output HEADLESS-1 resolution 1920x1080
+xwayland enable
+workspace_layout tabbed
+default_border pixel 2
+exec sh -c 'printf "WAYLAND_DISPLAY=%s\\nDISPLAY=%s\\nSWAYSOCK=%s\\n" "$WAYLAND_DISPLAY" "$DISPLAY" "$SWAYSOCK" > "$XDG_RUNTIME_DIR/env.tmp" && mv "$XDG_RUNTIME_DIR/env.tmp" "$XDG_RUNTIME_DIR/env"'
+"""
+
+
+def _start_sway(folder: Path, config: Path) -> subprocess.Popen:
+    program = shutil.which("sway")
+    if program is None:
+        raise FileNotFoundError("sway")
+    keep = {key: os.environ[key] for key in ("HOME", "PATH", "USER", "LANG") if key in os.environ}  # never the owner's display
+    env = {**keep, "XDG_RUNTIME_DIR": str(folder), "WLR_BACKENDS": "headless", "WLR_RENDERER": "pixman", "WLR_LIBINPUT_NO_DEVICES": "1"}
+    return subprocess.Popen([program, "-c", str(config)], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, start_new_session=True)  # fmt: skip
+
+
+def hyprland_paths(environ: Mapping[str, str] = os.environ) -> list[Path]:
+    """Hyprland's folder of sockets and its Wayland socket, as this process sees them: what an agent's sandbox covers."""
+    runtime = environ.get("XDG_RUNTIME_DIR", "")
+    if not os.path.isabs(runtime):
+        return []
+    found = [Path(runtime) / "hypr"]
+    display = environ.get("WAYLAND_DISPLAY", "")
+    if _WAYLAND.fullmatch(display):
+        found.append(Path(runtime) / display)
+    return [path for path in found if path.exists()]
+
+
+class Screen:
+    def __init__(self, folder: Path, start: Callable[[Path, Path], subprocess.Popen] = _start_sway, now: Callable[[], float] = time.monotonic,
+                 wait: float = 5.0) -> None:  # fmt: skip
+        self.folder = folder
+        self._start, self._now, self._wait = start, now, wait
+        self._process: subprocess.Popen | None = None
+        self._told: dict[str, str] = {}
+        self._outside: set[int] = set()  # the pids of agents started outside ABEL that asked for it
+        self._idle_since: float | None = None
+        self._lock = threading.Lock()
+
+    def alive(self) -> bool:
+        return self._process is not None and self._process.poll() is None
+
+    def need(self, agent: str = "") -> dict[str, str]:
+        """Start it if it does not run, and say how to reach it. ``agent``: the marker of an outside agent, kept on while it lives."""
+        with self._lock:
+            if markers.valid(agent) and agent.startswith("pid:"):
+                self._outside.add(int(agent[4:]))
+            self._idle_since = None
+            if not self.alive():
+                self._told = self._started()
+            return dict(self._told)
+
+    def for_agents(self) -> dict[str, str]:
+        """What an agent's environment gets. No screen: no display at all, so that its windows fail instead of opening on the owner's."""
+        try:
+            told = self.need()
+        except DeskError:
+            told = dict.fromkeys(NAMES, "")
+        return {**told, "HYPRLAND_INSTANCE_SIGNATURE": ""}
+
+    def settle(self, agents_running: bool) -> None:
+        """From the desk's looks: stop it a minute after the last agent ended."""
+        with self._lock:
+            self._outside = {pid for pid in self._outside if Path(f"/proc/{pid}").exists()}
+            if agents_running or self._outside or not self.alive():
+                self._idle_since = None
+                return
+            if self._idle_since is None:
+                self._idle_since = self._now()
+            elif self._now() - self._idle_since >= IDLE_S:
+                self._stop()
+
+    def stop(self) -> None:
+        with self._lock:
+            self._stop()
+
+    def _stop(self) -> None:
+        process, self._process, self._idle_since = self._process, None, None
+        if process is None or process.poll() is not None:
+            return
+        process.terminate()
+        try:
+            process.wait(2)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+    def _started(self) -> dict[str, str]:
+        self._stop()
+        self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.folder.chmod(0o700)
+        (self.folder / "env").unlink(missing_ok=True)
+        config = self.folder / "config"
+        config.write_text(CONFIG)
+        try:
+            self._process = self._start(self.folder, config)
+        except OSError:
+            raise DeskError("no_screen", "The agents' screen could not start: is sway installed?") from None
+        end = time.monotonic() + self._wait
+        while time.monotonic() < end and self.alive():
+            try:
+                text = (self.folder / "env").read_text()
+            except FileNotFoundError:
+                time.sleep(0.05)
+                continue
+            told = self._checked(text)
+            if told is None:
+                break
+            return told
+        self._stop()
+        raise DeskError("no_screen", "The agents' screen did not start properly.")
+
+    def _checked(self, text: str) -> dict[str, str] | None:
+        values = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
+        wayland, display, sway = (values.get(name) for name in NAMES)
+        if wayland is None or display is None or sway is None:
+            return None
+        if wayland.startswith("/") and Path(wayland).parent == self.folder:
+            wayland = Path(wayland).name
+        if not (_WAYLAND.fullmatch(wayland) and _DISPLAY.fullmatch(display) and _SWAYSOCK.fullmatch(Path(sway).name) and Path(sway).parent == self.folder):
+            return None
+        return {"WAYLAND_DISPLAY": str(self.folder / wayland), "DISPLAY": display, "SWAYSOCK": sway}

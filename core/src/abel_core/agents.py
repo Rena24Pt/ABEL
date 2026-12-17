@@ -15,6 +15,7 @@ import subprocess
 import threading
 import time
 import tomllib
+from collections.abc import Sequence
 from dataclasses import dataclass, fields, replace
 from pathlib import Path
 from typing import Any
@@ -203,7 +204,8 @@ def found_at(kind: AgentKind, path: str) -> str | None:
     return shutil.which(kind.program, path=path)
 
 
-def argv(kind: AgentKind, hidden: Path, path: str, prompt: str = "", resume: str = "") -> list[str]:
+def argv(kind: AgentKind, hidden: Path, path: str, prompt: str = "", resume: str = "", covered: Sequence[Path] = ()) -> list[str]:
+    """``hidden``: ABEL's private folder. ``covered``: Hyprland's sockets (a folder, or one socket), so its windows stay off the owner's screen."""
     program, bwrap = found_at(kind, path), shutil.which("bwrap")
     if program is None:
         raise DeskError("no_agent", f"{kind.name} ({kind.program}) is not installed.")
@@ -218,4 +220,5 @@ def argv(kind: AgentKind, hidden: Path, path: str, prompt: str = "", resume: str
         if len(prompt.encode()) > MAX_FIRST:
             raise DeskError("bad_text", "That is too long to start with. Start the agent, then send it the text.")
         more = [*kind.prompt, prompt]
-    return [bwrap, "--dev-bind", "/", "/", "--tmpfs", str(hidden), "--", program, *more]
+    cover = [part for one in covered for part in (("--tmpfs", str(one)) if one.is_dir() else ("--ro-bind", "/dev/null", str(one)))]
+    return [bwrap, "--dev-bind", "/", "/", "--tmpfs", str(hidden), *cover, "--", program, *more]

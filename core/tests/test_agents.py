@@ -88,14 +88,19 @@ def test_an_agent_carries_its_marker_and_a_shell_does_not(desk, lab, log):
     assert tmux_env(desk, row.name)["ABEL_AGENT"] == row.name and "ABEL_AGENT" not in tmux_env(desk, shell.name)
 
 
-def test_the_living_agents_are_written_down(desk, lab, log):
-    listed = desk.tmux.socket.parent / "agents"
-    row = desk.agent_start(lab, "claude", "worktree")
-    assert listed.read_text().split() == [row.name] and listed.stat().st_mode & 0o777 == 0o600
+def test_an_agent_gets_the_screen_and_not_hyprland(desk, lab, log):
+    told = {"WAYLAND_DISPLAY": "/run/abel-agents/wayland-1", "DISPLAY": "", "SWAYSOCK": "/run/abel-agents/s.sock", "HYPRLAND_INSTANCE_SIGNATURE": ""}
+    running = []
+    desk.screen = SimpleNamespace(for_agents=lambda: dict(told), settle=running.append, stop=lambda: None)
+    row, shell = desk.agent_start(lab, "claude", "worktree"), desk.terminal_new(lab)
+    env = tmux_env(desk, row.name)
+    assert {key: env.get(key) for key in told} == told and "SWAYSOCK" not in tmux_env(desk, shell.name)
     started(log)
+    desk.view()
+    assert running[-1] is True
     end(desk, row.name)
     desk.view()
-    assert listed.read_text().split() == []
+    assert running[-1] is False
 
 
 
@@ -476,6 +481,15 @@ def test_the_file_changes_one_and_adds_another(tmp_path):
 def test_a_file_that_is_wrong_is_refused_whole(tmp_path, text):
     (tmp_path / "agents.toml").write_text(text)
     assert "agents.toml" in refused("bad_agents", agents.load, tmp_path / "agents.toml")
+
+
+def test_hyprland_is_covered_in_an_agents_sandbox(tmp_path, monkeypatch):
+    monkeypatch.setattr(agents.shutil, "which", lambda name, path=None: f"/usr/bin/{name}")
+    (tmp_path / "hypr").mkdir()
+    (tmp_path / "wayland-1").touch()
+    made = agents.argv(AgentKind("a", "A", "sh"), tmp_path / "abel", "/usr/bin", covered=[tmp_path / "hypr", tmp_path / "wayland-1"])
+    assert made[:9] == ["/usr/bin/bwrap", "--dev-bind", "/", "/", "--tmpfs", str(tmp_path / "abel"), "--tmpfs", str(tmp_path / "hypr"), "--ro-bind"]
+    assert made[9:12] == ["/dev/null", str(tmp_path / "wayland-1"), "--"]
 
 
 @pytest.mark.parametrize("session", ["-x", "--help", "", "a b", "a" * 81])

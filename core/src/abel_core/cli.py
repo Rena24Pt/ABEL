@@ -25,6 +25,7 @@ usage: abel notify [--title TITLE] [--no-fallback] TEXT...
        abel app
        abel panel [open|close]
        abel term [FOLDER]
+       abel screen
        abel session working|waiting|done|error|gone [--source claude-code|codex] [--project NAME]
 
   notify   say something through ABEL: she comes over and shows it. Without her, a desktop
@@ -39,6 +40,8 @@ usage: abel notify [--title TITLE] [--no-fallback] TEXT...
   app      her window, with your projects and terminals; again, and you are back where you were.
   term     a shell in this folder (or in FOLDER) that ABEL keeps: close the window and it goes on,
            listed with the project. "exit" ends it.
+  screen   for the shell functions in contrib/shell: starts the agents' screen if it does not run
+           and prints the settings that send an agent's windows there, as lines a shell runs.
   session  for a coding agent's hooks: tells ABEL that a session is working, waits for you, is
            done, failed or is gone. It reads the hook's own data on its input only for the session's
            id and folder name, prints nothing, and always succeeds, so it can never disturb the agent."""
@@ -100,6 +103,35 @@ def term(folder: str) -> int:
     os.execvp(reply["attach"][0], reply["attach"])
 
 
+def screen() -> int:
+    """``abel screen``: the agents' screen's settings, as ``export`` lines for the shell functions. Prints nothing when ABEL does not answer."""
+    import re
+    import shlex
+
+    from abel_core import markers
+    from abel_core.ipc import IpcError, default_notify_path
+
+    agent = os.environ.get(markers.NAME, "")
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(8)  # starting the screen takes up to 5 s
+            sock.connect(str(default_notify_path()))
+            sock.sendall(json.dumps({"type": "agents_screen", **({"agent": agent} if markers.valid(agent) else {})}).encode() + b"\n")
+            reply = json.loads(sock.makefile("rb").readline(65536))
+    except (OSError, ValueError, IpcError):
+        return 1
+    env = reply.get("env") if isinstance(reply, dict) and reply.get("type") == "agents_screen" else None
+    if not isinstance(env, dict) or not all(isinstance(env.get(name), str) for name in ("WAYLAND_DISPLAY", "DISPLAY", "SWAYSOCK")):
+        return 1
+    paths = [env["WAYLAND_DISPLAY"], env["SWAYSOCK"]]  # the shell runs what is printed: checked again here
+    if not all(path == "" or (path.startswith("/") and path.isprintable()) for path in paths) or not re.fullmatch(r"(:[0-9]{1,3})?", env["DISPLAY"]):
+        return 1
+    for name in ("WAYLAND_DISPLAY", "DISPLAY", "SWAYSOCK"):
+        print(f"export {name}={shlex.quote(env[name])}")
+    print("export HYPRLAND_INSTANCE_SIGNATURE=''")
+    return 0
+
+
 def voice(request: dict, show: bool = False) -> int:
     """Send one request to the voice service. 0: done; 1: not done, or the voice service is not running."""
     from abel_core.ipc import IpcError, default_voice_path
@@ -157,6 +189,8 @@ def main(argv: list[str] | None = None) -> int:
         return panel(args[1] if len(args) == 2 else "toggle")
     if args[:1] == ["term"] and len(args) <= 2 and args[1:] not in (["-h"], ["--help"]):
         return term(args[1] if len(args) == 2 else ".")
+    if args == ["screen"]:
+        return screen()
     asked_for_help = args[:1] in (["-h"], ["--help"], ["help"])
     print(USAGE, file=sys.stdout if asked_for_help else sys.stderr)
     return 0 if asked_for_help else 2

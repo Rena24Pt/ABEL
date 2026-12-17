@@ -389,6 +389,13 @@ class _Term(_Strict):
     folder: str = Field(max_length=4096)
 
 
+class _AgentsScreen(_Strict):
+    """``abel screen``: the agents' screen, started if need be. ``agent``: the marker of an agent started outside ABEL."""
+
+    type: Literal["agents_screen"]
+    agent: str = Field(default="", pattern=r"^(pid:[1-9][0-9]{0,9})?\z")
+
+
 class _AttachPart(_Strict):
     """One part of an image the user pasted into the chat (see attachments.py)."""
 
@@ -426,7 +433,7 @@ class _Watch(_Strict):
 
 
 _INCOMING = {"user_message": _UserMessage, "confirm_response": _ConfirmResponse, "reset": _Reset, "command": _Command,
-             "complete": _Complete, "notify": _Notify, "voice": _Voice, "session": _SessionEvent, "term": _Term,
+             "complete": _Complete, "notify": _Notify, "voice": _Voice, "session": _SessionEvent, "term": _Term, "agents_screen": _AgentsScreen,
              "settings_get": _SettingsGet, "settings_set": _SettingsSet, "key_set": _KeySet,
              "panel": _Panel, "watch": _Watch, "page_get": _PageGet, "attach_part": _AttachPart, "overlay": _Overlay,
              "direct_message": _Direct, "quick_get": _QuickGet, "voice_levels": _Levels, "meter": _Meter,
@@ -725,6 +732,9 @@ class IpcServer:
             if isinstance(message, _Term):
                 link.send(self._term(message))
                 return
+            if isinstance(message, _AgentsScreen):
+                link.send(self._agents_screen(message))
+                return
             text = clean_notice(message.text) if isinstance(message, _Notify) else ""
             if not text:
                 link.send(_error("bad_message", "That is not a notice I can show."))
@@ -871,6 +881,16 @@ class IpcServer:
             return _error("failed", "That did not work: see the core's log.")
         return {"type": "term_ready", "terminal": name, "attach": self.desk.attach_argv(name)}
 
+    def _agents_screen(self, message: _AgentsScreen) -> dict[str, Any]:
+        """The agents' screen's settings; empty ones when it cannot run, so that an agent's windows fail instead of showing."""
+        if self.desk is None or self.desk.screen is None:
+            return _error("unavailable", "This core has no agents' screen.")
+        try:
+            env = self.desk.screen.need(message.agent)
+        except DeskError:
+            env = {"WAYLAND_DISPLAY": "", "DISPLAY": "", "SWAYSOCK": ""}
+        return {"type": "agents_screen", "env": env}
+
     def _converse(self, link: _Link) -> None:
         link.send({
             "type": "hello", "protocol": PROTOCOL, "state": self._at_ease(),
@@ -888,7 +908,7 @@ class IpcServer:
             if line is None:
                 return
             message = _parse(line)
-            if message is None or isinstance(message, (_Notify, _Voice, _SessionEvent, _Levels, _Term)):  # those have a socket of their own
+            if message is None or isinstance(message, (_Notify, _Voice, _SessionEvent, _Levels, _Term, _AgentsScreen)):  # those have a socket of their own
                 link.send(_error("bad_message", "That message is not valid."))
                 if message is None and desk_line.parse(line) is not None:
                     return  # the desk or a terminal, back before her after a restart: it must not hold her place

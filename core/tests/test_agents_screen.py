@@ -1,0 +1,200 @@
+import json
+import os
+import socket
+import subprocess
+import sys
+import textwrap
+import threading
+from pathlib import Path
+
+import pytest
+
+from abel_core import cli
+from abel_core.desk_store import DeskError
+from abel_core.agents_screen import Screen, hyprland_paths
+
+TOP = Path(__file__).resolve().parents[2]
+
+
+def fake_sway(env_text, calls=None, write=True):
+    """A stand-in for sway: writes the env file as sway's configuration would, then waits to be stopped."""
+
+    def start(folder, config):
+        assert config.read_text().startswith("output HEADLESS-1")
+        if calls is not None:
+            calls.append(folder)
+        script = textwrap.dedent(f"""
+            import pathlib, time
+            folder = pathlib.Path({str(folder)!r})
+            if {write!r}:
+                (folder / "env.tmp").write_text({env_text.format(folder=folder)!r})
+                (folder / "env.tmp").rename(folder / "env")
+            time.sleep(60)
+        """)
+        return subprocess.Popen([sys.executable, "-c", script])
+
+    return start
+
+
+GOOD = "WAYLAND_DISPLAY=wayland-1\nDISPLAY=:5\nSWAYSOCK={folder}/sway-ipc.1000.42.sock\n"
+
+
+@pytest.fixture
+def screens():
+    made = []
+
+    def make(folder, start, **more):
+        made.append(Screen(folder, start=start, wait=3.0, **more))
+        return made[-1]
+
+    yield make
+    for screen in made:
+        screen.stop()
+
+
+def test_the_screen_starts_once_and_says_how_to_reach_it(tmp_path, screens):
+    calls = []
+    folder = tmp_path / "abel-agents"
+    screen = screens(folder, fake_sway(GOOD, calls))
+    told = screen.need()
+    assert told == {"WAYLAND_DISPLAY": str(folder / "wayland-1"), "DISPLAY": ":5", "SWAYSOCK": str(folder / "sway-ipc.1000.42.sock")}
+    assert screen.need() == told and len(calls) == 1 and screen.alive()
+    assert folder.stat().st_mode & 0o777 == 0o700
+
+
+@pytest.mark.parametrize("text", ["WAYLAND_DISPLAY=wayland-1\nDISPLAY=:0; rm\nSWAYSOCK={folder}/sway-ipc.1000.42.sock\n",
+                                  "WAYLAND_DISPLAY=wayland-1\nDISPLAY=:5\nSWAYSOCK=/tmp/sway-ipc.1000.42.sock\n",
+                                  "WAYLAND_DISPLAY=../wayland-1\nDISPLAY=:5\nSWAYSOCK={folder}/sway-ipc.1000.42.sock\n",
+                                  "WAYLAND_DISPLAY=/elsewhere/wayland-1\nDISPLAY=:5\nSWAYSOCK={folder}/sway-ipc.1000.42.sock\n",
+                                  "DISPLAY=:5\nSWAYSOCK={folder}/sway-ipc.1000.42.sock\n"])  # fmt: skip
+def test_a_bad_env_file_is_refused(tmp_path, screens, text):
+    screen = screens(tmp_path / "abel-agents", fake_sway(text))
+    with pytest.raises(DeskError) as raised:
+        screen.need()
+    assert raised.value.code == "no_screen" and not screen.alive()
+
+
+def test_a_screen_that_never_says_where_it_is_is_given_up(tmp_path, screens):
+    screen = Screen(tmp_path / "abel-agents", start=fake_sway(GOOD, write=False), wait=0.5)
+    with pytest.raises(DeskError):
+        screen.need()
+    assert not screen.alive()
+
+
+def test_it_stops_a_minute_after_the_last_agent(tmp_path, screens):
+    clock = [0.0]
+    screen = screens(tmp_path / "abel-agents", fake_sway(GOOD), now=lambda: clock[0])
+    screen.need()
+    screen.settle(True)
+    screen.settle(False)
+    clock[0] = 59.0
+    screen.settle(False)
+    assert screen.alive()
+    clock[0] = 60.0
+    screen.settle(False)
+    assert not screen.alive()
+
+
+def test_an_outside_agent_keeps_it_on(tmp_path, screens):
+    clock = [0.0]
+    screen = screens(tmp_path / "abel-agents", fake_sway(GOOD), now=lambda: clock[0])
+    screen.need(f"pid:{os.getpid()}")
+    screen.settle(False)
+    clock[0] = 120.0
+    screen.settle(False)
+    assert screen.alive()
+
+
+def test_a_dead_screen_starts_again(tmp_path, screens):
+    calls = []
+    screen = screens(tmp_path / "abel-agents", fake_sway(GOOD, calls))
+    screen.need()
+    screen._process.kill()
+    screen._process.wait()
+    assert not screen.alive() and screen.need()["DISPLAY"] == ":5" and len(calls) == 2
+
+
+def test_without_xwayland_agents_get_no_display_at_all(tmp_path, screens):
+    screen = screens(tmp_path / "abel-agents", fake_sway("WAYLAND_DISPLAY=wayland-1\nDISPLAY=\nSWAYSOCK={folder}/sway-ipc.1000.42.sock\n"))
+    told = screen.for_agents()
+    assert told["DISPLAY"] == "" and told["HYPRLAND_INSTANCE_SIGNATURE"] == "" and told["WAYLAND_DISPLAY"].endswith("/wayland-1")
+
+
+def test_when_the_screen_cannot_start_agents_get_no_screen_at_all(tmp_path):
+    def missing(folder, config):
+        raise FileNotFoundError("sway")
+
+    told = Screen(tmp_path / "abel-agents", start=missing).for_agents()
+    assert told == {"WAYLAND_DISPLAY": "", "DISPLAY": "", "SWAYSOCK": "", "HYPRLAND_INSTANCE_SIGNATURE": ""}
+
+
+def test_hyprlands_sockets_are_found_to_be_hidden(tmp_path):
+    (tmp_path / "hypr").mkdir()
+    (tmp_path / "wayland-1").touch()
+    found = hyprland_paths({"XDG_RUNTIME_DIR": str(tmp_path), "WAYLAND_DISPLAY": "wayland-1"})
+    assert found == [tmp_path / "hypr", tmp_path / "wayland-1"]
+    assert hyprland_paths({"XDG_RUNTIME_DIR": str(tmp_path), "WAYLAND_DISPLAY": "../x"}) == [tmp_path / "hypr"]
+    assert hyprland_paths({"WAYLAND_DISPLAY": "wayland-1"}) == []
+
+
+# --- abel screen ------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def core(tmp_path, monkeypatch):
+    """A notice socket that answers ``abel screen`` with what the test puts in ``reply``."""
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    state = {"reply": None, "got": []}
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(str(tmp_path / "abel-notify.sock"))
+    server.listen()
+
+    def serve():
+        while True:
+            try:
+                client, _ = server.accept()
+            except OSError:
+                return
+            with client:
+                state["got"].append(json.loads(client.makefile().readline()))
+                client.sendall(json.dumps(state["reply"]).encode() + b"\n")
+
+    threading.Thread(target=serve, daemon=True).start()
+    yield state
+    server.close()
+
+
+def test_abel_screen_prints_only_exports(core, capsys, monkeypatch):
+    monkeypatch.setenv("ABEL_AGENT", "pid:4242")
+    core["reply"] = {"type": "agents_screen", "env": {"WAYLAND_DISPLAY": "/run/it's/wayland-1", "DISPLAY": ":1", "SWAYSOCK": "/run/s.sock",
+                                                      "LD_PRELOAD": "/x.so", "EVIL": "$(rm)"}}  # fmt: skip
+    assert cli.main(["screen"]) == 0
+    assert capsys.readouterr().out.splitlines() == ["export WAYLAND_DISPLAY='/run/it'\"'\"'s/wayland-1'", "export DISPLAY=:1",
+                                                    "export SWAYSOCK=/run/s.sock", "export HYPRLAND_INSTANCE_SIGNATURE=''"]  # fmt: skip
+    assert core["got"] == [{"type": "agents_screen", "agent": "pid:4242"}]
+
+
+@pytest.mark.parametrize("env", [{"WAYLAND_DISPLAY": "relative", "DISPLAY": ":1", "SWAYSOCK": "/s"},
+                                 {"WAYLAND_DISPLAY": "/w\nexport X=1", "DISPLAY": ":1", "SWAYSOCK": "/s"},
+                                 {"WAYLAND_DISPLAY": "/w", "DISPLAY": ":1; rm", "SWAYSOCK": "/s"}, {"WAYLAND_DISPLAY": "/w"}])  # fmt: skip
+def test_abel_screen_prints_nothing_for_an_odd_answer(core, capsys, env):
+    core["reply"] = {"type": "agents_screen", "env": env}
+    assert cli.main(["screen"]) == 1 and capsys.readouterr().out == ""
+
+
+def test_abel_screen_without_abel_prints_nothing(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    assert cli.main(["screen"]) == 1 and capsys.readouterr().out == ""
+
+
+def test_the_shell_function_gives_the_agent_its_screen(tmp_path):
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    (bin_ / "abel").write_text("#!/bin/sh\necho \"export WAYLAND_DISPLAY='/run/agents/wayland-1'\"\n")
+    (bin_ / "claude").write_text('#!/bin/sh\necho "$ABEL_AGENT $$ $WAYLAND_DISPLAY $*"\n')
+    for one in bin_.iterdir():
+        one.chmod(0o755)
+    done = subprocess.run(["bash", "-c", f"source {TOP}/contrib/shell/abel-agents.sh; claude --x"], capture_output=True, text=True,
+                          env={"PATH": f"{bin_}:/usr/bin:/bin"}, timeout=30)  # fmt: skip
+    marker, pid, display, args = done.stdout.split()
+    assert marker == f"pid:{pid}" and display == "/run/agents/wayland-1" and args == "--x"

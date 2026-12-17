@@ -135,7 +135,7 @@ git commit -m "Agents carry a marker"
 ### Task 2: The agents' screen
 
 **Files:**
-- Create: `core/src/abel_core/screen.py`; Test: `core/tests/test_screen.py`
+- Create: `core/src/abel_core/agents_screen.py`; Test: `core/tests/test_agents_screen.py`
 - Modify: `core/src/abel_core/desk.py` (agents get the screen's settings), `core/src/abel_core/agents.py` (`argv` hides
   Hyprland's folder), `core/src/abel_core/cli.py` (`abel screen`), the main connection's handler (message `agents_screen`),
   `contrib/shell/abel-agents.sh`, `contrib/shell/abel-agents.fish`
@@ -176,7 +176,7 @@ git commit -m "Agents carry a marker"
   them), `test_abel_screen_prints_only_exports` (a fake core answering with an extra name and a value with `'`: only the
   three names, quoted), `test_abel_screen_without_abel_prints_nothing`. Shell: in `test_markers.py`, the bash function with a
   fake `abel` on `PATH` passes `WAYLAND_DISPLAY` and the marker to the program.
-- [ ] **Step 3: Run them to verify they fail.** Run: `cd core && uv run pytest tests/test_screen.py tests/test_markers.py -q`.
+- [ ] **Step 3: Run them to verify they fail.** Run: `cd core && uv run pytest tests/test_agents_screen.py tests/test_markers.py -q`.
   Expected: FAIL (no module `screen`).
 - [ ] **Step 4: Implement**, as in Interfaces.
 - [ ] **Step 5: Run the whole core suite.** Run: `cd core && uv run pytest -q`. Expected: all pass.
@@ -186,7 +186,7 @@ git commit -m "Agents carry a marker"
 - [ ] **Step 7: Commit**
 
 ```bash
-git add core/src/abel_core/screen.py core/tests/test_screen.py core/src/abel_core/desk.py core/src/abel_core/agents.py core/src/abel_core/cli.py core/src/abel_core/ipc.py core/tests/test_markers.py contrib/shell/abel-agents.sh contrib/shell/abel-agents.fish
+git add core/src/abel_core/agents_screen.py core/tests/test_agents_screen.py core/src/abel_core/desk.py core/src/abel_core/agents.py core/src/abel_core/cli.py core/src/abel_core/ipc.py core/tests/test_markers.py contrib/shell/abel-agents.sh contrib/shell/abel-agents.fish
 git commit -m "Agents get a screen of their own"
 ```
 
