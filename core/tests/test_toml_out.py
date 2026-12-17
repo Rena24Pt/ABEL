@@ -102,3 +102,17 @@ def test_the_first_hand_written_file_is_the_one_kept(tmp_path: Path) -> None:
     toml_out.write(path, toml_out.dumps({"cloud": {"currency": "GBP"}}, "x"))
     assert (tmp_path / "cloud.toml.by-hand").read_text().startswith("# the first, by hand")
     assert (tmp_path / "cloud.toml.bak").read_text().startswith("# edited by hand again")  # and the later one is the backup
+
+
+def test_a_temporary_file_a_crash_left_is_swept(tmp_path: Path) -> None:
+    import os
+    import subprocess
+
+    dead = subprocess.Popen(["true"])
+    dead.wait()  # a pid that has ended
+    left = tmp_path / f".policy.toml.{dead.pid}.tmp"
+    left.write_text("half")
+    alive = tmp_path / f".policy.toml.{os.getppid()}.tmp"  # another writer still at work
+    alive.write_text("busy")
+    toml_out.write(tmp_path / "policy.toml", "[a]\nb = 1\n")
+    assert not left.exists() and alive.exists()

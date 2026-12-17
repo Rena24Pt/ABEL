@@ -12,6 +12,7 @@ do not survive a rewrite.
 
 from __future__ import annotations
 
+import glob
 import json
 import math
 import os
@@ -85,12 +86,22 @@ def _put(path: Path, text: str) -> None:
         raise
 
 
+def _sweep(path: Path) -> None:
+    """Temporary files of this one that a writer left when it crashed: its process is gone."""
+    for left in path.parent.glob(f".{glob.escape(path.name)}.*.tmp"):
+        pid = left.name[len(path.name) + 2 : -4]
+        if not pid.isdigit() or int(pid) == os.getpid() or Path(f"/proc/{int(pid)}").exists():
+            continue
+        left.unlink(missing_ok=True)
+
+
 def write(path: Path, text: str) -> None:
     """Replace the settings file at ``path``, keeping what was there (see the module's text)."""
     path = Path(path)
     if path.is_symlink():
         raise OSError(f"{path} is a link: a settings file is never written through one")
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    _sweep(path)
     if path.exists():
         before = path.read_text(encoding="utf-8", errors="replace")
         by_hand = _beside(path, ".by-hand")

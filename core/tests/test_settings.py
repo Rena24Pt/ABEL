@@ -138,6 +138,16 @@ def test_a_hand_edit_made_after_the_snapshot_is_kept(files, home) -> None:
     assert tomllib.loads(files.policy.read_text()) == {"assistant": {"address": "boss"}, "deny": {"paths": ["~/other"]}}
 
 
+def test_a_hand_edit_made_while_the_card_is_open_is_not_overwritten(files, home) -> None:
+    files.policy.write_text('[assistant]\naddress = "sir"\n')
+    planned = settings.plan(files, home, "assistant.address", "boss")  # the card asks now
+    edited = '[assistant]\naddress = "sir"\n\n[deny]\npaths = ["~/other"]\n'
+    files.policy.write_text(edited)  # the owner edits the file meanwhile
+    with pytest.raises(SettingsError) as refused:
+        settings.write(planned)
+    assert refused.value.code == "changed" and files.policy.read_text() == edited
+
+
 def test_a_file_that_is_broken_by_hand_is_reported_not_overwritten(files, home) -> None:
     files.policy.write_text("this is [not toml\n")
     with pytest.raises(SettingsError) as refused:

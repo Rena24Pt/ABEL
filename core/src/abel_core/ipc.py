@@ -1676,6 +1676,10 @@ class IpcServer:
                 return False
         try:
             settings.write(planned)
+        except settings.SettingsError as exc:
+            log("setting_refused", field=planned.field, code=exc.code)
+            link.send(_error(exc.code, str(exc), field=planned.field))
+            return False
         except OSError:
             log("setting_refused", field=planned.field, code="not_applied")
             link.send(_error("not_applied", "The settings file could not be written, so nothing was changed.", field=planned.field))

@@ -47,7 +47,7 @@ from abel_core.tools import ToolError
 
 
 class SettingsError(PolicyError):
-    """A change that cannot be made. ``code``: unknown_setting, bad_value, not_allowed, unchanged, bad_file."""
+    """A change that cannot be made. ``code``: unknown_setting, bad_value, not_allowed, unchanged, bad_file, changed."""
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
@@ -108,6 +108,19 @@ class Planned:
     old: Any
     new: Any
     files: tuple[tuple[Path, str], ...]  # each file's whole new text, already read back by its loader
+    # each file as it was when this was planned (None: none): a card stays open a while, and a hand edit meanwhile is not overwritten
+    before: tuple[str | None, ...] = dataclasses.field(default=(), compare=False)
+
+    def __post_init__(self) -> None:
+        if not self.before:
+            object.__setattr__(self, "before", tuple(_text_of(path) for path, _ in self.files))
+
+
+def _text_of(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        return None
 
 
 # --- which change widens ---------------------------------------------------------------------------
@@ -658,6 +671,9 @@ def plan(files: Files, home: Path, field: str, value: Any) -> Planned:
 
 
 def write(planned: Planned) -> None:
+    for (path, _), was in zip(planned.files, planned.before, strict=False):
+        if _text_of(path) != was:
+            raise SettingsError("changed", f"{path.name} was changed by hand while you were asked, so nothing was written. Look at the setting again.")
     for path, text in planned.files:
         if not path.exists():
             # A new file: a backup lying there from long ago is not "the version before this change",
