@@ -467,9 +467,29 @@ def vault_of(note: Path) -> Path | None:
     return None
 
 
-def note_address(note: Path) -> str:
-    """Obsidian's address that opens this file (an absolute, already checked path)."""
-    return "obsidian://open?path=" + quote(str(note), safe="")
+def note_address(note: Path, heading: str = "") -> str:
+    """Obsidian's address that opens this file (an absolute, already checked path), at a heading when one is given:
+    then by vault and file, the form Obsidian documents for a heading (``file=Note%23Heading``)."""
+    vault = vault_of(note) if heading else None
+    if vault is None:
+        return "obsidian://open?path=" + quote(str(note), safe="")
+    inside = str(note.relative_to(vault).with_suffix(""))
+    return f"obsidian://open?vault={quote(vault.name, safe='')}&file={quote(inside, safe='')}%23{quote(heading.lstrip('#').strip(), safe='')}"
+
+
+def heading_line(file: Path, heading: str) -> int:
+    """The line of a Markdown heading with these words in a text file; 0 when there is none."""
+    wanted = heading.lstrip("#").strip().casefold()
+    try:
+        with file.open(encoding="utf-8", errors="replace") as text:
+            for n, line in enumerate(text, 1):
+                if n > MAX_LINE:
+                    break
+                if line.startswith("#") and line.lstrip("#").strip().casefold() == wanted:
+                    return n
+    except OSError:
+        return 0
+    return 0
 
 
 class OpenUrlParams(BaseModel):

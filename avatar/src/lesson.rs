@@ -721,7 +721,7 @@ pub fn build(course: &Course, lesson: &Lesson, tell: &Tell) -> gtk::Box {
             chip.set_wrap(false);
             chip.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
             chip.set_tooltip_text(Some(&format!("From your material: {} {}", place.file, place.heading)));
-            chips.append(&crate::teach::place_chip(chip, course.id, &place.file, place.open, tell));
+            chips.append(&crate::teach::place_chip(chip, course.id, &place.file, &place.heading, place.open, tell));
         }
         if lesson.places.len() > 3 {
             chips.append(&label(&format!("and {} more", lesson.places.len() - 3), "abel-teach-small", 14));

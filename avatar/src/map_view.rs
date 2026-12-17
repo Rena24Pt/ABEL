@@ -1059,7 +1059,7 @@ impl MapView {
                 let chip = label(&short(&if place.heading.is_empty() { place.file.clone() } else { format!("{} › {}", place.file, place.heading) }, 44), "abel-map-chip", 44);
                 chip.set_halign(gtk::Align::Start);
                 chip.set_tooltip_text(Some(&format!("In your material: {}{}", place.file, if place.heading.is_empty() { String::new() } else { format!(", under \"{}\"", place.heading) })));
-                chips.append(&crate::teach::place_chip(chip, course.map_or(0, |course| course.id), &place.file, place.open, &self.tell));
+                chips.append(&crate::teach::place_chip(chip, course.map_or(0, |course| course.id), &place.file, &place.heading, place.open, &self.tell));
             }
             self.panel.append(&chips);
         }

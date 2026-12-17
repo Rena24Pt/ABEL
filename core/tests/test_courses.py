@@ -542,6 +542,28 @@ def test_the_loader_is_only_for_a_server_that_can_load_a_model_not_in_memory() -
     assert course_plans.loader(agent) is None
 
 
+def test_a_place_opens_at_its_heading(tmp_path: Path, policy: Policy, home: Path, monkeypatch) -> None:
+    from abel_core.tools import opening
+
+    opened: list = []
+    monkeypatch.setattr(opening.Opener, "open", lambda self, target: opened.append(target))
+    monkeypatch.setattr(opening.OpenPath, "run", lambda self, params: opened.append((params.path, params.line)))
+    agent = _Agent(tmp_path, policy, Model(GOOD))
+    run(agent, "/course new Vault | Know it")
+    vault = home / "vault"
+    (vault / ".obsidian").mkdir(parents=True)
+    (vault / "a note.md").write_text("# Keys\nA key is shared.\n\n## Public & private\nTwo of them.\n")
+    (home / "loose").mkdir()
+    (home / "loose" / "b.md").write_text("Intro words, enough of them.\n\n## Second part\nMore words here.\n")
+    run(agent, f"/course add {vault}")
+    run(agent, f"/course add {home / 'loose'}")
+    files = {file.name: file for file in course_plans.for_agent(agent).courses.files(1)}
+    run(agent, f"/course place 1 {files['a note.md'].id} Public & private")
+    run(agent, f"/course place 1 {files['b.md'].id} Second part")
+    run(agent, f"/course place 1 {files['b.md'].id} Not a heading there")
+    assert opened == ["obsidian://open?vault=vault&file=a%20note%23Public%20%26%20private", (str(home / "loose" / "b.md"), 3), str(home / "loose" / "b.md")]
+
+
 def test_a_place_opens_the_file_it_was_read_from_and_an_older_course_is_linked_by_adding_again(tmp_path: Path, policy: Policy, home: Path, monkeypatch) -> None:
     import sqlite3
 

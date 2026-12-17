@@ -201,14 +201,16 @@ def run(agent: Any, line: str, out: TextIO) -> None:
                 raise CourseError("bad_text", USAGE)
             else:
                 teacher.act(agent, teacher.opened, "again" if verb == "retry" else verb)
-        elif verb == "place" and len(rest.split()) == 2:
+        elif verb == "place" and len(rest.split()) >= 2:
             # The owner's own click on a place of the material: that file, opened where it was read from.
             # A note of an Obsidian vault opens in Obsidian. The path is the one kept at adding, checked again now.
             from abel_core.permissions import PathDenied  # noqa: PLC0415
             from abel_core.tools import opening  # noqa: PLC0415
             from abel_core.tools.base import ToolError  # noqa: PLC0415
 
-            course_id, file_id = (_number(part) for part in rest.split())
+            parts = rest.split(maxsplit=2)
+            course_id, file_id = _number(parts[0]), _number(parts[1])
+            heading = parts[2].strip() if len(parts) > 2 else ""  # the place's heading: it opens there when it can be found
             name, source = courses.source(courses.get(course_id).id, file_id)
             shown = sanitize(name)[:120]
             if not source:
@@ -225,8 +227,15 @@ def run(agent: Any, line: str, out: TextIO) -> None:
                 log("course_place", course=course_id, outcome="not_found")
                 raise CourseError("not_found", f"{shown} is no longer where it was added from.")
             note = real.suffix.lower() == ".md" and opening.vault_of(real) is not None
+            opener = opening.Opener(agent.policy)
+            at = 0 if note or not heading else opening.heading_line(real, heading)
             try:
-                opening.Opener(agent.policy).open(opening.note_address(real) if note else str(real))
+                if note:
+                    opener.open(opening.note_address(real, heading))
+                elif at:
+                    opening.OpenPath(opener).run(opening.OpenPathParams(path=str(real), line=at))
+                else:
+                    opener.open(str(real))
             except ToolError as exc:
                 log("course_place", course=course_id, outcome=exc.code)
                 raise CourseError(exc.code, str(exc)) from None

@@ -390,14 +390,15 @@ pub type Tell = Rc<dyn Fn(Act)>;
 
 /// What a place's chip does when pressed: the core's command that opens that file where it was read
 /// from, or None when the core does not know where that was (a file added before it kept that).
-pub fn place_command(course: u64, open: u64) -> Option<String> {
-    (course > 0 && open > 0).then(|| format!("/course place {course} {open}"))
+pub fn place_command(course: u64, open: u64, heading: &str) -> Option<String> {
+    let heading = heading.split_whitespace().collect::<Vec<_>>().join(" "); // one line: it ends the command
+    (course > 0 && open > 0).then(|| format!("/course place {course} {open} {heading}").trim_end().to_string())
 }
 
 /// A place of the material as a chip: pressed, it opens the file (a note of a vault in Obsidian).
 /// One whose origin is not known stays a plain chip and says how to change that.
-pub fn place_chip(words: gtk::Label, course: u64, file: &str, open: u64, tell: &Tell) -> gtk::Widget {
-    let Some(command) = place_command(course, open) else {
+pub fn place_chip(words: gtk::Label, course: u64, file: &str, heading: &str, open: u64, tell: &Tell) -> gtk::Widget {
+    let Some(command) = place_command(course, open, heading) else {
         let before = words.tooltip_text().map(|text| format!("{text}\n")).unwrap_or_default();
         words.set_tooltip_text(Some(&format!("{before}It cannot be opened from here yet: add its folder to the course again (nothing is read twice).")));
         return words.upcast();
@@ -1659,7 +1660,7 @@ fn plan(course: &Course, view: &View, tell: &Tell) -> gtk::Box {
             chip.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
             chip.set_halign(gtk::Align::Start);
             chip.set_tooltip_text(Some(&format!("{}: {}", place.file, place.heading)));
-            detail.append(&place_chip(chip, course.id, &place.file, place.open, tell));
+            detail.append(&place_chip(chip, course.id, &place.file, &place.heading, place.open, tell));
         }
         if !step.records.is_empty() {
             detail.append(&label("On record", "abel-teach-dim", 30));
@@ -2031,9 +2032,11 @@ mod tests {
     #[test]
     fn a_place_opens_only_when_the_core_knows_where_its_file_is() {
         let place: Place = serde_json::from_str(r#"{"file": "a.md", "heading": "H", "open": 12}"#).unwrap();
-        assert_eq!(place_command(3, place.open).as_deref(), Some("/course place 3 12"));
+        assert_eq!(place_command(3, place.open, &place.heading).as_deref(), Some("/course place 3 12 H"));
+        assert_eq!(place_command(3, 12, "Two\nlines ").as_deref(), Some("/course place 3 12 Two lines"), "one line");
+        assert_eq!(place_command(3, 12, "").as_deref(), Some("/course place 3 12"));
         let old: Place = serde_json::from_str(r#"{"file": "a.md", "heading": "H"}"#).unwrap(); // an older core, or a file from before
-        assert_eq!((place_command(3, old.open), place_command(0, 12)), (None, None));
+        assert_eq!((place_command(3, old.open, "H"), place_command(0, 12, "H")), (None, None));
     }
 
     #[test]
