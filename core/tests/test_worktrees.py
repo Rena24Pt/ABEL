@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from abel_core.desk_store import DeskError
-from abel_core.worktrees import MAX_DIFF_LINES, MAX_FILES, MAX_LINE, Worktrees
+from abel_core.worktrees import MAX_COMMITS, MAX_DIFF_LINES, MAX_FILES, MAX_LINE, Worktrees
 
 
 def git(folder, *args):
@@ -293,3 +293,42 @@ def test_showing_a_file_runs_no_program_the_repository_names(trees, repo, tmp_pa
     (repo / "a").write_text("two\n")
     assert "+two" in trees.diff(str(repo), since, "a")[0]
     assert not list(tmp_path.glob("ran-*"))
+
+
+def test_changes_come_by_commit_newest_first_then_what_is_not_committed(trees, repo):
+    folder, _, since = trees.make(str(repo), "p", "a")
+    Path(folder, "a").write_text("one\ntwo\n")
+    git(folder, "add", "-A")
+    git(folder, "commit", "-q", "-m", "Add two")
+    Path(folder, "b").write_text("x\ny\n")
+    git(folder, "add", "-A")
+    git(folder, "commit", "-q", "-m", "Add b\n\nwith a body")
+    Path(folder, "a").write_text("one\n")
+    Path(folder, "c").write_text("z\n")
+    groups = trees.commits(folder, since)
+    assert [(one.subject, told(one.files)) for one in groups] == [
+        ("", [("a", 0, 1, False), ("c", 1, 0, True)]),
+        ("Add b", [("b", 2, 0, False)]),
+        ("Add two", [("a", 1, 0, False)])]
+    assert [len(one.commit) for one in groups] == [0, 40, 40]
+    assert trees.diff(folder, since, "a", groups[2].commit) == (["@@ -1 +1,2 @@", " one", "+two"], False)
+    assert trees.diff(folder, since, "a", "") == (["@@ -1,2 +1 @@", " one", "-two"], False)
+    assert trees.diff(folder, since, "b", groups[1].commit)[0][1:] == ["+x", "+y"]
+
+
+def test_a_commit_shown_is_one_since_it_began(trees, repo):
+    old = git(repo, "rev-parse", "HEAD")
+    folder, _, since = trees.make(str(repo), "p", "a")
+    Path(folder, "a").write_text("two\n")
+    commit(folder)
+    for asked in (old, "HEAD", "0" * 40, "--all"):
+        refused("unknown", trees.diff, folder, since, "a", asked)
+    assert [one.commit for one in trees.commits(folder, since)] == [git(folder, "rev-parse", "HEAD")], "nothing uncommitted: no group for it"
+
+
+def test_many_commits_are_cut(trees, repo):
+    folder, _, since = trees.make(str(repo), "p", "a")
+    for n in range(MAX_COMMITS + 5):
+        Path(folder, "a").write_text(f"{n}\n")
+        commit(folder)
+    assert len(trees.commits(folder, since)) == MAX_COMMITS

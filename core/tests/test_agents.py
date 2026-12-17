@@ -240,8 +240,13 @@ def test_desk_files_are_what_it_changed_since_it_began(desk, lab, log):
 def test_a_files_change_is_shown_on_asking(desk, lab, home, log):
     row = desk.agent_start(lab, "claude", "worktree")
     Path(row.folder, "b").write_text("x\n")
-    assert desk.desk_diff(row.name, "b") == {"type": "desk_diff", "terminal": row.name, "path": "b", "lines": ["+x"], "more": False}
+    assert desk.desk_diff(row.name, "b") == {"type": "desk_diff", "terminal": row.name, "path": "b", "commit": None, "lines": ["+x"], "more": False}
     assert "not among" in refused("unknown", desk.desk_diff, row.name, "a")
+    commit(row.folder)
+    told = desk.desk_files(row.name)
+    head = told["commits"][0]
+    assert (head["subject"], [one["path"] for one in head["files"]], head["count"]) == ("more", ["b"], 1)
+    assert desk.desk_diff(row.name, "b", head["commit"])["commit"] == head["commit"]
     shell = desk.terminal_new(lab).name
     (home / "lab" / "a").write_text("two\n")
     assert desk.desk_diff(shell, "a")["lines"][1:] == ["-one", "+two"]
@@ -491,6 +496,8 @@ def test_each_message_about_a_folder_does_what_it_says(desk, lab, log):
 
     assert ask(type="desk_files", terminal=row.name)["count"] == 0
     assert ask(type="desk_diff", terminal=row.name, path="nothing")["code"] == "unknown"
+    assert ask(type="desk_diff", terminal=row.name, path="a", commit="")["code"] == "unknown"
+    assert desk_line.parse(json.dumps({"type": "desk_diff", "terminal": row.name, "path": "a", "commit": "--all"}).encode()) is None
     assert ask(type="worktree_remove", terminal=row.name)["code"] == "not_sure"
     assert ask(type="worktree_remove", terminal=row.name, sure=True)["type"] == "desk"
     assert not Path(row.folder).exists() and row.name not in rows(desk)

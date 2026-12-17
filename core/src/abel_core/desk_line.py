@@ -96,6 +96,7 @@ class DeskDiff(_Strict):
     type: Literal["desk_diff"]
     terminal: str = _TERMINAL
     path: str = Field(min_length=1, max_length=4096)
+    commit: str | None = Field(default=None, pattern=r"^([0-9a-f]{40,64})?\z")  # "": not committed yet
 
 
 class TerminalRename(_Strict):
@@ -345,7 +346,7 @@ class DeskLine:
             elif isinstance(asked, TerminalClose):
                 getattr(self.desk, asked.type)(asked.terminal, asked.sure)  # one of the two the message may have
             elif isinstance(asked, DeskDiff):
-                self._send(self.desk.desk_diff(asked.terminal, asked.path))
+                self._send(self.desk.desk_diff(asked.terminal, asked.path, asked.commit))
                 return
             elif isinstance(asked, TerminalAct):
                 done = getattr(self.desk, asked.type)(asked.terminal)  # one of the few names the message may have

@@ -22,6 +22,7 @@ from abel_core.tmux import plain_env
 from abel_core.tools.git import LIST_FILTERS, filters_off
 
 MAX_FILES = 300
+MAX_COMMITS = 30  # the newest, each with its files
 MAX_DIFF_LINES, MAX_LINE = 3000, 400  # what one file's change shows: lines, and characters a line
 MAX_NEW_BYTES = 2_000_000  # a new file larger than this is not read
 INSTRUCTIONS = ("AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", "GEMINI.md", ".claude", ".codex", ".env")
@@ -49,6 +50,14 @@ class Changed:
     new: bool  # git does not know it yet
 
 
+@dataclass(frozen=True)
+class Commit:
+    commit: str  # "" for what is not committed yet
+    subject: str
+    files: list[Changed]
+    count: int  # files in all; ``files`` holds at most MAX_FILES
+
+
 def _git(folder: str, *args: str, wait: float = QUICK_S, more: dict[str, str] | None = None) -> tuple[int, str]:
     env = {key: value for key, value in plain_env().items() if not key.startswith("GIT_")}
     env |= {"GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0", "LC_ALL": "C.UTF-8"} | (more or {})
@@ -71,6 +80,26 @@ def _ask(folder: str, *args: str, more: dict[str, str] | None = None) -> str:
 def _no_filters(folder: str) -> dict[str, str]:
     """For a look at the files themselves: no program runs that the repository's own config names for them."""
     return filters_off(_ask(folder, *LIST_FILTERS))
+
+
+def _numstat(top: str, *between: str) -> list[Changed]:
+    code, lines = _git(top, "diff", "--numstat", "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", "-z", *between, "--", more=_no_filters(top))
+    if code:
+        raise DeskError("git", "git could not say what changed there.")
+    found = []
+    for line in filter(None, lines.split("\0")):
+        added, removed, path = line.split("\t", 2)
+        found.append(Changed(clean(path), int(added) if added.isdigit() else None, int(removed) if removed.isdigit() else None, False))
+    return found
+
+
+def _untracked(top: str) -> list[Changed]:
+    new = sorted(path for path in _ask(top, "ls-files", "-o", "--exclude-standard", "-z").split("\0") if path)
+    found = []
+    for n, path in enumerate(new):
+        lines = _new_lines(top, path) if n < MAX_FILES else None
+        found.append(Changed(clean(path), None if lines is None else len(lines), None if lines is None else 0, True))
+    return found
 
 
 def _new_lines(top: str, path: str) -> list[str] | None:
@@ -179,30 +208,53 @@ class Worktrees:
         """What is different from the commit it began at, committed or not: at most MAX_FILES, and how many there are."""
         if not _COMMIT.fullmatch(since):
             raise DeskError("git", "It is not known what this agent began with.")
-        top = _ask(worktree, "rev-parse", "--show-toplevel") if os.path.isdir(worktree) else ""
-        code, lines = _git(top, "diff", "--numstat", "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", "-z", since, "--", more=_no_filters(top)) if top else (1, "")
-        if code:
-            raise DeskError("git", "git could not say what changed there.")
-        found = []
-        for line in filter(None, lines.split("\0")):
-            added, removed, path = line.split("\t", 2)
-            found.append(Changed(clean(path), int(added) if added.isdigit() else None, int(removed) if removed.isdigit() else None, False))
-        new = sorted(path for path in _ask(top, "ls-files", "-o", "--exclude-standard", "-z").split("\0") if path)
-        for n, path in enumerate(new):
-            lines = _new_lines(top, path) if n < MAX_FILES else None
-            found.append(Changed(clean(path), None if lines is None else len(lines), None if lines is None else 0, True))
+        top = self._top(worktree)
+        found = _numstat(top, since) + _untracked(top)
         return sorted(found, key=lambda one: one.path)[:MAX_FILES], len(found)
 
-    def diff(self, worktree: str, since: str, path: str) -> tuple[list[str], bool]:
-        """One file's change since `since`, as git shows it without its head ("@@", "+", "-", " " lines), and whether it was cut.
-        Only a file that changed() lists, and never a private one (the denylist's names)."""
+    def commits(self, worktree: str, since: str) -> list[Commit]:
+        """What changed since ``since``, one commit at a time: what is not committed yet first (only when there is some), then
+        the commits, newest first, at most MAX_COMMITS."""
+        top = self._top(worktree)
+        groups = []
+        now = sorted(_numstat(top, "HEAD") + _untracked(top), key=lambda one: one.path)
+        if now:
+            groups.append(Commit("", "", now[:MAX_FILES], len(now)))
+        for commit, subject in self._log(top, since):
+            files = sorted(_numstat(top, f"{commit}^1", commit), key=lambda one: one.path)
+            groups.append(Commit(commit, clean(subject), files[:MAX_FILES], len(files)))
+        return groups
+
+    def _top(self, worktree: str) -> str:
+        top = _ask(worktree, "rev-parse", "--show-toplevel") if os.path.isdir(worktree) else ""
+        if not top:
+            raise DeskError("git", "git could not say what changed there.")
+        return top
+
+    def _log(self, top: str, since: str) -> list[tuple[str, str]]:
         if not _COMMIT.fullmatch(since):
             raise DeskError("git", "It is not known what this agent began with.")
-        top = _ask(worktree, "rev-parse", "--show-toplevel") if os.path.isdir(worktree) else ""
-        code, listed = _git(top, "diff", "--name-only", "--no-renames", "--ignore-submodules=dirty", "-z", since, "--", more=_no_filters(top)) if top else (1, "")
+        code, text = _git(top, "log", "-z", "--format=%H%x1f%s", f"--max-count={MAX_COMMITS}", f"{since}..HEAD", "--", more=_no_filters(top))
+        if code:
+            raise DeskError("git", "git could not list the commits there.")
+        return [tuple(entry.split("\x1f", 1)) for entry in text.split("\0") if "\x1f" in entry]  # type: ignore[misc]
+
+    def diff(self, worktree: str, since: str, path: str, commit: str | None = None) -> tuple[list[str], bool]:
+        """One file's change, as git shows it without its head ("@@", "+", "-", " " lines), and whether it was cut. ``commit``:
+        None for all since ``since``; "" for what is not committed yet; else one of commits()' commits.
+        Only a file that is listed there, and never a private one (the denylist's names)."""
+        if not _COMMIT.fullmatch(since):
+            raise DeskError("git", "It is not known what this agent began with.")
+        top = self._top(worktree)
+        if commit:
+            if commit not in {one for one, _ in self._log(top, since)}:
+                raise DeskError("unknown", "That commit is not among what changed there.")
+            between, new = [f"{commit}^1", commit], [""]
+        else:
+            between, new = ["HEAD" if commit == "" else since], _ask(top, "ls-files", "-o", "--exclude-standard", "-z").split("\0")
+        code, listed = _git(top, "diff", "--name-only", "--no-renames", "--ignore-submodules=dirty", "-z", *between, "--", more=_no_filters(top))
         if code:
             raise DeskError("git", "git could not say what changed there.")
-        new = _ask(top, "ls-files", "-o", "--exclude-standard", "-z").split("\0")
         if not path or (path not in listed.split("\0") and path not in new):
             raise DeskError("unknown", "That file is not among what changed there.")
         if any(fnmatch.fnmatchcase(part.casefold(), pattern) for part in path.split("/") for pattern in DEFAULT_DENY_NAMES):
@@ -213,7 +265,7 @@ class Worktrees:
                 raise DeskError("not_text", "Not shown: it is not text, or too large.")
             shown = ["+" + line for line in lines]
         else:
-            code, text = _git(top, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--ignore-submodules=dirty", since, "--",
+            code, text = _git(top, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--ignore-submodules=dirty", *between, "--",
                               f":(literal){path}", more=_no_filters(top))  # fmt: skip
             if code:
                 raise DeskError("git", "git could not show that file's change.")

@@ -7,7 +7,7 @@ use std::rc::{Rc, Weak};
 use gtk::prelude::*;
 use gtk4 as gtk;
 
-use crate::desk::{Change, Changes, Desk, Diff, Project, State, Terminal};
+use crate::desk::{Change, Changes, Desk, Diff, Group, Project, State, Terminal};
 use crate::desk_list::{dressed, flat};
 use crate::sheet::label;
 
@@ -22,6 +22,11 @@ pub const CSS: &str = "
 .abel-outer button.abel-file { border-radius: 8px; padding: 6px 12px; }
 .abel-outer button.abel-file:hover { background: rgba(255,255,255,.04); }
 .abel-outer button.abel-file.open { background: rgba(255,255,255,.05); }
+.abel-outer button.abel-file.inner { margin-left: 18px; }
+.abel-outer button.abel-commit { border-radius: 8px; padding: 8px 12px; margin-top: 8px; background: rgba(255,255,255,.035); }
+.abel-outer button.abel-commit:hover { background: rgba(255,255,255,.06); }
+.abel-outer label.abel-commit-title { color: #eceff4; font-weight: 600; }
+.abel-outer label.abel-commit-hash { color: #8c94a3; font-family: 'JetBrainsMono Nerd Font', 'Adwaita Mono', monospace; font-size: 12px; }
 .abel-cell { min-width: 8px; min-height: 8px; border-radius: 2px; background: #2d333b; }
 .abel-cell.more { background: #2ea043; }
 .abel-cell.less { background: #da3633; }
@@ -66,6 +71,30 @@ pub fn bar(change: &Change) -> Vec<&'static str> {
     (0..5).map(|n| if n < more { "more" } else if n < more + less { "less" } else { "none" }).collect()
 }
 
+/// A group of the list: a commit (`heading` its subject and short hash; "" for what is not committed yet), or, from a core
+/// that sends no commits, all of it with no heading (`commit` None).
+pub struct Shown<'a> {
+    pub commit: Option<String>,
+    pub heading: Option<(String, String)>,
+    pub files: &'a [Change],
+    pub count: usize,
+}
+
+pub fn shown(changes: &Changes) -> Vec<Shown<'_>> {
+    if changes.commits.is_empty() {
+        return vec![Shown { commit: None, heading: None, files: &changes.files, count: changes.count }];
+    }
+    changes.commits.iter().map(|group| {
+        let title = if group.commit.is_empty() { "Not committed yet".to_string() } else { group.subject.clone() };
+        Shown { commit: Some(group.commit.clone()), heading: Some((title, group.commit.chars().take(7).collect())), files: &group.files, count: group.count }
+    }).collect() // fmt: skip
+}
+
+/// Lines added and removed in all of these, as GitHub sums a commit.
+pub fn totals(files: &[Change]) -> (i64, i64) {
+    files.iter().fold((0, 0), |(more, less), one| (more + one.added.unwrap_or(0), less + one.removed.unwrap_or(0)))
+}
+
 /// How a line of a change is coloured, from its first sign.
 pub fn kind(line: &str) -> &'static str {
     match line.chars().next() {
@@ -92,8 +121,8 @@ pub fn summary(changes: &Changes, shell: bool) -> String {
 pub enum Act {
     Look(String),
     Folder(String),
-    /// A file's lines: the terminal, the path.
-    Diff(String, String),
+    /// A file's lines: the terminal, the path, and the commit they are of (None: all; "": not committed yet).
+    Diff(String, String, Option<String>),
 }
 
 /// The file that is open, and what is known of its lines.
@@ -116,7 +145,10 @@ pub struct Files {
     chosen: RefCell<Option<String>>,
     told: RefCell<Told>,
     agents: RefCell<Vec<(String, String, bool)>>,
-    open: RefCell<Option<(String, Opened)>>,
+    /// The file that is open: its commit (as in Act::Diff), its path, its lines.
+    open: RefCell<Option<(Option<String>, String, Opened)>>,
+    /// The commits whose files are folded away.
+    folded: RefCell<std::collections::HashSet<String>>,
     act: Box<dyn Fn(Act)>,
     me: Weak<Files>,
 }
@@ -130,7 +162,7 @@ impl Files {
         root.set_vexpand(true);
         root.set_visible(false);
         root.set_child(Some(&inside));
-        Rc::new_cyclic(|me| Files { root, inside, chosen: RefCell::default(), told: RefCell::new(Told::Nothing), agents: RefCell::default(), open: RefCell::default(), act: Box::new(act), me: me.clone() })
+        Rc::new_cyclic(|me| Files { root, inside, chosen: RefCell::default(), told: RefCell::new(Told::Nothing), agents: RefCell::default(), open: RefCell::default(), folded: RefCell::default(), act: Box::new(act), me: me.clone() })
     }
 
     /// The page is on the screen: these are the agents, and what is asked about is looked at.
@@ -165,6 +197,7 @@ impl Files {
         let again = self.chosen.replace(Some(id.to_string())).as_deref() == Some(id);
         if !again {
             self.open.take(); // another agent's files
+            self.folded.borrow_mut().clear();
         }
         if !again || !matches!(*self.told.borrow(), Told::Changes(_)) {
             self.told.replace(Told::Looking); // asked again: what stands there stays until the answer
@@ -181,42 +214,51 @@ impl Files {
         if self.chosen.borrow().as_ref() != Some(&changes.terminal) {
             return;
         }
-        let open = self.open.borrow().as_ref().map(|(path, _)| path.clone());
-        let again = open.filter(|path| changes.files.iter().any(|one| one.path == *path));
+        let open = self.open.borrow().as_ref().map(|(commit, path, _)| (commit.clone(), path.clone()));
+        let again = open.filter(|(commit, path)| shown(&changes).iter().any(|one| one.commit == *commit && one.files.iter().any(|file| file.path == *path)));
         if again.is_none() {
             self.open.take(); // it is no longer among them
         }
         self.told.replace(Told::Changes(changes.clone()));
         self.draw();
-        if let Some(path) = again {
-            (self.act)(Act::Diff(changes.terminal, path)); // it may have changed too; its lines stand until the answer
+        if let Some((commit, path)) = again {
+            (self.act)(Act::Diff(changes.terminal, path, commit)); // it may have changed too; its lines stand until the answer
         }
     }
 
     /// A file's lines came.
     pub fn take_diff(&self, diff: Diff) {
-        let ours = self.chosen.borrow().as_ref() == Some(&diff.terminal) && self.open.borrow().as_ref().is_some_and(|(path, _)| *path == diff.path);
+        let ours = self.chosen.borrow().as_ref() == Some(&diff.terminal) && self.open.borrow().as_ref().is_some_and(|(commit, path, _)| *path == diff.path && *commit == diff.commit);
         if ours {
-            self.open.replace(Some((diff.path, Opened::Lines(diff.lines, diff.more))));
+            self.open.replace(Some((diff.commit, diff.path, Opened::Lines(diff.lines, diff.more))));
             self.draw();
         }
     }
 
     /// Whether a file is open: an error about the chosen terminal is then about its lines.
     pub fn diff_failed(&self, why: &str) -> bool {
-        let Some(path) = self.open.borrow().as_ref().map(|(path, _)| path.clone()) else { return false };
-        self.open.replace(Some((path, Opened::Problem(why.to_string()))));
+        let Some((commit, path)) = self.open.borrow().as_ref().map(|(commit, path, _)| (commit.clone(), path.clone())) else { return false };
+        self.open.replace(Some((commit, path, Opened::Problem(why.to_string()))));
         self.draw();
         true
     }
 
-    fn toggle(&self, path: &str) {
-        let was = self.open.take().map(|(open, _)| open);
-        if was.as_deref() != Some(path) {
+    fn toggle(&self, commit: Option<String>, path: &str) {
+        let was = self.open.take().map(|(commit, open, _)| (commit, open));
+        if was != Some((commit.clone(), path.to_string())) {
             let Some(id) = self.chosen() else { return };
-            self.open.replace(Some((path.to_string(), Opened::Looking)));
-            (self.act)(Act::Diff(id, path.to_string()));
+            self.open.replace(Some((commit.clone(), path.to_string(), Opened::Looking)));
+            (self.act)(Act::Diff(id, path.to_string(), commit));
         }
+        self.draw();
+    }
+
+    fn fold(&self, commit: &str) {
+        let mut folded = self.folded.borrow_mut();
+        if !folded.remove(commit) {
+            folded.insert(commit.to_string());
+        }
+        drop(folded);
         self.draw();
     }
 
@@ -272,59 +314,101 @@ impl Files {
         buttons.append(&folder);
         self.inside.append(&buttons);
         if let Told::Changes(changes) = &*self.told.borrow() {
-            let group = gtk::Box::new(gtk::Orientation::Vertical, 0);
-            for change in &changes.files {
-                let line = gtk::Box::new(gtk::Orientation::Horizontal, 14);
-                let open = self.open.borrow();
-                let opened = open.as_ref().filter(|(path, _)| *path == change.path).map(|(_, opened)| opened);
-                line.append(&crate::icons::icon(if opened.is_some() { "down" } else { "right" }, 14));
-                let path = label(&change.path, "abel-file-path");
-                path.set_wrap(false);
-                path.set_ellipsize(gtk::pango::EllipsizeMode::Start);
-                path.set_max_width_chars(-1);
-                path.set_hexpand(true);
-                path.set_tooltip_text(Some(&change.path));
-                line.append(&path);
-                let counts = gtk::Box::new(gtk::Orientation::Horizontal, 7);
-                for (text, colour) in says(change) {
-                    let count = label(&text, "abel-file-says");
-                    count.add_css_class(colour);
-                    counts.append(&count);
-                }
-                line.append(&counts);
-                let cells = gtk::Box::new(gtk::Orientation::Horizontal, 2);
-                cells.set_valign(gtk::Align::Center);
-                for colour in bar(change) {
-                    let cell = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-                    cell.add_css_class("abel-cell");
-                    cell.add_css_class(colour);
-                    cells.append(&cell);
-                }
-                line.append(&cells);
-                let row = gtk::Button::new();
-                row.add_css_class("flat");
-                row.add_css_class("abel-file");
-                row.set_tooltip_text(Some(if opened.is_some() { "Hide its lines" } else { "Show its lines" }));
-                row.set_child(Some(&line));
-                let path = change.path.clone();
-                press(&row, Box::new(move |files| files.toggle(&path)));
-                group.append(&row);
-                match opened {
-                    Some(Opened::Looking) => group.append(&note("Looking…")),
-                    Some(Opened::Problem(why)) => group.append(&note(why)),
-                    Some(Opened::Lines(lines, more)) => {
-                        row.add_css_class("open");
-                        group.append(&lines_view(lines));
-                        if *more {
-                            group.append(&note("Only the first 3,000 lines are shown."));
-                        }
+            let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            for part in shown(changes) {
+                let folded = part.commit.as_ref().is_some_and(|commit| self.folded.borrow().contains(commit));
+                if let Some((title, short)) = &part.heading {
+                    let line = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+                    line.append(&crate::icons::icon(if folded { "right" } else { "down" }, 14));
+                    let name = label(title, "abel-commit-title");
+                    name.set_wrap(false);
+                    name.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                    name.set_hexpand(true);
+                    name.set_tooltip_text(Some(title));
+                    line.append(&name);
+                    if !short.is_empty() {
+                        line.append(&label(short, "abel-commit-hash"));
                     }
-                    None => {}
+                    line.append(&label(&if part.count == 1 { "1 file".to_string() } else { format!("{} files", part.count) }, "abel-file-says"));
+                    let (more, less) = totals(part.files);
+                    line.append(&counts(&Change { added: Some(more), removed: Some(less), ..Change::default() }));
+                    let head = gtk::Button::new();
+                    head.add_css_class("flat");
+                    head.add_css_class("abel-commit");
+                    head.set_tooltip_text(Some(if folded { "Show its files" } else { "Hide its files" }));
+                    head.set_child(Some(&line));
+                    let commit = part.commit.clone().unwrap_or_default();
+                    press(&head, Box::new(move |files| files.fold(&commit)));
+                    list.append(&head);
+                }
+                if folded {
+                    continue;
+                }
+                for change in part.files {
+                    let open = self.open.borrow();
+                    let opened = open.as_ref().filter(|(commit, path, _)| *path == change.path && *commit == part.commit).map(|(_, _, opened)| opened);
+                    let line = gtk::Box::new(gtk::Orientation::Horizontal, 14);
+                    line.append(&crate::icons::icon(if opened.is_some() { "down" } else { "right" }, 14));
+                    let path = label(&change.path, "abel-file-path");
+                    path.set_wrap(false);
+                    path.set_ellipsize(gtk::pango::EllipsizeMode::Start);
+                    path.set_max_width_chars(-1);
+                    path.set_hexpand(true);
+                    path.set_tooltip_text(Some(&change.path));
+                    line.append(&path);
+                    line.append(&counts(change));
+                    let row = gtk::Button::new();
+                    row.add_css_class("flat");
+                    row.add_css_class("abel-file");
+                    if part.heading.is_some() {
+                        row.add_css_class("inner");
+                    }
+                    row.set_tooltip_text(Some(if opened.is_some() { "Hide its lines" } else { "Show its lines" }));
+                    row.set_child(Some(&line));
+                    let (commit, path) = (part.commit.clone(), change.path.clone());
+                    press(&row, Box::new(move |files| files.toggle(commit.clone(), &path)));
+                    list.append(&row);
+                    match opened {
+                        Some(Opened::Looking) => list.append(&note("Looking…")),
+                        Some(Opened::Problem(why)) => list.append(&note(why)),
+                        Some(Opened::Lines(lines, more)) => {
+                            row.add_css_class("open");
+                            list.append(&lines_view(lines));
+                            if *more {
+                                list.append(&note("Only the first 3,000 lines are shown."));
+                            }
+                        }
+                        None => {}
+                    }
+                }
+                if part.files.len() < part.count {
+                    list.append(&note(&format!("{} more files are not shown.", part.count - part.files.len())));
                 }
             }
-            self.inside.append(&group);
+            self.inside.append(&list);
         }
     }
+}
+
+/// A change's numbers and GitHub's five squares.
+fn counts(change: &Change) -> gtk::Box {
+    let counts = gtk::Box::new(gtk::Orientation::Horizontal, 7);
+    for (text, colour) in says(change) {
+        let count = label(&text, "abel-file-says");
+        count.add_css_class(colour);
+        counts.append(&count);
+    }
+    let cells = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+    cells.set_valign(gtk::Align::Center);
+    cells.set_margin_start(7);
+    for colour in bar(change) {
+        let cell = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        cell.add_css_class("abel-cell");
+        cell.add_css_class(colour);
+        cells.append(&cell);
+    }
+    counts.append(&cells);
+    counts
 }
 
 fn note(words: &str) -> gtk::Label {
@@ -369,7 +453,7 @@ mod tests {
 
     #[test]
     fn files_say_what_is_left_out() {
-        let of = |count, branch: &str| summary(&Changes { terminal: "t1".into(), branch: branch.into(), files: vec![change("a", None, None, true); 2], count }, false);
+        let of = |count, branch: &str| summary(&Changes { terminal: "t1".into(), branch: branch.into(), files: vec![change("a", None, None, true); 2], count, commits: Vec::new() }, false);
         assert_eq!(of(412, "abel/x"), "On abel/x since it began: 2 of 412 files shown.");
         assert_eq!(of(2, "abel/x"), "On abel/x since it began: 2 files.");
         assert!(of(2, "").contains("your own changes included"));
@@ -387,6 +471,20 @@ mod tests {
         assert_eq!(bar(&change("a", Some(9), Some(0), true)), ["more"; 5]);
         assert!(bar(&change("a", None, None, false)).is_empty(), "not text: no bar");
         assert_eq!(says(&change("c", Some(4), Some(0), true)).into_iter().map(|(text, _)| text).collect::<Vec<_>>(), ["+4", "new"]);
+    }
+
+    #[test]
+    fn changes_come_in_their_commits() {
+        let group = |commit: &str, subject: &str, files: Vec<Change>| Group { commit: commit.into(), subject: subject.into(), count: files.len(), files };
+        let a = "a".repeat(40);
+        let changes = Changes { commits: vec![group("", "", vec![change("x", Some(2), Some(1), false)]), group(&a, "Add b", vec![change("b", Some(3), Some(0), true), change("p", None, None, false)])],
+                                files: vec![change("all", Some(1), Some(1), false)], ..Changes::default() }; // fmt: skip
+        let parts = shown(&changes);
+        assert_eq!(parts.iter().map(|one| (one.commit.clone(), one.heading.clone())).collect::<Vec<_>>(),
+                   [(Some(String::new()), Some(("Not committed yet".to_string(), String::new()))), (Some(a.clone()), Some(("Add b".to_string(), "aaaaaaa".to_string())))]); // fmt: skip
+        assert_eq!(totals(parts[1].files), (3, 0), "what is not text adds nothing");
+        let old = Changes { files: vec![change("all", Some(1), Some(1), false)], ..Changes::default() };
+        assert_eq!(shown(&old).iter().map(|one| (one.commit.clone(), one.heading.is_none(), one.files.len())).collect::<Vec<_>>(), [(None, true, 1)], "a core that sends no commits: one list");
     }
 
     #[test]
@@ -428,7 +526,7 @@ mod by_hand {
         let asked: Rc<RefCell<Vec<String>>> = Rc::default();
         let into = asked.clone();
         let files = Files::new(move |act| {
-            if let Act::Diff(_, path) = act {
+            if let Act::Diff(_, path, _) = act {
                 into.borrow_mut().push(path)
             }
         });
@@ -445,18 +543,23 @@ mod by_hand {
         files.agents.replace(vec![("t1".into(), "Claude Code 1".into(), false)]);
         files.chosen.replace(Some("t1".into()));
         let change = |path: &str, added, removed, new| Change { path: path.into(), added: Some(added), removed: Some(removed), new };
-        files.take(Changes { terminal: "t1".into(), branch: String::new(), count: 3,
-                             files: vec![change("avatar/src/lines.rs", 18, 1, false), change("docs/agents-workspace-design.md", 212, 0, true), change("avatar/src/plan_view.rs", 19, 1, false)] }); // fmt: skip
-        files.toggle("avatar/src/lines.rs");
+        let group = |commit: &str, subject: &str, files: Vec<Change>| Group { commit: commit.into(), subject: subject.into(), count: files.len(), files };
+        let all = vec![change("avatar/src/lines.rs", 18, 1, false), change("docs/agents-workspace-design.md", 212, 0, true), change("avatar/src/plan_view.rs", 19, 1, false)];
+        files.take(Changes { terminal: "t1".into(), branch: String::new(), count: 3, files: all.clone(),
+                             commits: vec![group("", "", vec![all[1].clone()]), group(&"3d51e0d".repeat(6)[..40], "The plan's lines: where they run", vec![all[0].clone(), all[2].clone()]),
+                                           group(&"b37d910".repeat(6)[..40], "Room above lines in text boxes", vec![change("avatar/src/agent_card.rs", 4, 0, false)])] }); // fmt: skip
+        let first = Some("3d51e0d".repeat(6)[..40].to_string());
+        files.toggle(first.clone(), "avatar/src/lines.rs");
         assert_eq!(*asked.borrow(), ["avatar/src/lines.rs"]);
         let lines = ["@@ -40,6 +40,8 @@ pub fn corners(", "     let dx = to.0 - from.0;", "-    let climb = dx * 0.8;", "+    let climb = (column * 0.6 + dy.abs() * 0.45).min(dx * 0.8);", "+    // each row its own slope", "     points.push(at);"];
-        files.take_diff(Diff { terminal: "t1".into(), path: "avatar/src/lines.rs".into(), lines: lines.map(String::from).to_vec(), more: false });
+        files.take_diff(Diff { terminal: "t1".into(), path: "avatar/src/lines.rs".into(), lines: lines.map(String::from).to_vec(), more: false, commit: first.clone() });
         wait(400);
         if let Ok(folder) = std::env::var("PLAN_SHOTS") {
             save(&frame, &format!("{folder}/files-diff.png"));
         }
-        files.toggle("avatar/src/lines.rs");
+        files.toggle(first.clone(), "avatar/src/lines.rs");
         assert!(files.open.borrow().is_none(), "a second click folds it");
+        files.fold(&"b37d910".repeat(6)[..40]);
         window.destroy();
     }
 }

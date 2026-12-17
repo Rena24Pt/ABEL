@@ -514,14 +514,16 @@ class Desk:
         """What an agent changed since it was started, as git tells it; for a shell (an agent may have been typed into it), what is
         not committed in its folder. In the project's own folder the owner's changes are among them."""
         row = self.store.terminal(name)
-        files, count = self.trees.changed(row.folder, *self._since(row))
-        return {"type": "desk_files", "terminal": name, "branch": row.branch, "files": [asdict(one) for one in files], "count": count}
+        since = self._since(row)
+        files, count = self.trees.changed(row.folder, *since)
+        commits = [asdict(one) for one in self.trees.commits(row.folder, *since)]
+        return {"type": "desk_files", "terminal": name, "branch": row.branch, "files": [asdict(one) for one in files], "count": count, "commits": commits}
 
-    def desk_diff(self, name: str, path: str) -> dict[str, Any]:
-        """One file of desk_files' list, its lines as they changed."""
+    def desk_diff(self, name: str, path: str, commit: str | None = None) -> dict[str, Any]:
+        """One file of desk_files' list, its lines as they changed: in all, or in one of its commits ("": not committed yet)."""
         row = self.store.terminal(name)
-        lines, more = self.trees.diff(row.folder, *self._since(row), path)
-        return {"type": "desk_diff", "terminal": name, "path": path, "lines": lines, "more": more}
+        lines, more = self.trees.diff(row.folder, *self._since(row), path, commit)
+        return {"type": "desk_diff", "terminal": name, "path": path, "commit": commit, "lines": lines, "more": more}
 
     def _since(self, row: Any) -> tuple[str]:
         since = row.since if row.kind == "agent" else self.trees.ground(row.folder).commit

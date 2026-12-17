@@ -569,7 +569,7 @@ is. It works where `here` is true; else `bad_folder`. Only the compositor's list
 | `agent_start` | `project`, `agent`, `place` (`worktree` or `folder`), `prompt` (may be empty) | starts one; the answer is `desk` with `new`, its id |
 | `worktree_remove` | `terminal`, `sure` (false) | removes the folder of an agent that has ended, and its row; the branch stays. Never forced: `unsaved` when there is work in it. Without `sure`: `not_sure`, whose message says what stays and which ignored files go |
 | `desk_files` | `terminal` | answered with `desk_files`: for an agent, what differs from the commit it began at; for a shell, what is not committed in its folder (`branch` is then "") |
-| `desk_diff` | `terminal`, `path` | (since version 23) one file of that list, its lines as they changed: answered with `desk_diff`. `unknown` for a path the list does not hold, `private` for a file the denylist names (never shown), `not_text` |
+| `desk_diff` | `terminal`, `path`, `commit` (optional) | (since version 23) one file of that list, its lines as they changed: answered with `desk_diff`. `commit`: one of `commits`' (its own change), "" (what is not committed yet), or left out (all since it began). `unknown` for a path the list does not hold, `private` for a file the denylist names (never shown), `not_text` |
 | `compose_improve` | `terminal`, `n`, `text` | the local brain rewrites the text; `compose_text` with the same `n` comes when it is done, other answers may come before it. A new one ends the one before |
 | `compose_stop` | | ends that; no answer |
 | `compose_send` | `terminal`, `text`, `sure` (false), `helped` | puts the text into the agent's line and presses Enter: `compose_sent` |
@@ -585,7 +585,8 @@ is. It works where `here` is true; else `bad_folder`. Only the compositor's list
 ```
 
 `agents[].why` says why one cannot be started. `taken`: why the real folder cannot be used now. `missing`: instruction files git ignores, which a worktree will not
-have. `unsaved`: changes that are not committed, which it will not have either. `files` holds at most 300, `count` is the true number; `added` and `removed` are null for what is not text; a new file has its lines in `added` (since version 23). `desk_diff`'s
+have. `unsaved`: changes that are not committed, which it will not have either. `files` holds at most 300, `count` is the true number; `added` and `removed` are null for what is not text; a new file has its lines in `added` (since version 23). `commits` (since version 23): the same, one commit at a time,
+each `{"commit", "subject", "files", "count"}`, newest first, at most 30; what is not committed yet comes first with `commit` "", only when there is some. `desk_diff`'s
 `lines` are git's, without its head: hunks (`@@`), then lines that begin with `+`, `-` or a space; a new file's are all `+`. At most 3,000
 lines of at most 400 characters; `more` says that some were left out.
 

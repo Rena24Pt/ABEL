@@ -329,7 +329,7 @@ impl AppWindow {
                     match act {
                         files::Act::Look(id) => app.link.ask(&Ask::Files(id)),
                         files::Act::Folder(id) => app.ask(&Ask::Folder(id)),
-                        files::Act::Diff(id, path) => app.link.ask(&Ask::Diff(id, path)),
+                        files::Act::Diff(id, path, commit) => app.link.ask(&Ask::Diff(id, path, commit)),
                     }
                 }
             });
