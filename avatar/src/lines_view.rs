@@ -868,10 +868,8 @@ impl LinesView {
         let goal_words = if state.goal.is_empty() { "The goal".to_string() } else { state.goal.clone() };
         name(cr, &goal_words, (g.0, g.1 + 15.0 * k.clamp(0.6, 1.4) + 6.0), 150.0, 3, true, WHITE, &mut taken);
         for v in order {
-            let p = state.screen(state.place(v));
-            let colour = if state.stations[v].look.fill == Fill::Amber { mix(AMBER, WHITE, 0.25) } else if state.stations[v].look.fill == Fill::Ring { (0.72, 0.76, 0.82) } else { (0.93, 0.94, 0.96) };
             if k >= 0.75 || must(v) {
-                name(cr, &state.stations[v].name, (p.0, p.1 + r + 6.0), (GAP.0 - 14.0).min(GAP.0 * k + 20.0), 4, must(v), colour, &mut taken);
+                station_name(cr, state, v, must(v), &mut taken);
             }
         }
     }
@@ -931,7 +929,21 @@ impl LinesView {
             let _ = cr.fill();
             cr.restore().ok();
         }
+        // A train must not hide where it is: its station's name again, over it, at the very same place
+        // (a name that must be shown is drawn whatever is near, so `taken` changes nothing here).
+        let mut taken = Vec::new();
+        for v in (0..state.stations.len()).filter(|&v| state.stations[v].look.train.is_some()) {
+            station_name(cr, state, v, true, &mut taken);
+        }
     }
+}
+
+/// A station's name under it, in the colour of its state.
+fn station_name(cr: &cairo::Context, state: &State, v: usize, must: bool, taken: &mut Vec<(f64, f64, f64, f64)>) {
+    let (k, r) = (state.view.k, state.radius());
+    let p = state.screen(state.place(v));
+    let colour = if state.stations[v].look.fill == Fill::Amber { mix(AMBER, WHITE, 0.25) } else if state.stations[v].look.fill == Fill::Ring { (0.72, 0.76, 0.82) } else { (0.93, 0.94, 0.96) };
+    name(cr, &state.stations[v].name, (p.0, p.1 + r + 6.0), (GAP.0 - 14.0).min(GAP.0 * k + 20.0), 4, must, colour, taken);
 }
 
 fn less_motion() -> bool {
