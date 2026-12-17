@@ -6,7 +6,7 @@ use gtk::prelude::*;
 use gtk4 as gtk;
 
 /// Name and path, as an SVG has it.
-const PATHS: [(&str, &str); 58] = [
+const PATHS: [(&str, &str); 59] = [
     ("term", "M4 5h16v14H4z M7.5 9.5l3 2.5-3 2.5 M12.5 15h4"),
     ("teach", "M3 8l9-4 9 4-9 4z M7 10v5c3 2.5 7 2.5 10 0v-5 M21 8v5"),
     ("library", "M5 4v16 M9 4v16 M13 4l5 15.5"),
@@ -16,6 +16,7 @@ const PATHS: [(&str, &str); 58] = [
     ("log", "M5 6h14 M5 12h14 M5 18h9"),
     ("file", "M6 3h8l4 4v14H6z M14 3v4h4"),
     ("plus", "M12 5v14 M5 12h14"),
+    ("minus", "M5 12h14"),
     ("out", "M14 4h6v6 M20 4l-9 9 M18 14v6H4V6h6"),
     ("overlay", "M4 5h16v14H4z M13 13h5v4h-5z"),
     ("send", "M12 19V5 M6 11l6-6 6 6"),
@@ -125,5 +126,15 @@ mod tests {
         let core = include_str!("../../core/src/abel_core/pages.py");
         let names = core.split_once("\nICONS = (").and_then(|(_, rest)| rest.split_once(')')).map(|(names, _)| names).expect("ICONS");
         assert!(names.split(',').all(|name| known(name.trim().trim_matches('"'))), "{names}");
+    }
+
+    #[test]
+    fn the_window_draws_its_own_signs_not_letters() {
+        assert!(known("plus") && known("minus") && known("close"));
+        for (file, text) in [("map_view", include_str!("map_view.rs")), ("lines_view", include_str!("lines_view.rs")), ("page_view", include_str!("page_view.rs"))] {
+            for glyph in ["with_label(\"+\")", "with_label(\"−\")", "with_label(\"×\")"] {
+                assert!(!text.contains(glyph), "{file} still writes {glyph}");
+            }
+        }
     }
 }

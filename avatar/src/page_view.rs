@@ -489,8 +489,9 @@ fn field(field: &Field, group: &str, chars: i32, narrow: bool, tell: &Tell) -> g
     words.set_hexpand(true);
     words.set_valign(gtk::Align::Center);
     let name = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    if !field.label.trim().eq_ignore_ascii_case(group.trim()) {
-        name.append(&label(&field.label, "abel-row-text", chars / 2)); // a setting named like its group does not say the name twice
+    let named = !field.label.trim().eq_ignore_ascii_case(group.trim()); // a setting named like its group does not say the name twice
+    if named {
+        name.append(&label(&field.label, "abel-row-text", chars / 2));
     }
     for one in &field.badges {
         match one.as_str() {
@@ -516,7 +517,8 @@ fn field(field: &Field, group: &str, chars: i32, narrow: bool, tell: &Tell) -> g
     }
     words.append(&name);
     if !line.is_empty() {
-        words.append(&label(&line, "abel-row-note", chars * 6 / 10));
+        let note = label(&line, "abel-row-note", chars * 6 / 10);
+        if named { words.append(&note) } else { name.prepend(&note) } // with no name, its marks stand after the note, not on a line alone
     }
     head.append(&words);
     whole.append(&head);
@@ -623,6 +625,19 @@ fn field(field: &Field, group: &str, chars: i32, narrow: bool, tell: &Tell) -> g
             scale.set_hexpand(narrow);
             scale.set_valign(gtk::Align::Center);
             scale.set_focus_on_click(false);
+            // The wheel over a slider scrolls the page, as it does everywhere else on it: a setting is changed by a drag or the keys.
+            let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+            wheel.set_propagation_phase(gtk::PropagationPhase::Capture);
+            wheel.connect_scroll(|wheel, _, dy| {
+                let page = wheel.widget().and_then(|scale| scale.ancestor(gtk::ScrolledWindow::static_type())).and_downcast::<gtk::ScrolledWindow>();
+                if let Some(page) = page {
+                    let along = page.vadjustment();
+                    let by = if wheel.unit() == gtk::gdk::ScrollUnit::Wheel { along.page_size().powf(2.0 / 3.0) } else { 1.0 }; // as GTK scrolls a page
+                    along.set_value(along.value() + dy * by);
+                }
+                glib::Propagation::Stop
+            });
+            scale.add_controller(wheel);
             let at = field.value.as_f64().unwrap_or(min);
             scale.set_value(at);
             let shown = gtk::Label::new(Some(&if field.unset { "default".to_string() } else { pages::slider_text(field, at, &field.unit) }));
@@ -666,7 +681,8 @@ fn field(field: &Field, group: &str, chars: i32, narrow: bool, tell: &Tell) -> g
                 text.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
                 text.set_max_width_chars(34);
                 chip.append(&text);
-                let remove = gtk::Button::with_label("×");
+                let remove = gtk::Button::new();
+                remove.set_child(Some(&crate::icons::icon("close", 12)));
                 remove.set_focus_on_click(false);
                 remove.set_tooltip_text(Some("Remove"));
                 let (set, held, gone) = (set.clone(), held.clone(), chip.downgrade());
@@ -1375,4 +1391,73 @@ fn chosen_head(card: &Card, chars: i32, tell: &Tell) -> gtk::Box {
     }
     card.actions.iter().for_each(|action| line.append(&button(action, tell)));
     line
+}
+
+#[cfg(test)]
+mod by_hand {
+    use super::*;
+
+    fn children(widget: &gtk::Widget) -> Vec<gtk::Widget> {
+        let mut all = Vec::new();
+        let mut next = widget.first_child();
+        while let Some(one) = next {
+            next = one.next_sibling();
+            all.push(one);
+        }
+        all
+    }
+
+    fn wheels(widget: &gtk::Widget) -> usize {
+        let own = widget.observe_controllers().into_iter().filter_map(Result::ok).filter(|one| one.is::<gtk::EventControllerScroll>()).count();
+        own + children(widget).iter().filter(|child| !child.is::<gtk::Popover>()).map(wheels).sum::<usize>() // its open list scrolls itself
+    }
+
+    #[test]
+    #[ignore]
+    fn the_wheel_over_a_slider_scrolls_the_page_and_a_drop_down_never_takes_it() {
+        assert_eq!(std::env::var("GDK_BACKEND").as_deref(), Ok("broadway"), "never on the screen that is worked on");
+        gtk::init().unwrap();
+        // Item 57, settled by looking: GTK's drop-down has no scroll handler at all, so the wheel goes past it to the page.
+        assert_eq!(wheels(gtk::DropDown::from_strings(&["a", "b"]).upcast_ref()), 0);
+        let tell: Tell = Rc::new(|_| {});
+        let one = Field { id: "voice.rate".into(), label: "Rate".into(), kind: "number".into(), control: "slider".into(), min: Some(0.0), max: Some(10.0), step: Some(1.0), value: 5.into(), ..Field::default() };
+        let page = gtk::ScrolledWindow::new();
+        let whole = field(&one, "Voice", 60, false, &tell);
+        whole.set_size_request(-1, 3000);
+        page.set_child(Some(&whole));
+        let window = gtk::Window::builder().default_width(600).default_height(300).child(&page).build();
+        window.present();
+        let context = glib::MainContext::default();
+        for _ in 0..50 {
+            context.iteration(false);
+        }
+        let scale = {
+            fn find(widget: &gtk::Widget) -> Option<gtk::Scale> {
+                widget.downcast_ref::<gtk::Scale>().cloned().or_else(|| children(widget).iter().find_map(find))
+            }
+            find(whole.upcast_ref()).expect("a slider")
+        };
+        let ours = scale.observe_controllers().into_iter().filter_map(Result::ok).filter_map(|one| one.downcast::<gtk::EventControllerScroll>().ok())
+            .find(|one| one.propagation_phase() == gtk::PropagationPhase::Capture).expect("a wheel handler of our own, before the slider's");
+        let _: bool = ours.emit_by_name("scroll", &[&0.0f64, &1.0f64]);
+        assert_eq!(scale.value(), 5.0, "the setting is not changed by the wheel");
+        assert!(page.vadjustment().value() > 0.0, "the page moved instead");
+        window.destroy();
+    }
+
+    #[test]
+    #[ignore]
+    fn a_setting_named_like_its_group_keeps_its_shield_beside_its_words() {
+        assert_eq!(std::env::var("GDK_BACKEND").as_deref(), Ok("broadway"), "never on the screen that is worked on");
+        gtk::init().unwrap();
+        let tell: Tell = Rc::new(|_| {});
+        let one = Field { id: "voice.engine".into(), label: "Voice".into(), kind: "choice".into(), help: "How answers are said.".into(), badges: vec!["asks_first".into()], ..Field::default() };
+        let whole = field(&one, "Voice", 60, false, &tell);
+        let head = children(whole.upcast_ref())[0].clone();
+        let words = children(&head)[0].clone();
+        let lines = children(&words);
+        assert_eq!(lines.len(), 1, "one line: the note, then the shield");
+        let row = children(&lines[0]);
+        assert!(row.len() == 2 && row[0].downcast_ref::<gtk::Label>().is_some_and(|note| note.text().starts_with("How answers are said")), "{row:?}");
+    }
 }

@@ -362,7 +362,9 @@ impl LinesView {
         keys.set_valign(gtk::Align::End);
         keys.set_margin_end(10);
         keys.set_margin_bottom(10);
-        let (nearer, further, whole) = (gtk::Button::with_label("+"), gtk::Button::with_label("−"), gtk::Button::with_label("Show everything"));
+        let (nearer, further, whole) = (gtk::Button::new(), gtk::Button::new(), gtk::Button::with_label("Show everything"));
+        nearer.set_child(Some(&crate::icons::icon("plus", 14)));
+        further.set_child(Some(&crate::icons::icon("minus", 14)));
         nearer.set_tooltip_text(Some("Nearer"));
         further.set_tooltip_text(Some("Further away"));
         for key in [&nearer, &further, &whole] {

@@ -388,9 +388,10 @@ impl MapView {
         keys.set_valign(gtk::Align::End);
         keys.set_margin_end(14);
         keys.set_margin_bottom(12);
-        let nearer = gtk::Button::with_label("+");
+        let (nearer, further) = (gtk::Button::new(), gtk::Button::new());
+        nearer.set_child(Some(&crate::icons::icon("plus", 14)));
+        further.set_child(Some(&crate::icons::icon("minus", 14)));
         nearer.set_tooltip_text(Some("Nearer"));
-        let further = gtk::Button::with_label("−");
         further.set_tooltip_text(Some("Further away"));
         let whole = gtk::Button::from_icon_name("view-fullscreen-symbolic");
         whole.set_tooltip_text(Some("Show everything"));
