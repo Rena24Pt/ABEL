@@ -846,7 +846,15 @@ impl Chat {
         let teach_place = gtk::Box::new(gtk::Orientation::Vertical, 0);
         teach_place.set_vexpand(true);
         teach_place.set_visible(false);
-        sheet.append(&teach_place);
+        // Teach's width, told by a line of no height laid over it (a plain box says nothing when it is resized).
+        let teach_ruler = gtk::DrawingArea::new();
+        teach_ruler.set_can_target(false);
+        teach_ruler.set_valign(gtk::Align::Start);
+        let teach_frame = gtk::Overlay::new();
+        teach_frame.set_child(Some(&teach_place));
+        teach_frame.add_overlay(&teach_ruler);
+        teach_place.bind_property("visible", &teach_frame, "visible").sync_create().build();
+        sheet.append(&teach_frame);
         let map_place = gtk::Box::new(gtk::Orientation::Vertical, 0);
         map_place.set_vexpand(true);
         map_place.set_visible(false);
@@ -1208,6 +1216,19 @@ impl Chat {
             chat.connect_grip(grip, index);
         }
 
+        let weak = Rc::downgrade(&chat);
+        teach_ruler.connect_resize(move |_, width, _| {
+            let weak = weak.clone();
+            // After the layout pass: the page is rebuilt then, never in the middle of it.
+            glib::idle_add_local_once(move || {
+                if let Some(chat) = weak.upgrade() {
+                    let changed = chat.teach_view.borrow_mut().fit(width);
+                    if changed {
+                        chat.draw_teach();
+                    }
+                }
+            });
+        });
         chat.set_tag(Tag::NoSignal, "looking for ABEL's core…");
         chat.connect();
         chat
@@ -2140,6 +2161,7 @@ impl Chat {
             crate::teach::Act::FoldPlan => {
                 let mut view = self.teach_view.borrow_mut();
                 view.plan_folded = !view.plan_folded;
+                view.folded_for_room = false; // the owner's own choice from now on
             }
             crate::teach::Act::PlanMap => {
                 let mut view = self.teach_view.borrow_mut();

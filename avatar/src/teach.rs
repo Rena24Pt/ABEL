@@ -20,6 +20,9 @@ use crate::protocol::PageAction;
 pub const SIDEBAR: i32 = 248;
 pub const PLAN: i32 = 312;
 pub const COLUMN: i32 = 700;
+/// How wide Teach must be for a lesson and its plan side by side, the plan at its first width (measured on
+/// Broadway with the window's style: see `by_hand`). Narrower, the plan folds away by itself.
+pub const PLAN_ROOM: i32 = 1000;
 /// The widget name of the field over the sessions: a redraw puts the typing back into it.
 pub const FIND: &str = "abel-teach-find";
 /// Files of a course listed before "Show all".
@@ -355,6 +358,27 @@ pub struct View {
     pub filter: String,
     /// What is typed in the field over the sessions.
     pub find: String,
+    /// Teach is too narrow for the plan beside a lesson.
+    pub narrow: bool,
+    /// The plan was folded for that, not by the owner: it comes back when there is room.
+    pub folded_for_room: bool,
+}
+
+impl View {
+    /// Teach is this wide now (with the plan at its first width). True: the plan was folded or unfolded for it.
+    pub fn fit(&mut self, width: i32) -> bool {
+        let narrow = width < PLAN_ROOM + (PLAN_WIDTH.get() - PLAN).max(0); // a plan dragged wider needs more
+        let was = self.plan_folded;
+        if narrow && !self.narrow && !self.plan_folded {
+            self.plan_folded = true;
+            self.folded_for_room = true;
+        } else if !narrow && self.narrow && self.folded_for_room {
+            self.plan_folded = false;
+            self.folded_for_room = false;
+        }
+        self.narrow = narrow;
+        self.plan_folded != was
+    }
 }
 
 pub enum Act {
@@ -2092,6 +2116,25 @@ mod tests {
     }
 
     #[test]
+    fn the_plan_folds_itself_when_teach_is_narrow_and_comes_back_after() {
+        let mut view = View::default();
+        assert!(!view.fit(PLAN_ROOM) && !view.plan_folded, "room enough: nothing changes");
+        assert!(view.fit(PLAN_ROOM - 1) && view.plan_folded);
+        assert!(!view.fit(PLAN_ROOM - 50), "still narrow: no new build");
+        assert!(view.fit(PLAN_ROOM + 200) && !view.plan_folded, "wide again: the plan is back");
+        // Folded by the owner: it stays folded whatever the width does.
+        view.plan_folded = true;
+        view.fit(PLAN_ROOM - 1);
+        view.fit(PLAN_ROOM);
+        assert!(view.plan_folded);
+        // Unfolded by the owner while narrow: theirs, and kept when it widens.
+        view.fit(PLAN_ROOM - 1);
+        view.plan_folded = false;
+        view.fit(PLAN_ROOM);
+        assert!(!view.plan_folded);
+    }
+
+    #[test]
     fn the_plan_being_written_says_how_far_it_is() {
         let now = |stage: &str, what: &str, titles: &[&str], chars: u64| Progress { stage: stage.into(), what: what.into(), titles: titles.iter().map(|t| t.to_string()).collect(), chars, ..Default::default() };
         assert_eq!(so_far(&now("planning", "units", &["a", "b", "c"], 9000)), "3 units so far");
@@ -2128,5 +2171,67 @@ mod tests {
         assert_eq!((ws.courses[0].id, open.language.as_str(), open.files[0].id, open.draft), (3, "pt", 9, None));
         assert_eq!(size_words(open.files_count, open.chars), "1 file, 1.5 million characters");
         assert_eq!(one_line("  Pass the\n exam \t soon "), "Pass the exam soon");
+    }
+}
+
+#[cfg(test)]
+mod by_hand {
+    use super::*;
+
+    /// How narrow Teach can be in each of its states: the window's Teach page is about 830 px wide when
+    /// the window is 1100 (its left column takes the rest).
+    #[test]
+    #[ignore]
+    fn by_hand() {
+        assert_eq!(std::env::var("GDK_BACKEND").as_deref(), Ok("broadway"), "never on the screen that is worked on");
+        gtk::init().unwrap();
+        let css = gtk::CssProvider::new(); // the window's own style: its paddings count
+        css.load_from_string(&format!("@define-color abel_accent #45e0a0; {}{}{}{}{}", crate::chat::CSS, crate::page_view::CSS, CSS, crate::lesson::CSS, crate::desk_list::CSS));
+        gtk::style_context_add_provider_for_display(&gtk::gdk::Display::default().unwrap(), &css, 900);
+        let tell: Tell = Rc::new(|_| {});
+        let course: Course = serde_json::from_str(r#"{"id": 1, "title": "Algorithms", "goal": "Know the classic ones", "sessions": [{"id": 2, "kind": "lesson", "title": "Merge sort", "status": "Waiting for your answer", "when": "2026-12-16 16:48", "ended": false}],
+            "lesson": {"id": 2, "kind": "lesson", "awaiting": "answer", "step": "a", "phase": "check", "text": "You have two sorted halves. How many looks would you expect it to take?"},
+            "steps": [{"key": "a", "title": "Merge sort", "state": "teaching"}, {"key": "b", "title": "Quicksort with a long name for a step", "state": ""}]}"#).unwrap();
+        let line = CourseLine { id: 1, title: "Algorithms".into(), goal: "Know the classic ones".into(), steps: 10, files: 3 };
+        let mut overview = course.clone();
+        overview.lesson = None;
+        let cases = [
+            ("courses", Workspace { courses: vec![line.clone()], ..Workspace::default() }, View::default()),
+            ("overview", Workspace { courses: vec![line.clone()], open: Some(overview), ..Workspace::default() }, View::default()),
+            ("lesson", Workspace { courses: vec![line.clone()], open: Some(course.clone()), ..Workspace::default() }, View::default()),
+            ("lesson, plan folded", Workspace { courses: vec![line], open: Some(course), ..Workspace::default() }, View { plan_folded: true, ..View::default() }),
+        ];
+        let mut wide = Vec::new();
+        for (name, ws, view) in cases {
+            let root = build(&ws, &view, "", &tell);
+            let frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            frame.add_css_class("abel-outer");
+            frame.add_css_class("abel-app");
+            frame.append(&root);
+            let root = frame;
+            let (least, _, _, _) = root.measure(gtk::Orientation::Horizontal, -1);
+            println!("{name}: at least {least} px");
+            wide.push((name, least));
+        }
+        // With the plan beside a lesson, Teach is at least PLAN_ROOM wide; narrower, it is folded and all fits 820.
+        assert!(wide.iter().all(|(name, least)| *least <= if matches!(*name, "overview" | "lesson") { PLAN_ROOM } else { 820 }), "{wide:?}");
+        // As a narrow window shows it: the plan folded by itself.
+        let mut view = View::default();
+        assert!(view.fit(830) && view.plan_folded);
+        let ws = Workspace { courses: vec![CourseLine { id: 1, title: "Algorithms".into(), ..CourseLine::default() }], open: Some(serde_json::from_str(r#"{"id": 1, "title": "Algorithms", "goal": "Know the classic ones",
+            "lesson": {"id": 2, "kind": "lesson", "awaiting": "answer", "step": "a", "phase": "check", "text": "You have two sorted halves. How many looks would you expect it to take to make one sorted list of them?"},
+            "steps": [{"key": "a", "title": "Merge sort", "state": "teaching"}]}"#).unwrap()), ..Workspace::default() };
+        let frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        frame.add_css_class("abel-outer");
+        frame.add_css_class("abel-app");
+        frame.append(&build(&ws, &view, "", &tell));
+        let window = gtk::Window::builder().default_width(830).default_height(640).child(&frame).build();
+        window.present();
+        crate::plan_view::by_hand::wait(400);
+        assert!(frame.width() <= 830, "no sideways scrolling: {}", frame.width());
+        if let Ok(folder) = std::env::var("PLAN_SHOTS") {
+            crate::plan_view::by_hand::save(&frame, &format!("{folder}/teach-830.png"));
+        }
+        window.destroy();
     }
 }
