@@ -1564,9 +1564,31 @@ class IpcServer:
             hub.tell = None
             return
 
+        state = {"building": False, "again": False}
+        guard = threading.Lock()
+
+        def send_page() -> None:
+            while True:
+                try:
+                    link.send(pages.as_message("hub", pages.build(self.agent, self.files, self._home(), "hub")))
+                except Exception:  # noqa: BLE001, S110  (showing it is a convenience)
+                    pass
+                with guard:
+                    if not state["again"]:
+                        state["building"] = False
+                        return
+                    state["again"] = False  # it changed while this one was made: once more, so the last change is shown
+
         def tell() -> None:
-            if getattr(self, "_page_shown", "") == "hub":  # only while that page is the one she was last asked for
-                link.send(pages.as_message("hub", pages.build(self.agent, self.files, self._home(), "hub")))
+            # Called on the download's thread: the page is made on a thread of its own, so the download never waits for it.
+            if getattr(self, "_page_shown", "") != "hub":  # only while that page is the one she was last asked for
+                return
+            with guard:
+                if state["building"]:
+                    state["again"] = True
+                    return
+                state["building"] = True
+            threading.Thread(target=send_page, name="abel-hub-page", daemon=True).start()
 
         hub.tell = tell
 

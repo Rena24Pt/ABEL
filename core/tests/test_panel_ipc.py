@@ -525,3 +525,22 @@ def test_reading_with_a_deadline_does_not_change_the_writers_timeout() -> None:
     finally:
         a.close()
         b.close()
+
+
+def test_the_hub_page_is_built_beside_the_download_not_in_it(served, monkeypatch) -> None:
+    from abel_core import hub as hubs
+    from abel_core import pages
+
+    server, _, tmp_path = served
+    her = Client(tmp_path / "abel.sock")
+    monkeypatch.setattr(pages, "build", lambda *a, **k: time.sleep(0.5))  # a page that takes a while
+    monkeypatch.setattr(pages, "as_message", lambda name, page: {"type": "page", "page": name})
+    server._page_shown = "hub"
+    server._hub_tells(server._avatar)
+    began = time.monotonic()
+    hubs.for_agent(server.agent).tell()  # from the download's thread
+    assert time.monotonic() - began < 0.1, "the download must not wait for the page"
+    assert her.until("page")["page"] == "hub"
+    hubs.for_agent(server.agent).tell()
+    hubs.for_agent(server.agent).tell()  # both while a page is made: one more comes, with the last change
+    assert her.until("page")["page"] == "hub" and her.until("page")["page"] == "hub"

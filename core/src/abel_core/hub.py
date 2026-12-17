@@ -17,6 +17,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import threading
 import time
@@ -306,6 +307,16 @@ def room_for(folder: Path, size: int, already: int = 0) -> None:
         raise HubError(f"Not enough room: {size_text(free)} are free, and {size_text(KEEP_FREE_BYTES)} must stay free after the download.")
 
 
+def _hang_up(answer: Any) -> None:
+    """End the connection under a download's answer, so that a read waiting on it returns at once."""
+    sock = getattr(getattr(getattr(answer, "fp", None), "raw", None), "_sock", None)  # http.client's own socket
+    if sock is not None:
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+
 @dataclass
 class Hub:
     """What the hub's page shows, and the one download. ``ask`` fetches an address as JSON and
@@ -331,6 +342,7 @@ class Hub:
     _thread: threading.Thread | None = None
     _stop: threading.Event = field(default_factory=threading.Event)
     _lock: threading.Lock = field(default_factory=threading.Lock)
+    _answer: Any = None  # the download's open answer from the site, for a cancel to hang up
 
     # -- asking the site
 
@@ -497,6 +509,7 @@ class Hub:
         if not self.running():
             return False
         self._stop.set()
+        _hang_up(self._answer)  # a read waiting on a slow site ends now, not at its timeout
         return True
 
     def wait(self, seconds: float = 30) -> None:
@@ -571,6 +584,9 @@ class Hub:
                 raise HubError(f"The site refused the file ({exc.code}).") from None
             except OSError:
                 raise HubError("The site did not answer. What arrived is kept.") from None
+            self._answer = answer
+            if stop.is_set():
+                _hang_up(answer)
             with answer:
                 if have and answer.status != 206:
                     # The site sent the whole file again: start over.
@@ -584,7 +600,12 @@ class Hub:
                     while True:
                         if stop.is_set():
                             raise HubError("Stopped. What arrived is kept.")
-                        piece = answer.read1(NET_PIECE)
+                        try:
+                            piece = answer.read1(NET_PIECE)
+                        except (OSError, ValueError):
+                            piece = b""  # hung up by a cancel, or the site went: said below
+                        if stop.is_set():
+                            raise HubError("Stopped. What arrived is kept.")
                         if not piece:
                             break
                         have += len(piece)

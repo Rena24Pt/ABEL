@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -75,11 +76,15 @@ class Site(BaseHTTPRequestHandler):
                 self.send_response(206)
             else:
                 self.send_response(200)
-            cut = len(body) // 2 if Site.mode == "breaks" else len(body)
+            cut = len(body) // 2 if Site.mode in ("breaks", "trickle") else len(body)
             self.send_header("Content-Length", str(len(body) - start))
             self.end_headers()
             try:
                 self.wfile.write(body[start:cut])
+                if Site.mode == "trickle":  # the rest comes slowly, under any timeout
+                    self.wfile.flush()
+                    time.sleep(4)
+                    self.wfile.write(body[cut:])
             except OSError:
                 pass
         else:
@@ -289,6 +294,21 @@ def test_one_download_at_a_time_and_a_cancel_keeps_what_arrived(site: str, model
     gate.set()
     the.wait()
     assert the.progress.state == "cancelled" and the.installed() == [] and not the.cancel()
+
+
+def test_a_cancel_does_not_wait_for_a_slow_site(site: str, models: Path) -> None:
+    Site.mode = "trickle"
+    the = Hub(models, site=site)
+    repo, pack, _ = the.check("maker/Tiny-Basalt", "tiny-NVFP4.basalt")
+    the.start(repo, pack)
+    deadline = time.monotonic() + 5
+    while the.progress.done == 0 and time.monotonic() < deadline:
+        time.sleep(0.02)
+    time.sleep(0.1)  # now it waits for the rest
+    began = time.monotonic()
+    assert the.cancel()
+    the.wait(5)
+    assert time.monotonic() - began < 1.0 and the.progress.state == "cancelled"
 
 
 # --- the command and the page
