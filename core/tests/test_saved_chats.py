@@ -373,6 +373,8 @@ def test_a_new_conversation_after_a_folders_brain_goes_back_to_the_brain_before(
     assert agent.brain.name == "far"
     agent.new_conversation()
     assert agent.brain.name == "local" and agent.history == [] and agent.saved is None
+    agent.open_chat(chat.id)
+    assert "new conversation" in say(agent, "/chats new").lower() and agent.brain.name == "local", "a plain new chat goes back too"
     agent.new_conversation()
     assert agent.brain.name == "local"
     # A brain chosen by name stays: only the folder's own goes.

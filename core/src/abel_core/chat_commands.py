@@ -91,7 +91,7 @@ def _chats(agent: Agent, rest: str) -> str:
     action, arguments = words[0], words[1:]
     if action == "new" and len(arguments) <= 1:
         if not arguments:
-            agent.reset()
+            agent.new_conversation()  # as /reset: back from a folder's own brain
             return "A new conversation. It is not saved unless you say /save."
         folder = agent.new_chat_in(arguments[0])
         brain = f" It uses the brain {folder.brain}." if folder.brain else ""

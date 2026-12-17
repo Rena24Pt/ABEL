@@ -115,8 +115,9 @@ Since version 6. The window's pages are described by the core and drawn by the a
 - **Asking for a page changes nothing.** A block is `text`, `rows` or `fields`, with a `title`, a `text`, a
   `tone` (`""`, `"warn"`, `"dim"`), and:
   - `rows`: each a `text`, a `note`, a `tone` and `actions`. An action is `{label, run, sure}`: `run` is a
-    command line that the avatar sends as a `command`, exactly as if it had been typed, so it is handled, asked
-    about and logged like that command; `sure` asks the avatar to have the button pressed twice.
+    command line that the avatar sends as a `command`, so it is handled, asked about and logged like that
+    command typed. The commands a page keeps off the chat (the hub's, the direct chat's, the memory's) are sent
+    with `ask` and without `menus` (see "Numbered commands"); `sure` asks the avatar to have the button pressed twice.
   - `fields`: settings fields as in `settings`; a change is sent with `settings_set`.
   - `entry`: an optional action whose `run` ends in a space: a one-line input, sent as `run` + what was typed.
 - **How it is laid out and drawn (since version 10).** Presentation only: what a change may do is still decided

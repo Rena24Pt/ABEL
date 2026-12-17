@@ -248,6 +248,8 @@ def with_context(text: str, alias: str, size: int) -> tuple[str, int | None]:
         raise ConfigError(f"The model server has no model named {alias}." if not found else f"More than one model is named {alias}: edit the config file by hand.")
     n = found[0]
     old = listed[n].get("max-context")
+    if old is not None and (isinstance(old, bool) or not isinstance(old, int)):
+        raise ConfigError(f"{alias}'s max-context is not a whole number in the config file: change it there by hand.")
     plain, _opens, _closes, spans = _list(text)
     start, end = spans[n]
     keys = list(re.finditer(r'"max-context"\s*:\s*(-?\d+)', plain[start:end]))

@@ -115,6 +115,13 @@ def test_a_long_value_is_logged_cut_short() -> None:
     assert _logged_value("x" * 500) == "x" * 200 + "… (cut)"
 
 
+def test_a_rebuild_remembers_the_brain_before_a_folder_s_own(world) -> None:
+    w = world()
+    w.server.agent._before_folder = "local"
+    w.set("dont_ask.open_app", False)
+    assert w.builds == 2 and w.server.agent._before_folder == "local", "/reset still goes back after a change of settings"
+
+
 def test_a_change_that_widens_asks_and_yes_makes_it(world) -> None:
     w = world()
     seen = w.set("dont_ask.add_note", True, answer=True)

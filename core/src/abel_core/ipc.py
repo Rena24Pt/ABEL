@@ -549,6 +549,13 @@ class _IpcConfirmer:
         return approved
 
     def _wait(self, request_id: str) -> bool:
+        asking, self._link.asking = self._link.asking, None  # what is refused meanwhile is not the waiting command's answer
+        try:
+            return self._wait_for(request_id)
+        finally:
+            self._link.asking = asking
+
+    def _wait_for(self, request_id: str) -> bool:
         deadline = time.monotonic() + self._timeout_s
         while True:
             try:
@@ -1801,6 +1808,7 @@ class IpcServer:
         new.rest = old.rest  # the object the game watcher and the avatar's state follow
         # A saved chat that is open stays open: the same chat, the same folder.
         new.saved, new.chat_folder, new._folder_chat_failed = old.saved, old.chat_folder, old._folder_chat_failed
+        new._before_folder = getattr(old, "_before_folder", None) if carried else None  # /reset still goes back after a rebuild
         new._apart, new._noted, new._summary_tried, new.chat_stopped = old._apart, old._noted, old._summary_tried, old.chat_stopped
         if new.chats is None:
             new.chats = old.chats

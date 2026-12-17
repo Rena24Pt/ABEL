@@ -201,6 +201,8 @@ def test_a_models_context_is_changed_in_place_or_added() -> None:
     assert "a second one, with a // in a string below" in new
     with pytest.raises(ConfigError):
         cfg.with_context(TEXT, "third", 65536)
+    with pytest.raises(ConfigError):  # a number the server may not take is left for the owner's own hand
+        cfg.with_context('{"models": [{"model": "a", "alias": "q", "max-context": 8192.0}]}', "q", 65536)
     for bad in (0, 1000, 10_000_000, True):
         with pytest.raises(ConfigError):
             cfg.with_context(TEXT, "first", bad)

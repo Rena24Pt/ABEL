@@ -88,6 +88,19 @@ def test_a_refused_change_says_which_setting_it_was(world) -> None:  # noqa: F81
     assert w.her.until("assistant_message")
 
 
+def test_while_a_page_s_command_waits_on_its_card_other_refusals_carry_no_number(world) -> None:  # noqa: F811
+    w = world()
+    w.her.send({"type": "teach_new", "title": "Algorithms", "goal": "Pass", "language": "en", "paths": [], "plan": False})
+    course = w.her.until("teach")["open"]
+    w.her.send({"type": "command", "text": f"/course delete {course['id']}", "ask": 5})
+    card = w.her.until("confirm_request")
+    w.her.send({"type": "command", "text": "/help"})  # typed meanwhile
+    refused = w.her.until("error")
+    assert refused["code"] == "waiting_for_confirmation" and "ask" not in refused, "the page's number is for its own answer only"
+    w.her.send({"type": "confirm_response", "id": card["id"], "approved": False})
+    assert w.her.until("command_result")["ask"] == 5
+
+
 # --- the teaching workspace ----------------------------------------------------------------------------
 
 
