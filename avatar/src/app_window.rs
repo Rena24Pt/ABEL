@@ -1502,6 +1502,7 @@ impl AppWindow {
                     card.failed(AWAY);
                 }
                 self.composer.away();
+                self.files.away(AWAY);
                 self.note(AWAY, false);
             }
             desk_link::Told::Message(Message::Desk(now)) => return self.take(now),

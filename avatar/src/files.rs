@@ -262,6 +262,23 @@ impl Files {
         self.draw();
     }
 
+    /// The core went: an answer still waited for will not come. What was already shown stays.
+    pub fn away(&self, why: &str) {
+        let list = matches!(*self.told.borrow(), Told::Looking);
+        if list {
+            self.told.replace(Told::Problem(why.to_string()));
+        }
+        let mut open = self.open.borrow_mut();
+        let file = matches!(open.as_ref(), Some((_, _, Opened::Looking)));
+        if let Some((_, _, lines)) = open.as_mut().filter(|_| file) {
+            *lines = Opened::Problem(why.to_string());
+        }
+        drop(open);
+        if list || file {
+            self.draw();
+        }
+    }
+
     pub fn failed(&self, why: &str) {
         self.told.replace(Told::Problem(why.to_string()));
         self.draw();
@@ -519,6 +536,24 @@ mod by_hand {
     use super::*;
     use crate::desk::Group;
     use crate::plan_view::by_hand::{save, wait};
+
+    #[test]
+    #[ignore]
+    fn looking_ends_when_the_core_is_away() {
+        assert_eq!(std::env::var("GDK_BACKEND").as_deref(), Ok("broadway"), "never on the screen that is worked on");
+        gtk::init().unwrap();
+        let files = Files::new(|_| {});
+        files.look("t1");
+        files.toggle(None, "a.rs");
+        assert!(matches!(*files.told.borrow(), Told::Looking) && matches!(files.open.borrow().as_ref(), Some((_, _, Opened::Looking))));
+        files.away("ABEL's core is away.");
+        assert!(matches!(&*files.told.borrow(), Told::Problem(why) if why.contains("away")));
+        assert!(matches!(files.open.borrow().as_ref(), Some((_, _, Opened::Problem(_)))));
+        // What was already shown stays: only a wait that cannot end is ended.
+        files.take(Changes { terminal: "t1".into(), ..Changes::default() });
+        files.away("ABEL's core is away.");
+        assert!(matches!(*files.told.borrow(), Told::Changes(_)));
+    }
 
     #[test]
     #[ignore]
