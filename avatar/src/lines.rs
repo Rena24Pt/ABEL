@@ -311,7 +311,9 @@ pub fn corners(a: (f64, f64), b: (f64, f64), early: bool, column: f64) -> Vec<(f
         return vec![a, b];
     }
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-    let climb = dy.abs().min(dx * 0.8);
+    // The diagonal's run grows more slowly than its climb, so each row has its own slope: lines into one station from one side
+    // fan in, never lie on each other.
+    let climb = (column * 0.6 + dy.abs() * 0.45).min(dx * 0.8);
     let lead = if early { (column * 0.22).min((dx - climb) / 2.0) } else { (column * 0.07).max(dx - climb - column * 0.22) };
     vec![a, (a.0 + lead, a.1), (a.0 + lead + climb, b.1), b]
 }
@@ -342,6 +344,21 @@ mod tests {
 
     fn row(laid: &Laid, n: usize) -> i32 {
         laid.stations[n].1
+    }
+
+    #[test]
+    fn two_lines_into_one_station_from_one_side_never_lie_on_each_other() {
+        let slope = |path: Vec<(f64, f64)>| {
+            let last = path.windows(2).filter(|p| (p[1].1 - p[0].1).abs() > 0.5).last().unwrap().to_vec();
+            (last[1].1 - last[0].1) / (last[1].0 - last[0].0)
+        };
+        for early in [false, true] {
+            let at = (5.0 * 118.0, 0.0);
+            let slopes: Vec<f64> = (1..=4).map(|rows| slope(corners((0.0, f64::from(rows) * 86.0), at, early, 118.0))).collect();
+            for (n, a) in slopes.iter().enumerate() {
+                assert!(slopes[n + 1..].iter().all(|b| (a - b).abs() > 0.1), "early {early}: {slopes:?}");
+            }
+        }
     }
 
     #[test]

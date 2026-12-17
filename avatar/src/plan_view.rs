@@ -21,6 +21,8 @@ use crate::sheet::label;
 pub const NARROW: i32 = 760;
 /// The chosen objective's place beside the lines.
 const PANEL: i32 = 380;
+/// Under this the chosen objective goes under the lines, not beside them: the map keeps at least 560 px.
+const SIDE: i32 = PANEL + 580;
 const KINDS: [&str; 5] = ["build", "fix", "review", "research", "write"];
 
 pub const CSS: &str = "
@@ -550,6 +552,10 @@ impl PlanView {
         if top.parent().as_ref() != Some(self.body.upcast_ref()) || self.editor.borrow().is_some() || !self.lines_shown() {
             return false;
         }
+        let under = self.lines.root.parent().and_downcast::<gtk::Box>().is_some_and(|both| both.orientation() == gtk::Orientation::Vertical);
+        if under != (self.width.get() < SIDE) {
+            return false; // the chosen one moves beside the lines or under them: drawn whole
+        }
         while let Some(child) = top.first_child() {
             top.remove(&child);
         }
@@ -737,7 +743,13 @@ impl PlanView {
             both.append(&self.lines.root);
             let one = gtk::ScrolledWindow::new();
             one.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-            one.set_size_request(PANEL, -1);
+            if self.width.get() < SIDE {
+                both.set_orientation(gtk::Orientation::Vertical);
+                one.set_propagate_natural_height(true);
+                one.set_max_content_height(240);
+            } else {
+                one.set_size_request(PANEL, -1);
+            }
             one.set_child(Some(&self.objective(project, plan)));
             both.append(&one);
             self.body.append(&both);
@@ -1515,6 +1527,12 @@ pub(crate) mod by_hand {
         for width in [1640, 1500, 1000, 760] {
             picture(&format!("lines-{width}"), width);
         }
+        let side = |width: i32| {
+            picture(&format!("lines-{width}"), width);
+            view.lines.root.parent().and_downcast::<gtk::Box>().map(|both| both.orientation())
+        };
+        assert_eq!(side(1000), Some(gtk::Orientation::Horizontal), "room enough: beside it");
+        assert_eq!(side(900), Some(gtk::Orientation::Vertical), "less: the chosen one under the lines, the map keeps its width");
         picture("lines-620", 620);
         assert!(view.lines.root.parent().is_none(), "under 760 only the list");
         assert!(button(&root, "All objectives").is_some() || button(&root, "Find names in DNS and TLS").is_some());
