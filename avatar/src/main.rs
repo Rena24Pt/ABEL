@@ -434,7 +434,7 @@ impl Abel {
             settings.set_gtk_enable_animations(self.system_moves && !less);
         }
         self.orb.set_still(less || !self.system_moves);
-        self.chat.set_less_motion(less);
+        self.chat.set_less_motion(less, !self.system_moves);
     }
 
     fn told(self: &Rc<Self>, what: chat::Body) {

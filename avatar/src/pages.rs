@@ -112,10 +112,11 @@ impl Tab {
         }
     }
 
-    /// The tab beside this one (Ctrl+Tab, and back with Shift), going round at the ends.
-    pub fn next(self, back: bool) -> Tab {
+    /// The next listed tab beside this one (Ctrl+Tab, and back with Shift), going round at the ends.
+    pub fn next(self, back: bool, listed: impl Fn(Tab) -> bool) -> Tab {
         let at = Tab::ALL.iter().position(|tab| *tab == self).unwrap_or(0);
-        Tab::ALL[(at + if back { Tab::ALL.len() - 1 } else { 1 }) % Tab::ALL.len()]
+        let n = Tab::ALL.len();
+        (1..n).map(|step| Tab::ALL[(at + if back { n - step } else { step }) % n]).find(|&tab| listed(tab)).unwrap_or(self)
     }
 
     /// Pages that have a filter line at the top.
@@ -256,10 +257,15 @@ pub fn change(field: &Field, input: &str) -> Option<Value> {
 
 /// The avatar's own row on the behaviour page: which corner she is in (decided here, not in the
 /// core). Its button is her own command, which the chat box already knows.
-pub fn own_behaviour(corner_left: bool, less_motion: bool) -> Vec<Row> {
+pub fn own_behaviour(corner_left: bool, less_motion: bool, desktop_still: bool) -> Vec<Row> {
     let other = |label: &str, left: bool| Action { label: label.to_string(), run: "/corner".to_string(), on: corner_left == left, ..Default::default() };
     let motion = |label: &str, less: bool| Action { label: label.to_string(), run: "/motion".to_string(), on: less_motion == less, ..Default::default() };
-    let moving = Row { text: "Motion".to_string(), note: "Less: no fades, a still figure, no pulses".to_string(), actions: vec![motion("Full", false), motion("Less", true)], ..Default::default() };
+    let moving = if desktop_still {
+        // The choice would change nothing: say why instead of showing "Full".
+        Row { text: "Motion".to_string(), note: "Less: your desktop has its animations turned off".to_string(), ..Default::default() }
+    } else {
+        Row { text: "Motion".to_string(), note: "Less: no fades, a still figure, no pulses".to_string(), actions: vec![motion("Full", false), motion("Less", true)], ..Default::default() }
+    };
     vec![moving, Row { text: "Her corner".to_string(), note: "Where she appears".to_string(), actions: vec![other("Top left", true), other("Top right", false)], ..Default::default() }]
 }
 
@@ -711,12 +717,17 @@ mod tests {
     fn the_number_keys_and_tab_reach_every_tab() {
         assert_eq!((Section::from_key(1), Section::from_key(2), Section::from_key(6), Section::from_key(0), Section::from_key(7)), (Some(Section::Chat), Some(Section::Teach), Some(Section::Activity), None, None));
         assert_eq!((Section::of(Tab::Courses), Section::Teach.tabs().len(), Section::of(Tab::Memory)), (Section::Teach, 1, Section::Library));
-        assert_eq!((Tab::Chat.next(false), Tab::About.next(false), Tab::Chat.next(true), Tab::Chats.next(true)), (Tab::Plan, Tab::Chat, Tab::About, Tab::Done));
+        let all = |_: Tab| true;
+        assert_eq!((Tab::Chat.next(false, all), Tab::About.next(false, all), Tab::Chat.next(true, all), Tab::Chats.next(true, all)), (Tab::Plan, Tab::Chat, Tab::About, Tab::Done));
         let mut tab = Tab::Chat;
         for _ in 0..Tab::ALL.len() {
-            tab = tab.next(false);
+            tab = tab.next(false, all);
         }
         assert_eq!(tab, Tab::Chat);
+        // A tab that is not listed (the Workspace with no windows on the agents' screen) is gone past.
+        let listed = |tab: Tab| tab != Tab::Workspace;
+        assert_eq!((Tab::Files.next(false, listed), Tab::Done.next(true, listed)), (Tab::Done, Tab::Files));
+        assert_eq!(Tab::Workspace.next(false, |_| false), Tab::Workspace, "nothing listed: it stays");
     }
 
     #[test]
@@ -789,11 +800,14 @@ mod tests {
 
     #[test]
     fn her_own_behaviour_row_offers_the_other_corner() {
-        let right = own_behaviour(false, false)[1..].to_vec();
-        assert_eq!((own_behaviour(false, false)[0].actions[0].on, own_behaviour(false, true)[0].actions[0].on), (true, false));
-        assert!(own_behaviour(true, true)[0].actions[0].run == "/motion");
+        let right = own_behaviour(false, false, false)[1..].to_vec();
+        assert_eq!((own_behaviour(false, false, false)[0].actions[0].on, own_behaviour(false, true, false)[0].actions[0].on), (true, false));
+        assert!(own_behaviour(true, true, false)[0].actions[0].run == "/motion");
         let corner = |rows: Vec<Row>| rows[1].actions.iter().find(|one| one.on).map(|one| (one.label.clone(), one.run.clone()));
-        assert_eq!((right.len(), corner(own_behaviour(false, false)), corner(own_behaviour(true, false))), (1, Some(("Top right".into(), "/corner".into())), Some(("Top left".into(), "/corner".into()))));
+        assert_eq!((right.len(), corner(own_behaviour(false, false, false)), corner(own_behaviour(true, false, false))), (1, Some(("Top right".into(), "/corner".into())), Some(("Top left".into(), "/corner".into()))));
+        // The desktop's animations off: she moves less whatever was chosen, and the row says so instead of "Full".
+        let still = &own_behaviour(false, false, true)[0];
+        assert!(still.actions.is_empty() && still.note.contains("desktop"));
     }
 
     #[test]

@@ -414,6 +414,8 @@ pub struct Chat {
     /// Which corner she is in (for the behaviour page), and whether her overlay wants the readouts.
     corner_left: Cell<bool>,
     less_motion: Cell<bool>,
+    /// The desktop's own animations are off: she moves less whatever is chosen.
+    desktop_still: Cell<bool>,
     /// Windows on the agents' screen: the Workspace tab is listed only while there are some.
     workspace: Cell<usize>,
     overlay_watches: Cell<bool>,
@@ -996,6 +998,7 @@ impl Chat {
             page_blocks: RefCell::new(Vec::new()),
             corner_left: Cell::new(false),
             less_motion: Cell::new(false),
+            desktop_still: Cell::new(false),
             workspace: Cell::new(0),
             overlay_watches: Cell::new(false),
             metering: Cell::new(false),
@@ -1234,8 +1237,10 @@ impl Chat {
             // The pages: Ctrl+1 ... Ctrl+6, and Ctrl+Tab to the next one (with Shift, back).
             let tab = match key {
                 _ if !self.app.get().focused => None,
-                gdk::Key::Tab => Some(self.tab.get().next(false)),
-                gdk::Key::ISO_Left_Tab => Some(self.tab.get().next(true)),
+                gdk::Key::Tab | gdk::Key::ISO_Left_Tab => {
+                    let listed = |tab: Tab| tab != Tab::Workspace || self.workspace.get() > 0; // as the tabs over the page say
+                    Some(self.tab.get().next(key == gdk::Key::ISO_Left_Tab, listed))
+                }
                 _ => key.to_unicode().and_then(|c| c.to_digit(10)).and_then(pages::Section::from_key).map(|section| section.tabs()[0]),
             };
             if let Some(tab) = tab {
@@ -1512,13 +1517,14 @@ impl Chat {
         self.pending.borrow().is_some()
     }
 
-    /// Whether less motion is asked for, for the behaviour page.
+    /// Whether she moves less: asked for, or the desktop's animations are off.
     pub fn less_motion(&self) -> bool {
-        self.less_motion.get()
+        self.less_motion.get() || self.desktop_still.get()
     }
 
-    pub fn set_less_motion(&self, less: bool) {
+    pub fn set_less_motion(&self, less: bool, desktop_still: bool) {
         self.less_motion.set(less);
+        self.desktop_still.set(desktop_still);
         self.refresh_page();
     }
 
@@ -1682,7 +1688,7 @@ impl Chat {
         if !pages::accepts(self.tab.get(), self.app.get().open, page) {
             return;
         }
-        let own = if self.tab.get() == Tab::Behaviour { pages::own_behaviour(self.corner_left.get(), self.less_motion.get()) } else { Vec::new() };
+        let own = if self.tab.get() == Tab::Behaviour { pages::own_behaviour(self.corner_left.get(), self.less_motion.get(), self.desktop_still.get()) } else { Vec::new() };
         let weak = self.me.borrow().clone();
         let tell: page_view::Tell = Rc::new(move |act| {
             if let Some(chat) = weak.upgrade() {
