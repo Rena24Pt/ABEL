@@ -75,6 +75,8 @@ pub struct Terminal {
     pub since: i64,
     /// It tells what it is doing.
     pub reports: bool,
+    /// The objective of the plan it is on.
+    pub objective: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
@@ -85,6 +87,17 @@ pub struct Project {
     pub folder: String,
     pub there: bool,
     pub terminals: Vec<Terminal>,
+    /// None: it has no plan.
+    pub plan: Option<PlanLine>,
+}
+
+/// What the list knows of a project's plan: when it changed, and how far it is.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct PlanLine {
+    pub stamp: i64,
+    pub done: i64,
+    pub of: i64,
 }
 
 /// A terminal of the owner's in another window.
@@ -172,6 +185,10 @@ pub enum Message {
     /// Her answer to question `n`.
     ComposeText { n: u32, #[serde(default)] text: String, #[serde(default)] problem: String },
     Windows { windows: Vec<Other> },
+    Oplan(crate::plan::Plan),
+    Handoff(crate::plan::Handoff),
+    /// `sent` false: the text stands in the agent's line.
+    Handed { project: i64, key: String, terminal: String, #[serde(default)] sent: bool, #[serde(default)] why: String },
     Error {
         #[serde(default)]
         code: String,
@@ -179,6 +196,8 @@ pub enum Message {
         message: String,
         #[serde(default)]
         terminal: Option<String>,
+        #[serde(default)]
+        project: Option<i64>,
     },
 }
 
@@ -213,6 +232,19 @@ pub enum Ask {
     WindowsGet,
     WindowGo(String),
     WindowHere(String),
+    PlanGet(i64),
+    PlanGoal { project: i64, revision: i64, goal: String },
+    PlanClear { project: i64, revision: i64 },
+    ObjectiveSave { project: i64, revision: i64, objective: crate::plan::Edit },
+    ObjectiveDrop { project: i64, revision: i64, key: String },
+    /// A status word of `plan::Status::word`; blocked and cancelled need the note.
+    ObjectiveStatus { project: i64, key: String, status: &'static str, note: String },
+    PlanDraft { project: i64, goal: String, notes: String },
+    PlanDraftStop(i64),
+    PlanAccept { project: i64, revision: i64 },
+    HandoffCard { project: i64, key: String },
+    /// `terminal`: a running agent's; else a new `agent`.
+    HandoffStart { project: i64, key: String, revision: i64, text: String, agent: String, own_branch: bool, start: String, terminal: String, sure: bool },
 }
 
 pub fn line(ask: &Ask) -> String {
@@ -239,6 +271,18 @@ pub fn line(ask: &Ask) -> String {
         Ask::WindowsGet => json!({ "type": "windows_get" }),
         Ask::WindowHere(window) => json!({ "type": "window_here", "window": window }),
         Ask::WindowGo(window) => json!({ "type": "window_go", "window": window }),
+        Ask::PlanGet(project) => json!({ "type": "plan_get", "project": project }),
+        Ask::PlanGoal { project, revision, goal } => json!({ "type": "plan_goal", "project": project, "revision": revision, "goal": goal }),
+        Ask::PlanClear { project, revision } => json!({ "type": "plan_clear", "project": project, "revision": revision }),
+        Ask::ObjectiveSave { project, revision, objective } => json!({ "type": "objective_save", "project": project, "revision": revision, "objective": objective }),
+        Ask::ObjectiveDrop { project, revision, key } => json!({ "type": "objective_drop", "project": project, "revision": revision, "key": key }),
+        Ask::ObjectiveStatus { project, key, status, note } => json!({ "type": "objective_status", "project": project, "key": key, "status": status, "note": note }),
+        Ask::PlanDraft { project, goal, notes } => json!({ "type": "plan_draft", "project": project, "goal": goal, "notes": notes }),
+        Ask::PlanDraftStop(project) => json!({ "type": "plan_draft_stop", "project": project }),
+        Ask::PlanAccept { project, revision } => json!({ "type": "plan_accept", "project": project, "revision": revision }),
+        Ask::HandoffCard { project, key } => json!({ "type": "handoff_card", "project": project, "key": key }),
+        Ask::HandoffStart { project, key, revision, text, agent, own_branch, start, terminal, sure } => json!({ "type": "handoff_start", "project": project, "key": key,
+            "revision": revision, "text": text, "agent": agent, "place": if *own_branch { "worktree" } else { "folder" }, "start": start, "terminal": terminal, "sure": sure }),
     }
     .to_string()
 }
@@ -370,7 +414,7 @@ mod tests {
 
     fn desk() -> Desk {
         Desk { away: false, new: None, projects: vec![
-            Project { id: 1, name: "lab".into(), folder: "/srv/lab".into(), there: true, terminals: vec![terminal("t1", State::Prompt), terminal("t2", State::Running), terminal("t3", State::Ended)] },
+            Project { id: 1, name: "lab".into(), folder: "/srv/lab".into(), there: true, terminals: vec![terminal("t1", State::Prompt), terminal("t2", State::Running), terminal("t3", State::Ended)], plan: None },
             Project { id: 2, name: "gone".into(), there: false, ..Default::default() },
             Project { id: 3, name: "web".into(), there: true, terminals: vec![terminal("t9", State::Ended)], ..Default::default() }] }
     }
@@ -389,7 +433,10 @@ mod tests {
         assert_eq!(parse(r#"{"type":"windows","windows":[{"id":"0x1","name":"lab","program":"htop","workspace":"3","here":true}]}"#),
                    Some(Message::Windows { windows: vec![Other { id: "0x1".into(), name: "lab".into(), program: "htop".into(), workspace: "3".into(), here: true }] }));
         assert_eq!(parse(r#"{"type":"error","code":"still_running","message":"sleep still runs in it.","terminal":"t7"}"#),
-                   Some(Message::Error { code: "still_running".into(), message: "sleep still runs in it.".into(), terminal: Some("t7".into()) }));
+                   Some(Message::Error { code: "still_running".into(), message: "sleep still runs in it.".into(), terminal: Some("t7".into()), project: None }));
+        let planned = parse(r#"{"type":"desk","projects":[{"id":1,"plan":{"stamp":11,"done":2,"of":8},"terminals":[{"id":"t7","objective":"O3"}]},{"id":2,"plan":null}]}"#);
+        let Some(Message::Desk(planned)) = planned else { panic!("{planned:?}") };
+        assert_eq!((planned.projects[0].plan, planned.projects[1].plan, planned.terminal("t7").unwrap().objective.as_str()), (Some(PlanLine { stamp: 11, done: 2, of: 8 }), None, "O3"));
     }
 
     #[test]
@@ -437,6 +484,17 @@ mod tests {
             (Ask::AgentStart { project: 2, agent: "codex".into(), own_branch: true, prompt: "a\nb".into() }, r#"{"type":"agent_start","project":2,"agent":"codex","place":"worktree","prompt":"a\nb"}"#),
             (Ask::WindowsGet, r#"{"type":"windows_get"}"#), (Ask::WindowGo("0x1".into()), r#"{"type":"window_go","window":"0x1"}"#),
             (Ask::WindowHere("0x1".into()), r#"{"type":"window_here","window":"0x1"}"#),
+            (Ask::PlanGet(1), r#"{"type":"plan_get","project":1}"#), (Ask::PlanClear { project: 1, revision: 4 }, r#"{"type":"plan_clear","project":1,"revision":4}"#),
+            (Ask::PlanGoal { project: 1, revision: 4, goal: "g".into() }, r#"{"type":"plan_goal","project":1,"revision":4,"goal":"g"}"#),
+            (Ask::ObjectiveSave { project: 1, revision: 4, objective: crate::plan::Edit { title: "t".into(), done_when: vec!["c".into()], kind: "build".into(), ..Default::default() } },
+             r#"{"type":"objective_save","project":1,"revision":4,"objective":{"key":"","title":"t","goal":"","done_when":["c"],"needs":[],"parent":"","kind":"build","agent":""}}"#),
+            (Ask::ObjectiveDrop { project: 1, revision: 4, key: "O2".into() }, r#"{"type":"objective_drop","project":1,"revision":4,"key":"O2"}"#),
+            (Ask::ObjectiveStatus { project: 1, key: "O2".into(), status: "blocked", note: "n".into() }, r#"{"type":"objective_status","project":1,"key":"O2","status":"blocked","note":"n"}"#),
+            (Ask::PlanDraft { project: 1, goal: "g".into(), notes: "".into() }, r#"{"type":"plan_draft","project":1,"goal":"g","notes":""}"#),
+            (Ask::PlanDraftStop(1), r#"{"type":"plan_draft_stop","project":1}"#), (Ask::PlanAccept { project: 1, revision: 0 }, r#"{"type":"plan_accept","project":1,"revision":0}"#),
+            (Ask::HandoffCard { project: 1, key: "O2".into() }, r#"{"type":"handoff_card","project":1,"key":"O2"}"#),
+            (Ask::HandoffStart { project: 1, key: "O2".into(), revision: 4, text: "b".into(), agent: "codex".into(), own_branch: true, start: "".into(), terminal: "".into(), sure: false },
+             r#"{"type":"handoff_start","project":1,"key":"O2","revision":4,"text":"b","agent":"codex","place":"worktree","start":"","terminal":"","sure":false}"#),
         ] {
             let same = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
             assert_eq!(same(&line(&ask)), same(wanted));

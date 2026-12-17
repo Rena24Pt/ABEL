@@ -42,6 +42,7 @@ mod pages;
 mod palette;
 mod panel;
 mod picker;
+mod plan;
 mod points;
 mod protocol;
 mod rings;

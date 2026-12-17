@@ -1,0 +1,442 @@
+//! A project's plan as the window knows it: what the core says (docs/ipc-protocol.md, "A project's plan"), what each
+//! objective shows (a mark, its words, the one next button and the rest in a menu), and the order of the rows. No
+//! window code in it, so all of it is unit tested.
+
+use std::collections::{HashMap, HashSet};
+
+use serde::{Deserialize, Serialize};
+
+use crate::desk::{Desk, Offered, State};
+
+#[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Status {
+    Pending,
+    InProgress,
+    Done,
+    Blocked,
+    Cancelled,
+    /// A word this window does not know: shown as not begun, with no button.
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+impl Status {
+    pub fn word(self) -> &'static str {
+        match self {
+            Status::Pending | Status::Unknown => "pending",
+            Status::InProgress => "in-progress",
+            Status::Done => "done",
+            Status::Blocked => "blocked",
+            Status::Cancelled => "cancelled",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct Objective {
+    pub key: String,
+    pub title: String,
+    pub goal: String,
+    pub done_when: Vec<String>,
+    pub needs: Vec<String>,
+    pub parent: String,
+    pub kind: String,
+    pub agent: String,
+    pub status: Status,
+    pub note: String,
+    pub terminal: String,
+    pub branch: String,
+    /// It has no parts: it can be handed over.
+    pub leaf: bool,
+    /// What it needs that is not done.
+    pub waits: Vec<String>,
+    /// Edited since it was handed over.
+    pub changed: bool,
+    /// Its terminal is still on the list.
+    pub there: bool,
+}
+
+/// What the window sends to save one: `key` empty for a new one.
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+pub struct Edit {
+    pub key: String,
+    pub title: String,
+    pub goal: String,
+    pub done_when: Vec<String>,
+    pub needs: Vec<String>,
+    pub parent: String,
+    pub kind: String,
+    pub agent: String,
+}
+
+impl Edit {
+    pub fn of(o: &Objective) -> Edit {
+        Edit { key: o.key.clone(), title: o.title.clone(), goal: o.goal.clone(), done_when: o.done_when.clone(), needs: o.needs.clone(),
+               parent: o.parent.clone(), kind: o.kind.clone(), agent: o.agent.clone() } // fmt: skip
+    }
+}
+
+/// A proposal of the brain's, while it is written and once it came.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct Draft {
+    pub goal: String,
+    pub working: bool,
+    pub titles: Vec<String>,
+    pub objectives: Vec<Objective>,
+    pub problem: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct Plan {
+    pub project: i64,
+    pub goal: String,
+    pub revision: i64,
+    pub stamp: i64,
+    pub objectives: Vec<Objective>,
+    pub draft: Option<Draft>,
+}
+
+impl Plan {
+    pub fn objective(&self, key: &str) -> Option<&Objective> {
+        self.objectives.iter().find(|o| o.key == key)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct Running {
+    pub terminal: String,
+    pub title: String,
+    /// Why it cannot take this one. Empty: it can.
+    pub why: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct Start {
+    /// Empty: what is checked out.
+    pub branch: String,
+    pub says: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct Checked {
+    pub says: String,
+    pub ok: bool,
+}
+
+/// The card for a hand-off: all an agent card has, and the brief.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct Handoff {
+    pub project: i64,
+    pub key: String,
+    pub revision: i64,
+    pub objective: Objective,
+    pub brief: String,
+    pub folder: String,
+    pub agents: Vec<Offered>,
+    pub own_branch: bool,
+    pub repository: bool,
+    pub from: String,
+    pub missing: Vec<String>,
+    pub unsaved: i64,
+    pub taken: String,
+    pub room: i64,
+    pub running: Vec<Running>,
+    pub starts: Vec<Start>,
+    pub notes: Vec<String>,
+    pub checks: Vec<Checked>,
+}
+
+/// What an objective shows. Each has a shape of its own: none is told by its colour alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Mark {
+    Pending,
+    Waits,
+    Working,
+    /// Its agent asks the owner something: amber, the one colour for "you are needed".
+    Needs,
+    /// Its agent is done and waits: the owner checks the work.
+    Check,
+    Failed,
+    Nobody,
+    Mine,
+    Done,
+    Blocked,
+    Cancelled,
+}
+
+impl Mark {
+    pub fn word(self) -> &'static str {
+        match self {
+            Mark::Pending => "not begun",
+            Mark::Waits => "waits",
+            Mark::Working => "at work",
+            Mark::Needs => "needs you",
+            Mark::Check => "ready for your check",
+            Mark::Failed => "stopped with an error",
+            Mark::Nobody => "nobody on it",
+            Mark::Mine => "you are on it",
+            Mark::Done => "done",
+            Mark::Blocked => "blocked",
+            Mark::Cancelled => "cancelled",
+        }
+    }
+
+    /// Its picture in icons.rs.
+    pub fn icon(self) -> &'static str {
+        match self {
+            Mark::Pending => "o-pending",
+            Mark::Waits => "o-waits",
+            Mark::Working => "running",
+            Mark::Needs => "waiting",
+            Mark::Check => "done",
+            Mark::Failed => "failed",
+            Mark::Nobody => "ended",
+            Mark::Mine => "o-mine",
+            Mark::Done => "check",
+            Mark::Blocked => "o-blocked",
+            Mark::Cancelled => "o-cancelled",
+        }
+    }
+}
+
+/// What the owner can do with an objective.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    HandOver,
+    ShowTerminal,
+    MarkDone,
+    /// A text to its agent, in the composer.
+    TellAgent,
+    /// Pending again, with nobody on it.
+    TakeBack,
+    DoItMyself,
+    Block,
+    Cancel,
+    OpenAgain,
+    Edit,
+    Remove,
+}
+
+impl Step {
+    pub fn word(self) -> &'static str {
+        match self {
+            Step::HandOver => "Hand over",
+            Step::ShowTerminal => "Show terminal",
+            Step::MarkDone => "Mark done",
+            Step::TellAgent => "Tell the agent",
+            Step::TakeBack => "Take it back",
+            Step::DoItMyself => "I do this myself",
+            Step::Block => "Blocked…",
+            Step::Cancel => "Cancel…",
+            Step::OpenAgain => "Open again",
+            Step::Edit => "Edit",
+            Step::Remove => "Remove",
+        }
+    }
+}
+
+/// Its agent's terminal, while it is on the list and has not ended.
+fn agent<'a>(objective: &Objective, desk: &'a Desk) -> Option<&'a crate::desk::Terminal> {
+    desk.terminal(&objective.terminal).filter(|row| objective.there && row.state != State::Ended)
+}
+
+pub fn mark(objective: &Objective, desk: &Desk) -> Mark {
+    match objective.status {
+        Status::Pending if !objective.waits.is_empty() => Mark::Waits,
+        Status::Pending | Status::Unknown => Mark::Pending,
+        Status::Done => Mark::Done,
+        Status::Blocked => Mark::Blocked,
+        Status::Cancelled => Mark::Cancelled,
+        Status::InProgress if objective.terminal.is_empty() => Mark::Mine,
+        Status::InProgress => match agent(objective, desk).map(|row| row.state) {
+            None => Mark::Nobody,
+            Some(State::Waiting) => Mark::Needs,
+            Some(State::Done) => Mark::Check,
+            Some(State::Failed) => Mark::Failed,
+            Some(_) => Mark::Working,
+        },
+    }
+}
+
+pub fn says(objective: &Objective, desk: &Desk) -> String {
+    let who = || agent(objective, desk).map(|row| row.title.clone()).unwrap_or_default();
+    let with_note = |word: &str| if objective.note.is_empty() { word.to_string() } else { format!("{word}: {}", objective.note) };
+    match mark(objective, desk) {
+        Mark::Waits => format!("waits for {}", objective.waits.join(", ")),
+        Mark::Working => format!("{} works on it", who()),
+        Mark::Needs => format!("{} needs you", who()),
+        Mark::Failed => format!("{} stopped with an error", who()),
+        Mark::Blocked => with_note("blocked"),
+        Mark::Cancelled => with_note("cancelled"),
+        other => other.word().to_string(),
+    }
+}
+
+/// The one next button, and the menu.
+pub fn steps(objective: &Objective, desk: &Desk) -> (Option<Step>, Vec<Step>) {
+    use Step::*;
+    if objective.status == Status::Unknown {
+        return (None, vec![]);
+    }
+    if !objective.leaf {
+        return (None, vec![Edit]); // its status is worked out from its parts
+    }
+    match mark(objective, desk) {
+        Mark::Pending => (Some(HandOver), vec![DoItMyself, Block, Cancel, Edit, Remove]),
+        Mark::Waits => (None, vec![Block, Cancel, Edit, Remove]),
+        Mark::Working | Mark::Needs => (Some(ShowTerminal), vec![MarkDone, TakeBack, Block, Cancel, Edit]),
+        Mark::Check => (Some(ShowTerminal), vec![MarkDone, TellAgent, TakeBack, Block, Cancel, Edit]),
+        Mark::Failed => (Some(ShowTerminal), vec![TakeBack, MarkDone, Block, Cancel, Edit]),
+        Mark::Nobody => (Some(TakeBack), vec![MarkDone, Block, Cancel, Edit]),
+        Mark::Mine => (Some(MarkDone), vec![TakeBack, Block, Cancel, Edit]),
+        Mark::Blocked => (Some(OpenAgain), vec![Cancel, Edit, Remove]),
+        Mark::Done | Mark::Cancelled => (Some(OpenAgain), vec![Edit, Remove]),
+    }
+}
+
+/// The rows of the list: each after what it needs, a part (1) under its whole (0). Ties keep the plan's own order.
+pub fn rows(plan: &Plan) -> Vec<(usize, u8)> {
+    let place: HashMap<&str, usize> = plan.objectives.iter().enumerate().map(|(n, o)| (o.key.as_str(), n)).collect();
+    let top = |key: &str| -> Option<usize> {
+        let n = *place.get(key)?;
+        let parent = plan.objectives[n].parent.as_str();
+        if parent.is_empty() { Some(n) } else { place.get(parent).copied() }
+    };
+    let ordered = |members: Vec<usize>, of: &dyn Fn(&str) -> Option<usize>| -> Vec<usize> {
+        // Kahn's order among `members`: a need outside them does not hold one back.
+        let inside: HashSet<usize> = members.iter().copied().collect();
+        let mut needs: HashMap<usize, HashSet<usize>> = HashMap::new();
+        for &n in &members {
+            let o = &plan.objectives[n];
+            let mut keys: Vec<&str> = o.needs.iter().map(String::as_str).collect();
+            if o.parent.is_empty() {
+                for part in plan.objectives.iter().filter(|p| p.parent == o.key) {
+                    keys.extend(part.needs.iter().map(String::as_str));
+                }
+            }
+            needs.insert(n, keys.into_iter().filter_map(of).filter(|m| *m != n && inside.contains(m)).collect());
+        }
+        let (mut out, mut left) = (Vec::new(), members);
+        while !left.is_empty() {
+            let at = left.iter().position(|n| needs[n].iter().all(|m| out.contains(m))).unwrap_or(0); // a circle: as stored
+            out.push(left.remove(at));
+        }
+        out
+    };
+    let tops: Vec<usize> = (0..plan.objectives.len()).filter(|&n| plan.objectives[n].parent.is_empty() || !place.contains_key(plan.objectives[n].parent.as_str())).collect();
+    let mut out = Vec::new();
+    for n in ordered(tops, &top) {
+        out.push((n, 0));
+        let key = plan.objectives[n].key.as_str();
+        let parts: Vec<usize> = (0..plan.objectives.len()).filter(|&m| plan.objectives[m].parent == key).collect();
+        out.extend(ordered(parts, &|k: &str| place.get(k).copied()).into_iter().map(|m| (m, 1)));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::desk::{parse, Message, Project, Terminal};
+
+    fn example(starts: &str) -> String {
+        let doc = include_str!("../../docs/ipc-protocol.md");
+        let at = doc.find(starts).unwrap_or_else(|| panic!("{starts}"));
+        let rest = &doc[at..];
+        rest[..rest.find("\n```").unwrap()].split("\n{\"type\": \"handed\"").next().unwrap().to_string()
+    }
+
+    #[test]
+    fn the_protocols_own_examples_are_read() {
+        let Some(Message::Oplan(plan)) = parse(&example("{\"type\": \"oplan\"")) else { panic!("oplan") };
+        let o = &plan.objectives[0];
+        assert_eq!((plan.revision, plan.stamp, o.key.as_str(), o.status, o.terminal.as_str(), o.leaf, o.there, plan.draft.clone()), (6, 11, "O3", Status::InProgress, "t7", true, true, None));
+        let Some(Message::Handoff(card)) = parse(&example("{\"type\": \"handoff\"")) else { panic!("handoff") };
+        assert_eq!((card.key.as_str(), card.starts[0].branch.as_str(), card.starts[1].branch.as_str(), card.running[0].terminal.as_str(), card.room), ("O5", "abel/lab-o3-find-names", "", "t7", 2));
+        assert!(!card.checks[1].ok && card.brief.starts_with("Objective O5"));
+        let handed = parse(r#"{"type": "handed", "project": 1, "key": "O5", "terminal": "t8", "sent": true, "why": ""}"#);
+        assert_eq!(handed, Some(Message::Handed { project: 1, key: "O5".into(), terminal: "t8".into(), sent: true, why: String::new() }));
+        let draft = parse(r#"{"type":"oplan","project":1,"objectives":[],"draft":{"goal":"g","working":true,"titles":["a"],"objectives":[],"problem":""}}"#);
+        assert!(matches!(draft, Some(Message::Oplan(Plan { draft: Some(Draft { working: true, .. }), .. }))));
+    }
+
+    fn desk_with(state: State, ended: bool) -> Desk {
+        let row = Terminal { id: "t7".into(), title: "Claude Code 1".into(), agent: "claude".into(), state: if ended { State::Ended } else { state }, ..Default::default() };
+        Desk { projects: vec![Project { id: 1, terminals: vec![row], ..Default::default() }], ..Default::default() }
+    }
+
+    fn on(status: Status, terminal: &str) -> Objective {
+        Objective { key: "O1".into(), status, terminal: terminal.into(), there: !terminal.is_empty(), leaf: true, ..Default::default() }
+    }
+
+    #[test]
+    fn every_line_of_the_table() {
+        use Step::*;
+        let busy = desk_with(State::Working, false);
+        let waits = Objective { waits: vec!["O3".into()], ..on(Status::Pending, "") };
+        let cases: Vec<(Objective, Desk, Mark, &str, Option<Step>)> = vec![
+            (on(Status::Pending, ""), busy.clone(), Mark::Pending, "not begun", Some(HandOver)),
+            (waits, busy.clone(), Mark::Waits, "waits for O3", None),
+            (on(Status::InProgress, "t7"), desk_with(State::Starting, false), Mark::Working, "Claude Code 1 works on it", Some(ShowTerminal)),
+            (on(Status::InProgress, "t7"), busy.clone(), Mark::Working, "Claude Code 1 works on it", Some(ShowTerminal)),
+            (on(Status::InProgress, "t7"), desk_with(State::Unknown, false), Mark::Working, "Claude Code 1 works on it", Some(ShowTerminal)),
+            (on(Status::InProgress, "t7"), desk_with(State::Waiting, false), Mark::Needs, "Claude Code 1 needs you", Some(ShowTerminal)),
+            (on(Status::InProgress, "t7"), desk_with(State::Done, false), Mark::Check, "ready for your check", Some(ShowTerminal)),
+            (on(Status::InProgress, "t7"), desk_with(State::Failed, false), Mark::Failed, "Claude Code 1 stopped with an error", Some(ShowTerminal)),
+            (on(Status::InProgress, "t7"), desk_with(State::Working, true), Mark::Nobody, "nobody on it", Some(TakeBack)),
+            (Objective { there: false, ..on(Status::InProgress, "t7") }, busy.clone(), Mark::Nobody, "nobody on it", Some(TakeBack)),
+            (on(Status::InProgress, "t9"), busy.clone(), Mark::Nobody, "nobody on it", Some(TakeBack)),
+            (on(Status::InProgress, ""), busy.clone(), Mark::Mine, "you are on it", Some(MarkDone)),
+            (on(Status::Done, ""), busy.clone(), Mark::Done, "done", Some(OpenAgain)),
+            (Objective { note: "no cable".into(), ..on(Status::Blocked, "") }, busy.clone(), Mark::Blocked, "blocked: no cable", Some(OpenAgain)),
+            (Objective { note: "not needed".into(), ..on(Status::Cancelled, "") }, busy.clone(), Mark::Cancelled, "cancelled: not needed", Some(OpenAgain)),
+        ];
+        for (o, desk, wanted, words, next) in cases {
+            assert_eq!((mark(&o, &desk), says(&o, &desk).as_str(), steps(&o, &desk).0), (wanted, words, next), "{o:?}");
+        }
+        assert_eq!(steps(&on(Status::InProgress, "t7"), &desk_with(State::Done, false)).1[0], MarkDone);
+    }
+
+    #[test]
+    fn every_mark_has_words_and_a_shape_of_its_own() {
+        let all = [Mark::Pending, Mark::Waits, Mark::Working, Mark::Needs, Mark::Check, Mark::Failed, Mark::Nobody, Mark::Mine, Mark::Done, Mark::Blocked, Mark::Cancelled];
+        for part in [Mark::word, Mark::icon] {
+            assert_eq!(all.iter().map(|m| part(*m)).collect::<HashSet<_>>().len(), all.len());
+        }
+        assert!(all.iter().all(|m| crate::icons::known(m.icon())), "a mark without a picture");
+    }
+
+    #[test]
+    fn an_unknown_status_is_pending_without_a_button() {
+        let found = parse(r#"{"type":"oplan","project":1,"objectives":[{"key":"O1","status":"finished","leaf":true}]}"#);
+        let Some(Message::Oplan(plan)) = found else { panic!("{found:?}") };
+        let o = &plan.objectives[0];
+        assert_eq!((o.status, mark(o, &Desk::default()), steps(o, &Desk::default())), (Status::Unknown, Mark::Pending, (None, vec![])));
+        let whole = Objective { leaf: false, ..on(Status::Pending, "") };
+        assert_eq!(steps(&whole, &Desk::default()), (None, vec![Step::Edit]));
+    }
+
+    fn o(key: &str, needs: &[&str], parent: &str) -> Objective {
+        Objective { key: key.into(), needs: needs.iter().map(|n| n.to_string()).collect(), parent: parent.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn rows_come_after_what_they_need_and_parts_under_their_whole() {
+        // stored out of order: O4 needs O2's part O3; O2's parts need each other backwards
+        let plan = Plan { objectives: vec![o("O4", &["O3"], ""), o("O5", &["O6"], "O2"), o("O2", &[], ""), o("O6", &[], "O2"), o("O1", &[], ""), o("O3", &[], "O2")], ..Default::default() };
+        let keys: Vec<(&str, u8)> = rows(&plan).into_iter().map(|(n, depth)| (plan.objectives[n].key.as_str(), depth)).collect();
+        assert_eq!(keys, [("O2", 0), ("O6", 1), ("O5", 1), ("O3", 1), ("O4", 0), ("O1", 0)]);
+        let circle = Plan { objectives: vec![o("O1", &["O2"], ""), o("O2", &["O1"], "")], ..Default::default() };
+        assert_eq!(rows(&circle).len(), 2);
+        assert_eq!(rows(&Plan::default()), []);
+    }
+}

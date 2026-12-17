@@ -1380,10 +1380,11 @@ impl AppWindow {
             desk_link::Told::Message(Message::ComposeText { n, text, problem }) => return self.composer.improved(n, &text, &problem),
             desk_link::Told::Message(Message::ComposeSent { terminal, sent, why }) => return if sent { self.sent(terminal) } else { self.composer.failed(&terminal, &why) },
             desk_link::Told::Message(Message::AgentCard(card)) => return self.show_agent_card(card),
+            desk_link::Told::Message(Message::Oplan(_) | Message::Handoff(_) | Message::Handed { .. }) => return, // the Plan tab's
             desk_link::Told::Message(Message::Windows { windows }) => {
                 self.others.replace(windows);
             }
-            desk_link::Told::Message(Message::Error { code, message, terminal }) => {
+            desk_link::Told::Message(Message::Error { code, message, terminal, .. }) => {
                 self.expects.take();
                 let asks = matches!(code.as_str(), "still_running" | "keeps_folder" | "not_sure"); // answers to a click elsewhere
                 if let Some(id) = terminal.as_ref().filter(|id| !asks && self.composer.waits(id)) {

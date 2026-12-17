@@ -636,12 +636,13 @@ At most 40 objectives, on two levels. Codes: `bad_plan` (its message names the o
 | `handoff_start` | `project`, `key`, `revision`, `text`, `agent`, `place` (`worktree`), `start` (""), `terminal` (""), `sure` (false) | the owner's yes: a new agent with `text` as its first prompt, or, with `terminal`, the text into a running agent's line. Answered with `handed`, then `desk` |
 
 ```json
-{"type": "handoff", "project": 1, "key": "O5", "revision": 6, "objective": {"key": "O5", ...}, "brief": "Objective O5: Draw the timeline\n\n...",
+{"type": "handoff", "project": 1, "key": "O5", "revision": 6, "objective": {"key": "O5", "title": "Draw the timeline", "status": "pending", "leaf": true},
+ "brief": "Objective O5: Draw the timeline\n\nOne bar for each flow.",
  "folder": "/srv/lab", "agents": [{"key": "codex", "name": "Codex", "prompt": true, "why": ""}], "own_branch": true, "repository": true,
  "from": "main", "missing": [], "unsaved": 0, "taken": "", "room": 2,
  "running": [{"terminal": "t7", "title": "Codex 1", "why": ""}],
  "starts": [{"branch": "abel/lab-o3-find-names", "says": "O3: abel/lab-o3-find-names"}, {"branch": "", "says": "main"}],
- "notes": [], "checks": [{"says": "The plan is as you see it.", "ok": true}, ...]}
+ "notes": [], "checks": [{"says": "The plan is as you see it.", "ok": true}, {"says": "It waits for O3.", "ok": false}]}
 {"type": "handed", "project": 1, "key": "O5", "terminal": "t8", "sent": true, "why": ""}
 ```
 
