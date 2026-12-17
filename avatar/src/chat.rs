@@ -38,6 +38,8 @@ use crate::wire::socket_path;
 const MAX_ENTRIES: usize = 60;
 /// The sound starts a moment after it is asked for: typing waits this long so that they begin together.
 const TYPING_LEAD_MS: u64 = 90;
+/// The most choices drawn at once: a longer list moves with the arrows (the head says where in it they are).
+const PICKER_ROWS: usize = 9;
 const MAX_REMEMBERED_INPUTS: usize = 30;
 const RETRY_SECONDS: u32 = 3;
 /// How often the core is asked again for the microphone's levels while the meter stays on screen.
@@ -448,6 +450,9 @@ pub struct Chat {
     /// The line holds text off a terminal's screen (until it is sent or replaced).
     quoted: Cell<bool>,
     input_at: Cell<Option<usize>>,
+    /// What was typed in the direct chat's line, for its own up arrow, and where that arrow is in it.
+    direct_inputs: RefCell<Vec<String>>,
+    direct_at: Cell<Option<usize>>,
     body: RefCell<Option<BodyHandler>>,
     studio: gtk::Box,
     /// The list of a page that has one (the brains), at its left.
@@ -907,7 +912,7 @@ impl Chat {
         palette.add_css_class("abel-palette");
         palette.set_halign(gtk::Align::Center);
         palette.set_valign(gtk::Align::Start);
-        palette.set_size_request(560, -1);
+        palette.set_size_request(crate::palette::width(0), -1); // the window's own width when it opens
         palette.append(&seek);
         palette.append(&places);
         let scrim = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -1018,6 +1023,8 @@ impl Chat {
             inputs: RefCell::new(Vec::new()),
             quoted: Cell::new(false),
             input_at: Cell::new(None),
+            direct_inputs: RefCell::new(Vec::new()),
+            direct_at: Cell::new(None),
             body: RefCell::new(None),
             studio,
             index,
@@ -1250,6 +1257,10 @@ impl Chat {
         }
         // Everything from here on is the conversation's: in a field of a page, the list or anywhere
         // else in the window the keys do what they do there, and never anything here.
+        if matches!(key, gdk::Key::Up | gdk::Key::Down) && focused.as_ref().is_some_and(|focused| focused.is_ancestor(&self.direct_line)) {
+            self.recall_direct(key == gdk::Key::Up); // the direct chat's line has its own past
+            return glib::Propagation::Stop;
+        }
         if !focused.is_some_and(|focused| focused.is_ancestor(&self.talk) || focused.is_ancestor(&self.window)) {
             return glib::Propagation::Proceed;
         }
@@ -1311,6 +1322,14 @@ impl Chat {
         glib::Propagation::Stop
     }
 
+    /// The words beside her, and their colour.
+    pub fn say_mood(&self, mood: Mood) {
+        self.state.set_text(mood.words());
+        for (class, on) in [("busy", matches!(mood, Mood::Thinking | Mood::Listening | Mood::Talking)), ("trouble", matches!(mood, Mood::Trouble | Mood::NoSignal)), ("asking", mood == Mood::Asking)] {
+            if on { self.state.add_css_class(class) } else { self.state.remove_css_class(class) }
+        }
+    }
+
     /// Who to tell about things that concern the avatar itself (`/hide`, a new size, ...).
     pub fn on_body(&self, handler: impl Fn(Body) + 'static) {
         self.body.replace(Some(Box::new(handler)));
@@ -1318,10 +1337,7 @@ impl Chat {
 
     fn tell_body(&self, what: Body) {
         if let Body::Mood(mood) = what {
-            self.state.set_text(mood.words());
-            for (class, on) in [("busy", matches!(mood, Mood::Thinking | Mood::Listening | Mood::Talking)), ("trouble", matches!(mood, Mood::Trouble | Mood::NoSignal)), ("asking", mood == Mood::Asking)] {
-                if on { self.state.add_css_class(class) } else { self.state.remove_css_class(class) }
-            }
+            self.say_mood(mood);
         }
         if let Some(handler) = self.body.borrow().as_ref() {
             handler(what);
@@ -1927,6 +1943,8 @@ impl Chat {
             }
         }
         if let Some(palette) = self.scrim.first_child() {
+            let window = self.scrim.root().map_or(0, |root| root.width()); // the window it is in: the app's, or the small one
+            palette.set_size_request(crate::palette::width(window), -1);
             palette.set_visible(true);
         }
         let focused = self.scrim.root().and_then(|root| gtk::prelude::RootExt::focus(&root));
@@ -3121,16 +3139,20 @@ impl Chat {
         if inputs.is_empty() {
             return;
         }
-        let at = match (self.input_at.get(), older) {
-            (None, true) => Some(inputs.len() - 1),
-            (None, false) => None,
-            (Some(i), true) => Some(i.saturating_sub(1)),
-            (Some(i), false) => (i + 1 < inputs.len()).then_some(i + 1),
-        };
+        let at = picker::recalled(self.input_at.get(), older, inputs.len());
         self.input_at.set(at);
         self.entry.set_text(at.map_or("", |i| inputs[i].0.as_str()));
         self.quoted.set(at.is_some_and(|i| inputs[i].1));
         self.entry.set_position(-1);
+    }
+
+    /// The same in the direct chat's own line, through what was typed there.
+    fn recall_direct(&self, older: bool) {
+        let typed = self.direct_inputs.borrow();
+        let at = picker::recalled(self.direct_at.get(), older, typed.len());
+        self.direct_at.set(at);
+        self.direct_line.set_text(at.map_or("", |i| typed[i].as_str()));
+        self.direct_line.set_position(-1);
     }
 
     /// The entry line stops being the masked field for a key (stored, cancelled, or the box closed).
@@ -3241,6 +3263,14 @@ impl Chat {
     /// A line typed on the direct page goes to the local model itself. (A command is still a command.)
     fn typed_direct(&self, input: &str) {
         let text = input.trim();
+        self.direct_at.set(None);
+        if !text.is_empty() && self.direct_inputs.borrow().last().map(String::as_str) != Some(text) {
+            let mut typed = self.direct_inputs.borrow_mut();
+            typed.push(text.to_string());
+            if typed.len() > MAX_REMEMBERED_INPUTS {
+                typed.remove(0);
+            }
+        }
         if text.starts_with('/') {
             self.tell_body(Body::Talk(false)); // its answer is in the conversation
             return self.typed(text);
@@ -3331,7 +3361,7 @@ impl Chat {
                 {
                     self.tell_body(Body::Greeting);
                 }
-                self.asked_bubble.replace(None);
+                let pending = self.asked_bubble.take();
                 // The hub's own commands, used on its page, belong to the page: its lists are not a conversation.
                 let quiet = matches!(&message, ToCore::Command { text, .. } if pages::kept_off_chat(self.tab.get(), self.from_page.get(), text));
                 if quiet {
@@ -3341,9 +3371,18 @@ impl Chat {
                 }
                 if quiet {
                 } else if let ToCore::UserMessage { text, .. } | ToCore::Command { text, .. } = &message {
-                    let bubble = self.text_label(text, "abel-user");
-                    bubble.set_halign(gtk::Align::End);
-                    self.add(&bubble);
+                    let last = |bubble: &gtk::Label| self.log.last_child().is_some_and(|child| &child == bubble.upcast_ref::<gtk::Widget>());
+                    let asked = pending.as_ref().map(|bubble| (bubble.text(), last(bubble)));
+                    let again = matches!(&message, ToCore::Command { menus: true, .. }) && picker::same_ask(asked.as_ref().map(|(said, last)| (said.as_str(), *last)), text);
+                    let bubble = match pending.filter(|_| again) {
+                        Some(bubble) => bubble,
+                        None => {
+                            let bubble = self.text_label(text, "abel-user");
+                            bubble.set_halign(gtk::Align::End);
+                            self.add(&bubble);
+                            bubble
+                        }
+                    };
                     if let ToCore::Command { text, menus: true } = &message {
                         // It may come back as choices instead of an answer (see `take_menu`).
                         self.picker.borrow_mut().expect(text);
@@ -3408,7 +3447,9 @@ impl Chat {
             return;
         }
         self.suggest.add_css_class("abel-picker");
-        let head = gtk::Label::new(Some(&format!("{} · ↑↓ ENTER · ESC", picker.title())));
+        let shown = picker.shown(PICKER_ROWS);
+        let count = if shown.len() < picker.items().len() { format!(" · {} of {}", picker.chosen() + 1, picker.items().len()) } else { String::new() };
+        let head = gtk::Label::new(Some(&format!("{}{count} · ↑↓ ENTER · ESC", picker.title())));
         head.set_xalign(0.0);
         head.add_css_class("abel-picker-head");
         self.suggest.append(&head);
@@ -3419,7 +3460,7 @@ impl Chat {
             note.add_css_class("note");
             self.suggest.append(&note);
         }
-        for (index, item) in picker.items().iter().enumerate() {
+        for (index, item) in picker.items().iter().enumerate().skip(shown.start).take(shown.len()) {
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
             let label = gtk::Label::new(Some(&item.label));
             label.set_xalign(0.0);

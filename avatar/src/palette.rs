@@ -85,6 +85,11 @@ pub fn found(places: &[Place], typed: &str) -> Vec<usize> {
     hits.into_iter().take(SHOWN).map(|(_, at)| at).collect()
 }
 
+/// How wide the palette is in a window this wide: 560 px, less in a narrow window (16 px clear each side).
+pub fn width(window: i32) -> i32 {
+    560.min(window - 32).max(200)
+}
+
 /// The chosen line after an arrow key: it stops at the ends.
 pub fn moved(chosen: usize, down: bool, count: usize) -> usize {
     if count == 0 {
@@ -96,6 +101,11 @@ pub fn moved(chosen: usize, down: bool, count: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_palette_fits_a_narrow_window() {
+        assert_eq!((width(1400), width(500), width(100)), (560, 468, 200));
+    }
     use crate::protocol::Field;
 
     fn field(id: &str, label: &str) -> Field {

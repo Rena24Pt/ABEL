@@ -36,6 +36,24 @@ pub enum Action {
     Closed,
 }
 
+/// Where the up (`older`) and down arrows lead in `len` lines typed before, from `at` (None: the new line).
+pub fn recalled(at: Option<usize>, older: bool, len: usize) -> Option<usize> {
+    match (at, older) {
+        _ if len == 0 => None,
+        (None, true) => Some(len - 1),
+        (None, false) => None,
+        (Some(i), true) => Some(i.saturating_sub(1)),
+        (Some(i), false) => (i + 1 < len).then_some(i + 1),
+    }
+}
+
+/// A command that may come back as choices is sent again while its line is still the last one in the
+/// conversation (`pending`: that line's text, and whether nothing came after it): the one line stands for both.
+/// (Two lines would leave one behind: the menu that comes takes only one away.)
+pub fn same_ask(pending: Option<(&str, bool)>, text: &str) -> bool {
+    pending.is_some_and(|(asked, last)| last && asked == text)
+}
+
 #[derive(Default)]
 pub struct Picker {
     levels: Vec<(Menu, usize)>,
@@ -85,6 +103,13 @@ impl Picker {
 
     pub fn items(&self) -> &[MenuItem] {
         self.levels.last().map_or(&[], |(menu, _)| menu.items.as_slice())
+    }
+
+    /// The rows to draw when no more than `most` fit: those round the chosen one, so it is always in view.
+    pub fn shown(&self, most: usize) -> std::ops::Range<usize> {
+        let rows = self.items().len();
+        let start = self.chosen().saturating_sub(most / 2).min(rows.saturating_sub(most));
+        start..rows.min(start + most)
     }
 
     pub fn chosen(&self) -> usize {
@@ -152,6 +177,40 @@ impl Picker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_arrows_walk_what_was_typed_before() {
+        assert_eq!((recalled(None, true, 3), recalled(Some(2), true, 3), recalled(Some(0), true, 3)), (Some(2), Some(1), Some(0)));
+        assert_eq!((recalled(Some(1), false, 3), recalled(Some(2), false, 3), recalled(None, false, 3)), (Some(2), None, None));
+        assert_eq!(recalled(None, true, 0), None);
+    }
+
+    #[test]
+    fn a_long_menu_shows_the_rows_round_the_chosen_one() {
+        let rows: Vec<(String, Step)> = (0..20).map(|n| (format!("R{n}"), Step::Run(format!("/r{n}")))).collect();
+        let rows: Vec<(&str, Step)> = rows.iter().map(|(l, s)| (l.as_str(), s.clone())).collect();
+        let mut picker = Picker::new();
+        picker.expect("/");
+        picker.open(menu("/", &rows));
+        assert_eq!(picker.shown(9), 0..9);
+        for _ in 0..10 {
+            picker.key(Key::Down);
+        }
+        assert_eq!(picker.shown(9), 6..15);
+        picker.key(Key::Up);
+        for _ in 0..10 {
+            picker.key(Key::Up);
+        }
+        assert_eq!(picker.shown(9), 11..20); // round to the last one
+        assert_eq!(Picker::new().shown(9), 0..0);
+    }
+
+    #[test]
+    fn the_same_command_sent_again_before_anything_came_keeps_one_line() {
+        assert!(same_ask(Some(("/model", true)), "/model"));
+        assert!(!same_ask(Some(("/model", false)), "/model"), "something came after it: a line of its own");
+        assert!(!same_ask(Some(("/brain", true)), "/model") && !same_ask(None, "/model"));
+    }
 
     fn item(label: &str, step: Step) -> MenuItem {
         let (run, more, fill) = match step {

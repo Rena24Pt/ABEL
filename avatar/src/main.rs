@@ -158,6 +158,11 @@ fn figure_for(mood: chat::Mood, troubled: bool) -> Option<orb::Mood> {
     }
 }
 
+/// What the words under her say: while trouble still shows, not "Here when you need me".
+fn words_for(mood: chat::Mood, troubled: bool) -> chat::Mood {
+    if mood == chat::Mood::Idle && troubled { chat::Mood::Trouble } else { mood }
+}
+
 impl Abel {
     fn start(app: &gtk::Application, options: &Options) -> Rc<Abel> {
         let css = gtk::CssProvider::new();
@@ -550,6 +555,7 @@ impl Abel {
                 self.mood.set(mood);
                 self.app.lay_out(); // she asks something, or no longer does
                 let troubled = self.trouble.borrow().is_some();
+                self.chat.say_mood(words_for(mood, troubled));
                 let Some(look) = figure_for(mood, troubled) else {
                     self.otherwise.set(orb::Mood::Calm);
                     return;
@@ -568,6 +574,7 @@ impl Abel {
                         if let Some(abel) = weak.upgrade() {
                             abel.trouble.take();
                             abel.orb.set_mood(abel.otherwise.get());
+                            abel.chat.say_mood(abel.mood.get());
                         }
                     });
                     self.trouble.replace(Some(timer));
@@ -619,6 +626,12 @@ mod tests {
         assert_eq!(figure_for(chat::Mood::Thinking, true), Some(orb::Mood::Thinking));
         assert_eq!(figure_for(chat::Mood::Listening, true), Some(orb::Mood::Listening));
         assert_eq!(figure_for(chat::Mood::Asking, false), Some(orb::Mood::Calm)); // the user's turn, not hers
+    }
+
+    #[test]
+    fn the_words_under_her_say_trouble_as_long_as_she_shows_it() {
+        assert_eq!(words_for(chat::Mood::Idle, true), chat::Mood::Trouble); // sunk after a failed request
+        assert_eq!((words_for(chat::Mood::Idle, false), words_for(chat::Mood::Thinking, true)), (chat::Mood::Idle, chat::Mood::Thinking));
     }
 
     #[test]
