@@ -122,6 +122,25 @@ def test_server_down_is_a_clear_error() -> None:
     assert info.value.code == "server_unavailable"
 
 
+def test_a_server_that_hung_is_not_waited_for_again_at_once() -> None:
+    import socket
+    import time
+
+    silent = socket.socket()
+    silent.bind(("127.0.0.1", 0))
+    silent.listen(4)  # takes the connection, never answers
+    manager = ModelManager(f"http://127.0.0.1:{silent.getsockname()[1]}/v1", timeout_s=0.3)
+    try:
+        for _ in range(2):
+            began = time.monotonic()
+            with pytest.raises(ModelError) as info:
+                manager.list()
+            took = time.monotonic() - began
+        assert info.value.code == "server_unavailable" and took < 0.1, "the second look must not wait again"
+    finally:
+        silent.close()
+
+
 @pytest.mark.parametrize("url", ["file:///etc/passwd", "ftp://host/v1", "not a url", ""])
 def test_only_http_servers_are_accepted(url: str) -> None:
     with pytest.raises(ModelError) as info:

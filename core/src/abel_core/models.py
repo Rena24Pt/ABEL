@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -28,6 +29,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 DEFAULT_TIMEOUT_S = 10.0
+HUNG_S = 15.0  # after a server did not answer in time, ask again only after this: a menu and its command would wait twice
 DEFAULT_LOAD_TIMEOUT_S = 300.0  # loading a large model can take a while
 _BUSY_STATUSES = {409, 423, 429, 503}
 _POLYSTRATA = ("/api/models/load", "/api/models/unload")
@@ -66,6 +68,7 @@ class ModelManager:
         self._timeout = timeout_s
         self._load_timeout = load_timeout_s
         self.can_load: bool | None = None  # does the server have load/unload routes? Known after list()
+        self._hung_until = 0.0  # a server that did not answer in time is not waited for again until then
         self._routes = _POLYSTRATA  # where a load and an unload go; known after list()
 
     def list(self) -> list[ModelInfo]:
@@ -122,13 +125,18 @@ class ModelManager:
         if body is not None:
             payload = json.dumps(body).encode("utf-8")
             request.add_header("Content-Type", "application/json")  # required by PolyStrata; never an Origin header
+        unreachable = ModelError("server_unavailable", f"Could not reach the model server at {self._root}.")
+        if time.monotonic() < self._hung_until:
+            raise unreachable
         try:
             with urllib.request.urlopen(request, data=payload, timeout=timeout or self._timeout) as response:
                 return response.status, _json(response.read())
         except urllib.error.HTTPError as exc:
             return exc.code, _json(exc.read())
-        except (urllib.error.URLError, TimeoutError, OSError):
-            raise ModelError("server_unavailable", f"Could not reach the model server at {self._root}.") from None
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            if isinstance(exc, TimeoutError) or isinstance(getattr(exc, "reason", None), TimeoutError):
+                self._hung_until = time.monotonic() + HUNG_S
+            raise unreachable from None
 
 
 def _json(raw: bytes) -> dict:

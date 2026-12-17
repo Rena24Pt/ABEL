@@ -151,7 +151,7 @@ def _models(agent: Agent, word: str) -> Menu | None:
     rows = []
     for m in found:
         context = f"{m.context // 1024}K context" if m.context else ""
-        rows.append(Item(m.id, ", ".join(x for x in (m.status, context, m.problem or "") if x), run=f"{word} {m.id}"))
+        rows.append(Item(m.id, ", ".join(x for x in (m.status, context, m.problem or "") if x), run=f"/load {m.id}"))  # also a model called "unload"
     last = Item("unload", "free the model's memory", run="/model unload") if word == "/model" else None
     return _menu("MODEL", rows, last=last)
 

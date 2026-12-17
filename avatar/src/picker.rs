@@ -61,9 +61,14 @@ impl Picker {
     /// Show this menu as the next level. One without rows is not shown.
     pub fn open(&mut self, menu: Menu) {
         self.waiting = None;
-        if !menu.items.is_empty() {
-            self.levels.push((menu, 0));
+        if menu.items.is_empty() {
+            return;
         }
+        // "keep it" and the like lead back to a menu that is open below: go back to it, fresh, rather than stack it again
+        if let Some(at) = self.levels.iter().position(|(open, _)| open.typed == menu.typed) {
+            self.levels.truncate(at);
+        }
+        self.levels.push((menu, 0));
     }
 
     pub fn is_open(&self) -> bool {
@@ -208,6 +213,18 @@ mod tests {
         assert_eq!(p.key(Key::Enter), Action::Ask("/a b".into()));
         assert!(p.is_open() && p.title() == "/A"); // it stays as it is until the next menu comes
         assert!(p.accepts(&menu("/a b", &[])) && !p.accepts(&menu("/a", &[])));
+    }
+
+    #[test]
+    fn going_back_to_a_menu_that_is_open_further_down_does_not_stack_it() {
+        let mut p = opened(menu("/memory", &[("1: a fact", Step::More("/memory choose 1".into()))]));
+        for _ in 0..3 {
+            p.expect("/memory choose 1");
+            p.open(menu("/memory choose 1", &[("keep it", Step::More("/memory".into()))]));
+            p.expect("/memory");
+            p.open(menu("/memory", &[("1: a fact", Step::More("/memory choose 1".into()))]));
+        }
+        assert_eq!(p.levels.len(), 1, "keep it goes back, it does not add a level");
     }
 
     #[test]

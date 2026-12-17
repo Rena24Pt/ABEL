@@ -277,11 +277,12 @@ def _model_command(agent: Agent, line: str, out: TextIO) -> None:
                 details = "  ".join(x for x in (m.status, context, vram, m.problem or "") if x)
                 print(sanitize(f"{'*' if m.current else ' '} {m.id}  ({m.name})  {details}"), file=out)
             print("Load one with /load NAME. Free the memory with /unload.", file=out)
-        elif argument == "unload":
+        elif argument == "unload":  # a model of that name: /load unload, which is /model load unload
             agent.models.unload()
             agent.audit.log("model_unload", ok=True)
             print("Model unloaded: its memory is free. Your next question loads it again; /load NAME loads another.", file=out)
         else:
+            argument = argument[5:].strip() if argument.startswith("load ") else argument
             print(sanitize(f"Loading {argument}... (this can take a while)"), file=out)
             start = time.monotonic()
             try:
@@ -805,7 +806,7 @@ def normalise(line: str) -> str:
     line = line.strip()
     word, _, rest = line.partition(" ")
     if word == "/load":
-        return f"/model {rest.strip()}".strip()
+        return f"/model load {rest.strip()}" if rest.strip() else "/model"
     if word == "/unload" and not rest.strip():
         return "/model unload"
     return line

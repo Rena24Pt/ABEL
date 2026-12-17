@@ -101,7 +101,7 @@ def test_model_menu_offers_each_model_and_unload(tmp_path) -> None:
     agent = agent_with(tmp_path, Models("Inkling 2 Mini", "gpt-oss-20b"))
     m = menus.menu(agent, "/model")
     assert m.title == "MODEL"
-    assert [(i.label, i.run) for i in m.items] == [("Inkling 2 Mini", "/model Inkling 2 Mini"), ("gpt-oss-20b", "/model gpt-oss-20b"), ("unload", "/model unload")]
+    assert [(i.label, i.run) for i in m.items] == [("Inkling 2 Mini", "/load Inkling 2 Mini"), ("gpt-oss-20b", "/load gpt-oss-20b"), ("unload", "/model unload")]
     assert "loaded" in m.items[0].detail and "32K context" in m.items[0].detail
     load = menus.menu(agent, "/load")
     assert [(i.label, i.run) for i in load.items] == [("Inkling 2 Mini", "/load Inkling 2 Mini"), ("gpt-oss-20b", "/load gpt-oss-20b")]
@@ -115,6 +115,18 @@ def test_picking_a_model_with_a_space_in_its_name_loads_that_model(tmp_path) -> 
     assert models.loaded == "Inkling 2 Mini"
     commands.run_text_command(agent, menus.menu(agent, "/load").items[0].run)
     assert models.loaded == "small"
+
+
+def test_a_model_called_unload_can_be_picked(tmp_path) -> None:
+    models = Models("unload", "small")
+    agent = agent_with(tmp_path, models)
+    commands.run_text_command(agent, menus.menu(agent, "/model").items[0].run)
+    assert models.loaded == "unload"
+    commands.run_text_command(agent, "/load small")
+    commands.run_text_command(agent, "/load unload")
+    assert models.loaded == "unload"
+    commands.run_text_command(agent, "/unload")
+    assert models.loaded is None
 
 
 def test_a_model_server_that_is_down_gives_no_menu(tmp_path) -> None:
