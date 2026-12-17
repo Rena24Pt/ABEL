@@ -54,6 +54,7 @@ mod splat;
 mod state;
 mod steps;
 mod lesson;
+mod lines;
 mod map;
 mod map_view;
 mod teach;
