@@ -625,7 +625,7 @@ refused with `old_plan`. `stamp` goes up with statuses too. `kind` is `build`, `
 then `working` is false and `objectives` is as in the plan, or empty with `problem` saying why. Nothing of a proposal is
 kept until `plan_accept`, and the stamp also moves with it. The brain gets the goal, the notes, the names at the top of
 the folder and the first 8 KB of its README, each through the owner's rules for folders, and one tool that only proposes.
-`waits`: what it needs that is not done. `changed`: edited since it was handed over. `there`: its terminal is still on the list.
+`waits`: what it needs that is not done. `changed`: edited since it was handed over. `there`: its terminal is still on the list. `terminal` is `starting` from the yes until a new agent is there (it stays so if the core stops in between: "Take it back").
 At most 40 objectives, on two levels. Codes: `bad_plan` (its message names the objective), `old_plan`, `bad_status`.
 
 **Handing an objective over**, on the same connection:

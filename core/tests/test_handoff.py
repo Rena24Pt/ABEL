@@ -9,7 +9,7 @@ from test_agents import desk, home, lab, log, one, started  # noqa: F401
 from test_desk import audit, events, refused, rows  # noqa: F401
 from test_worktrees import commit, git
 
-from abel_core import handoff
+from abel_core import handoff, objectives
 from abel_core.desk import Desk
 from abel_core.desk_store import DeskError, DeskStore
 from abel_core.objectives import Objective, Plan
@@ -257,3 +257,63 @@ def test_the_whole_way(desk, lab, two, log, home):  # noqa: F811
     assert [c["ok"] for c in told["checks"]] == [True] * 4 and told["running"] == [{"terminal": name, "title": "Claude Code 1", "why": ""}]
     wait_for(lambda: desk.tmux.takes_a_block(name))
     assert (go(desk, lab, "O2", terminal=name)["sent"], desk.plans.get(lab).objectives[1].terminal) == (True, name)
+
+
+def _example(kind: str) -> dict:
+    """The doc's example of a message, read as the window's tests read it."""
+    import json
+
+    text = (Path(__file__).parents[2] / "docs" / "ipc-protocol.md").read_text()
+    return json.JSONDecoder().raw_decode(text[text.index('{"type": "' + kind + '"') :])[0]
+
+
+def test_the_core_says_what_the_doc_says(desk, lab, two, home):  # noqa: F811
+    told = card(desk, lab)
+    assert set(told) == set(_example("handoff")) and told["key"] == "O1"
+    plan = desk.plan_view(lab)
+    assert set(plan) - {"draft", "moves"} == set(_example("oplan")) - {"draft", "moves"}
+    assert set(plan["objectives"][0]) == set(_example("oplan")["objectives"][0])
+    assert set(go(desk, lab, place="folder")) == set(_example("handed"))
+
+
+def test_a_claim_on_its_way_reads_nobody_on_it(desk, lab, two):  # noqa: F811
+    """The core stopped after the yes, before the new agent was tied: not "you are on it", and it can be taken back."""
+    desk.plans.claim(lab, two.revision, "O1")
+    told = desk.plan_view(lab)["objectives"][0]
+    assert (told["status"], told["terminal"], told["there"]) == ("in-progress", objectives.STARTING, False)
+    assert objectives.STARTING not in desk.plans.working()
+    desk.objective_status(lab, "O1", "pending")
+    assert desk.plans.get(lab).objectives[0].terminal == ""
+
+
+def test_taken_back_while_it_starts(desk, lab, two, home, monkeypatch):  # noqa: F811
+    """Taken back and handed to another while the first one's folder was made: the first does not start, and the second keeps it."""
+    make = desk.trees.make
+
+    def slow(*args, **kw):
+        made = make(*args, **kw)
+        desk.objective_status(lab, "O1", "pending")
+        desk.plans.claim(lab, desk.plans.get(lab).revision, "O1", "t5")
+        return made
+
+    monkeypatch.setattr(desk.trees, "make", slow)
+    refused("not_ready", go, desk, lab)
+    o = desk.plans.get(lab).objectives[0]
+    assert (o.status, o.terminal) == ("in-progress", "t5") and not rows(desk)
+    assert not git(home / "lab", "branch", "--list", "abel/*")
+
+
+def test_a_running_agent_keeps_its_branch(desk, lab, two, one):  # noqa: F811
+    one("working")
+    one("done")
+    wait_for(lambda: desk.tmux.takes_a_block(one.name))
+    desk.store._do(lambda db: db.execute("UPDATE terminals SET branch = 'abel/lab-claude-1' WHERE id = ?", (int(one.name[1:]),)))
+    go(desk, lab, terminal=one.name)
+    assert desk.plans.get(lab).objectives[0].branch == "abel/lab-claude-1"
+
+
+def test_a_late_start_is_logged(desk, lab, two, audit, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(desk, "_start", lambda *a, **k: (_ for _ in ()).throw(Late("no_tmux", "late")))
+    refused("no_tmux", go, desk, lab)
+    logged = [e for e in events(audit) if e["event"] == "handoff"]
+    assert [e["terminal"] for e in logged] == [desk.plans.get(lab).objectives[0].terminal]

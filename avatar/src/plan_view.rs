@@ -9,7 +9,7 @@ use gtk::prelude::*;
 use gtk4 as gtk;
 
 use crate::agent_card::{text_of, writing};
-use crate::desk::{Ask, Desk, Project};
+use crate::desk::{Ask, Desk, Project, State};
 use crate::desk_list::{dressed, flat, picture};
 use crate::icons::icon;
 use crate::menu;
@@ -161,6 +161,12 @@ impl Form {
     }
 }
 
+/// What the list shows of the desk: the chosen project's terminals, their state and title. Only a change in it draws the list again.
+pub fn seen(desk: &Desk, project: Option<i64>) -> Vec<(String, State, String)> {
+    let terminals = desk.projects.iter().filter(|one| Some(one.id) == project).flat_map(|one| &one.terminals);
+    terminals.map(|one| (one.id.clone(), one.state, one.title.clone())).collect()
+}
+
 pub struct PlanView {
     pub root: gtk::Box,
     chooser: gtk::Box,
@@ -177,6 +183,8 @@ pub struct PlanView {
     open: Cell<bool>,
     narrow: Cell<bool>,
     width: Cell<i32>,
+    /// What the list last showed of the desk.
+    seen: RefCell<Vec<(String, State, String)>>,
     problem: RefCell<String>,
     waiting: RefCell<Waiting>,
     goal: gtk::Entry,
@@ -206,7 +214,7 @@ impl PlanView {
         notes.0.set_vexpand(false);
         Rc::new_cyclic(|me| PlanView {
             root, chooser, body, project: Cell::default(), projects: RefCell::default(), desk: RefCell::default(), plan: RefCell::default(), asked: Cell::new((0, -1)),
-            chosen: RefCell::default(), form: RefCell::default(), open: Cell::new(false), narrow: Cell::new(false), width: Cell::new(1000), problem: RefCell::default(),
+            chosen: RefCell::default(), form: RefCell::default(), open: Cell::new(false), narrow: Cell::new(false), width: Cell::new(1000), seen: RefCell::default(), problem: RefCell::default(),
             waiting: RefCell::new(Waiting::Nothing), goal, notes, act: Box::new(act), me: me.clone(),
         }) // fmt: skip
     }
@@ -243,7 +251,14 @@ impl PlanView {
         if changed || now != was {
             self.draw_chooser();
         }
-        self.draw();
+        // Drawn again only for what it shows: a rebuild takes the keyboard from what is typed in it, and scrolls the list back.
+        let seen = seen(desk, now);
+        let moved = *self.seen.borrow() != seen;
+        self.seen.replace(seen);
+        let listed = self.form.borrow().is_none() && self.plan.borrow().as_ref().is_some_and(|plan| plan.draft.is_none() && !plan.objectives.is_empty());
+        if changed || now != was || (moved && listed) {
+            self.draw();
+        }
     }
 
     /// The tab comes up: what was read before may be old.
@@ -299,8 +314,11 @@ impl PlanView {
         if !known {
             self.chosen.replace(rows(&plan).first().map(|(n, _)| plan.objectives[*n].key.clone()));
         }
-        self.problem.borrow_mut().clear();
         self.plan.replace(Some(plan));
+        if self.form.borrow().is_some() {
+            return; // what is typed in it stays where it is; its revision says whether the plan moved meanwhile
+        }
+        self.problem.borrow_mut().clear();
         self.draw();
     }
 
@@ -863,6 +881,19 @@ fn icon_of(step: Step) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_this_projects_terminals_are_seen() {
+        use crate::desk::{Project, Terminal};
+        let one = |id: &str, state| Terminal { id: id.into(), title: format!("Codex {id}"), state, ..Default::default() };
+        let desk = |mine, other| Desk { projects: vec![Project { id: 1, terminals: vec![one("t1", mine)], ..Default::default() },
+                                                       Project { id: 2, terminals: vec![one("t2", other)], ..Default::default() }], ..Default::default() }; // fmt: skip
+        let before = seen(&desk(State::Working, State::Working), Some(1));
+        assert_eq!(before, vec![("t1".to_string(), State::Working, "Codex t1".to_string())]);
+        assert_eq!(seen(&desk(State::Working, State::Done), Some(1)), before, "another project's agent");
+        assert_ne!(seen(&desk(State::Done, State::Working), Some(1)), before);
+        assert!(seen(&desk(State::Done, State::Working), None).is_empty());
+    }
+
     use super::*;
     use crate::desk::PlanLine;
     use crate::plan::Objective;
@@ -1112,8 +1143,13 @@ pub(crate) mod by_hand {
         press("Add an objective");
         let entry = of::<gtk::Entry>(&root).into_iter().find(|entry| WidgetExt::is_visible(entry)).unwrap();
         entry.set_text("Check the timestamps");
-        view.show(&desk(12), Some("t1"));
+        entry.grab_focus();
+        let mut working = desk(12);
+        working.projects[0].terminals[0].state = State::Waiting;
+        view.show(&working, Some("t1"));
         view.take(plan(12));
+        wait(50);
+        assert!(entry.has_focus() || entry.first_child().is_some_and(|text| text.has_focus()), "typing goes on in the form while agents move");
         assert_eq!(of::<gtk::Entry>(&root).into_iter().find(|entry| WidgetExt::is_visible(entry)).unwrap().text(), "Check the timestamps");
         press("Save");
         assert!(texts(&root).iter().any(|text| text.starts_with("Write at least one check")));
@@ -1128,6 +1164,13 @@ pub(crate) mod by_hand {
         assert!(button(&root, "Leave them").is_some());
         press("Stay");
         press("Discard");
+        // A desk that moved elsewhere does not draw the list again: what has the keyboard keeps it.
+        let row = button(&root, "Read a capture file").unwrap();
+        row.grab_focus();
+        let mut elsewhere = desk(12);
+        elsewhere.projects[1].terminals.push(agent("t8", State::Working, ""));
+        view.show(&elsewhere, Some("t1"));
+        assert!(row.has_focus() && row.parent().is_some());
         // Forty objectives.
         let many = Plan { objectives: (1..=40).map(|n| one(&format!("O{n}"), &format!("Objective number {n} of the plan"), if n % 3 == 0 { Status::Done } else { Status::Pending }, "", if n > 1 { &["O1"] } else { &[] }, "")).collect(), stamp: 13, ..plan(13) };
         view.take(many);

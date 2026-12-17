@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from abel_core.compose import checked
 from abel_core.desk_store import DeskError, Terminal
-from abel_core.objectives import Objective, Plan, is_leaf, waits_for
+from abel_core.objectives import STARTING, Objective, Plan, is_leaf, waits_for
 from abel_core.tmux import Late
 
 if TYPE_CHECKING:
@@ -116,7 +116,7 @@ def card(desk: Desk, project: int, key: str) -> dict[str, Any]:
         {"says": "What it needs is done." if not waits else "It waits for " + ", ".join(w.key for w in waits) + ".", "ok": not waits},
     ]
     view = desk.plan_view(project, plan)
-    return {**offered, "type": "handoff", "objective": next(one for one in view["objectives"] if one["key"] == key), "revision": plan.revision,
+    return {**offered, "type": "handoff", "key": key, "objective": next(one for one in view["objectives"] if one["key"] == key), "revision": plan.revision,
             "brief": brief(plan, key), "running": _running(desk, project, o, desk.plans.working()), "starts": starts, "notes": notes, "checks": checks}  # fmt: skip
 
 
@@ -164,8 +164,8 @@ def hand(desk: Desk, project: int, key: str, revision: int, text: str, agent: st
                     raise DeskError("bad_message", "Only a branch of its own begins from another branch.")
             elif start not in [s["branch"] for s in _starts(desk, plan, o, folder)[0]]:
                 raise DeskError("bad_message", "A new branch begins only where the card offered.")
-        desk.plans.claim(project, revision, key, terminal)
-    sent, why = True, ""
+        desk.plans.claim(project, revision, key, terminal or STARTING, row.branch if terminal else "")
+    sent, why, tied = True, "", []
     try:
         if terminal:
             answer = desk.compose_send(terminal, text, sure)
@@ -174,12 +174,14 @@ def hand(desk: Desk, project: int, key: str, revision: int, text: str, agent: st
 
             def tie(row: Terminal) -> None:
                 desk.plans.tie(project, key, row.name, row.branch)
+                tied.append(row.name)
 
             terminal = desk.agent_start(project, kind.key, place, text, title=f"{key} {o.title}", start=start, tie=tie).name
     except Late:
+        desk.audit.log("handoff", project=project, objective=key, terminal=tied[0] if tied else "", characters=len(text))
         raise  # its row stays, and so does the tie: the next look says whether it runs
     except BaseException:
-        desk.plans.release(project, key)
+        desk.plans.release(project, key, terminal or STARTING, *tied)
         desk.changed()
         raise
     desk.audit.log("handoff", project=project, objective=key, terminal=terminal, characters=len(text))

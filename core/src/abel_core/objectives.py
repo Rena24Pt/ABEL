@@ -21,6 +21,7 @@ KINDS = ("build", "fix", "review", "research", "write")
 STATUSES = ("pending", "in-progress", "done", "blocked", "cancelled")
 MAX_OBJECTIVES, MAX_TITLE, MAX_GOAL, MAX_CHECK, MAX_CHECKS, MAX_NOTE = 40, 80, 1000, 200, 6, 300
 MAX_AGENT = 40
+STARTING = "starting"  # the terminal of a claim whose new agent is on its way: never a terminal's id
 _KEY = re.compile(r"O[1-9][0-9]{0,5}")
 # What the owner may set, from each status (an objective with parts has none of its own).
 _STEPS = {
@@ -211,7 +212,7 @@ class Objectives:
 
     def working(self) -> dict[str, str]:
         """Terminal -> the objective it is on (in progress)."""
-        return self.store._do(lambda db: dict(db.execute("SELECT terminal, key FROM objectives WHERE status = 'in-progress' AND terminal != ''").fetchall()))
+        return self.store._do(lambda db: dict(db.execute("SELECT terminal, key FROM objectives WHERE status = 'in-progress' AND terminal NOT IN ('', ?)", (STARTING,)).fetchall()))
 
     # --- writing ------------------------------------------------------------------------------
 
@@ -348,8 +349,9 @@ class Objectives:
     def _place(db: sqlite3.Connection, project: int, key: str) -> int:
         return db.execute("SELECT place FROM objectives WHERE project = ? AND key = ?", (project, key)).fetchone()[0]
 
-    def claim(self, project: int, revision: int, key: str, terminal: str = "") -> Plan:
-        """Pending to in progress for a hand-off, at the revision the owner saw. A second claim is refused."""
+    def claim(self, project: int, revision: int, key: str, terminal: str = STARTING, branch: str = "") -> Plan:
+        """Pending to in progress for a hand-off, at the revision the owner saw. A second claim is refused. ``terminal``: a
+        running agent's, or STARTING while a new one is on its way (it reads "nobody on it", and can be taken back)."""
 
         def change(db: sqlite3.Connection, plan: Plan) -> None:
             o = self._row(db, project, key)
@@ -357,23 +359,28 @@ class Objectives:
                 raise DeskError("not_ready", f"{key} has parts: hand one of them over.")
             if o.status != "pending":
                 raise DeskError("not_ready", f"{key} is not waiting any more: it is {o.status}.")
-            self._put(db, project, self._place(db, project, key), replace(o, status="in-progress", note="", terminal=terminal, branch="", handed=plan.revision))
+            self._put(db, project, self._place(db, project, key), replace(o, status="in-progress", note="", terminal=terminal, branch=branch, handed=plan.revision))
 
         return self._write(project, revision, change, content=False)
 
     def tie(self, project: int, key: str, terminal: str, branch: str) -> None:
+        """The new agent of a claim is there. Refused when the claim was taken back meanwhile: then it must not start."""
+
         def change(db: sqlite3.Connection, plan: Plan) -> None:
             o = self._row(db, project, key)
+            if (o.status, o.terminal) != ("in-progress", STARTING):
+                raise DeskError("not_ready", f"{key} was taken back while its agent started.")
             self._put(db, project, self._place(db, project, key), replace(o, terminal=terminal, branch=branch))
 
         self._write(project, None, change, content=False)
 
-    def release(self, project: int, key: str) -> None:
-        """Undo a claim whose agent never started: pending, and nobody on it."""
+    def release(self, project: int, key: str, *terminals: str) -> None:
+        """Undo a claim whose agent never started: pending, and nobody on it. Only a claim of these terminals (STARTING when
+        none is named): one made since by another hand-off stays."""
 
         def change(db: sqlite3.Connection, plan: Plan) -> None:
             o = self._row(db, project, key)
-            if o.status == "in-progress":
+            if o.status == "in-progress" and o.terminal in (terminals or (STARTING,)):
                 self._put(db, project, self._place(db, project, key), replace(o, status="pending", terminal="", branch="", handed=0))
 
         self._write(project, None, change, content=False)

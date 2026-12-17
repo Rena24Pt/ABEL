@@ -272,6 +272,9 @@ pub fn mark(objective: &Objective, desk: &Desk) -> Mark {
     }
 }
 
+/// The terminal of a hand-off whose new agent is on its way (objectives.py): its folder may take a while to make.
+const STARTING: &str = "starting";
+
 pub fn says(objective: &Objective, desk: &Desk) -> String {
     let who = || agent(objective, desk).map(|row| row.title.clone()).unwrap_or_default();
     let with_note = |word: &str| if objective.note.is_empty() { word.to_string() } else { format!("{word}: {}", objective.note) };
@@ -282,6 +285,7 @@ pub fn says(objective: &Objective, desk: &Desk) -> String {
         Mark::Failed => format!("{} stopped with an error", who()),
         Mark::Blocked => with_note("blocked"),
         Mark::Cancelled => with_note("cancelled"),
+        Mark::Nobody if objective.terminal == STARTING => "its agent is starting, or never did".to_string(),
         other => other.word().to_string(),
     }
 }
@@ -400,6 +404,7 @@ mod tests {
             (on(Status::InProgress, "t7"), desk_with(State::Working, true), Mark::Nobody, "nobody on it", Some(TakeBack)),
             (Objective { there: false, ..on(Status::InProgress, "t7") }, busy.clone(), Mark::Nobody, "nobody on it", Some(TakeBack)),
             (on(Status::InProgress, "t9"), busy.clone(), Mark::Nobody, "nobody on it", Some(TakeBack)),
+            (on(Status::InProgress, "starting"), busy.clone(), Mark::Nobody, "its agent is starting, or never did", Some(TakeBack)),
             (on(Status::InProgress, ""), busy.clone(), Mark::Mine, "you are on it", Some(MarkDone)),
             (on(Status::Done, ""), busy.clone(), Mark::Done, "done", Some(OpenAgain)),
             (Objective { note: "no cable".into(), ..on(Status::Blocked, "") }, busy.clone(), Mark::Blocked, "blocked: no cable", Some(OpenAgain)),

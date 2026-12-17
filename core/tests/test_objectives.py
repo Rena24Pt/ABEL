@@ -168,13 +168,13 @@ def test_two_claims_one_wins(plans, project):
 
 def test_taken_back_it_is_free_again(plans, project):
     plan = plans.accept(project, 0, "g", [one("O1")])
-    plans.claim(project, plan.revision, "O1", "t7")
+    plans.claim(project, plan.revision, "O1")
     plans.tie(project, "O1", "t7", "abel/lab-o1")
     assert (by_key(plans.get(project), "O1").branch) == "abel/lab-o1"
     back = by_key(plans.status(project, "O1", "pending"), "O1")
     assert (back.status, back.terminal, back.branch, back.handed) == ("pending", "", "", 0)
     plans.claim(project, plan.revision, "O1", "t7")
-    plans.release(project, "O1")
+    plans.release(project, "O1", "t7")
     back = by_key(plans.get(project), "O1")
     assert (back.status, back.terminal, back.branch, back.handed) == ("pending", "", "", 0)
 

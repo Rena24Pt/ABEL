@@ -943,7 +943,7 @@ Protocol 20 ([plan](plans/2026-12-16-agents.md)). Built with a stand-in program;
   revision is part of the yes, so a card that is out of date is refused ("Look again" keeps the edited brief), and two yeses start one agent.
 - **One objective in progress for each terminal.** "Changed since it was handed over" is kept for each objective, not read off the plan's revision, or one edit would mark them all.
 - **An objective that builds on work that is done but not merged** may begin its branch from that work; with more than one such branch the card says what will be missing.
-- **The core stopping between the yes and the start** leaves the objective "in progress, nobody on it", with "Take it back".
+- **The core stopping between the yes and the start** leaves the objective "in progress, nobody on it", with "Take it back": until the new agent is tied its terminal is `starting`, never one of the owner's. A claim taken back meanwhile is not tied, and its agent does not start (found by the review).
 - **Which agent gets which kind of work** is `kinds` in `agents.toml`; an agent without a first prompt (Antigravity) is listed on the card, greyed, with the reason.
 - **The Plan tab is a list with the chosen objective beside it,** for now. The design needs that list anyway, for narrow windows, long plans and the keyboard; the lines of light come next.
 - **After a hand-off the desk names its terminal as new,** as after a start: the core's answer comes before the desk that has the new terminal in it.
