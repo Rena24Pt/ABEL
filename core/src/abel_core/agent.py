@@ -666,10 +666,16 @@ class Agent:
                 return
             lines = [f"User: {q[:SUMMARY_TURN_CHARS]}\nAssistant: {persona_text.split_face(a)[0][:SUMMARY_TURN_CHARS]}" for q, a in self.history[covered:outside]]
             so_far = f"The summary so far:\n{self.saved.summary}\n\n" if self.saved.summary else ""
-            reply = self.llm.chat([
+            messages = [
                 {"role": "system", "content": SUMMARY_INSTRUCTIONS},
                 {"role": "user", "content": so_far + "The next part of the conversation:\n\n" + "\n\n".join(lines)},
-            ])  # fmt: skip
+            ]
+            self._check_budget()  # a priced brain: the summary is paid for like an answer, within the same budgets
+            reply = self.llm.chat(messages)
+            if self._priced:
+                spent, estimated = call_cost(self.brain, messages, reply)
+                self._cost += spent
+                self.audit.model_call("chat-summary", purpose="summary", brain=self.brain.name, cost_usd=spent, cost_estimated=estimated, model=reply.model)
             text = persona_text.split_face(reply.content or "")[0].strip()
             if reply.tool_calls or not text:
                 return

@@ -433,6 +433,18 @@ def test_a_long_chat_gets_a_summary_of_what_no_longer_fits(make, store, tmp_path
     assert "question 0 about the walnut plan" not in json.dumps(reopened.llm.calls[-1]["messages"][1:])  # the old turns themselves are not sent
 
 
+def test_a_summary_on_a_priced_brain_is_counted(make, store, tmp_path) -> None:
+    from types import SimpleNamespace
+
+    agent, _ = long_chat(make, store, text("They discussed the walnut plan."), turns=8)
+    agent.brain = SimpleNamespace(name="paid", location="remote", usd_per_mtok_in=3.0, usd_per_mtok_out=15.0, budget_per_request=None)
+    for n in range(1, 8):
+        agent.handle(f"question {n}")
+    assert len(events(tmp_path, "chat_summarised")) == 1
+    summary = [e for e in events(tmp_path, "model_call") if e.get("purpose") == "summary"]
+    assert len(summary) == 1 and summary[0]["cost_usd"] > 0 and summary[0]["brain"] == "paid"
+
+
 def test_the_summary_is_not_rewritten_on_every_turn(make, store) -> None:
     agent, chat = long_chat(make, store, text("First summary."), text("Answer 8."), text("Answer 9."), turns=8)
     for n in range(1, 8):

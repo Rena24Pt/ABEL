@@ -16,6 +16,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from abel_core.private import private_file
+
 MAX_PROJECTS = 30
 MAX_SHELLS = 24  # that have not ended
 MAX_AGENTS = 3  # beside them
@@ -96,9 +98,7 @@ class DeskStore:
     def _do(self, work: Callable[[sqlite3.Connection], Any]) -> Any:
         """Run ``work(db)`` as one transaction that holds the file from its start."""
         try:
-            self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            # Created private from the start, never through a link someone left in its place.
-            os.close(os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600))
+            private_file(self.path)
             with closing(sqlite3.connect(self.path, timeout=5)) as db:
                 db.execute("PRAGMA secure_delete = ON")
                 db.execute("PRAGMA foreign_keys = ON")

@@ -13,7 +13,6 @@ at a time. It knows nothing about models or agents; who may open which chat is d
 
 from __future__ import annotations
 
-import os
 import re
 import sqlite3
 from contextlib import closing
@@ -22,6 +21,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from abel_core.private import private_file
 from abel_core.outgoing import blank_secrets, find_secrets
 
 MAX_FOLDERS = 50
@@ -124,9 +124,7 @@ class Chats:
 
     def _open(self) -> sqlite3.Connection:
         try:
-            self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            # Created private from the start, never through a link someone left in its place.
-            os.close(os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600))
+            private_file(self.path)
             db = sqlite3.connect(self.path, timeout=5)
             db.execute("PRAGMA secure_delete = ON")  # a deleted chat's text is overwritten, not just unlinked
             db.execute("PRAGMA foreign_keys = ON")

@@ -282,4 +282,5 @@ def test_a_store_from_before_teachers_is_read(tmp_path: Path) -> None:
     with sqlite3.connect(store.path) as db:
         db.execute("ALTER TABLE courses DROP COLUMN teacher")
         db.execute("ALTER TABLE courses DROP COLUMN plan_only")
-    assert (store.get(1).teacher, store.get(1).plan_only) == ("", False)
+    again = Courses(store.path)  # found when ABEL starts
+    assert (again.get(1).teacher, again.get(1).plan_only) == ("", False)

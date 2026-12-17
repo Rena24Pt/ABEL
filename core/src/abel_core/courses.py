@@ -11,7 +11,6 @@ This is the store (a private SQLite file beside the saved chats) and the rules, 
 from __future__ import annotations
 
 import json
-import os
 import re
 import sqlite3
 from contextlib import closing
@@ -23,6 +22,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from abel_core import material
+from abel_core.private import private_file
 from abel_core.material import Read, plain_heading
 
 MAX_COURSES = 30
@@ -411,32 +411,39 @@ def today() -> str:
 class Courses:
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
+        self._up_to_date = False  # the tables and columns are checked at the first open, not at every one
 
     def _open(self) -> sqlite3.Connection:
         try:
-            self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            os.close(os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600))
+            fresh = not self.path.exists()  # also one deleted while ABEL runs
+            private_file(self.path)
             db = sqlite3.connect(self.path, timeout=5)
             db.execute("PRAGMA secure_delete = ON")
             db.execute("PRAGMA foreign_keys = ON")
-            for table in _TABLES:
-                db.execute(table)
-            have = [row[1] for row in db.execute("PRAGMA table_info(steps)")]
-            for column in ("covers", "stamp"):  # a store from before steps had topics, or a day they were checked
-                if column not in have:
-                    db.execute(f"ALTER TABLE steps ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
-            if "members" not in [row[1] for row in db.execute("PRAGMA table_info(records)")]:
-                db.execute("ALTER TABLE records ADD COLUMN members TEXT NOT NULL DEFAULT ''")
-            if "source" not in [row[1] for row in db.execute("PRAGMA table_info(files)")]:  # a store from before a file knew where it came from
-                db.execute("ALTER TABLE files ADD COLUMN source TEXT NOT NULL DEFAULT ''")
-            if "units" not in [row[1] for row in db.execute("PRAGMA table_info(courses)")]:
-                db.execute("ALTER TABLE courses ADD COLUMN units INTEGER")
-            if "teacher" not in [row[1] for row in db.execute("PRAGMA table_info(courses)")]:
-                db.execute("ALTER TABLE courses ADD COLUMN plan_only INTEGER NOT NULL DEFAULT 0")
-                db.execute("ALTER TABLE courses ADD COLUMN teacher TEXT NOT NULL DEFAULT ''")
+            if fresh or not self._up_to_date:
+                self._upgrade(db)
+                self._up_to_date = True
             return db
         except (OSError, sqlite3.Error):
             raise CourseError("io_error", "The file of courses could not be opened.") from None
+
+    def _upgrade(self, db: sqlite3.Connection) -> None:
+        """Its tables, and the columns that came later."""
+        for table in _TABLES:
+            db.execute(table)
+        have = [row[1] for row in db.execute("PRAGMA table_info(steps)")]
+        for column in ("covers", "stamp"):  # a store from before steps had topics, or a day they were checked
+            if column not in have:
+                db.execute(f"ALTER TABLE steps ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+        if "members" not in [row[1] for row in db.execute("PRAGMA table_info(records)")]:
+            db.execute("ALTER TABLE records ADD COLUMN members TEXT NOT NULL DEFAULT ''")
+        if "source" not in [row[1] for row in db.execute("PRAGMA table_info(files)")]:  # a store from before a file knew where it came from
+            db.execute("ALTER TABLE files ADD COLUMN source TEXT NOT NULL DEFAULT ''")
+        if "units" not in [row[1] for row in db.execute("PRAGMA table_info(courses)")]:
+            db.execute("ALTER TABLE courses ADD COLUMN units INTEGER")
+        if "teacher" not in [row[1] for row in db.execute("PRAGMA table_info(courses)")]:
+            db.execute("ALTER TABLE courses ADD COLUMN plan_only INTEGER NOT NULL DEFAULT 0")
+            db.execute("ALTER TABLE courses ADD COLUMN teacher TEXT NOT NULL DEFAULT ''")
 
     def _read(self, work, nothing):
         """Reading never makes the file: with no file yet there is ``nothing``."""

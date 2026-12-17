@@ -16,6 +16,7 @@ from abel_core.permissions import PathDenied, Policy
 
 MAX_RECENT_FOLDERS = 8
 _MAX_LINE_CHARS = 4096
+RECENT_FILE_BYTES = (MAX_RECENT_FOLDERS + 1) * (_MAX_LINE_CHARS + 1)  # more is never needed: a file made larger by hand is read so far
 
 
 @dataclass
@@ -29,7 +30,8 @@ class Context:
         if self.recent_file is None:
             return
         try:
-            lines = self.recent_file.read_text(encoding="utf-8").splitlines()
+            with self.recent_file.open("rb") as handle:
+                lines = handle.read(RECENT_FILE_BYTES).decode("utf-8", "replace").splitlines()  # a cut character spoils one line, not all
         except (OSError, UnicodeError):
             return
         for line in lines:

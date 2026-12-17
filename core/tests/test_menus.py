@@ -605,3 +605,13 @@ def test_a_quick_action_never_carries_an_odd_model_name(tmp_path: Path) -> None:
         agent.llm.remembered_model = lambda installed, odd=odd: odd
         first = menus.quick(agent)[0]
         assert first.label == "Load a model" and first.fill == "/load ", odd
+
+
+def test_the_recent_folders_file_is_read_only_so_far(tmp_path) -> None:
+    from abel_core.context import RECENT_FILE_BYTES, Context
+
+    (tmp_path / "near").mkdir()
+    (tmp_path / "far").mkdir()
+    recent = tmp_path / "recent"
+    recent.write_text(f"{tmp_path / 'near'}\n" + "x" * (RECENT_FILE_BYTES + 10) + f"\n{tmp_path / 'far'}\n")
+    assert Context(recent_file=recent)._visited == [tmp_path / "near"]
