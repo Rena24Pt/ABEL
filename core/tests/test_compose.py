@@ -13,6 +13,7 @@ from test_desk import audit, events, open_stream  # noqa: F401
 
 from abel_core import compose
 from abel_core.compose import MAX_TEXT, Improver, checked, is_typing
+from abel_core.desk_store import DeskError
 from abel_core.llm import LLMUnavailableError
 
 START, END = b"\x1b[200~", b"\x1b[201~"
@@ -36,7 +37,7 @@ def got(log):  # noqa: F811
 # --- what may be sent -------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("text", ["!ls", "  \n/clear", "# note", "-p x", "", " \n ", "\x1b!ls", "\x1b", "x" * (MAX_TEXT + 1)])
+@pytest.mark.parametrize("text", ["!ls", "  \n/clear", "# note", "-p x", "", " \n ", "\x1b!ls", "\x1b", "\ufeff!ls", "\u200b \u2060/clear", "x" * (MAX_TEXT + 1)])
 def test_what_is_never_sent(text):
     refused("bad_text", checked, text)
 
@@ -159,6 +160,15 @@ def test_takes_a_block_is_what_the_program_says(desk, lab, agent):  # noqa: F811
 def test_a_paste_that_fails_leaves_no_text_with_tmux(desk, agent):  # noqa: F811
     refused("no_tmux", desk.tmux.paste, "t99", "a secret plan")
     assert subprocess.run(desk.tmux.argv("list-buffers"), capture_output=True, text=True).stdout == ""
+
+
+def test_a_paste_that_is_answered_too_late_may_have_arrived(desk, agent, monkeypatch):  # noqa: F811
+    def late(name, text):
+        raise DeskError("no_tmux", "late")
+
+    monkeypatch.setattr(desk.tmux, "paste", late)
+    refused("no_tmux", desk.compose_send, agent.name, "one")
+    refused("half_typed", desk.compose_send, agent.name, "two")
 
 
 def test_the_log_has_the_length_and_not_the_text(desk, agent, audit):  # noqa: F811

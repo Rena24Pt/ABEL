@@ -567,7 +567,7 @@ is. It works where `here` is true; else `bad_folder`. Only the compositor's list
 |---|---|---|
 | `agent_card` | `project` | what can be started there: answered with `agent_card` |
 | `agent_start` | `project`, `agent`, `place` (`worktree` or `folder`), `prompt` (may be empty) | starts one; the answer is `desk` with `new`, its id |
-| `worktree_remove` | `terminal` | removes the folder of an agent that has ended, and its row; the branch stays. Never forced: `unsaved` when there is work in it |
+| `worktree_remove` | `terminal`, `sure` (false) | removes the folder of an agent that has ended, and its row; the branch stays. Never forced: `unsaved` when there is work in it. Without `sure`: `not_sure`, whose message says what stays and which ignored files go |
 | `desk_files` | `terminal` | answered with `desk_files`: what differs from the commit it began at |
 | `compose_improve` | `terminal`, `n`, `text` | the local brain rewrites the text; `compose_text` with the same `n` comes when it is done, other answers may come before it. A new one ends the one before |
 | `compose_stop` | | ends that; no answer |
@@ -588,9 +588,10 @@ have. `unsaved`: changes that are not committed, which it will not have either. 
 In `desk` such a terminal has `kind` `agent` and also `agent` (its name), `branch` (empty in the real folder), `since` (when its state began) and `reports` (whether its
 hooks tell anything). Its `state` is `starting`, `working`, `waiting`, `done`, `error`, `unknown` or `ended`, and `running` for one that reports nothing. After a restart of the core it is `unknown` until the next report.
 
-`compose_send` is refused with `not_ready` unless the state is `done`, and with `half_typed` when the owner typed in the terminal since the agent's last turn, until it is sent with `sure` true.
+`compose_send` is refused with `not_ready` unless the state is `done`, and with `half_typed` when the owner typed in the terminal since the agent's last turn (or may have: the core was restarted), until it is sent with `sure` true.
 `sent` false: the text is in the line, Enter was not pressed, and `why` says what came between. A text has at most 8,000 characters, and does not begin
-with `!`, `/`, `#` or `-`. More codes: `no_agent`, `bad_agents`, `denied`, `busy_folder`, `no_commit`, `unsaved`, `git`.
+with `!`, `/`, `#` or `-`. `terminal_close` of an ended agent with a branch of its own answers `keeps_folder` until it is sent with `sure` true.
+More codes: `no_agent`, `bad_agents`, `denied`, `busy_folder`, `no_commit`, `unsaved`, `git`.
 
 A `notice` about one of these terminals carries `terminal`, so that the window can show it.
 

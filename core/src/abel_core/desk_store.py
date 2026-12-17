@@ -35,7 +35,7 @@ _COLUMNS = "id, project, kind, title, folder, command, started, ended, code, " +
 
 class DeskError(RuntimeError):
     """``code``: io_error, not_found, bad_text, full, exists, bad_folder, still_running, no_tmux, no_terminal; for agents also
-    no_agent, bad_agents, denied, busy_folder, no_commit, unsaved, git, not_ready, half_typed."""
+    no_agent, bad_agents, denied, busy_folder, no_commit, unsaved, git, not_ready, half_typed, not_sure, keeps_folder."""
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)

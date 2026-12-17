@@ -205,7 +205,7 @@ pub enum Ask {
     /// What can be started in this project?
     AgentCard(i64),
     AgentStart { project: i64, agent: String, own_branch: bool, prompt: String },
-    WorktreeRemove(String),
+    WorktreeRemove { terminal: String, sure: bool },
     Files(String),
     Send { terminal: String, text: String, sure: bool, helped: bool },
     Improve { terminal: String, number: u32, text: String },
@@ -231,7 +231,7 @@ pub fn line(ask: &Ask) -> String {
         Ask::Close { terminal, sure } => json!({ "type": "terminal_close", "terminal": terminal, "sure": sure }),
         Ask::AgentCard(project) => json!({ "type": "agent_card", "project": project }),
         Ask::AgentStart { project, agent, own_branch, prompt } => json!({ "type": "agent_start", "project": project, "agent": agent, "place": if *own_branch { "worktree" } else { "folder" }, "prompt": prompt }),
-        Ask::WorktreeRemove(terminal) => json!({ "type": "worktree_remove", "terminal": terminal }),
+        Ask::WorktreeRemove { terminal, sure } => json!({ "type": "worktree_remove", "terminal": terminal, "sure": sure }),
         Ask::Files(terminal) => json!({ "type": "desk_files", "terminal": terminal }),
         Ask::Send { terminal, text, sure, helped } => json!({ "type": "compose_send", "terminal": terminal, "text": text, "sure": sure, "helped": helped }),
         Ask::Improve { terminal, number, text } => json!({ "type": "compose_improve", "terminal": terminal, "n": number, "text": text }),
@@ -346,6 +346,11 @@ pub fn after_close(desk: &Desk, closed: &str) -> Option<String> {
     beside.or_else(|| desk.projects.iter().flat_map(|project| &project.terminals).find(|one| one.id != closed)).map(|one| one.id.clone())
 }
 
+/// The folders made for agents that nothing would show any more when this project is forgotten.
+pub fn left_behind(project: &Project) -> Vec<String> {
+    project.terminals.iter().filter(|one| !one.branch.is_empty()).map(|one| one.folder.clone()).collect()
+}
+
 /// The question before something that runs is closed. Plain text: a program may be called anything.
 pub fn close_question(program: &str) -> String {
     let program: String = program.chars().filter(|c| !c.is_control()).take(40).collect();
@@ -388,6 +393,13 @@ mod tests {
     }
 
     #[test]
+    fn a_forgotten_project_names_the_folders_it_leaves() {
+        let one = |folder: &str, branch: &str| Terminal { folder: folder.into(), branch: branch.into(), ..Default::default() };
+        let project = Project { terminals: vec![one("/srv/lab", ""), one("/w/lab-codex-1", "abel/lab-codex-1")], ..Default::default() };
+        assert_eq!(left_behind(&project), ["/w/lab-codex-1"]);
+    }
+
+    #[test]
     fn the_answers_about_an_agent_are_read() {
         assert_eq!(parse(r#"{"type":"compose_sent","terminal":"t7","sent":false,"why":"x"}"#), Some(Message::ComposeSent { terminal: "t7".into(), sent: false, why: "x".into() }));
         assert_eq!(parse(r#"{"type":"compose_text","n":4,"text":"b","problem":""}"#), Some(Message::ComposeText { n: 4, text: "b".into(), problem: String::new() }));
@@ -421,7 +433,7 @@ mod tests {
             (Ask::Files(t()), r#"{"type":"desk_files","terminal":"t7"}"#), (Ask::ImproveStop, r#"{"type":"compose_stop"}"#),
             (Ask::Send { terminal: t(), text: "a".into(), sure: false, helped: true }, r#"{"type":"compose_send","terminal":"t7","text":"a","sure":false,"helped":true}"#),
             (Ask::Improve { terminal: t(), number: 4, text: "a".into() }, r#"{"type":"compose_improve","terminal":"t7","n":4,"text":"a"}"#),
-            (Ask::AgentCard(2), r#"{"type":"agent_card","project":2}"#), (Ask::WorktreeRemove(t()), r#"{"type":"worktree_remove","terminal":"t7"}"#),
+            (Ask::AgentCard(2), r#"{"type":"agent_card","project":2}"#), (Ask::WorktreeRemove { terminal: t(), sure: false }, r#"{"type":"worktree_remove","terminal":"t7","sure":false}"#),
             (Ask::AgentStart { project: 2, agent: "codex".into(), own_branch: true, prompt: "a\nb".into() }, r#"{"type":"agent_start","project":2,"agent":"codex","place":"worktree","prompt":"a\nb"}"#),
             (Ask::WindowsGet, r#"{"type":"windows_get"}"#), (Ask::WindowGo("0x1".into()), r#"{"type":"window_go","window":"0x1"}"#),
             (Ask::WindowHere("0x1".into()), r#"{"type":"window_here","window":"0x1"}"#),

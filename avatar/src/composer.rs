@@ -79,6 +79,13 @@ impl Draft {
     }
 }
 
+/// She begins with one, and that ends what she was writing for another: she does one at a time.
+fn begin(drafts: &mut HashMap<String, Draft>, id: &str, number: u32) {
+    drafts.values_mut().for_each(|draft| draft.asked = None);
+    let draft = drafts.entry(id.to_string()).or_default();
+    (draft.asked, draft.problem) = (Some(number), String::new());
+}
+
 /// What the owner pressed.
 pub enum Act {
     Improve { terminal: String, number: u32, text: String },
@@ -240,7 +247,8 @@ impl Composer {
         self.number.set(self.number.get() + 1);
         let number = self.number.get();
         let Some((terminal, draft)) = self.now() else { return };
-        self.change(|draft| (draft.asked, draft.problem) = (Some(number), String::new()));
+        begin(&mut self.drafts.borrow_mut(), &terminal, number);
+        self.draw();
         (self.told)(Act::Improve { terminal, number, text: draft.text });
     }
 
@@ -264,7 +272,7 @@ impl Composer {
         self.draw();
     }
 
-    /// The core went away: nothing that was asked is answered any more.
+    /// The core or the line to it went away: nothing that was asked is answered any more.
     pub fn away(&self) {
         self.sending.take();
         self.drafts.borrow_mut().values_mut().for_each(|draft| draft.asked = None);
@@ -347,6 +355,13 @@ mod tests {
         assert!(!draft.improved(2, "older", "") && draft.text == "rough");
         assert!(draft.typed("rough and more")); // and she is told to stop
         assert!(!draft.improved(3, "better", "") && draft.text == "rough and more" && !draft.helped);
+    }
+
+    #[test]
+    fn a_text_for_a_second_agent_ends_the_wait_of_the_first() {
+        let mut drafts = HashMap::from([("t1".to_string(), Draft { text: "a".into(), asked: Some(1), ..Default::default() })]);
+        begin(&mut drafts, "t2", 2);
+        assert_eq!((drafts["t1"].asked, drafts["t1"].text.as_str(), drafts["t2"].asked), (None, "a", Some(2)));
     }
 
     #[test]

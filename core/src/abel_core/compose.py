@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import threading
+import unicodedata
 from collections.abc import Callable
 from typing import Any
 
@@ -21,9 +22,13 @@ Answer with the prompt alone, as plain text: no introduction, no quotation marks
 
 
 def cleaned(text: str) -> str:
-    """Plain text: line breaks stay, every other control character goes. An Escape could end a paste early."""
+    """Plain text: line breaks stay, every other control character goes. An Escape could end a paste early.
+    Nothing invisible stands before the first word: it would hide a "!" from ``checked``."""
     text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    ")
-    return "".join(c for c in text if c == "\n" or not (ord(c) < 0x20 or 0x7F <= ord(c) <= 0x9F or 0xD800 <= ord(c) <= 0xDFFF)).strip()
+    text = "".join(c for c in text if c == "\n" or not (ord(c) < 0x20 or 0x7F <= ord(c) <= 0x9F or 0xD800 <= ord(c) <= 0xDFFF)).strip()
+    while text and (text[0].isspace() or unicodedata.category(text[0]) == "Cf"):
+        text = text[1:]
+    return text
 
 
 def checked(text: str) -> str:

@@ -101,7 +101,7 @@ class States:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._of: dict[str, tuple[str, float]] = {}
-        self._session: dict[str, str] = {}  # whose reports count
+        self._session: dict[str, list[str]] = {}  # its conversations, oldest first: the last one's reports count
         self._typed: set[str] = set()
         self._began: dict[str, float] = {}  # when its last turn began
 
@@ -110,7 +110,7 @@ class States:
             self._of[name] = ("starting", time.time())
             self._session.pop(name, None)
             self._typed.discard(name)
-            self._began.pop(name, None)
+            self._began[name] = time.time()
 
     def silent(self, name: str) -> None:
         """It has no hooks to report with: all that is known is that it runs."""
@@ -121,24 +121,35 @@ class States:
         """Take one report; returns the new state, or None when it does not count.
 
         A terminal belongs to the first conversation that reports, until that one is gone: an agent started
-        by another one inherits the terminal's name, and its "done" says nothing about the one the owner sees."""
+        by another one inherits the terminal's name, and its "done" says nothing about the one the owner sees.
+        But a "gone" can be missing (lost, or never sent), so another one that begins to work while this one
+        is idle is believed, until the older one is heard from again."""
         with self._lock:
-            if self._session.setdefault(name, session) != session:
+            before = self._of.get(name, ("", 0.0))[0]
+            known = self._session.setdefault(name, [session])
+            newcomer = session not in known
+            if newcomer:
+                if before in ("working", "waiting") or event not in ("working", "waiting"):
+                    return None
+                known.append(session)
+            elif event == "gone" and session != known[-1]:
+                known.remove(session)  # late: the next one is at work already
                 return None
+            del known[known.index(session) + 1:]
             if event == "gone":  # and its terminal lives: the owner began another conversation in it
                 del self._session[name]
                 event = "starting"
-            if event == "working" and self._of.get(name, ("",))[0] != event:  # a turn begins: its line was sent (a tool's "working" says nothing about the line)
-                self._typed.discard(name)
+            if event == "working" and before in ("starting", "done", "error") and not newcomer:  # a turn begins: its line was sent
+                self._typed.discard(name)  # (after a tool or a question it goes on, which says nothing about the line)
                 self._began[name] = time.time()
-            if self._of.get(name, ("", 0.0))[0] != event:
+            if before != event:
                 self._of[name] = (event, time.time())
             return event
 
     def repeats(self, name: str, session: str, event: str) -> bool:
         """It says "working" again, as after each tool: nothing to do and nothing to count."""
         with self._lock:
-            return event == "working" and self._of.get(name, ("",))[0] == event and self._session.get(name) == session
+            return event == "working" and self._of.get(name, ("",))[0] == event and self._session.get(name, [""])[-1] == session
 
     def lost(self, name: str) -> None:
         """A report was dropped, so what stands here may be wrong."""
@@ -162,9 +173,10 @@ class States:
             self._typed.add(name)
 
     def half_typed(self, name: str, outside: float = 0.0) -> bool:
-        """The owner typed in it since its last turn began: here, or at ``outside`` (tmux's whole second) in a terminal of their own."""
+        """The owner typed in it since its last turn began: here, or at ``outside`` (tmux's whole second) in a terminal of their own.
+        Also true when no turn was seen to begin, as after a restart of the core: nobody knows then."""
         with self._lock:
-            return name in self._typed or (outside > 0 and outside >= self._began.get(name, 0.0))
+            return name in self._typed or name not in self._began or outside >= self._began[name]
 
 
 def login_path(shell: str) -> str:

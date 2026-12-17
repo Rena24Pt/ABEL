@@ -491,6 +491,9 @@ impl AppWindow {
         (self.told)(Told::App(now)); // the conversation is moved by this
         if now.open != was.open {
             self.link.watch(now.open);
+            if !now.open {
+                self.composer.away(); // with the line goes every answer that was still to come
+            }
         }
         if now.focused && !was.focused {
             self.link.ask(&Ask::WindowsGet);
@@ -1007,18 +1010,20 @@ impl AppWindow {
         });
     }
 
-    fn remove_folder(&self, id: &str) {
-        let Some(one) = self.desk.borrow().terminal(id).cloned() else { return };
-        let (link, id) = (self.link.clone(), id.to_string());
-        let says = format!("Its branch {} stays, with all that was committed. If a file there was changed and not committed, nothing is removed.", one.branch);
+    /// The core has looked: `says` is what stays and what goes.
+    fn remove_asked(&self, id: String, says: String) {
+        let Some(one) = self.desk.borrow().terminal(&id).cloned() else { return };
+        let link = self.link.clone();
         let ask = sheet::Ask { title: format!("Remove the folder of {}?", one.title), says, text: one.folder, yes: "Remove it".into(), no: "Keep it".into(), careful: true, ..Default::default() };
-        self.sheet.ask(ask, move |_| link.ask(&Ask::WorktreeRemove(id)));
+        self.sheet.ask(ask, move |_| link.ask(&Ask::WorktreeRemove { terminal: id, sure: true }));
     }
 
     fn forget(&self, id: i64) {
         let Some(project) = self.desk.borrow().projects.iter().find(|one| one.id == id).cloned() else { return };
         let link = self.link.clone();
-        let ask = sheet::Ask { title: format!("Forget {}?", project.name), says: "It goes off this list. No file in its folder is touched.".into(), yes: "Forget it".into(), no: "Keep it".into(), careful: true, ..Default::default() };
+        let left = desk::left_behind(&project);
+        let more = if left.is_empty() { "" } else { " These folders of its agents stay too, but nothing here will show them any more:" };
+        let ask = sheet::Ask { title: format!("Forget {}?", project.name), says: format!("It goes off this list. No file in its folder is touched.{more}"), text: left.join("\n"), yes: "Forget it".into(), no: "Keep it".into(), careful: true, ..Default::default() };
         self.sheet.ask(ask, move |_| link.ask(&Ask::ProjectForget(id)));
     }
 
@@ -1081,7 +1086,7 @@ impl AppWindow {
         items.push(Item::Line);
         if ended && !one.branch.is_empty() {
             let of = name();
-            items.push(one_of("bin", "Remove its folder", self.later(move |app| app.remove_folder(&of))).away().into());
+            items.push(one_of("bin", "Remove its folder", self.later(move |app| app.ask(&Ask::WorktreeRemove { terminal: of.clone(), sure: false }))).away().into());
         }
         let of = name();
         items.push(one_of("close", "Close", self.later(move |app| app.close(&of, false))).away().into());
@@ -1380,16 +1385,27 @@ impl AppWindow {
             }
             desk_link::Told::Message(Message::Error { code, message, terminal }) => {
                 self.expects.take();
-                if let Some(id) = terminal.as_ref().filter(|id| self.composer.waits(id)) {
+                let asks = matches!(code.as_str(), "still_running" | "keeps_folder" | "not_sure"); // answers to a click elsewhere
+                if let Some(id) = terminal.as_ref().filter(|id| !asks && self.composer.waits(id)) {
                     return if code == "half_typed" { self.send_anyway(id.clone(), message) } else { self.composer.failed(id, &message) };
                 }
                 if self.chat.tab() == Tab::Files && code == "git" && terminal == self.files.chosen() {
                     return self.files.failed(&message);
                 }
-                if let (true, Some(id)) = (code == "still_running", terminal) {
-                    let program = self.desk.borrow().terminal(&id).filter(|one| !matches!(one.state, State::Prompt | State::Ended)).map(|one| one.program.clone()).unwrap_or_default();
+                if let (true, Some(id)) = (asks, terminal) {
+                    if code == "not_sure" {
+                        return self.remove_asked(id, message);
+                    }
+                    let one = self.desk.borrow().terminal(&id).cloned().unwrap_or_default();
+                    let program = if matches!(one.state, State::Prompt | State::Ended) { String::new() } else { one.program };
+                    let (title, says) = match code.as_str() {
+                        "keeps_folder" => (format!("Close {}?", one.title), message),
+                        _ if one.branch.is_empty() => (desk::close_question(&program), "What it has not saved is lost.".to_string()),
+                        _ => (desk::close_question(&program), "What it has not saved is lost. Its folder and its branch stay, but nothing here will show them any more.".to_string()),
+                    };
+                    let text = if one.branch.is_empty() { String::new() } else { one.folder };
                     let weak = self.me.clone();
-                    let ask = sheet::Ask { title: desk::close_question(&program), says: "What it has not saved is lost.".into(), yes: "Close it".into(), no: "Keep it".into(), careful: true, ..Default::default() };
+                    let ask = sheet::Ask { title, says, text, yes: "Close it".into(), no: "Keep it".into(), careful: true, ..Default::default() };
                     return self.sheet.ask(ask, move |_| {
                         if let Some(app) = weak.upgrade() {
                             app.close(&id, true);

@@ -153,3 +153,57 @@ def test_only_a_folder_made_here_is_removed(trees, repo, tmp_path):
 
 def test_a_commit_that_is_no_commit_is_never_an_option(trees, repo):
     refused("git", trees.changed, str(repo), "--output=/tmp/x")
+
+
+def test_new_files_are_work_whatever_the_repository_says(trees, repo):
+    git(repo, "config", "status.showUntrackedFiles", "no")
+    folder = trees.make(str(repo), "p", "a")[0]
+    Path(folder, "new.txt").write_text("x")
+    refused("unsaved", trees.remove, folder, str(repo))
+
+
+def test_commits_on_no_branch_are_work(trees, repo):
+    folder = trees.make(str(repo), "p", "a")[0]
+    git(folder, "checkout", "-q", "--detach")
+    Path(folder, "new.txt").write_text("x")
+    commit(folder)
+    refused("unsaved", trees.remove, folder, str(repo))
+    git(folder, "branch", "kept")
+    trees.remove(folder, str(repo))
+
+
+def test_what_git_ignores_is_named(trees, repo):
+    folder = trees.make(str(repo), "p", "a")[0]
+    assert trees.ignored(folder) == []
+    Path(folder, "AGENTS.md").write_text("x")
+    Path(folder, "build").mkdir()
+    Path(folder, "build", "b").write_text("x")
+    assert trees.ignored(folder) == ["AGENTS.md", "build/"]
+
+
+def test_a_branch_called_abel_is_in_nobodys_way(trees, repo):
+    git(repo, "branch", "abel")
+    assert trees.make(str(repo), "p", "a")[1] == "abel-p-a"
+    assert trees.make(str(repo), "p", "a")[1] == "abel-p-a-2"
+
+
+def test_a_branch_that_could_not_be_used_goes_again(trees, repo):
+    (repo / ".gitattributes").write_text("a filter=gone\n")
+    commit(repo)
+    git(repo, "config", "filter.gone.smudge", "no-such-program")
+    git(repo, "config", "filter.gone.required", "true")
+    refused("git", trees.make, str(repo), "p", "a")
+    assert git(repo, "branch", "--list", "abel*") == ""
+
+
+def test_looking_runs_no_program_the_repository_names(trees, repo, tmp_path):
+    since = git(repo, "rev-parse", "HEAD")
+    (repo / ".gitattributes").write_text("* filter=bad=one\n")
+    commit(repo)
+    for kind in ("clean", "process"):
+        git(repo, "config", f"filter.bad=one.{kind}", f"touch {tmp_path}/ran-{kind}; cat")
+    git(repo, "config", "filter.bad=one.required", "true")
+    (repo / "a").write_text("two\n")
+    assert trees.ground(str(repo)).unsaved == 1
+    assert ("a", 1, 1, False) in told(trees.changed(str(repo), since)[0])
+    assert not list(tmp_path.glob("ran-*"))

@@ -903,5 +903,11 @@ Protocol 20 ([plan](plans/2026-12-16-agents.md)). Built with a stand-in program;
 - **The agent's PATH is the one of the owner's login shell,** read at each start: the PATH of a user service lacks `~/.local/bin`. The menu therefore does not know which agents are
   installed; the card does.
 - **A first prompt has at most 12,000 bytes,** since tmux takes 16 KB a command.
-- **Removing a worktree is never forced, and its branch stays.** Git is run without the repository's hooks, file monitor, outside diff programs and text filters.
+- **Removing a worktree is never forced, and its branch stays.** New files count as work whatever the repository's config says, and so do commits on no branch. Ignored files do go,
+  and the card names them first: refusing would mean that a folder with a build in it can never be removed.
+- **Looking at a repository runs none of its programs:** hooks, file monitor, outside diff and text converters are off, and so are the `filter.*` programs of its own config. Only making the worktree
+  runs those filters, because the files would be wrong without them.
+- **A conversation that is not heard to end is not waited for.** `/clear` should bring a "gone", but one can be lost. So while the known conversation is idle, another that begins to work is believed,
+  until the older one is heard from again. Found by the review: before, "your turn" could stand over an open question.
+- **After a question is answered the line still counts as half typed,** and after a restart of the core too, until a turn is seen to begin.
 - **Cost:** with three agents at work the window takes 2.0% of one core and the core 1.3%, the same as without them.

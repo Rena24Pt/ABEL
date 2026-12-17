@@ -857,7 +857,7 @@ Claude Code, Codex or Antigravity (`agy`) can run in a terminal of ABEL's window
 login: ABEL starts it, shows what it is doing, and helps you write to it. She never answers its questions.
 
 - **Start one:** the **+** beside a project, "Start an agent". The card asks which one and where:
-  - **A branch of its own:** a second folder of the repository (a git worktree) under `~/.local/state/abel/worktrees`, on a new branch `abel/...`. Your folder stays as it is. It
+  - **A branch of its own:** a second folder of the repository (a git worktree) under `~/.local/state/abel/worktrees`, on a new branch `abel/...` (`abel-...` where a branch is called `abel` already). Your folder stays as it is. It
     starts from your last commit, without changes you have not committed and without files git ignores; the card names both.
   - **The project's folder:** the agent works in your real files. One at a time.
   - A first prompt, if you like. The agent may ask first whether it can trust the folder: answer that in its terminal.
@@ -869,7 +869,8 @@ login: ABEL starts it, shows what it is doing, and helps you write to it. She ne
   after `/clear`, type the first one in its terminal.
 - **Files** (the tab beside Terminals): which files an agent has changed since it began, with lines added and removed.
 - **When it has ended:** "Open again" goes on with its last conversation if it can. "Remove its folder" in the menu takes the folder of its branch away; the
-  branch stays, for you to merge or delete. With work in it that is not committed, git refuses and so does she.
+  branch stays, for you to merge or delete. With work in it that is not committed she refuses; files that git ignores there are named first, because they go too. "Close" only
+  takes it off the list: its folder stays, and she says where.
 - **What it may do is up to its own permission questions.** It runs as you, with your files and your network; ABEL only hides her own sockets from it, so that it does not type into
   another terminal or answer a card by accident. Because of how that is done, `sudo` does not work in an agent's terminal. A project in a folder you keep
   local (see PRIVACY) cannot be given to one, unless that brain's profile opens the folder.

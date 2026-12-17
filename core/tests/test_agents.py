@@ -195,9 +195,22 @@ def test_its_folder_is_removed_by_hand_and_never_with_work_in_it(desk, lab, log,
     refused("unsaved", desk.worktree_remove, row.name)
     assert row.name in rows(desk)
     commit(row.folder)
-    desk.worktree_remove(row.name)
+    Path(row.folder, ".git-local").write_text("x")
+    (home / "lab" / ".git" / "info" / "exclude").write_text(".git-local\n")
+    assert ".git-local" in refused("not_sure", desk.worktree_remove, row.name)  # git ignores it, and it would go too
+    desk.worktree_remove(row.name, sure=True)
     assert row.name not in rows(desk) and not Path(row.folder).exists() and "lab-claude-code-1" in git(home / "lab", "branch", "--list", "abel/*")
     refused("bad_message", desk.worktree_remove, desk.terminal_new(lab).name)
+
+
+def test_closing_says_that_its_folder_stays(desk, lab, log):
+    row = desk.agent_start(lab, "claude", "worktree")
+    started(log)
+    end(desk, row.name)
+    assert row.branch in refused("keeps_folder", desk.terminal_close, row.name)
+    assert row.name in rows(desk)
+    desk.terminal_close(row.name, sure=True)
+    assert row.name not in rows(desk) and Path(row.folder).exists()
 
 
 def test_the_card(desk, lab, home):
@@ -288,6 +301,34 @@ def test_after_clear_the_new_conversation_is_taken(desk, one):
     assert one.state() == "working" and desk.store.terminal(one.name).session == "s2"
 
 
+def test_a_new_conversation_is_seen_when_the_old_one_never_said_gone(desk, one):
+    one("working")
+    one("done")
+    one("done", session="inner")  # a word of somebody else's that ends nothing
+    assert one.state() == "done" and desk.store.terminal(one.name).session == "s1"
+    one("working", session="s2")
+    one("waiting", session="s2")
+    assert one.state() == "waiting" and desk.store.terminal(one.name).session == "s2"
+    one("gone")  # it comes after all, too late
+    assert one.state() == "waiting"
+
+
+def test_the_first_conversation_takes_its_terminal_back(desk, one):
+    one("working")
+    one("done")
+    one("working", session="inner")  # started by it, and at work after its turn
+    one("waiting")
+    one("done", session="inner")
+    assert one.state() == "waiting" and desk.store.terminal(one.name).session == "s1"
+
+
+def test_after_a_lost_report_the_next_turn_is_seen(desk, one):
+    one("done")
+    desk.states.lost(one.name)  # it was the "gone" of a /clear
+    one("working", session="s2")
+    assert one.state() == "working"
+
+
 def test_an_id_that_could_be_an_option_is_not_kept(desk, one):
     one("working", session="--help")
     assert one.state() == "working" and desk.store.terminal(one.name).session == ""
@@ -316,6 +357,22 @@ def test_half_typed_lasts_until_a_turn_begins(desk, one):
     assert desk.states.half_typed(one.name)
     one("working")
     assert not desk.states.half_typed(one.name)
+
+
+def test_an_answered_question_does_not_empty_the_line(desk, one):
+    one("working")
+    desk.states.typed(one.name)
+    one("waiting")
+    one("working")
+    one("done")
+    assert desk.states.half_typed(one.name)
+
+
+def test_after_a_restart_the_line_may_hold_something_until_a_turn_begins(desk, one, tmux, audit):  # noqa: F811
+    again = Desk(desk.store, tmux, audit, shell="/bin/sh", kinds=desk._kinds)
+    for event, half in (("working", True), ("done", True), ("working", False)):
+        again.report(one.name, "claude-code", "s1", event)
+        assert again.states.half_typed(one.name) is half
 
 
 def test_what_is_worth_a_word(desk, lab, one):
@@ -393,3 +450,23 @@ def test_the_line_for_the_window(desk, lab):
     asked = desk_line.parse(json.dumps({"type": "agent_start", "project": lab, "agent": "claude", "place": "worktree"}).encode())
     assert isinstance(asked, desk_line.AgentStart) and asked.prompt == ""
     assert desk_line.parse(b'{"type": "agent_start", "project": 1, "agent": "claude", "place": "anywhere"}') is None
+
+
+def test_each_message_about_a_folder_does_what_it_says(desk, lab, log):
+    from abel_core import desk_line
+
+    row = desk.agent_start(lab, "claude", "worktree")
+    started(log)
+    end(desk, row.name)
+    told = []
+    line = desk_line.DeskLine.__new__(desk_line.DeskLine)
+    line.desk, line._send, line._tell = desk, told.append, lambda **more: told.append({"type": "desk", **more})
+
+    def ask(**message):
+        line._answer(desk_line.parse(json.dumps(message).encode()))
+        return told.pop()
+
+    assert ask(type="desk_files", terminal=row.name)["count"] == 0
+    assert ask(type="worktree_remove", terminal=row.name)["code"] == "not_sure"
+    assert ask(type="worktree_remove", terminal=row.name, sure=True)["type"] == "desk"
+    assert not Path(row.folder).exists() and row.name not in rows(desk)

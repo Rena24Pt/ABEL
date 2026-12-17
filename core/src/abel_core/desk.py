@@ -244,6 +244,8 @@ class Desk:
             pane = panes.get(name)
             if not sure and self._state(row, pane) not in ("prompt", "ended"):
                 raise DeskError("still_running", f"{self._program(row, pane)} still runs in it.")
+            if not sure and row.branch and os.path.isdir(row.folder):
+                raise DeskError("keeps_folder", f"Its folder and its branch {row.branch} stay, but nothing here will show them any more. “Remove its folder” in its menu takes the folder away as well.")
             self.tmux.kill(name)
             self.store.drop(name)
             if row.ended is None:
@@ -402,8 +404,12 @@ class Desk:
                 raise DeskError("not_ready", "It does not take a text just now. If you scrolled in it in a terminal of your own, go back to its end; else type in it yourself.")
             typed = self.states.half_typed(name, self.tmux.typed_outside(name))
             if typed and not sure:
-                raise DeskError("half_typed", "Something was typed in it since its last turn, so its line may not be empty. Your text would come after it.")
-            self.tmux.paste(name, text)
+                raise DeskError("half_typed", "Something may have been typed in it since its last turn, so its line may not be empty. Your text would come after it.")
+            try:
+                self.tmux.paste(name, text)
+            except DeskError:
+                self.states.typed(name)  # an answer that came too late: the text may stand there all the same
+                raise
             time.sleep(BEFORE_ENTER_S)
             same = self.states.of(name) == before and self.tmux.takes_a_block(name) and (typed or not self.states.half_typed(name, self.tmux.typed_outside(name)))
             self.states.typed(name)  # until its next turn begins, the text may still stand there (before Enter: its hook is quick)
@@ -428,8 +434,9 @@ class Desk:
         for watcher in list(self.watchers):
             watcher.set()
 
-    def worktree_remove(self, name: str) -> None:
-        """An ended agent's folder, and with it its row: there is nothing left to open again. Its branch stays."""
+    def worktree_remove(self, name: str, sure: bool = False) -> None:
+        """An ended agent's folder, and with it its row: there is nothing left to open again. Its branch stays.
+        ``sure``: the owner was told what goes."""
         with self._lock:
             self._look()
             row = self.store.terminal(name)
@@ -437,6 +444,12 @@ class Desk:
                 raise DeskError("bad_message", "That terminal has no folder of its own.")
             if row.ended is None:
                 raise DeskError("still_running", f"{row.title} still runs in it.")
+            if not sure:
+                self.trees.check(row.folder)
+                gone = self.trees.ignored(row.folder)
+                more = f" and {len(gone) - 8} more" if len(gone) > 8 else ""
+                also = f" What git ignores there is deleted too: {', '.join(gone[:8])}{more}." if gone else ""
+                raise DeskError("not_sure", f"Its branch {row.branch} stays, with all that was committed.{also}")
             self.trees.remove(row.folder, row.repo)
             self.tmux.kill(name)
             self.store.drop(name)

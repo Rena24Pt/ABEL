@@ -42,9 +42,9 @@ class Changed:
     new: bool  # git does not know it yet
 
 
-def _git(folder: str, *args: str, wait: float = QUICK_S) -> tuple[int, str]:
+def _git(folder: str, *args: str, wait: float = QUICK_S, more: dict[str, str] | None = None) -> tuple[int, str]:
     env = {key: value for key, value in plain_env().items() if not key.startswith("GIT_")}
-    env |= {"GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0", "LC_ALL": "C.UTF-8"}
+    env |= {"GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0", "LC_ALL": "C.UTF-8"} | (more or {})
     hardened = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.quotepath=false")
     try:
         done = subprocess.run(["git", "-C", folder, *hardened, *args], capture_output=True, stdin=subprocess.DEVNULL, timeout=wait, env=env, check=False)
@@ -55,10 +55,21 @@ def _git(folder: str, *args: str, wait: float = QUICK_S) -> tuple[int, str]:
     return done.returncode, done.stdout.decode("utf-8", "replace")
 
 
-def _ask(folder: str, *args: str) -> str:
+def _ask(folder: str, *args: str, more: dict[str, str] | None = None) -> str:
     """Its answer, or "" when it has none."""
-    code, out = _git(folder, *args)
+    code, out = _git(folder, *args, more=more)
     return out.removesuffix("\n") if code == 0 else ""
+
+
+def _no_filters(folder: str) -> dict[str, str]:
+    """For a look at the files themselves: the repository's own config can name programs that git runs on each of
+    them (``filter.*.clean``). Those are switched off; the owner's own, from their global config, stay."""
+    told = _ask(folder, "config", "--show-scope", "--name-only", "-z", "--get-regexp", r"^filter\.").split("\0")
+    names = [name for scope, name in zip(told[::2], told[1::2]) if scope not in ("global", "system")]
+    off = {"GIT_CONFIG_COUNT": str(len(names))}  # not with -c: a name may hold a "="
+    for n, name in enumerate(names):
+        off |= {f"GIT_CONFIG_KEY_{n}": name, f"GIT_CONFIG_VALUE_{n}": "false" if name.endswith(".required") else ""}
+    return off
 
 
 def _slug(text: str, limit: int) -> str:
@@ -76,7 +87,7 @@ class Worktrees:
         ignored = _ask(repo, "ls-files", "-oi", "--exclude-standard", "--directory", "-z").split("\0")
         places = {"", os.path.relpath(os.path.realpath(folder), os.path.realpath(repo)).removeprefix(".")}
         names = {os.path.basename(path.rstrip("/")) for path in ignored if os.path.dirname(path.rstrip("/")) in places}
-        unsaved = _ask(repo, "status", "--porcelain", "--no-renames", "-z")
+        unsaved = _ask(repo, "status", "--porcelain", "--no-renames", "-z", more=_no_filters(repo))
         return Ground(repo, _ask(repo, "branch", "--show-current"), _ask(repo, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"),
                       tuple(name for name in INSTRUCTIONS if name in names), unsaved.count("\0"))  # fmt: skip
 
@@ -86,41 +97,61 @@ class Worktrees:
         if not ground.repo or not ground.commit:
             raise DeskError("no_commit", "A branch of its own needs a git repository with at least one commit.")
         self.base.mkdir(parents=True, exist_ok=True, mode=0o700)
+        # git cannot have both a branch "abel" and one "abel/x"
+        under = "abel/" if _git(ground.repo, "show-ref", "--verify", "--quiet", "refs/heads/abel")[0] else "abel-"
         stem = "-".join(filter(None, (_slug(project, 20), _slug(title, 18)))) or "agent"
         for n in range(1, 100):
             name = stem if n == 1 else f"{stem}-{n}"
-            if not (self.base / name).exists() and _git(ground.repo, "show-ref", "--verify", "--quiet", f"refs/heads/abel/{name}")[0]:
+            if not (self.base / name).exists() and _git(ground.repo, "show-ref", "--verify", "--quiet", f"refs/heads/{under}{name}")[0]:
                 break
         else:
             raise DeskError("git", "There are too many branches of that name already.")
-        place = self.base / name
-        code, _ = _git(ground.repo, "worktree", "add", "-q", "-b", f"abel/{name}", str(place), ground.commit, wait=SLOW_S)
+        place, branch = self.base / name, under + name
+        code, _ = _git(ground.repo, "worktree", "add", "-q", "-b", branch, str(place), ground.commit, wait=SLOW_S)
         if code:
+            self._drop_branch(ground.repo, branch, ground.commit)
             raise DeskError("git", "git could not make the branch and its folder.")
         inside = place / os.path.relpath(os.path.realpath(folder), os.path.realpath(ground.repo))
-        return str(inside.resolve() if inside.is_dir() else place), f"abel/{name}", ground.commit
+        return str(inside.resolve() if inside.is_dir() else place), branch, ground.commit
 
-    def remove(self, worktree: str, repo: str) -> None:
+    def check(self, worktree: str) -> str:
+        """Its top folder, when it was made here and no work in it would be lost."""
         top = _ask(worktree, "rev-parse", "--show-toplevel") if os.path.isdir(worktree) else ""
         if not top or Path(top).resolve().parent != self.base.resolve():
             raise DeskError("bad_folder", "That is not a folder made for an agent, or it is gone already.")
-        if _ask(top, "status", "--porcelain"):
+        if _ask(top, "status", "--porcelain", "--untracked-files=normal", more=_no_filters(top)):  # named: the repository's config can hide new files
             raise DeskError("unsaved", "There are changes in it that are not committed. Commit them, or throw them away yourself, first.")
+        if not _ask(top, "for-each-ref", "--count=1", "--contains", "HEAD", "--format=%(refname)", "refs/heads", "refs/tags", "refs/remotes"):
+            raise DeskError("unsaved", "Its last commits are on no branch and would be lost. Give them a branch first.")
+        return top
+
+    def remove(self, worktree: str, repo: str) -> None:
+        top = self.check(worktree)
         if _git(repo, "worktree", "remove", top, wait=SLOW_S)[0]:
             raise DeskError("git", "git did not remove the folder.")
+
+    def ignored(self, worktree: str) -> list[str]:
+        """What git ignores in it, so that it would go without a word: files, and whole folders with a / at the end."""
+        top = _ask(worktree, "rev-parse", "--show-toplevel") if os.path.isdir(worktree) else ""
+        found = _ask(top, "ls-files", "-oi", "--exclude-standard", "--directory", "-z") if top else ""
+        return [clean(path) for path in found.split("\0") if path]
+
+    def _drop_branch(self, repo: str, branch: str, since: str) -> None:
+        """A branch nothing was added to."""
+        if _ask(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}") == since:
+            _git(repo, "branch", "-q", "-D", branch)
 
     def undo(self, worktree: str, repo: str, branch: str, since: str) -> None:
         """Take back one that was just made and never used: its branch goes too, if nothing was added to it."""
         self.remove(worktree, repo)
-        if _ask(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}") == since:
-            _git(repo, "branch", "-q", "-D", branch)
+        self._drop_branch(repo, branch, since)
 
     def changed(self, worktree: str, since: str) -> tuple[list[Changed], int]:
         """What is different from the commit it began at, committed or not: at most MAX_FILES, and how many there are."""
         if not _COMMIT.fullmatch(since):
             raise DeskError("git", "It is not known what this agent began with.")
         top = _ask(worktree, "rev-parse", "--show-toplevel") if os.path.isdir(worktree) else ""
-        code, lines = _git(top, "diff", "--numstat", "--no-renames", "--no-ext-diff", "--no-textconv", "-z", since, "--") if top else (1, "")
+        code, lines = _git(top, "diff", "--numstat", "--no-renames", "--no-ext-diff", "--no-textconv", "-z", since, "--", more=_no_filters(top)) if top else (1, "")
         if code:
             raise DeskError("git", "git could not say what changed there.")
         found = []
