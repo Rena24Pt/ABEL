@@ -28,6 +28,13 @@ _TABLES = (
     "CREATE TABLE IF NOT EXISTS terminals (id INTEGER PRIMARY KEY AUTOINCREMENT, project INTEGER NOT NULL REFERENCES projects(id), "
     "kind TEXT NOT NULL, title TEXT NOT NULL, folder TEXT NOT NULL, command TEXT NOT NULL DEFAULT '', started TEXT NOT NULL, "
     "ended TEXT, code INTEGER)",
+    # A project's plan (objectives.py): ``next`` is the next free id, kept when the plan is thrown away.
+    "CREATE TABLE IF NOT EXISTS plans (project INTEGER PRIMARY KEY REFERENCES projects(id), goal TEXT NOT NULL, revision INTEGER NOT NULL, "
+    "next INTEGER NOT NULL, stamp INTEGER NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS objectives (project INTEGER NOT NULL REFERENCES projects(id), key TEXT NOT NULL, place INTEGER NOT NULL, "
+    "parent TEXT NOT NULL, title TEXT NOT NULL, goal TEXT NOT NULL, done_when TEXT NOT NULL, needs TEXT NOT NULL, kind TEXT NOT NULL, "
+    "agent TEXT NOT NULL, status TEXT NOT NULL, note TEXT NOT NULL, terminal TEXT NOT NULL, branch TEXT NOT NULL, handed INTEGER NOT NULL, "
+    "changed INTEGER NOT NULL, PRIMARY KEY (project, key))",
 )
 _AGENTS = ("agent", "branch", "since", "repo", "session")  # columns an older file does not have
 _COLUMNS = "id, project, kind, title, folder, command, started, ended, code, " + ", ".join(_AGENTS)
@@ -35,7 +42,8 @@ _COLUMNS = "id, project, kind, title, folder, command, started, ended, code, " +
 
 class DeskError(RuntimeError):
     """``code``: io_error, not_found, bad_text, full, exists, bad_folder, still_running, no_tmux, no_terminal; for agents also
-    no_agent, bad_agents, denied, busy_folder, no_commit, unsaved, git, not_ready, half_typed, not_sure, keeps_folder."""
+    no_agent, bad_agents, denied, busy_folder, no_commit, unsaved, git, not_ready, half_typed, not_sure, keeps_folder; for a plan
+    (objectives.py) bad_plan, old_plan, bad_status."""
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
@@ -133,6 +141,8 @@ class DeskStore:
             if db.execute("SELECT 1 FROM terminals WHERE project = ? AND ended IS NULL", (project,)).fetchone():
                 raise DeskError("still_running", "Close this project's terminals first.")
             db.execute("DELETE FROM terminals WHERE project = ?", (project,))
+            db.execute("DELETE FROM objectives WHERE project = ?", (project,))
+            db.execute("DELETE FROM plans WHERE project = ?", (project,))
             db.execute("DELETE FROM projects WHERE id = ?", (project,))
 
         self._do(work)
