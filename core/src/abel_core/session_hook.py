@@ -13,6 +13,8 @@ import os
 import socket
 import sys
 
+from abel_core import markers
+
 NOTIFY_SOCKET_NAME = "abel-notify.sock"  # the same name as in ipc.py (a test keeps the two in step)
 
 
@@ -45,6 +47,9 @@ def session(args: list[str], stdin=None) -> int:
         terminal = os.environ.get("ABEL_TERMINAL", "")
         if terminal[:1] == "t" and terminal[1:].isascii() and terminal[1:].isdigit() and len(terminal) <= 10:
             message["terminal"] = terminal  # it runs in one of ABEL's terminals: which one
+        agent = os.environ.get(markers.NAME, "")
+        if markers.valid(agent):
+            message["agent"] = agent  # whose windows are this agent's
         runtime = os.environ.get("XDG_RUNTIME_DIR", "")
         if not os.path.isabs(runtime):
             return 0

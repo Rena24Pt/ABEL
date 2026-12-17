@@ -221,7 +221,7 @@ def test_the_hook_command_is_light_and_agrees_with_the_core_on_the_socket() -> N
     assert session_hook.NOTIFY_SOCKET_NAME == ipc.NOTIFY_SOCKET_NAME
     code = "import sys; import abel_core.session_hook; print(sorted(m for m in sys.modules if m.startswith(('pydantic', 'openai', 'abel_core.'))))"
     loaded = subprocess.run([_sys.executable, "-c", code], capture_output=True, text=True, timeout=30).stdout
-    assert loaded.strip() == "['abel_core.session_hook']"  # nothing heavy comes along
+    assert loaded.strip() == "['abel_core.markers', 'abel_core.session_hook']"  # nothing heavy comes along (markers: re only)
     assert cli.main(["session", "working"]) == 0
 
 

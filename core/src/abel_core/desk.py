@@ -11,6 +11,7 @@ import os
 import pwd
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 from collections.abc import Callable, Sequence
@@ -18,7 +19,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from abel_core import agents, fullmode
+from abel_core import agents, fullmode, markers
 from abel_core.agents import AgentKind, States
 from abel_core.audit import AuditLog
 from abel_core.compose import Improver, checked, is_typing
@@ -89,6 +90,7 @@ class Desk:
         self._lock = threading.RLock()  # held by whatever changes rows or sessions
         self._streams: set[TerminalStream] = set()
         self._seen: dict[str, Pane] = {}  # as tmux last told it
+        self._alive_told: str | None = None  # what the agents file last said
 
     @property
     def shell(self) -> str:
@@ -112,7 +114,23 @@ class Desk:
                 self.states.forget(row.name)
                 self.audit.log("terminal_end", terminal=row.name, code=code)
         self._seen = found
+        self._alive()
         return found
+
+    def _alive(self) -> None:
+        """Write down the agents that have not ended, for the window hook: a marker counts only while its agent lives."""
+        alive = "".join(f"{row.name}\n" for row in self.store.terminals() if row.kind == "agent" and row.ended is None)
+        if alive == self._alive_told:
+            return
+        folder = self.tmux.socket.parent
+        try:
+            fd, temporary = tempfile.mkstemp(dir=folder, prefix=".agents-")
+            with os.fdopen(fd, "w") as file:
+                file.write(alive)
+            os.replace(temporary, folder / markers.ALIVE_FILE)
+            self._alive_told = alive
+        except OSError:
+            pass  # no folder yet: tmux makes it; the next look writes it
 
     def _state(self, row: Terminal, pane: Pane | None) -> str:
         if row.ended is not None:
@@ -259,7 +277,8 @@ class Desk:
             kind = self._kinds().get(row.agent)
             if kind is None or kind.source is None:
                 self.states.silent(row.name)
-        self.tmux.start(row.name, row.folder, program or shell, path=path)
+        self.tmux.start(row.name, row.folder, program or shell, path=path, env={markers.NAME: row.name} if row.kind == "agent" else None)
+        self._alive()
 
     def terminal_new(self, project: int, title: str = "", command: str = "", folder: str | None = None) -> Terminal:
         """``folder``: the project's own when none is given."""

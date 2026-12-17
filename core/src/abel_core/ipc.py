@@ -283,6 +283,7 @@ class _SessionEvent(_Strict):
     id: str = Field(min_length=1, max_length=80)
     project: str | None = Field(default=None, max_length=200)
     terminal: str | None = Field(default=None, pattern=r"^t[1-9][0-9]{0,8}\z")  # one of ABEL's, when it runs in one
+    agent: str | None = Field(default=None, pattern=r"^(t[1-9][0-9]{0,8}|pid:([2-9]|[1-9][0-9]{1,9}))\z")  # its marker (markers.py)
 
 
 class _SettingsGet(_Strict):

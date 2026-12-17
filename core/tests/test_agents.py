@@ -77,6 +77,28 @@ def end(desk, name):
 # --- starting --------------------------------------------------------------------------------------
 
 
+def tmux_env(desk, name):
+    done = subprocess.run(desk.tmux.argv("show-environment", "-t", f"=abel-{name}"), capture_output=True, text=True, check=True)
+    return dict(line.split("=", 1) for line in done.stdout.splitlines() if "=" in line)
+
+
+def test_an_agent_carries_its_marker_and_a_shell_does_not(desk, lab, log):
+    row = desk.agent_start(lab, "claude", "worktree")
+    shell = desk.terminal_new(lab)
+    assert tmux_env(desk, row.name)["ABEL_AGENT"] == row.name and "ABEL_AGENT" not in tmux_env(desk, shell.name)
+
+
+def test_the_living_agents_are_written_down(desk, lab, log):
+    listed = desk.tmux.socket.parent / "agents"
+    row = desk.agent_start(lab, "claude", "worktree")
+    assert listed.read_text().split() == [row.name] and listed.stat().st_mode & 0o777 == 0o600
+    started(log)
+    end(desk, row.name)
+    desk.view()
+    assert listed.read_text().split() == []
+
+
+
 def test_it_runs_with_no_shell_and_without_the_sockets(desk, lab, log, home):
     row = desk.agent_start(lab, "claude", "folder")
     was = started(log)
