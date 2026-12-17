@@ -483,7 +483,7 @@ def test_i_do_this_myself_names_no_terminal(desk, lab):
 
 
 def test_the_log_has_no_words_of_the_plan(desk, lab, audit):
-    plan = desk.plan_goal(lab, 0, "MARKER goal")
+    plan = desk.plan_goal(lab, 0, "MARKER goal", "MARKER wants")
     plan = desk.objective_save(lab, plan["revision"], objective(title="MARKER title", goal="MARKER aim"))
     desk.objective_status(lab, "O1", "blocked", "MARKER note")
     desk.objective_drop(lab, plan["revision"], "O1")

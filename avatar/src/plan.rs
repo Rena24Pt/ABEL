@@ -76,6 +76,8 @@ pub struct Draft {
 pub struct Plan {
     pub project: i64,
     pub goal: String,
+    /// What the owner wants for the whole project: ABEL drafts with it, and every brief carries it.
+    pub wants: String,
     pub revision: i64,
     pub stamp: i64,
     pub objectives: Vec<Objective>,
@@ -368,6 +370,7 @@ mod tests {
     fn the_protocols_own_examples_are_read() {
         let Some(Message::Oplan(plan)) = parse(&example("{\"type\": \"oplan\"")) else { panic!("oplan") };
         let o = &plan.objectives[0];
+        assert_eq!(plan.wants, "Only Python.");
         assert_eq!((plan.revision, plan.stamp, o.key.as_str(), o.status, o.terminal.as_str(), o.leaf, o.there, plan.draft.clone()), (6, 11, "O3", Status::InProgress, "t7", true, true, None));
         let Some(Message::Handoff(card)) = parse(&example("{\"type\": \"handoff\"")) else { panic!("handoff") };
         assert_eq!((card.key.as_str(), card.starts[0].branch.as_str(), card.starts[1].branch.as_str(), card.running[0].terminal.as_str(), card.room), ("O5", "abel/lab-o3-find-names", "", "t7", 2));

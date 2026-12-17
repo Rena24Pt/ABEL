@@ -21,6 +21,7 @@ KINDS = ("build", "fix", "review", "research", "write")
 STATUSES = ("pending", "in-progress", "done", "blocked", "cancelled")
 MAX_OBJECTIVES, MAX_TITLE, MAX_GOAL, MAX_CHECK, MAX_CHECKS, MAX_NOTE = 40, 80, 1000, 200, 6, 300
 MAX_AGENT = 40
+MAX_WANTS = 4000  # characters: with an objective's own words, a brief stays inside what an agent is sent
 STARTING = "starting"  # the terminal of a claim whose new agent is on its way: never a terminal's id
 _KEY = re.compile(r"O[1-9][0-9]{0,5}")
 # What the owner may set, from each status (an objective with parts has none of its own).
@@ -59,6 +60,7 @@ class Plan:
     revision: int
     objectives: tuple[Objective, ...]
     stamp: int
+    wants: str = ""  # what the owner wants for the whole project: for ABEL's draft and every brief
 
 
 def _bad(message: str) -> DeskError:
@@ -67,6 +69,12 @@ def _bad(message: str) -> DeskError:
 
 def _plain(text: object, limit: int, lines: bool = False) -> bool:
     return isinstance(text, str) and bool(text.strip()) and len(text) <= limit and all(part.isprintable() for part in (text.split("\n") if lines else [text]))
+
+
+def _wants(text: str) -> str:
+    if not isinstance(text, str) or len(text) > MAX_WANTS or not all(part.isprintable() for part in text.split("\n")):
+        raise DeskError("bad_text", f"What you want is plain text, at most {MAX_WANTS} characters.")
+    return text.strip()
 
 
 def _goal(text: str) -> str:
@@ -183,15 +191,15 @@ class Objectives:
     @staticmethod
     def _read(db: sqlite3.Connection, project: int) -> Plan:
         DeskStore._project(db, project)
-        row = db.execute("SELECT goal, revision, stamp FROM plans WHERE project = ?", (project,)).fetchone()
-        goal, revision, stamp = row or ("", 0, 0)
+        row = db.execute("SELECT goal, revision, stamp, wants FROM plans WHERE project = ?", (project,)).fetchone()
+        goal, revision, stamp, wants = row or ("", 0, 0, "")
         objectives = [
             Objective(key, title, goal_, tuple(json.loads(done_when)), tuple(json.loads(needs)), parent, kind, agent, status, note, terminal, branch, handed, changed)
             for key, parent, title, goal_, done_when, needs, kind, agent, status, note, terminal, branch, handed, changed in db.execute(
                 f"SELECT {_COLUMNS} FROM objectives WHERE project = ? ORDER BY place", (project,)
             )
         ]
-        return Plan(project, goal, revision, _worked_out(objectives), stamp)
+        return Plan(project, goal, revision, _worked_out(objectives), stamp, wants)
 
     def get(self, project: int) -> Plan:
         """A project without one: goal "", revision 0."""
@@ -249,25 +257,26 @@ class Objectives:
         db.execute("UPDATE plans SET next = ? WHERE project = ?", (first + many, project))
         return [f"O{n}" for n in range(first, first + many)]
 
-    def accept(self, project: int, revision: int, goal: str, objectives: Sequence[Objective]) -> Plan:
-        """A proposal the owner accepted, for a project without objectives. Its ids are made new, and its links with them."""
-        goal = _goal(goal)
+    def accept(self, project: int, revision: int, goal: str, objectives: Sequence[Objective], wants: str | None = None) -> Plan:
+        """A proposal the owner accepted, for a project without objectives. Its ids are made new, and its links with them.
+        ``wants`` None keeps what is written already."""
+        goal, wants = _goal(goal), None if wants is None else _wants(wants)
         check(objectives)
 
         def change(db: sqlite3.Connection, plan: Plan) -> None:
             if plan.objectives:
                 raise _bad("This project has a plan already: change it by hand, or throw it away first.")
             new = dict(zip((o.key for o in objectives), self._numbers(db, project, len(objectives)), strict=True))
-            db.execute("UPDATE plans SET goal = ? WHERE project = ?", (goal, project))
+            db.execute("UPDATE plans SET goal = ?, wants = COALESCE(?, wants) WHERE project = ?", (goal, wants, project))
             for place, o in enumerate(objectives):
                 fresh = Objective(new[o.key], o.title, o.goal, tuple(o.done_when), tuple(new[n] for n in o.needs), new.get(o.parent, ""), o.kind, o.agent, changed=plan.revision + 1)
                 self._put(db, project, place, fresh)
 
         return self._write(project, revision, change)
 
-    def goal(self, project: int, revision: int, goal: str) -> Plan:
-        goal = _goal(goal)
-        return self._write(project, revision, lambda db, plan: db.execute("UPDATE plans SET goal = ? WHERE project = ?", (goal, project)))
+    def goal(self, project: int, revision: int, goal: str, wants: str = "") -> Plan:
+        goal, wants = _goal(goal), _wants(wants)
+        return self._write(project, revision, lambda db, plan: db.execute("UPDATE plans SET goal = ?, wants = ? WHERE project = ?", (goal, wants, project)))
 
     def save(self, project: int, revision: int, objective: Objective) -> Plan:
         """An objective changed or (key "") added. Status, terminal, branch and handed stay what the table says."""
@@ -321,7 +330,7 @@ class Objectives:
             if any(o.status == "in-progress" for o in plan.objectives if is_leaf(plan, o.key)):
                 raise _bad("Something in this plan is in progress: take it back or finish it first.")
             db.execute("DELETE FROM objectives WHERE project = ?", (project,))
-            db.execute("UPDATE plans SET goal = '' WHERE project = ?", (project,))
+            db.execute("UPDATE plans SET goal = '', wants = '' WHERE project = ?", (project,))
 
         return self._write(project, revision, change)
 

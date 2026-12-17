@@ -30,7 +30,7 @@ _TABLES = (
     "ended TEXT, code INTEGER)",
     # A project's plan (objectives.py): ``next`` is the next free id, kept when the plan is thrown away.
     "CREATE TABLE IF NOT EXISTS plans (project INTEGER PRIMARY KEY REFERENCES projects(id), goal TEXT NOT NULL, revision INTEGER NOT NULL, "
-    "next INTEGER NOT NULL, stamp INTEGER NOT NULL)",
+    "next INTEGER NOT NULL, stamp INTEGER NOT NULL, wants TEXT NOT NULL DEFAULT '')",
     "CREATE TABLE IF NOT EXISTS objectives (project INTEGER NOT NULL REFERENCES projects(id), key TEXT NOT NULL, place INTEGER NOT NULL, "
     "parent TEXT NOT NULL, title TEXT NOT NULL, goal TEXT NOT NULL, done_when TEXT NOT NULL, needs TEXT NOT NULL, kind TEXT NOT NULL, "
     "agent TEXT NOT NULL, status TEXT NOT NULL, note TEXT NOT NULL, terminal TEXT NOT NULL, branch TEXT NOT NULL, handed INTEGER NOT NULL, "
@@ -108,6 +108,8 @@ class DeskStore:
                 for column in _AGENTS:
                     if column not in have:
                         db.execute(f"ALTER TABLE terminals ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+                if "wants" not in {row[1] for row in db.execute("PRAGMA table_info(plans)")}:
+                    db.execute("ALTER TABLE plans ADD COLUMN wants TEXT NOT NULL DEFAULT ''")
                 with db:
                     db.execute("BEGIN IMMEDIATE")
                     return work(db)

@@ -17,10 +17,10 @@ from typing import Any
 
 from abel_core.course_plans import Watch
 from abel_core.desk_store import DeskError, Project
-from abel_core.objectives import KINDS, MAX_CHECKS, MAX_OBJECTIVES, Objective, _goal, check
+from abel_core.objectives import KINDS, MAX_CHECKS, MAX_OBJECTIVES, MAX_WANTS, Objective, _goal, check
 
 README_BYTES = 8192
-MAX_NOTES = 4000
+MAX_NOTES = MAX_WANTS  # they are kept as what the owner wants when the proposal is accepted
 MAX_NAMES = 100
 
 RULES = """You plan work in a software or home-lab project for its owner. Propose the plan with the objectives tool, and say nothing else.
@@ -127,7 +127,7 @@ class Drafts:
             if was is not None:
                 was["stop"].set()
             stop = threading.Event()
-            self._drafts[project.id] = {"goal": goal, "working": True, "titles": [], "objectives": [], "problem": "", "stop": stop}
+            self._drafts[project.id] = {"goal": goal, "working": True, "titles": [], "objectives": [], "problem": "", "stop": stop, "notes": notes.strip()}
         self._moved(project.id)
         threading.Thread(target=self._work, args=(agent, stop, project, goal, notes.strip()), name="plan-draft", daemon=True).start()
 
@@ -142,15 +142,15 @@ class Drafts:
     def of(self, project: int) -> dict[str, Any] | None:
         with self._lock:
             draft = self._drafts.get(project)
-            return None if draft is None else {k: v for k, v in draft.items() if k != "stop"}
+            return None if draft is None else {k: v for k, v in draft.items() if k not in ("stop", "notes")}
 
-    def take(self, project: int) -> tuple[str, list[Objective]]:
+    def take(self, project: int) -> tuple[str, list[Objective], str]:
         """The proposal that came, to be accepted; it stays until ``stop``, so that a refused accept loses nothing."""
         with self._lock:
             draft = self._drafts.get(project)
             if draft is None or draft["working"] or not draft["objectives"]:
                 raise DeskError("not_ready", "There is no proposal to accept.")
-            return draft["goal"], list(draft["objectives"])
+            return draft["goal"], list(draft["objectives"]), draft["notes"]
 
     def _moved(self, project: int) -> None:
         with self._lock:

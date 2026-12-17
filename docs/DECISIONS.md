@@ -953,3 +953,7 @@ Protocol 20 ([plan](plans/2026-12-16-agents.md)). Built with a stand-in program;
   cairo; the whole way with an agent is a core test with the stand-in. Neither the whole window around them nor a real agent was tried.
 - **Files lists the owner's own terminals too, one for each folder, with what is not committed there** (the owner, 2026-12-17: an agent typed into a shell showed "No agent in this project").
   ABEL does not know when such an agent began, so its changes and the owner's are shown together, from the last commit.
+- **What the owner wants for the whole project is kept with the plan** (the owner, 2026-12-17: a plan written by hand
+  should still carry everything they want). The notes beside the goal are no longer thrown away after a draft: they are
+  the plan's `wants` (at most 4,000 characters), shown under the goal, edited with it, and added to every hand-off's
+  brief, so each agent gets them too. Protocol 22.

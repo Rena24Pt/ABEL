@@ -80,6 +80,7 @@ def test_a_proposal_is_not_the_plan(desk, lab):
     assert desk.plans.get(lab).objectives == ()
     plan = desk.plan_accept(lab, 0)
     assert [(o["key"], o["needs"]) for o in plan["objectives"]] == [("O1", []), ("O2", ["O1"])] and plan["goal"] == "See who talked"
+    assert plan["wants"] == "Use the pcaps", "the notes are kept with the plan"
     assert plan["draft"] is None
     refused("not_ready", desk.plan_accept, lab, plan["revision"])
 

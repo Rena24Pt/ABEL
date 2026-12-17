@@ -197,6 +197,8 @@ pub struct PlanView {
     waiting: RefCell<Waiting>,
     goal: gtk::Entry,
     notes: (gtk::Box, gtk::TextView),
+    /// The goal and what the owner wants, being edited over the plan: the editor and its problem line.
+    editor: RefCell<Option<(gtk::Box, gtk::Label)>>,
     act: Box<dyn Fn(Act)>,
     me: Weak<PlanView>,
 }
@@ -218,12 +220,12 @@ impl PlanView {
         root.append(&body);
         let goal = gtk::Entry::new();
         goal.set_placeholder_text(Some("The goal, in a sentence"));
-        let notes = writing("Notes for ABEL", 90);
+        let notes = writing("What you want for the whole project", 90);
         notes.0.set_vexpand(false);
         Rc::new_cyclic(|me| PlanView {
             root, chooser, body, project: Cell::default(), projects: RefCell::default(), desk: RefCell::default(), plan: RefCell::default(), asked: Cell::new((0, -1)),
             chosen: RefCell::default(), form: RefCell::default(), open: Cell::new(false), narrow: Cell::new(false), width: Cell::new(1000), seen: RefCell::default(), problem: RefCell::default(),
-            waiting: RefCell::new(Waiting::Nothing), goal, notes, act: Box::new(act), me: me.clone(),
+            waiting: RefCell::new(Waiting::Nothing), goal, notes, editor: RefCell::default(), act: Box::new(act), me: me.clone(),
         }) // fmt: skip
     }
 
@@ -247,6 +249,7 @@ impl PlanView {
             self.plan.take();
             self.chosen.take();
             self.form.take();
+            self.close_editor();
         }
         let stamp = now.and_then(|id| desk.projects.iter().find(|project| project.id == id)).and_then(|project| project.plan).map_or(0, |line| line.stamp);
         match now {
@@ -263,7 +266,7 @@ impl PlanView {
         let seen = seen(desk, now);
         let moved = *self.seen.borrow() != seen;
         self.seen.replace(seen);
-        let listed = self.form.borrow().is_none() && self.plan.borrow().as_ref().is_some_and(|plan| plan.draft.is_none() && !plan.objectives.is_empty());
+        let listed = self.form.borrow().is_none() && self.editor.borrow().is_none() && self.plan.borrow().as_ref().is_some_and(|plan| plan.draft.is_none() && !plan.objectives.is_empty());
         if changed || now != was || (moved && listed) {
             self.draw();
         }
@@ -276,8 +279,57 @@ impl PlanView {
         }
     }
 
+    /// Edit the goal and what the owner wants, in place of the plan.
+    pub fn edit_goal(&self) {
+        let Some(project) = self.project.get() else { return };
+        let (goal, wants) = self.plan.borrow().as_ref().map(|plan| (plan.goal.clone(), plan.wants.clone())).unwrap_or_default();
+        self.close_editor();
+        self.goal.set_text(&goal);
+        self.notes.1.buffer().set_text(&wants);
+        let root = gtk::Box::new(gtk::Orientation::Vertical, 10);
+        root.set_vexpand(true);
+        root.append(&label("The goal, and what you want", "abel-plan-head"));
+        root.append(&self.goal);
+        root.append(&label("ABEL reads it when she drafts, and every agent gets it with its brief.", "abel-plan-small"));
+        root.append(&self.notes.0);
+        let problem = label("", "abel-plan-problem");
+        problem.set_visible(false);
+        root.append(&problem);
+        let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let (save, cancel) = (flat("Save", ""), flat("Cancel", ""));
+        save.add_css_class("yes");
+        self.press(&save, move |view, _| {
+            let revision = view.plan.borrow().as_ref().map_or(0, |plan| plan.revision); // the latest: an agent's step meanwhile is no conflict
+            let (goal, wants) = (view.goal.text().trim().to_string(), text_of(&view.notes.1.buffer()).trim().to_string());
+            view.send(Ask::PlanGoal { project, revision, goal, wants }, Waiting::Other);
+        });
+        self.press(&cancel, |view, _| {
+            view.close_editor();
+            view.problem.borrow_mut().clear();
+            view.draw();
+        });
+        buttons.append(&save);
+        buttons.append(&cancel);
+        root.append(&buttons);
+        self.editor.replace(Some((root, problem)));
+        self.draw();
+        self.goal.grab_focus();
+    }
+
+    /// The goal line and the notes go back to being free, for the form of a project without a plan.
+    fn close_editor(&self) {
+        if self.editor.take().is_some() {
+            for widget in [self.goal.clone().upcast::<gtk::Widget>(), self.notes.0.clone().upcast()] {
+                if widget.parent().is_some() {
+                    widget.unparent();
+                }
+            }
+        }
+    }
+
     /// Open this objective (from a terminal's head).
     pub fn choose(&self, project: i64, key: &str) {
+        self.close_editor();
         if self.project.replace(Some(project)) != Some(project) {
             self.plan.take();
             self.form.take();
@@ -307,6 +359,7 @@ impl PlanView {
             return;
         }
         let waiting = self.waiting.replace(Waiting::Nothing);
+        let saved = matches!(waiting, Waiting::Other);
         match waiting {
             Waiting::Save(before) => {
                 let new = plan.objectives.iter().map(|o| o.key.clone()).find(|key| !before.contains(key));
@@ -325,6 +378,12 @@ impl PlanView {
         self.plan.replace(Some(plan));
         if self.form.borrow().is_some() {
             return; // what is typed in it stays where it is; its revision says whether the plan moved meanwhile
+        }
+        if self.editor.borrow().is_some() {
+            if !saved {
+                return; // the same for the goal and what the owner wants: only their own save closes them
+            }
+            self.close_editor();
         }
         self.problem.borrow_mut().clear();
         self.draw();
@@ -363,6 +422,7 @@ impl PlanView {
             let id = *id;
             self.press(&button, move |view, _| {
                 if view.project.get() != Some(id) && view.leave_form() {
+                    view.close_editor();
                     view.project.set(Some(id));
                     view.plan.take();
                     view.chosen.take();
@@ -388,7 +448,7 @@ impl PlanView {
     }
 
     fn draw(&self) {
-        let form = self.form.borrow().as_ref().map(|form| (form.root.clone(), form.problem.clone()));
+        let form = self.form.borrow().as_ref().map(|form| (form.root.clone(), form.problem.clone())).or_else(|| self.editor.borrow().clone());
         if let Some((root, problem)) = form.as_ref().filter(|(root, _)| root.parent().as_ref() == Some(self.body.upcast_ref())) {
             let why = self.problem.borrow().clone();
             plain(problem, &why);
@@ -427,7 +487,7 @@ impl PlanView {
     fn draw_none(&self, project: i64) {
         self.body.append(&label("A plan splits a goal into objectives you can hand to agents one by one.", "abel-empty-text"));
         self.body.append(&self.goal);
-        self.body.append(&label("Notes: what ABEL should know (optional)", "abel-plan-small"));
+        self.body.append(&label("What you want for the whole project (optional): kept with the plan; ABEL reads it when she drafts, and every agent gets it with its brief", "abel-plan-small"));
         self.body.append(&self.notes.0);
         self.problem_line();
         let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -442,10 +502,10 @@ impl PlanView {
             view.send(Ask::PlanDraft { project, goal, notes }, Waiting::Other);
         });
         self.press(&mine, move |view, _| {
-            let goal = view.goal.text().trim().to_string();
+            let (goal, wants) = (view.goal.text().trim().to_string(), text_of(&view.notes.1.buffer()).trim().to_string());
             let revision = view.plan.borrow().as_ref().map_or(0, |plan| plan.revision);
-            if !goal.is_empty() {
-                view.send(Ask::PlanGoal { project, revision, goal }, Waiting::Other);
+            if !goal.is_empty() || !wants.is_empty() {
+                view.send(Ask::PlanGoal { project, revision, goal, wants }, Waiting::Other);
             }
             view.open_form("");
         });
@@ -524,26 +584,20 @@ impl PlanView {
         let more = picture("dots", "The plan");
         let revision = plan.revision;
         self.press(&more, move |view, button| {
-            let weak = view.me.clone();
-            let goal = Rc::new(move |over: gtk::Button| {
-                if let Some(view) = weak.upgrade() {
-                    let weak = view.me.clone();
-                    menu::ask(&over, "The plan's goal", move |text| {
-                        if let Some(view) = weak.upgrade() {
-                            view.send(Ask::PlanGoal { project, revision, goal: text.to_string() }, Waiting::Other);
-                        }
-                    });
-                }
-            });
-            let over = button.clone();
-            let weak = view.me.clone();
+            let (edit, weak) = (view.me.clone(), view.me.clone());
             menu::show(button, None, vec![
-                menu::one("pen", "Edit the goal", move || goal(over.clone())).into(),
+                menu::one("pen", "The goal, and what you want…", move || { if let Some(view) = edit.upgrade() { view.edit_goal() } }).into(),
                 menu::one("bin", "Throw the plan away…", move || { if let Some(view) = weak.upgrade() { (view.act)(Act::Clear { project, revision }) } }).away().into(),
             ], || {}); // fmt: skip
         });
         head.append(&more);
         self.body.append(&head);
+        if !plan.wants.is_empty() {
+            let wants = label(&plan.wants, "abel-plan-small");
+            wants.set_lines(3);
+            wants.set_ellipsize(gtk::pango::EllipsizeMode::End); // the whole of it is in the editor, and in every brief
+            self.body.append(&wants);
+        }
         self.problem_line();
         let narrow = self.narrow.get();
         let both = gtk::Box::new(gtk::Orientation::Horizontal, 16);
@@ -1079,7 +1133,7 @@ pub(crate) mod by_hand {
         objectives[2].changed = true;
         objectives[10].note = "no cable to the lab switch".into();
         objectives[11].note = "the owner has one already".into();
-        Plan { project: 1, goal: "See who talked to whom in a capture".into(), revision: 7, stamp, objectives, draft: None }
+        Plan { project: 1, goal: "See who talked to whom in a capture".into(), revision: 7, stamp, objectives, draft: None, wants: String::new() }
     }
 
     #[test]
@@ -1144,10 +1198,31 @@ pub(crate) mod by_hand {
         view.show(&desk(11), Some("t1"));
         view.show(&desk(11), Some("t1"));
         assert_eq!(asked.borrow().len(), before + 1);
-        view.take(plan(11));
+        view.take(Plan { wants: "Only Python, and no cloud.\nThe owner checks every merge.".into(), ..plan(11) });
         for width in [1500, 1000] {
             picture(&format!("plan-{width}"), width);
         }
+        assert!(texts(&root).iter().any(|text| text.starts_with("Only Python, and no cloud.")), "what the owner wants stands under the goal");
+        // The goal and what the owner wants, edited in place; a desk that moves meanwhile leaves what is typed alone.
+        view.edit_goal();
+        assert_eq!((view.goal.text().as_str(), text_of(&view.notes.1.buffer()).as_str()), ("See who talked to whom in a capture", "Only Python, and no cloud.\nThe owner checks every merge."));
+        view.notes.1.buffer().set_text("Only Rust.");
+        view.notes.1.grab_focus();
+        wait(50);
+        let mut moved = desk(11);
+        moved.projects[0].terminals[0].state = State::Waiting;
+        view.show(&moved, Some("t1"));
+        view.take(Plan { wants: "Only Python, and no cloud.\nThe owner checks every merge.".into(), ..plan(11) });
+        wait(50);
+        assert!(view.notes.1.has_focus() && text_of(&view.notes.1.buffer()) == "Only Rust.", "an answer meanwhile keeps the editor and its keyboard");
+        picture("goal-edit-1000", 1000);
+        press("Save");
+        assert_eq!(asked.borrow().last().unwrap(), r#"{"goal":"See who talked to whom in a capture","project":1,"revision":7,"type":"plan_goal","wants":"Only Rust."}"#);
+        view.take(Plan { wants: "Only Rust.".into(), ..plan(11) });
+        assert!(button(&root, "Save").is_none() && texts(&root).iter().any(|text| text == "Only Rust."), "saved: the plan again");
+        view.edit_goal();
+        press("Cancel");
+        assert!(button(&root, "Save").is_none());
         // Chosen: the one with the changed brief.
         press("Find names in DNS and TLS");
         picture("chosen-1500", 1500);

@@ -366,7 +366,7 @@ def test_a_terminal_shown_by_abel_itself_is_no_window(desk, lab_shell):
 def test_an_edit_goes_over_the_line(up, tmp_path):
     _, _, _, line = up()
     project = line.ask(type="project_new", folder=str(tmp_path / "lab"), name="")["projects"][0]["id"]
-    assert line.ask(type="plan_get", project=project) == {"type": "oplan", "project": project, "goal": "", "revision": 0, "stamp": 0, "objectives": [], "draft": None}
+    assert line.ask(type="plan_get", project=project) == {"type": "oplan", "project": project, "goal": "", "wants": "", "revision": 0, "stamp": 0, "objectives": [], "draft": None}
     new = {"key": "", "title": "Find names", "goal": "In DNS and TLS", "done_when": ["It lists them"], "needs": [], "parent": "", "kind": "build", "agent": ""}
     told = line.ask(type="objective_save", project=project, revision=0, objective=new)
     assert (told["type"], told["revision"], [one["key"] for one in told["objectives"]]) == ("oplan", 1, ["O1"])
@@ -375,7 +375,8 @@ def test_an_edit_goes_over_the_line(up, tmp_path):
     assert (again["type"], again["code"], again["project"]) == ("error", "old_plan", project)
     assert line.ask(type="objective_status", project=project, key="O1", status="blocked", note="no cable")["objectives"][0]["status"] == "blocked"
     assert line.ask(type="objective_drop", project=project, revision=1, key="O1")["objectives"] == []
-    assert line.ask(type="plan_goal", project=project, revision=2, goal="See who talked")["goal"] == "See who talked"
+    told = line.ask(type="plan_goal", project=project, revision=2, goal="See who talked", wants="Only Python.")
+    assert (told["goal"], told["wants"]) == ("See who talked", "Only Python.")
     assert line.ask(type="plan_clear", project=project, revision=3)["revision"] == 4
     assert line.ask(type="desk_get")["projects"][0]["plan"] is None
     assert line.ask(type="plan_draft_stop", project=project)["draft"] is None
@@ -387,6 +388,8 @@ def test_an_edit_goes_over_the_line(up, tmp_path):
     {"type": "plan_get", "project": 1, "more": 1},
     {"type": "objective_status", "project": 1, "key": "O1", "status": "finished", "note": ""},
     {"type": "plan_goal", "project": 1, "revision": 0, "goal": "x" * 5000},
+    {"type": "plan_goal", "project": 1, "revision": 0, "goal": "g"},
+    {"type": "plan_goal", "project": 1, "revision": 0, "goal": "g", "wants": "x" * 5000},
     {"type": "objective_save", "project": 1, "revision": 0, "objective": {"key": "", "title": "t", "goal": "g", "done_when": ["c"], "needs": [], "parent": "", "kind": "dance", "agent": ""}},
     {"type": "objective_save", "project": 1, "revision": 0, "objective": {"key": "O1;x", "title": "t", "goal": "g", "done_when": ["c"], "needs": [], "parent": "", "kind": "build", "agent": ""}},
     {"type": "objective_drop", "project": 1, "revision": "0", "key": "O1"},

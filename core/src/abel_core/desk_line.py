@@ -148,6 +148,7 @@ class PlanGoal(_Strict):
     project: int
     revision: int
     goal: str = Field(max_length=4000)
+    wants: str = Field(max_length=4000)
 
 
 class PlanClear(_Strict):
@@ -355,7 +356,7 @@ class DeskLine:
     def _plan(self, asked: _Strict) -> dict[str, Any]:
         desk = self.desk
         if isinstance(asked, PlanGoal):
-            return desk.plan_goal(asked.project, asked.revision, asked.goal)
+            return desk.plan_goal(asked.project, asked.revision, asked.goal, asked.wants)
         if isinstance(asked, PlanClear):
             return desk.plan_clear(asked.project, asked.revision)
         if isinstance(asked, ObjectiveSave):

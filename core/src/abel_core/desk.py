@@ -198,7 +198,7 @@ class Desk:
         if draft is not None:
             shown = Plan(project, draft["goal"], 0, tuple(draft["objectives"]), 0)
             draft["objectives"] = [_told(shown, o, open_rows) for o in shown.objectives]
-        return {"type": "oplan", "project": project, "goal": plan.goal, "revision": plan.revision, "stamp": plan.stamp + self.drafts.moves(project),
+        return {"type": "oplan", "project": project, "goal": plan.goal, "wants": plan.wants, "revision": plan.revision, "stamp": plan.stamp + self.drafts.moves(project),
                 "objectives": [_told(plan, o, open_rows) for o in plan.objectives], "draft": draft}  # fmt: skip
 
     def _plan_line(self, project: int, stamps: dict[int, tuple[int, int, int]]) -> dict[str, int] | None:
@@ -219,8 +219,8 @@ class Desk:
         return self.plan_view(project)
 
     def plan_accept(self, project: int, revision: int) -> dict[str, Any]:
-        goal, objectives = self.drafts.take(project)
-        plan = self.plans.accept(project, revision, goal, objectives)
+        goal, objectives, notes = self.drafts.take(project)
+        plan = self.plans.accept(project, revision, goal, objectives, notes or None)
         self.drafts.stop(project)
         return self._planned(project, "accept", plan)
 
@@ -230,8 +230,8 @@ class Desk:
         self.changed()
         return self.plan_view(project, plan)
 
-    def plan_goal(self, project: int, revision: int, goal: str) -> dict[str, Any]:
-        return self._planned(project, "goal", self.plans.goal(project, revision, goal))
+    def plan_goal(self, project: int, revision: int, goal: str, wants: str = "") -> dict[str, Any]:
+        return self._planned(project, "goal", self.plans.goal(project, revision, goal, wants))
 
     def plan_clear(self, project: int, revision: int) -> dict[str, Any]:
         return self._planned(project, "clear", self.plans.clear(project, revision))

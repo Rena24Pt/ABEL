@@ -896,8 +896,10 @@ kinds = ["build", "fix"]             # the kinds of objective it is offered (see
 A project can have a plan: one goal, split into objectives that you hand to agents one by one. It is the **Plan** tab beside
 Terminals (or "Its plan" in a project's menu).
 
-- **Make one:** write the goal, and notes if you like. **Draft it with ABEL** has the local model propose objectives; it reads
-  your goal and notes, the names at the top of the project's folder and the first 8 KB of its `README.md`, each under your rules
+- **Make one:** write the goal, and what you want for the whole project if you like (how it should be built, what to avoid,
+  anything every agent should know). That text is kept with the plan: every hand-off's brief carries it after the goal, and
+  you change it with **The goal, and what you want…** in the plan's **⋯** menu. **Draft it with ABEL** has the local model
+  propose objectives; it reads your goal and that text, the names at the top of the project's folder and the first 8 KB of its `README.md`, each under your rules
   for folders. Only the brain on this machine drafts, and not while she rests. Read the proposal, then **Use this plan** or
   **Discard**. **Write it myself** starts an empty one. A proposal is only for a project with no objectives yet.
 - **An objective** has a title (a result somebody can check), a goal, what makes it done (one check a line, at most six), what it

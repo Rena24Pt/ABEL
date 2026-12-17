@@ -4,7 +4,7 @@ import sqlite3
 import pytest
 
 from abel_core.desk_store import DeskError, DeskStore
-from abel_core.objectives import MAX_OBJECTIVES, Objective, Objectives, check, is_leaf, waits_for
+from abel_core.objectives import MAX_OBJECTIVES, MAX_WANTS, Objective, Objectives, check, is_leaf, waits_for
 
 
 @pytest.fixture
@@ -237,3 +237,23 @@ def test_an_added_one_comes_last_after_a_drop(plans, project):
     assert len(set(places().values())) == 3, places()
     plan = plans.save(project, plan.revision, replace(by_key(plan, "O3"), title="Changed"))
     assert [o.key for o in plan.objectives] == ["O1", "O3", "O4"] and places()["O3"] == 2, "an edit keeps its place"
+
+
+def test_what_the_owner_wants_is_kept_with_the_goal(plans, project):
+    plan = plans.goal(project, 0, "See who talked", "Only Python.\nNo cloud.")
+    assert (plan.goal, plan.wants) == ("See who talked", "Only Python.\nNo cloud.")
+    assert plans.get(project).wants == "Only Python.\nNo cloud."
+    assert plans.accept(project, plan.revision, "g", [one("O1")]).wants == "Only Python.\nNo cloud.", "accepting keeps it"
+    assert plans.clear(project, plans.get(project).revision).wants == ""
+    assert plans.accept(project, plans.get(project).revision, "g", [one("O1")], "Tabs, not spaces.").wants == "Tabs, not spaces."
+    refused("bad_text", plans.goal, project, 0, "g", "a\x07bell")
+    refused("bad_text", plans.goal, project, 0, "g", "x" * (MAX_WANTS + 1))
+
+
+def test_an_older_file_gets_a_place_for_what_the_owner_wants(tmp_path):
+    path = tmp_path / "desk.db"
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE plans (project INTEGER PRIMARY KEY, goal TEXT NOT NULL, revision INTEGER NOT NULL, next INTEGER NOT NULL, stamp INTEGER NOT NULL)")
+    store = DeskStore(path)
+    project = store.add_project(str(tmp_path)).id
+    assert Objectives(store).goal(project, 0, "g", "w").wants == "w"

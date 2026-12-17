@@ -53,6 +53,8 @@ def brief(plan: Plan, key: str) -> str:
         parts.append("Done before this:\n" + "\n".join(f"- {d.key} {d.title}" + (f" (branch {d.branch})" if d.branch else "") for d in done))
     if plan.goal:
         parts.append(f"It is a part of this goal: {plan.goal}")
+    if plan.wants:
+        parts.append(f"What the owner wants for the whole project:\n{plan.wants}")
     return "\n\n".join(parts)
 
 

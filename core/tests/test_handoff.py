@@ -42,6 +42,8 @@ def test_the_brief_is_whole(plan):
         "- O3 Find names in DNS and TLS (branch abel/packet-lab-names)\n\n"
         "It is a part of this goal: See who talked to whom in a capture"
     )
+    wanted = handoff.brief(dataclasses.replace(plan, wants="Only Python.\nNo cloud."), "O5")
+    assert wanted.endswith("It is a part of this goal: See who talked to whom in a capture\n\nWhat the owner wants for the whole project:\nOnly Python.\nNo cloud.")
     bare = dataclasses.replace(plan, goal="", objectives=(objective("O1", "Alone", goal=""),))
     assert handoff.brief(bare, "O1") == "Objective O1: Alone\n\nIt is done when:\n- it runs"
 
