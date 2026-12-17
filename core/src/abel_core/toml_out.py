@@ -90,7 +90,7 @@ def _sweep(path: Path) -> None:
     """Temporary files of this one that a writer left when it crashed: its process is gone."""
     for left in path.parent.glob(f".{glob.escape(path.name)}.*.tmp"):
         pid = left.name[len(path.name) + 2 : -4]
-        if not pid.isdigit() or int(pid) == os.getpid() or Path(f"/proc/{int(pid)}").exists():
+        if not (pid.isascii() and pid.isdigit()) or int(pid) == os.getpid() or Path(f"/proc/{int(pid)}").exists():
             continue
         left.unlink(missing_ok=True)
 

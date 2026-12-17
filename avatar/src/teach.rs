@@ -1353,6 +1353,11 @@ pub fn set_plan_width(width: i32) {
     PLAN_WIDTH.set(width);
 }
 
+/// The widest the plan may be dragged in a Teach this wide: the lesson keeps the room it needs.
+pub fn widest(room: i32) -> i32 {
+    (room - (PLAN_ROOM - PLAN)).max(PLAN - 60)
+}
+
 /// The plan column's width for where the pointer is: between a readable minimum and most of a screen.
 pub fn plan_width(right_edge: f64, pointer: f64) -> i32 {
     ((right_edge - pointer).round() as i32).clamp(PLAN - 60, 720)
@@ -1373,7 +1378,8 @@ fn grip(column: &gtk::Box, tell: &Tell) -> gtk::Box {
         let pointer = handle.compute_point(&window, &gtk::graphene::Point::new((sx + x) as f32, (sy + y) as f32));
         let edge = column.compute_point(&window, &gtk::graphene::Point::new(column.width() as f32, 0.0));
         if let (Some(pointer), Some(edge)) = (pointer, edge) {
-            let width = plan_width(edge.x() as f64, pointer.x() as f64);
+            let room = column.parent().map_or(i32::MAX, |teach| teach.width());
+            let width = plan_width(edge.x() as f64, pointer.x() as f64).min(widest(room));
             PLAN_WIDTH.set(width);
             column.set_size_request(width, -1);
         }
@@ -2002,12 +2008,17 @@ impl Dialog {
 
 /// The field over the sessions inside a drawn workspace, if it has one.
 pub fn find_field(root: &gtk::Widget) -> Option<gtk::Entry> {
-    if root.widget_name() == FIND {
-        return root.clone().downcast().ok();
+    named(root, FIND).and_then(|field| field.downcast().ok())
+}
+
+/// The widget of this name in the tree under `root`.
+pub fn named(root: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
+    if root.widget_name() == name {
+        return Some(root.clone());
     }
     let mut child = root.first_child();
     while let Some(one) = child {
-        if let Some(found) = find_field(&one) {
+        if let Some(found) = named(&one, name) {
             return Some(found);
         }
         child = one.next_sibling();
@@ -2095,6 +2106,13 @@ mod tests {
         course.measured = 35;
         assert_eq!(plan_count(&course), "35 measured, 0 checked");
         assert_eq!((plan_width(1500.0, 1100.0), plan_width(1500.0, 1490.0), plan_width(1500.0, 0.0)), (400, PLAN - 60, 720));
+        // Dragged no wider than leaves the lesson its room: the plan would fold away the moment it was let go.
+        assert_eq!((widest(PLAN_ROOM), widest(PLAN_ROOM + 100), widest(500)), (PLAN, PLAN + 100, PLAN - 60));
+        let mut view = View::default();
+        view.fit(PLAN_ROOM + 100);
+        PLAN_WIDTH.set(widest(PLAN_ROOM + 100));
+        assert!(!view.fit(PLAN_ROOM + 100) && !view.plan_folded);
+        PLAN_WIDTH.set(PLAN);
     }
 
     #[test]

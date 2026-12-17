@@ -383,13 +383,18 @@ class Hub:
             raise HubError("The site's answer could not be read.") from None
 
     def packs(self, repo: str) -> list[Pack]:
-        path, packs, cursor = f"/api/models/{repo_name(repo)}/tree/main", [], ""
-        for _ in range(FILE_PAGES):
-            answer, cursor = self.ask_on(path + ("?" + urllib.parse.urlencode({"cursor": cursor}) if cursor else ""))
-            packs += read_packs(answer)
+        path, files, cursor = f"/api/models/{repo_name(repo)}/tree/main", [], ""
+        for page in range(FILE_PAGES):
+            try:
+                answer, cursor = self.ask_on(path + ("?" + urllib.parse.urlencode({"cursor": cursor}) if cursor else ""))
+            except HubError:
+                if page == 0:
+                    raise
+                break  # what the earlier pages listed still stands
+            files += answer if isinstance(answer, list) else []
             if not cursor:
                 break
-        return packs
+        return read_packs(files)  # in one order over all the pages
 
     def search(self, text: str) -> list[Repo]:
         """Repositories tagged as packs for the local server that match the text, most downloaded

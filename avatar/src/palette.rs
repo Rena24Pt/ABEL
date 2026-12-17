@@ -87,6 +87,9 @@ pub fn found(places: &[Place], typed: &str) -> Vec<usize> {
 
 /// How wide the palette is in a window this wide: 560 px, less in a narrow window (16 px clear each side).
 pub fn width(window: i32) -> i32 {
+    if window <= 0 {
+        return 560; // the window has no width yet (it is just being laid out)
+    }
     560.min(window - 32).max(200)
 }
 
@@ -105,6 +108,7 @@ mod tests {
     #[test]
     fn the_palette_fits_a_narrow_window() {
         assert_eq!((width(1400), width(500), width(100)), (560, 468, 200));
+        assert_eq!(width(0), 560, "not laid out yet: its width is not known");
     }
     use crate::protocol::Field;
 

@@ -116,3 +116,7 @@ def test_a_temporary_file_a_crash_left_is_swept(tmp_path: Path) -> None:
     alive.write_text("busy")
     toml_out.write(tmp_path / "policy.toml", "[a]\nb = 1\n")
     assert not left.exists() and alive.exists()
+    odd = tmp_path / ".policy.toml.²3.tmp"  # digits int() refuses: left alone, and the write goes on
+    odd.write_text("x")
+    toml_out.write(tmp_path / "policy.toml", "[a]\nb = 2\n")
+    assert odd.exists()

@@ -250,6 +250,8 @@ thread_local! {
 
 /// The longest answer the core takes in one message.
 pub const MAX_ANSWER: usize = 8000;
+/// The answer box's name in the widget tree.
+pub const ANSWER: &str = "abel-lesson-answer";
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Draft {
@@ -534,6 +536,7 @@ fn answer_card(lesson: &Lesson, tell: &Tell) -> gtk::Box {
         "answer" | "go" => {
             let asks = lesson.awaiting == "go";
             let view = gtk::TextView::new();
+            view.set_widget_name(ANSWER); // found again after a rebuild, to give it its focus back
             view.set_wrap_mode(gtk::WrapMode::WordChar);
             view.set_pixels_above_lines(2); // the tops of capitals stay inside what is drawn again (agent_card::writing)
             view.set_pixels_inside_wrap(2); // and above every wrapped line, not only a paragraph's first

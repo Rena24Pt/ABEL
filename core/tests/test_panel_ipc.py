@@ -515,6 +515,30 @@ def test_the_voice_going_quiet_mid_request_keeps_her_thinking(served) -> None:
     assert her.until("state")["value"] == "idle"
 
 
+def test_a_connection_with_a_high_descriptor_is_read() -> None:
+    import os
+    import resource
+
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if hard != resource.RLIM_INFINITY and hard < 1100:
+        pytest.skip("descriptors above 1023 cannot be had here")
+    resource.setrlimit(resource.RLIMIT_NOFILE, (max(soft, 1100), hard))
+    a, b = socket.socketpair()
+    try:
+        high = os.dup2(a.fileno(), 1050)  # a busy core: select() cannot wait on this one
+        far = socket.socket(fileno=high)
+        link = ipc._Link(far)
+        b.sendall(b'{"a": 1}\n')
+        assert link.read_line(1.0) == b'{"a": 1}'
+        with pytest.raises(TimeoutError):
+            link.read_line(0.05)
+        far.close()
+    finally:
+        a.close()
+        b.close()
+        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+
+
 def test_reading_with_a_deadline_does_not_change_the_writers_timeout() -> None:
     a, b = socket.socketpair()
     try:

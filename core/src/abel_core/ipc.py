@@ -20,6 +20,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import json
+import math
 import os
 import shutil
 import select
@@ -483,7 +484,9 @@ class _Link:
             if remaining is not None and remaining <= 0:
                 raise TimeoutError
             try:
-                if not select.select([self._sock], [], [], remaining)[0]:
+                waiting = select.poll()  # not select(): it fails on a descriptor above 1023
+                waiting.register(self._sock, select.POLLIN)
+                if not waiting.poll(None if remaining is None else math.ceil(remaining * 1000)):
                     raise TimeoutError
                 chunk = self._sock.recv(65536)
             except TimeoutError:

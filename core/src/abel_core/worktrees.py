@@ -8,6 +8,7 @@ A repository's hooks do not run for what is done here: nobody asked for them.
 from __future__ import annotations
 
 import fnmatch
+import contextlib
 import os
 import re
 import stat
@@ -170,9 +171,10 @@ class Worktrees:
         try:
             code, _ = _git(ground.repo, "worktree", "add", "-q", "-b", branch, str(place), ground.commit, wait=SLOW_S)
         except DeskError:  # stopped half way: git leaves the folder locked and the branch checked out there
-            _git(ground.repo, "worktree", "remove", "--force", "--force", str(place), wait=SLOW_S)
-            _git(ground.repo, "worktree", "prune")
-            self._drop_branch(ground.repo, branch, ground.commit)
+            for step in (lambda: _git(ground.repo, "worktree", "remove", "--force", "--force", str(place), wait=SLOW_S),
+                         lambda: _git(ground.repo, "worktree", "prune"), lambda: self._drop_branch(ground.repo, branch, ground.commit)):  # fmt: skip
+                with contextlib.suppress(DeskError):  # each step on its own: one that fails does not stop the others
+                    step()
             raise
         if code:
             self._drop_branch(ground.repo, branch, ground.commit)

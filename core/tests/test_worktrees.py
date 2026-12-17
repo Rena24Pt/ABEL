@@ -347,6 +347,30 @@ def test_a_branch_that_took_too_long_leaves_nothing_behind(trees, repo, monkeypa
     assert not any(trees.base.iterdir())
 
 
+def test_a_cleanup_that_is_slow_too_still_drops_the_branch(trees, repo, monkeypatch):
+    import abel_core.worktrees as worktrees
+
+    (repo / ".gitattributes").write_text("a filter=slow\n")
+    commit(repo)
+    git(repo, "config", "filter.slow.smudge", "sleep 2; cat")
+    monkeypatch.setattr(worktrees, "SLOW_S", 0.5)
+    real = worktrees._git
+
+    asked = []
+
+    def slow_remove(folder, *args, **kw):
+        asked.append(args[:2])
+        if args[:2] == ("worktree", "remove"):
+            raise DeskError("git", "the cleanup took too long as well")
+        return real(folder, *args, **kw)
+
+    monkeypatch.setattr(worktrees, "_git", slow_remove)
+    with pytest.raises(DeskError) as info:
+        trees.make(str(repo), "p", "a")
+    assert "cleanup" not in str(info.value), "the first trouble is the one said"
+    assert ("worktree", "prune") in asked, "the other steps are still tried (a branch checked out in a folder git still lists stays: its name is not taken again)"
+
+
 @pytest.mark.parametrize("place", ["build", "fresh"])
 def test_a_folder_the_repository_does_not_hold_gets_no_branch(trees, repo, place):
     (repo / place).mkdir()

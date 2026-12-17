@@ -137,6 +137,7 @@ def test_a_server_that_hung_is_not_waited_for_again_at_once() -> None:
                 manager.list()
             took = time.monotonic() - began
         assert info.value.code == "server_unavailable" and took < 0.1, "the second look must not wait again"
+        assert "did not answer" in str(info.value) and "try again" in str(info.value), "it says why, not 'could not reach'"
     finally:
         silent.close()
 

@@ -50,8 +50,11 @@ class Site(BaseHTTPRequestHandler):
                        '<https://huggingface.co/api/models?filter=basalt&cursor=TWO>; rel="next", <https://x/y>; rel="prev"')  # fmt: skip
         elif "/paged/" in self.path and "/tree/main" in self.path:
             more = "cursor=PAGE2" not in self.path
-            name = "first-NVFP4.basalt" if more else "second-NVFP4.basalt"
-            self._json([{"type": "file", "path": name, "size": 15, "lfs": {"oid": SHA, "size": len(BODY)}}],
+            if not more and Site.mode == "page2fails":
+                self.send_error(500)
+                return
+            name, size = ("first-NVFP4.basalt", len(BODY)) if more else ("second-NVFP4.basalt", 3)
+            self._json([{"type": "file", "path": name, "size": size, "lfs": {"oid": SHA, "size": size}}],
                        '<https://huggingface.co/api/models/maker/paged/tree/main?cursor=PAGE2>; rel="next"' if more else None)  # fmt: skip
         elif self.path.endswith("/tree/main"):
             if "nothing" in self.path:
@@ -190,7 +193,11 @@ def test_a_search_text_that_looks_like_a_key_is_not_sent(site: str, models: Path
 
 
 def test_a_repository_whose_files_come_in_pages_lists_them_all(site: str, models: Path) -> None:
-    assert [pack.name for pack in Hub(models, site=site).packs("maker/paged")] == ["first-NVFP4.basalt", "second-NVFP4.basalt"]
+    names = [pack.name for pack in Hub(models, site=site).packs("maker/paged")]
+    assert sorted(names) == ["first-NVFP4.basalt", "second-NVFP4.basalt"]
+    assert names == [pack.name for pack in hub.read_packs([{"type": "file", "path": n, "size": s, "lfs": {"oid": SHA, "size": s}} for n, s in (("first-NVFP4.basalt", len(BODY)), ("second-NVFP4.basalt", 3))])], "in one order over all pages"
+    Site.mode = "page2fails"
+    assert [pack.name for pack in Hub(models, site=site).packs("maker/paged")] == ["first-NVFP4.basalt"], "a later page failing keeps the first"
 
 
 def test_an_unknown_repository_is_said_plainly(site: str, models: Path) -> None:

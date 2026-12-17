@@ -127,7 +127,8 @@ class ModelManager:
             request.add_header("Content-Type", "application/json")  # required by PolyStrata; never an Origin header
         unreachable = ModelError("server_unavailable", f"Could not reach the model server at {self._root}.")
         if time.monotonic() < self._hung_until:
-            raise unreachable
+            left = max(1, round(self._hung_until - time.monotonic()))
+            raise ModelError("server_unavailable", f"The model server did not answer a moment ago (it may be busy loading a model): try again in {left} s.")
         try:
             with urllib.request.urlopen(request, data=payload, timeout=timeout or self._timeout) as response:
                 return response.status, _json(response.read())

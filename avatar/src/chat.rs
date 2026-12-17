@@ -1964,7 +1964,8 @@ impl Chat {
             }
         }
         if let Some(palette) = self.scrim.first_child() {
-            let window = self.scrim.root().map_or(0, |root| root.width()); // the window it is in: the app's, or the small one
+            // The window it is in (the app's, or the small one): before its first layout, the size it asked for.
+            let window = self.scrim.root().map_or(0, |root| if root.width() > 0 { root.width() } else { root.downcast_ref::<gtk::Window>().map_or(0, |window| window.default_width()) });
             palette.set_size_request(crate::palette::width(window), -1);
             palette.set_visible(true);
         }
@@ -2079,6 +2080,7 @@ impl Chat {
         }
         // Somebody typing in the field over the sessions goes on typing in the new one.
         let typing = self.teach_place.first_child().and_then(|old| crate::teach::find_field(&old)).filter(|field| field.focus_child().is_some()).map(|field| field.position());
+        let answering = self.teach_place.first_child().and_then(|old| crate::teach::named(&old, crate::lesson::ANSWER)).is_some_and(|view| view.has_focus());
         while let Some(child) = self.teach_place.first_child() {
             self.teach_place.remove(&child);
         }
@@ -2086,6 +2088,9 @@ impl Chat {
         if let (Some(at), Some(field)) = (typing, crate::teach::find_field(&built)) {
             field.grab_focus_without_selecting();
             field.set_position(at);
+        }
+        if answering && let Some(view) = crate::teach::named(&built, crate::lesson::ANSWER) {
+            view.grab_focus(); // a rebuild while answering (the window resized): go on typing
         }
     }
 
@@ -2173,7 +2178,14 @@ impl Chat {
                 self.send(&ToCore::TeachAnswer { text, dont_know });
                 return;
             }
-            crate::teach::Act::PlanWidth(width) => return self.tell_body(Body::PlanWidth(width)), // it has that width already
+            crate::teach::Act::PlanWidth(width) => {
+                // Wider than Teach has room for: it folds (by the same rule as a narrower window).
+                let room = self.teach_place.width();
+                if room > 0 && self.teach_view.borrow_mut().fit(room) {
+                    self.draw_teach();
+                }
+                return self.tell_body(Body::PlanWidth(width)); // it has that width already
+            }
             crate::teach::Act::Find(text) => {
                 self.teach_view.borrow_mut().find = text; // the list follows by itself: a redraw would take the field away
                 return;
