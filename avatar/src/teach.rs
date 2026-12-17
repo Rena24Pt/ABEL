@@ -1041,6 +1041,7 @@ fn overview(ws: &Workspace, course: &Course, view: &View, said: &str, tell: &Tel
     let editing = gtk::Box::new(gtk::Orientation::Vertical, 6);
     let typed = gtk::TextView::new();
     typed.set_wrap_mode(gtk::WrapMode::WordChar);
+    typed.set_pixels_above_lines(2); // the tops of capitals stay inside what is drawn again (agent_card::writing)
     typed.buffer().set_text(&course.goal);
     typed.set_size_request(-1, 64);
     editing.append(&typed);
@@ -1801,6 +1802,7 @@ impl Dialog {
         root.append(&named("What you want to be able to do at the end. The plan is made towards it.", "abel-dialog-note"));
         let goal = gtk::TextView::new();
         goal.set_wrap_mode(gtk::WrapMode::WordChar);
+        goal.set_pixels_above_lines(2); // the tops of capitals stay inside what is drawn again (agent_card::writing)
         goal.set_size_request(-1, 72);
         goal.set_accepts_tab(false);
         root.append(&goal);

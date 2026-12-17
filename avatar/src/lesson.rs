@@ -535,6 +535,7 @@ fn answer_card(lesson: &Lesson, tell: &Tell) -> gtk::Box {
             let asks = lesson.awaiting == "go";
             let view = gtk::TextView::new();
             view.set_wrap_mode(gtk::WrapMode::WordChar);
+            view.set_pixels_above_lines(2); // the tops of capitals stay inside what is drawn again (agent_card::writing)
             view.set_accepts_tab(false);
             view.set_top_margin(4);
             view.set_bottom_margin(4);
