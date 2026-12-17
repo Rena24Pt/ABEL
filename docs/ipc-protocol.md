@@ -1,6 +1,6 @@
 # IPC protocol: avatar ↔ core
 
-Version 24. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
+Version 25. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
 user typed or clicked. They talk over a Unix socket.
 
 - **Socket:** `$XDG_RUNTIME_DIR/abel/abel.sock`, in a folder of its own (mode 700, hidden from the coding agents ABEL starts), created by the core with mode 600. Start the core with
@@ -278,6 +278,11 @@ A `command` whose answer is text (`/help`, `/guide`, `/cd`, `/brain`, `/model`, 
 with `state: thinking`, `command_result`, `state: idle`. `/reset` is answered with `reset_done`. `/cloud ...`
 runs like a question: a `confirm_request` first, then `assistant_message` or `error`. `/brain add`,
 `/brain key` and `/quit` need the terminal and say so.
+
+**Numbered commands (since version 25).** A command sent by a page's button may carry `ask`, a number from 1 to
+2^31 − 1 (`{"type": "command", "text": "/hub cancel", "ask": 3}`). The `command_result` or `error` that answers it
+carries the same `ask`, so the page finds its own answer even when a typed command was still waiting for one. A
+command without `ask` is answered without it.
 
 While the user types a command, the avatar may send `complete` with the text so far. The core answers with the
 commands that start that way, or with what can follow a command: model names with their state after `/load `

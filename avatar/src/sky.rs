@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::f64::consts::TAU;
 
 use gtk4::prelude::*;
-use gtk4::{cairo, gdk, glib, graphene, gsk, Snapshot};
+use gtk4::{cairo, gdk, glib, graphene, gsk, pango, Snapshot};
 
 use crate::galaxy::{self, Eye, Grain, Named, P3};
 use crate::map::{Graph, Kind, Link, Look, Node};
@@ -544,17 +544,47 @@ pub fn wrapped(text: &str, width: f64, measure: impl Fn(&str) -> f64) -> Vec<Str
     lines
 }
 
+/// One line of text laid out by Pango: letters a font lacks (other scripts, emoji) come from one that has
+/// them, which cairo's own text cannot do. Drawn with `ink_at`/`outline_at`, measured with `advance`.
+pub fn text_line(cr: &cairo::Context, text: &str, bold: bool, size: f64) -> pango::Layout {
+    let layout = pangocairo::functions::create_layout(cr);
+    let mut font = pango::FontDescription::from_string(FONT);
+    font.set_weight(if bold { pango::Weight::Bold } else { pango::Weight::Normal });
+    font.set_absolute_size(size * f64::from(pango::SCALE));
+    layout.set_font_description(Some(&font));
+    layout.set_text(text);
+    layout
+}
+
+/// How far the line reaches across.
+pub fn advance(layout: &pango::Layout) -> f64 {
+    f64::from(layout.extents().1.width()) / f64::from(pango::SCALE)
+}
+
+/// Where the top of the line goes for its baseline to sit at `y`, as cairo's own text is placed.
+fn top_for(layout: &pango::Layout, x: f64, y: f64, cr: &cairo::Context) {
+    cr.move_to(x, y - f64::from(layout.baseline()) / f64::from(pango::SCALE));
+}
+
+/// Fill the line with the current colour, its baseline at `y`.
+pub fn ink_at(cr: &cairo::Context, layout: &pango::Layout, x: f64, y: f64) {
+    top_for(layout, x, y, cr);
+    pangocairo::functions::show_layout(cr, layout);
+}
+
+/// The line's outline as the current path (for a stroke under it), its baseline at `y`.
+pub fn outline_at(cr: &cairo::Context, layout: &pango::Layout, x: f64, y: f64) {
+    top_for(layout, x, y, cr);
+    pangocairo::functions::layout_path(cr, layout);
+}
+
 /// A name as a picture of its own, and its size: on a plate when it must be read, else with a dark outline.
 fn plate(text: &str, look: Look, must: bool, scale: f64) -> Option<(gdk::MemoryTexture, f64, f64)> {
     const LINE: f64 = 16.0;
     let ink = |cr: &cairo::Context, colour: Rgb, alpha: f64| cr.set_source_rgba(colour.0, colour.1, colour.2, alpha);
-    let set = |cr: &cairo::Context| {
-        cr.select_font_face(FONT, cairo::FontSlant::Normal, if must { cairo::FontWeight::Bold } else { cairo::FontWeight::Normal });
-        cr.set_font_size(if must { 13.0 } else { 12.5 });
-    };
+    let size = if must { 13.0 } else { 12.5 };
     let probe = cairo::Context::new(cairo::ImageSurface::create(cairo::Format::ARgb32, 1, 1).ok()?).ok()?;
-    set(&probe);
-    let measure = |text: &str| probe.text_extents(text).map_or(0.0, |extents| extents.x_advance());
+    let measure = |text: &str| advance(&text_line(&probe, text, must, size));
     let lines = wrapped(text, if text.chars().count() > 90 { 300.0 } else { 160.0 }, measure);
     let (across, down) = if must { (7.0, 4.0) } else { (3.0, 2.0) };
     let (wide, high) = (lines.iter().map(|line| measure(line)).fold(0.0, f64::max) + across * 2.0, lines.len() as f64 * LINE + down * 2.0);
@@ -562,7 +592,6 @@ fn plate(text: &str, look: Look, must: bool, scale: f64) -> Option<(gdk::MemoryT
     let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, across_pixels as i32, down_pixels as i32).ok()?;
     surface.set_device_scale(scale, scale);
     let cr = cairo::Context::new(&surface).ok()?;
-    set(&cr);
     if must {
         let r = 6.0;
         for (x, y, turn) in [(wide - r, r, 0.75), (wide - r, high - r, 0.0), (r, high - r, 0.25), (r, r, 0.5)] {
@@ -578,17 +607,16 @@ fn plate(text: &str, look: Look, must: bool, scale: f64) -> Option<(gdk::MemoryT
     };
     cr.set_line_join(cairo::LineJoin::Round);
     for (n, line) in lines.iter().enumerate() {
-        let (x, y) = ((wide - measure(line)) / 2.0, down + n as f64 * LINE + 12.0);
+        let layout = text_line(&cr, line, must, size);
+        let (x, y) = ((wide - advance(&layout)) / 2.0, down + n as f64 * LINE + 12.0);
         if !must {
-            cr.move_to(x, y);
-            cr.text_path(line);
+            outline_at(&cr, &layout, x, y);
             ink(&cr, (0.02, 0.027, 0.04), 0.85);
             cr.set_line_width(4.0);
             let _ = cr.stroke();
         }
-        cr.move_to(x, y);
         ink(&cr, colour, 1.0);
-        let _ = cr.show_text(line);
+        ink_at(&cr, &layout, x, y);
     }
     drop(cr);
     Some((texture(surface.take_data().ok()?, across_pixels, down_pixels), across_pixels as f64 / scale, down_pixels as f64 / scale))
@@ -654,6 +682,18 @@ pub fn outline(graph: &Graph, eye: &Eye, only: Option<usize>, these: Option<&[us
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_in_other_scripts_get_letters_from_a_font_that_has_them() {
+        let cr = cairo::Context::new(cairo::ImageSurface::create(cairo::Format::ARgb32, 1, 1).unwrap()).unwrap();
+        let (short, long) = (text_line(&cr, "Subnets", false, 12.5), text_line(&cr, "Subnets and routing", false, 12.5));
+        assert!(advance(&short) > 20.0 && advance(&long) > advance(&short) && advance(&text_line(&cr, "Subnets", true, 13.0)) > advance(&short));
+        // Hebrew is never in the sans font itself: a box unless Pango finds another (where one is installed).
+        let hebrew = std::process::Command::new("fc-list").arg(":lang=he").output().is_ok_and(|out| !out.stdout.is_empty());
+        if hebrew {
+            assert_eq!(text_line(&cr, "רשתות", false, 12.5).unknown_glyphs_count(), 0);
+        }
+    }
     use crate::map::{Course, Record, Step};
 
     fn step(key: &str, title: &str, parent: &str, state: &str, needs: &[&str]) -> Step {

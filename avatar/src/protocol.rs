@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The protocol version this avatar speaks.
-pub const VERSION: u32 = 24;
+pub const VERSION: u32 = 25;
 /// The longest API key the core accepts.
 pub const MAX_KEY_CHARS: usize = 512;
 /// The longest typed text a request for suggestions may carry.
@@ -178,6 +178,9 @@ pub enum FromCore {
     /// What one of ABEL's own commands had to say.
     CommandResult {
         text: String,
+        /// The number of the page's command it answers (none for a typed one).
+        #[serde(default)]
+        ask: Option<u32>,
     },
     /// Suggestions for the text `typed` (the field is called `for` on the wire).
     Completions {
@@ -202,6 +205,9 @@ pub enum FromCore {
         /// The setting it is about, when it answers a change of one.
         #[serde(default)]
         field: Option<String>,
+        /// The number of the page's command it answers.
+        #[serde(default)]
+        ask: Option<u32>,
     },
     ResetDone,
     /// The user asked for the panel (`abel panel`, bound to a key): "toggle", "open" or "close".
@@ -541,6 +547,9 @@ pub enum ToCore {
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         menus: bool,
     },
+    /// A command sent by a page's button, numbered: its answer carries the number back, and so finds its page.
+    #[serde(rename = "command")]
+    PageCommand { text: String, ask: u32 },
     /// The full panel is open (or closed again): send the readouts meanwhile.
     Watch { on: bool },
     /// The Voice page shows the microphone's meter (or stopped): send the levels meanwhile.
@@ -786,6 +795,8 @@ mod tests {
         assert_eq!(typed("/"), Typed::Send(ToCore::Command { text: "/".into(), menus: true }));
         assert_eq!(ToCore::Command { text: "/model".into(), menus: true }.line(), "{\"type\":\"command\",\"text\":\"/model\",\"menus\":true}\n");
         assert_eq!(ToCore::Command { text: "/model x".into(), menus: false }.line(), "{\"type\":\"command\",\"text\":\"/model x\"}\n");
+        assert_eq!(ToCore::PageCommand { text: "/hub cancel".into(), ask: 3 }.line(), "{\"type\":\"command\",\"text\":\"/hub cancel\",\"ask\":3}\n");
+        assert_eq!(parse(r#"{"type": "command_result", "text": "Stopping.", "ask": 3}"#), Some(FromCore::CommandResult { text: "Stopping.".into(), ask: Some(3) }));
     }
 
     #[test]
@@ -913,7 +924,7 @@ mod tests {
     #[test]
     fn every_message_of_the_core_is_understood() {
         assert_eq!(parse(r#"{"type": "hello", "protocol": 5, "state": "idle", "commands": [{"name": "/help"}]}"#), Some(FromCore::Hello { protocol: 5 }));
-        assert_eq!(parse(r#"{"type": "command_result", "text": "Model unloaded."}"#), Some(FromCore::CommandResult { text: "Model unloaded.".into() }));
+        assert_eq!(parse(r#"{"type": "command_result", "text": "Model unloaded."}"#), Some(FromCore::CommandResult { text: "Model unloaded.".into(), ask: None }));
         assert_eq!(
             parse(r#"{"type": "completions", "for": "/lo", "items": [{"text": "/load", "note": "load a model"}]}"#),
             Some(FromCore::Completions { typed: "/lo".into(), items: vec![Suggestion { text: "/load".into(), note: "load a model".into() }] })
@@ -938,7 +949,7 @@ mod tests {
         assert_eq!(parse(r#"{"type": "code_sessions"}"#), Some(FromCore::CodeSessions { line: String::new(), working: 0, waiting: 0 }));
         assert_eq!(
             parse(r#"{"type": "error", "code": "llm_unavailable", "message": "Down.", "request_id": "r1"}"#),
-            Some(FromCore::Error { code: "llm_unavailable".into(), message: "Down.".into(), field: None })
+            Some(FromCore::Error { code: "llm_unavailable".into(), message: "Down.".into(), field: None, ask: None })
         );
         let answer = parse(
             r#"{"type": "assistant_message", "text": "16 GB\nfree", "request_id": "r1", "source": "local",

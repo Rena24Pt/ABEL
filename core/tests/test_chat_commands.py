@@ -102,7 +102,7 @@ def start(tmp_path: Path):
 
 def test_hello_names_the_commands_the_chat_box_can_offer(start) -> None:
     client, _, _ = start()
-    assert client.hello["protocol"] == PROTOCOL == 24
+    assert client.hello["protocol"] == PROTOCOL == 25
     names = [c["name"] for c in client.hello["commands"]]
     assert {"/help", "/reset", "/load", "/unload", "/model", "/brain", "/guide", "/cd", "/cloud"} <= set(names)
     assert all(c["help"] for c in client.hello["commands"])
@@ -144,6 +144,15 @@ def test_a_command_reports_thinking_while_it_runs(start) -> None:
     assert client.read() == {"type": "state", "value": "thinking"}
     assert client.read()["type"] == "command_result"
     assert client.read() == {"type": "state", "value": "idle"}
+
+
+def test_a_page_s_command_is_answered_with_its_number(start) -> None:
+    client, _, _ = start()
+    client.send({"type": "command", "text": "/load big-q3", "ask": 7})
+    assert client.until("command_result")["ask"] == 7
+    assert "ask" not in client.command("/load big-q3"), "a typed one has none"
+    client.send({"type": "command", "text": "/load big-q3", "ask": 0})
+    assert client.until("error")["code"] == "bad_message"
 
 
 def test_reset_as_a_command(start) -> None:

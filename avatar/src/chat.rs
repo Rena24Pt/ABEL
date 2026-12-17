@@ -398,7 +398,9 @@ pub struct Chat {
     from_page: Cell<bool>,
     /// Commands sent from a page whose answers are still to come: they stay out of the chat
     /// (true: the answer's first line is said on the page).
-    off_chat: RefCell<std::collections::VecDeque<bool>>,
+    off_chat: RefCell<std::collections::VecDeque<(u32, bool)>>,
+    /// The number the next page's command gets.
+    asks: Cell<u32>,
     /// The hub page as it was last drawn, without its first block (see `draw_page`).
     hub_rest: RefCell<String>,
     /// The folded blocks the user opened (page/title), so that a redraw leaves them open.
@@ -1002,6 +1004,7 @@ impl Chat {
             unsaved: RefCell::new(std::collections::HashMap::new()),
             hub_rest: RefCell::new(String::new()),
             off_chat: RefCell::new(std::collections::VecDeque::new()),
+            asks: Cell::new(0),
             from_page: Cell::new(false),
             opened: RefCell::new(std::collections::HashSet::new()),
             card_chosen: RefCell::new(std::collections::HashMap::new()),
@@ -3405,11 +3408,17 @@ impl Chat {
                 // The hub's own commands, used on its page, belong to the page: its lists are not a conversation.
                 let quiet = matches!(&message, ToCore::Command { text, .. } if pages::kept_off_chat(self.tab.get(), self.from_page.get(), text));
                 if quiet {
-                    self.off_chat.borrow_mut().push_back(pages::said_on_page(text));
-                } else {
-                    self.off_chat.borrow_mut().clear(); // an answer that never came must not swallow this one
-                }
-                if quiet {
+                    // Numbered: its answer comes back with the number, so a typed command's answer never takes its place.
+                    let ask = (self.asks.get().wrapping_add(1) & 0x7fff_ffff).max(1); // the core takes 1 to 2^31 - 1
+                    self.asks.set(ask);
+                    let mut waiting = self.off_chat.borrow_mut();
+                    waiting.push_back((ask, pages::said_on_page(text)));
+                    if waiting.len() > 16 {
+                        waiting.pop_front(); // one whose answer never came
+                    }
+                    drop(waiting);
+                    self.send(&ToCore::PageCommand { text: text.to_string(), ask });
+                    return;
                 } else if let ToCore::UserMessage { text, .. } | ToCore::Command { text, .. } = &message {
                     let last = |bubble: &gtk::Label| self.log.last_child().is_some_and(|child| &child == bubble.upcast_ref::<gtk::Widget>());
                     let asked = pending.as_ref().map(|bubble| (bubble.text(), last(bubble)));
@@ -3865,12 +3874,12 @@ impl Chat {
                 }
                 }
             }
-            FromCore::CommandResult { text } => {
+            FromCore::CommandResult { text, ask } => {
                 // The command ran (it had nothing to choose after all): choices still open belong to
                 // a step that is over.
                 self.drop_picker();
                 let first: String = text.lines().next().unwrap_or("").chars().take(200).collect();
-                let waited = self.off_chat.borrow_mut().pop_front(); // taken first: nothing is borrowed while the log is added to
+                let waited = pages::answered(&mut self.off_chat.borrow_mut(), ask); // taken first: nothing is borrowed while the log is added to
                 match waited {
                     // Asked on the hub's page: the page shows the outcome, the chat is left alone.
                     Some(said) => {
@@ -3958,11 +3967,11 @@ impl Chat {
                 self.drop_picker();
                 self.ask(id, &level, &summary, &details)
             }
-            FromCore::Error { message, code, field } => {
+            FromCore::Error { message, code, field, ask } => {
                 self.drop_picker();
                 // A refusal is also an answer: a command sent from a page that waited for one has it now
                 // (the page says it), so the next answer is not taken for this one's.
-                let waited = if pages::answers_a_command(&code, field.is_some()) { self.off_chat.borrow_mut().pop_front() } else { None };
+                let waited = pages::answered(&mut self.off_chat.borrow_mut(), ask);
                 if waited.is_none() {
                     self.add(&self.text_label(&message, "abel-error"));
                 }

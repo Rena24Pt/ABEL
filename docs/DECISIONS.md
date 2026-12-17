@@ -977,3 +977,20 @@ Protocol 20 ([plan](plans/2026-12-16-agents.md)). Built with a stand-in program;
   disk. Measured: sway idle uses no measurable CPU and 65 MB; the tab with three windows about 3% of a core, plus about 3% for `grim` and sway while they copy.
 - **Agents I start myself** carry a marker with their own process id (`ABEL_AGENT=pid:N`, from the shell functions), so a window can be told apart, and
   `abel screen` keeps the screen running while they live.
+
+## 2026-12-17: Leftovers decided
+
+- **Text on the maps goes through Pango** (`pangocairo`, from the same gtk-rs family as `gtk4` and `pango`). Cairo's own text
+  cannot fall back to another font, so names in Arabic, Hebrew, Hindi or Chinese, and emoji, were empty boxes. A script with
+  no font installed still shows boxes (Chinese needs `noto-fonts-cjk`).
+- **A page's commands are numbered** (protocol 25). The answer carries the number back, so a typed command still waiting for
+  its answer can no longer swap answers with a button pressed meanwhile.
+- **Typed `/chats delete N` says which chat first**; `/chats delete N sure` deletes. The menu and the page's button already
+  asked; a typed number can be the wrong one, and a chat is gone for good.
+- **`/reset` after a chat on a folder's own brain goes back to the brain I was on before.** A brain I chose by name stays.
+- **A model's context size can be changed from the Models page**, through the same path as the hub's install: a card with
+  the old and new size, a dated backup of the server's config, then the restart, asked.
+- **Kept as they are:** clearing the workspace folder asks nothing (it only turns workspace mode off); the setting values stay
+  in the audit log, cut at 200 characters; the video-memory ring stays in the crown only (a second one on the local brain's
+  card would repeat it); the small map keeps the plan's order, like the list beside it; a program's colour after a terminal
+  resync is not restored (tmux does not report it); the video-memory readout keeps its 0.1 GB steps.

@@ -655,9 +655,11 @@ pub fn said_on_page(line: &str) -> bool {
     }
 }
 
-/// Is this error the answer to a command (and not to a setting's change, or to asking for a page)?
-pub fn answers_a_command(code: &str, has_field: bool) -> bool {
-    !has_field && !matches!(code, "bad_message" | "unknown_page" | "not_available")
+/// Whether the page's command with this number wanted its answer said on the page; taken off the list.
+/// None: not a page's command (a typed one, or one whose answer came already).
+pub fn answered(waiting: &mut std::collections::VecDeque<(u32, bool)>, ask: Option<u32>) -> Option<bool> {
+    let at = waiting.iter().position(|(number, _)| Some(*number) == ask)?;
+    waiting.remove(at).map(|(_, said)| said)
 }
 
 /// The hub's page without the block that shows a running download: while the rest is the same, only
@@ -679,8 +681,10 @@ mod tests {
         assert!(!kept_off_chat(Tab::Hub, false, "/hub next") && !kept_off_chat(Tab::Chat, true, "/guide hub") && !kept_off_chat(Tab::Hub, true, "hello"));
         assert!(said_on_page("/hub get a/b c.basalt") && said_on_page("/hub cancel") && said_on_page("/hub install c.basalt") && said_on_page("/direct load qwen4"));
         assert!(!said_on_page("/hub search get") && !said_on_page("/hub next") && !said_on_page("/hub"));
-        assert!(answers_a_command("declined", false) && answers_a_command("waiting_for_confirmation", false));
-        assert!(!answers_a_command("bad_value", true) && !answers_a_command("unknown_page", false));
+        // A page's command is answered by its number: a typed one's answer (no number) never takes its place.
+        let mut waiting = std::collections::VecDeque::from([(3, true), (4, false)]);
+        assert_eq!((answered(&mut waiting, None), answered(&mut waiting, Some(4)), answered(&mut waiting, Some(4))), (None, Some(false), None));
+        assert_eq!(waiting, [(3, true)]);
         let page = |sub: &str| -> Vec<Block> {
             let text = format!(r#"{{"type":"page","page":"hub","blocks":[{{"kind":"cards","cards":[{{"id":"download","title":"Downloading","sub":"{sub}"}}]}},{{"kind":"rows","title":"In your models folder"}}]}}"#);
             match parse(&text) {

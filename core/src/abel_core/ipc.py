@@ -51,7 +51,7 @@ from abel_core.tools.base import ConfirmRequest, PermissionLevel
 from abel_core.text import sanitize
 from abel_core.tools import system as system_tools
 
-PROTOCOL = 24
+PROTOCOL = 25
 MAX_TYPED_CHARS = 200  # how much typed text a suggestion request may carry
 CONTEXT_SIZE_TTL_S = 30.0
 MAX_LINE_BYTES = 64 * 1024
@@ -152,6 +152,9 @@ class _Command(_Strict):
     # The chat box can show choices: a command that still needs one is answered with a `menu`
     # instead of being run (see menus.py).
     menus: bool = False
+    # A page's button numbers its command; the answer carries the number back (since version 25), so it
+    # finds its page even when a typed command was still waiting for its own.
+    ask: int | None = Field(default=None, ge=1, le=2**31 - 1)
 
 
 class _Complete(_Strict):
@@ -471,6 +474,7 @@ class _Link:
         self._buffer = b""
         self._write_lock = threading.Lock()
         self.state = ""  # the last work state sent (not the voice's listening or speaking), as the avatar was told
+        self.asking: tuple[int, int] | None = None  # (thread, number): the numbered command that thread is answering
         # One timeout for the socket, set once: the reader waits with select, so a writer on another thread never gets its deadline.
         sock.settimeout(SEND_TIMEOUT_S)
 
@@ -508,6 +512,9 @@ class _Link:
         return Line(self._sock, self._buffer)
 
     def send(self, message: dict[str, Any]) -> None:
+        asking = self.asking
+        if asking is not None and asking[0] == threading.get_ident() and message.get("type") in ("command_result", "error"):
+            message = {**message, "ask": asking[1]}
         data = (json.dumps(message, ensure_ascii=False) + "\n").encode("utf-8")
         if message.get("type") == "state" and message.get("value") not in ("listening", "speaking"):
             self.state = str(message.get("value", ""))  # her work's state: the voice's own come and go over it
@@ -989,7 +996,11 @@ class IpcServer:
             elif isinstance(message, _MAIN_ONLY):
                 self._settings(link, message)
             elif isinstance(message, _Command):
-                self._command(link, message.text.strip(), menus=message.menus)
+                link.asking = None if message.ask is None else (threading.get_ident(), message.ask)
+                try:
+                    self._command(link, message.text.strip(), menus=message.menus)
+                finally:
+                    link.asking = None
             else:
                 self._answer(link, message.text, spoken=message.spoken, quoted=message.quoted)
             self._tell_brain(link)  # a command may have changed the brain: her colour follows

@@ -955,9 +955,7 @@ fn less_motion() -> bool {
 #[allow(clippy::too_many_arguments)]
 fn name(cr: &cairo::Context, text: &str, (x, top): (f64, f64), width: f64, most: usize, must: bool, colour: Rgb, taken: &mut Vec<(f64, f64, f64, f64)>) {
     const LINE: f64 = 15.0;
-    cr.select_font_face(crate::sky::FONT, cairo::FontSlant::Normal, if must { cairo::FontWeight::Bold } else { cairo::FontWeight::Normal });
-    cr.set_font_size(12.5);
-    let measure = |line: &str| cr.text_extents(line).map_or(0.0, |extents| extents.x_advance());
+    let measure = |line: &str| crate::sky::advance(&crate::sky::text_line(cr, line, must, 12.5));
     let lines = crate::sky::wrapped(text, width, measure);
     if lines.len() > most || lines.iter().any(|line| measure(line) > width + 40.0) {
         if !must {
@@ -974,15 +972,14 @@ fn name(cr: &cairo::Context, text: &str, (x, top): (f64, f64), width: f64, most:
     taken.push(place);
     cr.set_line_join(cairo::LineJoin::Round);
     for (n, line) in lines.iter().enumerate() {
-        let (lx, ly) = (x - measure(line) / 2.0, top + 12.0 + n as f64 * LINE);
-        cr.move_to(lx, ly);
-        cr.text_path(line);
+        let layout = crate::sky::text_line(cr, line, must, 12.5);
+        let (lx, ly) = (x - crate::sky::advance(&layout) / 2.0, top + 12.0 + n as f64 * LINE);
+        crate::sky::outline_at(cr, &layout, lx, ly);
         ink(cr, NIGHT, 0.9);
         cr.set_line_width(4.0);
         let _ = cr.stroke();
-        cr.move_to(lx, ly);
         ink(cr, colour, 1.0);
-        let _ = cr.show_text(line);
+        crate::sky::ink_at(cr, &layout, lx, ly);
     }
 }
 
