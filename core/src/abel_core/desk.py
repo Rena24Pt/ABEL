@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from abel_core import agents, agents_screen, fullmode, markers
+from abel_core.workspace import Workspace
 from abel_core.agents import AgentKind, States
 from abel_core.audit import AuditLog
 from abel_core.compose import Improver, checked, is_typing
@@ -91,6 +92,9 @@ class Desk:
         self._streams: set[TerminalStream] = set()
         self._seen: dict[str, Pane] = {}  # as tmux last told it
         self.screen = screen  # where agents' windows appear; None: on the owner's own (tests)
+        self.workspace = Workspace(lambda: self.screen.socket() if self.screen is not None else None)
+        if screen is not None:
+            screen.tick = self._tidy
 
     @property
     def shell(self) -> str:
@@ -117,6 +121,10 @@ class Desk:
         if self.screen is not None:
             self.screen.settle(any(row.kind == "agent" and row.ended is None for row in self.store.terminals()))
         return found
+
+    def _tidy(self) -> None:
+        with self._lock:
+            self._look()
 
     def _state(self, row: Terminal, pane: Pane | None) -> str:
         if row.ended is not None:
@@ -164,8 +172,12 @@ class Desk:
             return {"id": row.name, "kind": row.kind, "title": row.title, "folder": row.folder, "command": row.command, "state": self._state(row, pane),
                     "program": self._program(row, pane) if pane and row.ended is None else "", "started": row.started, "ended": row.ended, "code": row.code, "objective": working.get(row.name, ""), **more}  # fmt: skip
 
+        more = {}
+        if self.screen is not None:
+            windows = self.workspace.look()
+            more["workspace"] = {"windows": [asdict(one) for one in windows], "outside": self.workspace.outside(), "screen": "on" if self.screen.alive() else "off"}
         return {
-            "type": "desk", "away": panes is None,
+            "type": "desk", "away": panes is None, **more,
             "projects": [{"id": project.id, "name": project.name, "folder": project.folder, "there": os.path.isdir(project.folder),
                           "plan": self._plan_line(project.id, stamps),
                           "terminals": [told(row) for row in rows if row.project == project.id]} for project in projects],
@@ -536,6 +548,12 @@ class Desk:
             raise DeskError("git", "This folder was not in a git repository with a commit when the agent began, so what it changed is not known."
                             if row.kind == "agent" else "This folder is not in a git repository with a commit.")  # fmt: skip
         return (since,)
+
+    def workspace_close(self, window: int) -> None:
+        """A window on the agents' screen, at the owner's click. The log keeps its program, never its title."""
+        if self.screen is None:
+            raise DeskError("not_found", "That window is gone.")
+        self.audit.log("workspace_close", program=self.workspace.close(window))
 
     def changed(self) -> None:
         for watcher in list(self.watchers):

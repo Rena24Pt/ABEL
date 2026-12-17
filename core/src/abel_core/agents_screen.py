@@ -56,9 +56,10 @@ def hyprland_paths(environ: Mapping[str, str] = os.environ) -> list[Path]:
 
 class Screen:
     def __init__(self, folder: Path, start: Callable[[Path, Path], subprocess.Popen] = _start_sway, now: Callable[[], float] = time.monotonic,
-                 wait: float = 5.0) -> None:  # fmt: skip
+                 wait: float = 5.0, every: float = 15.0) -> None:  # fmt: skip
         self.folder = folder
-        self._start, self._now, self._wait = start, now, wait
+        self._start, self._now, self._wait, self._every = start, now, wait, every
+        self.tick: Callable[[], None] | None = None  # while it runs, called every so often: the desk looks, and settles it
         self._process: subprocess.Popen | None = None
         self._told: dict[str, str] = {}
         self._outside: set[int] = set()  # the pids of agents started outside ABEL that asked for it
@@ -67,6 +68,11 @@ class Screen:
 
     def alive(self) -> bool:
         return self._process is not None and self._process.poll() is None
+
+    def socket(self) -> str | None:
+        """Its IPC socket while it runs, for the window list; it is not started for this."""
+        with self._lock:
+            return self._told.get("SWAYSOCK") if self.alive() else None
 
     def need(self, agent: str = "") -> dict[str, str]:
         """Start it if it does not run, and say how to reach it. ``agent``: the marker of an outside agent, kept on while it lives."""
@@ -134,9 +140,22 @@ class Screen:
             told = self._checked(text)
             if told is None:
                 break
+            threading.Thread(target=self._watch, args=(self._process,), daemon=True).start()
             return told
         self._stop()
         raise DeskError("no_screen", "The agents' screen did not start properly.")
+
+    def _watch(self, process: subprocess.Popen) -> None:
+        """The desk is not looked at while ABEL's window is closed: this is what stops the screen then."""
+        while True:
+            time.sleep(self._every)
+            if process is not self._process or process.poll() is not None:
+                return
+            if self.tick is not None:
+                try:
+                    self.tick()
+                except Exception:  # noqa: BLE001  (tmux gone, say: the next tick tries again)
+                    pass
 
     def _checked(self, text: str) -> dict[str, str] | None:
         values = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)

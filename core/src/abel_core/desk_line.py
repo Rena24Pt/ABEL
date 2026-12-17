@@ -117,6 +117,11 @@ class TerminalClose(_Strict):
     sure: bool = False
 
 
+class WorkspaceClose(_Strict):
+    type: Literal["workspace_close"]
+    window: int = Field(ge=1, le=2**31)
+
+
 class WindowsGet(_Strict):
     type: Literal["windows_get"]
 
@@ -230,7 +235,7 @@ _KINDS: dict[str, type[_Strict]] = {
     "terminal_stream": StreamOpen, "windows_get": WindowsGet, "window_go": WindowGo, "window_here": WindowGo,
     "plan_get": PlanGet, "plan_goal": PlanGoal, "plan_clear": PlanClear, "objective_save": ObjectiveSave, "objective_drop": ObjectiveDrop,
     "objective_status": ObjectiveStatus, "plan_draft": PlanDraft, "plan_draft_stop": PlanDraftStop, "plan_accept": PlanAccept,
-    "handoff_card": HandoffCard, "handoff_start": HandoffStart,
+    "handoff_card": HandoffCard, "handoff_start": HandoffStart, "workspace_close": WorkspaceClose,
 }  # fmt: skip
 
 
@@ -345,6 +350,8 @@ class DeskLine:
                 self.desk.terminal_move(asked.terminal, asked.project)
             elif isinstance(asked, TerminalClose):
                 getattr(self.desk, asked.type)(asked.terminal, asked.sure)  # one of the two the message may have
+            elif isinstance(asked, WorkspaceClose):
+                self.desk.workspace_close(asked.window)
             elif isinstance(asked, DeskDiff):
                 self._send(self.desk.desk_diff(asked.terminal, asked.path, asked.commit))
                 return

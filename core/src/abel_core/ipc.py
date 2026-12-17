@@ -49,7 +49,7 @@ from abel_core.tools.base import ConfirmRequest, PermissionLevel
 from abel_core.text import sanitize
 from abel_core.tools import system as system_tools
 
-PROTOCOL = 23
+PROTOCOL = 24
 MAX_TYPED_CHARS = 200  # how much typed text a suggestion request may carry
 CONTEXT_SIZE_TTL_S = 30.0
 MAX_LINE_BYTES = 64 * 1024
@@ -1140,6 +1140,8 @@ class IpcServer:
                 except OSError:
                     pass
             return {"type": "session_done", "shown": avatar is not None}
+        if desk is not None and message.agent:
+            desk.workspace.heard(message.agent, message.source, message.event, message.project or "")
         with self._notice_lock:
             say = self.sessions.update(message.source, message.id, message.event, message.project, now)
             status = self._sessions_status(now)

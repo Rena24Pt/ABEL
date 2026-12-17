@@ -91,7 +91,7 @@ def test_an_agent_carries_its_marker_and_a_shell_does_not(desk, lab, log):
 def test_an_agent_gets_the_screen_and_not_hyprland(desk, lab, log):
     told = {"WAYLAND_DISPLAY": "/run/abel-agents/wayland-1", "DISPLAY": "", "SWAYSOCK": "/run/abel-agents/s.sock", "HYPRLAND_INSTANCE_SIGNATURE": ""}
     running = []
-    desk.screen = SimpleNamespace(for_agents=lambda: dict(told), settle=running.append, stop=lambda: None)
+    desk.screen = SimpleNamespace(for_agents=lambda: dict(told), settle=running.append, stop=lambda: None, alive=lambda: False, socket=lambda: None)
     row, shell = desk.agent_start(lab, "claude", "worktree"), desk.terminal_new(lab)
     env = tmux_env(desk, row.name)
     assert {key: env.get(key) for key in told} == told and "SWAYSOCK" not in tmux_env(desk, shell.name)

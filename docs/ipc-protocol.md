@@ -1,6 +1,6 @@
 # IPC protocol: avatar ↔ core
 
-Version 23. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
+Version 24. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
 user typed or clicked. They talk over a Unix socket.
 
 - **Socket:** `$XDG_RUNTIME_DIR/abel/abel.sock`, in a folder of its own (mode 700, hidden from the coding agents ABEL starts), created by the core with mode 600. Start the core with
@@ -550,6 +550,22 @@ an `error` (`code`, `message`, and the `terminal` or `project` it is about).
 `state` is `prompt` (the shell itself is in front), `running` or `ended`. `away`: tmux did not answer, so the states are as they were last seen.
 `there`: whether the project's folder still exists. `found`: terminals that run but are not on the list; they are only shown.
 
+**The agents' screen (since version 24).** Agents draw their windows on a screen of their own that no monitor shows (a
+sway with no output of its own). When the core has one, `desk` carries `workspace`:
+
+```json
+"workspace": {"screen": "on",
+  "windows": [{"id": 9, "capture": "54d7bfa2ff891d5e8b5a4e3d575354ab", "program": "chromium", "title": "a page", "width": 1920, "height": 1050, "agent": "t3"}],
+  "outside": [{"agent": "pid:4242", "name": "Claude Code", "project": "lab", "state": "waiting", "ended": false}]}
+```
+
+`windows`: newest first, at most 60. `agent`: the marker of its agent (`t<N>`, one of ABEL's terminals; `pid:<N>`, an agent
+started outside ABEL), "" when not known whose. `capture`: what `grim -T` takes to photograph it, against the agents'
+screen (its `WAYLAND_DISPLAY` is in `$XDG_RUNTIME_DIR/abel-agents/env`). `outside`: the agents started outside ABEL that
+have windows, with what their hooks last said. `{"type": "workspace_close", "window": 9}` asks that window to close, as its
+own close button would, and is answered with a fresh `desk`, or `not_found` when it is gone. The log keeps its program,
+never its title.
+
 Codes: `bad_message`, `bad_text`, `bad_folder`, `not_found`, `exists`, `full`, `still_running`, `no_tmux`, `no_terminal`,
 `io_error`, `failed`, `unavailable`.
 
@@ -695,6 +711,10 @@ answers up: tmux has answered already, and they would arrive as typed text.
 **On the notice socket:** `{"type": "term", "folder": "/srv/lab"}` (`abel term`) starts a shell there and answers
 `{"type": "term_ready", "terminal": "t7", "attach": ["tmux", ...]}`, the command that shows it; or an `error`. At most ten a minute. It
 takes no command to run.
+`{"type": "agents_screen", "agent": "pid:4242"}` (`abel screen`, since version 24; `agent` optional) starts the agents' screen
+if need be and answers `{"type": "agents_screen", "env": {"WAYLAND_DISPLAY": ..., "DISPLAY": ..., "SWAYSOCK": ...}}`: the
+settings that send an agent's windows there. All three are "" when it cannot run, so that the windows fail instead of
+showing on the owner's screen. An agent named in `agent` keeps it running while its process lives.
 
 ## Not in this version yet
 

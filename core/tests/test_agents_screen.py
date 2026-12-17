@@ -5,9 +5,11 @@ import subprocess
 import sys
 import textwrap
 import threading
+import time
 from pathlib import Path
 
 import pytest
+from conftest import wait_for
 
 from abel_core import cli
 from abel_core.desk_store import DeskError
@@ -198,3 +200,15 @@ def test_the_shell_function_gives_the_agent_its_screen(tmp_path):
                           env={"PATH": f"{bin_}:/usr/bin:/bin"}, timeout=30)  # fmt: skip
     marker, pid, display, args = done.stdout.split()
     assert marker == f"pid:{pid}" and display == "/run/agents/wayland-1" and args == "--x"
+
+
+def test_while_it_runs_the_desk_is_asked_to_look(tmp_path, screens):
+    screen = screens(tmp_path / "abel-agents", fake_sway(GOOD), every=0.05)
+    looked = []
+    screen.tick = lambda: looked.append(True)
+    screen.need()
+    assert wait_for(lambda: looked)
+    screen.stop()
+    count = len(looked)
+    time.sleep(0.2)
+    assert len(looked) <= count + 1
