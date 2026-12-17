@@ -433,7 +433,8 @@ and the reserved keys against the programs the owner uses.
 
 ## Asked for after this (the owner, 2026-12-17)
 
-- **A new look for the knowledge map**, and the same one for a project's plan. Three mockups are with the owner.
+- **A new look for the knowledge map and for a project's plan.** Chosen by the owner from three mockups: a galaxy for the map, lines of light for the plan
+  ([plan](plans/2026-12-17-two-maps.md)). So the plan is no longer drawn by the knowledge map's drawing, as part 1b and part 2 above still say.
 - **A workspace for what agents open.** An agent that tries a program or takes a picture of a window opens it on the workspace the
   owner is looking at, and gets in their way. Such windows are to open somewhere else, without taking the focus, where the owner can look
   when they want to. To be designed after the plan and the hand-offs: how a window is known to come from an agent, and where it goes.
