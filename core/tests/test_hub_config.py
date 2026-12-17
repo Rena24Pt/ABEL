@@ -190,3 +190,17 @@ def test_line_ends_stay_as_they_are_and_links_are_not_written_through(tmp_path: 
     now = cfg.read(path)
     cfg.write(path, now, cfg.removed(now, "n")[0])
     assert victim.read_text() == "precious"
+
+
+def test_a_models_context_is_changed_in_place_or_added() -> None:
+    new, old = cfg.with_context(TEXT, "first", 131072)
+    assert old == 262144 and cfg.models(new)[0]["max-context"] == 131072
+    assert new == TEXT.replace('"max-context": 262144', '"max-context": 131072'), "only the number changes: comments and layout stay"
+    new, old = cfg.with_context(TEXT, "second", 65536)
+    assert old is None and cfg.models(new)[1]["max-context"] == 65536 and cfg.models(new)[0] == cfg.models(TEXT)[0]
+    assert "a second one, with a // in a string below" in new
+    with pytest.raises(ConfigError):
+        cfg.with_context(TEXT, "third", 65536)
+    for bad in (0, 1000, 10_000_000, True):
+        with pytest.raises(ConfigError):
+            cfg.with_context(TEXT, "first", bad)

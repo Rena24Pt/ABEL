@@ -52,7 +52,7 @@ works exactly as before, and a picked command is the same command: same checks, 
 | `/load`, `/load NAME` | list the local models, or load one. ABEL never picks a model herself: with none loaded, a question brings back the one you used last |
 | `/unload` | free the model's memory (for a game, for example). It stays free until you ask her something or use `/load` |
 | `/model`, `/model NAME`, `/model unload` | list the models on the current brain's server, switch, or free the GPU memory |
-| `/hub`, `/hub search TEXT`, `/hub files OWNER/NAME`, `/hub get OWNER/NAME FILE`, `/hub cancel`, `/hub install FILE`, `/hub remove NAME` | find model packs for the local server on Hugging Face, download one and put it on the server, each after your yes (see `/guide hub`) |
+| `/hub`, `/hub search TEXT`, `/hub files OWNER/NAME`, `/hub get OWNER/NAME FILE`, `/hub cancel`, `/hub install FILE`, `/hub remove NAME`, `/hub context NAME TOKENS` | find model packs for the local server on Hugging Face, download one and put it on the server, each after your yes (see `/guide hub`) |
 | `/course`, `/course new TITLE \| GOAL`, `/course add PATH`, `/course plan`, `/course accept` | your courses: a goal, your own material, and a plan of steps towards the goal (see `/guide courses`) |
 | `/voice test` | hear how she sounds with the voice that is set (in her chat window; the Voice page has a button for it) |
 | `/memory`, `/memory forget N` | what she remembers about you, each fact with its number; remove fact number N (see `/guide memory`) |
@@ -536,6 +536,8 @@ backup beside the file. Then she asks whether to restart the server, which unloa
 the page keeps a "Restart it" button (`/hub restart`). "Only what runs here" (`/hub fits on`, `/hub fits off`) leaves out of the
 list what is too large for this machine. A model on the server that no brain names yet has "Add a brain". Remove (`/hub remove NAME`) takes a model out of the
 config the same way and moves its file to the trash; a file outside the models folder is left where it is.
+A model's context size is changed with Context on its row of the Models page (`/hub context NAME TOKENS`): her card shows
+the old and new size, the file keeps a dated backup, and the restart is asked next.
 
 **What you need to set.** On the Privacy page, under her places: the models folder (the folder your model
 server reads its packs from; without it she searches but cannot download), the model server's config file
@@ -709,7 +711,7 @@ Saved chats: conversations you chose to keep, sorted into folders, each with its
   recent part and keeps a summary of the older part.
 - **Local-only chats.** A chat in which she read a local-only folder (your notes vault) is marked for good. It
   can only be continued on a brain on this machine, even if you move it into a folder that uses another.
-- **Managing**: `/chats rename N TITLE`, `/chats move N FOLDER` (or `unsorted`), `/chats delete N` (for good),
+- **Managing**: `/chats rename N TITLE`, `/chats move N FOLDER` (or `unsorted`), `/chats delete N sure` (for good: without `sure` it says which chat first),
   `/folder rename NAME NEW`, `/folder delete NAME` (its chats become unsorted). In the chat box, Enter on
   `/chats` or `/folder` offers all of this as choices, and deleting asks first there.
 - Limits: 500 chats, 50 folders, 2,000 turns in one chat, 2,000 characters of instructions.

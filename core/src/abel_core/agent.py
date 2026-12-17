@@ -316,6 +316,7 @@ class Agent:
         # happens to the saved chat meanwhile (deleted, or the store failing): what was said in a chat
         # that keeps to itself never becomes a general conversation note.
         self._apart = False
+        self._before_folder: str | None = None  # the brain she was on before a folder's own took over
         self._summary_tried = 0  # turns outside the window when a summary was last attempted
         # What she is told about her own body and voice, so that she can answer questions about herself
         # (a model knows nothing of the programs around it). Set by the interface that has them.
@@ -612,11 +613,25 @@ class Agent:
             raise ChatsError("no_brain", f"The folder {folder.name} uses the brain {folder.brain}, {why}. Choose another with /folder brain {folder.name} NAME.")
         return brain
 
+    def new_conversation(self) -> None:
+        """/reset: forget the conversation. After a chat on a folder's own brain, back to the brain
+        she was on before it (a brain the user chose by name stays)."""
+        back = self._before_folder
+        if back and self.session is not None and self.brain is not None and back != self.brain.name:
+            try:
+                self.session.switch(self, back)  # clears _before_folder; asks as that brain's profile says
+                return
+            except Exception:  # gone, or a no: a fresh conversation where she is
+                self._before_folder = None
+        self.reset()
+
     def _enter(self, brain: Brain | None) -> None:
         """End the conversation that is going on and, if the folder asks for another brain, switch to
         it (which asks the user as that brain's profile says, and raises ``BrainError`` on a no)."""
         if brain is not None and (self.brain is None or self.brain.name != brain.name):
+            before = self._before_folder or (self.brain.name if self.brain is not None else None)
             self.session.switch(self, brain.name)  # asks first; on a yes it ends the conversation itself
+            self._before_folder = before
         else:
             self.reset()
 

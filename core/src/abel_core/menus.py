@@ -133,7 +133,24 @@ def menu(agent: Agent, line: str) -> Menu | None:
         return _cloud(agent, line)
     if word == "/memory":
         return _memory(agent, rest.split())
+    if word == "/hub" and len(rest.split()) == 2 and rest.split()[0] == "context":
+        return _context_sizes(agent, rest.split()[1])
     return None
+
+
+def _context_sizes(agent: Agent, alias: str) -> Menu | None:
+    """The sizes offered for a model's context, the one it has now marked."""
+    from abel_core import hub_config as cfg  # noqa: PLC0415
+
+    config = getattr(getattr(agent, "policy", None), "model_config", None)
+    if config is None:
+        return None
+    try:
+        now = next((m.get("max-context") for m in cfg.models(cfg.read(config)) if m.get("alias") == alias), None)
+    except (cfg.ConfigError, OSError):
+        return None  # the command says what is wrong
+    rows = [Item(f"{n // 1024}K", f"{n:,} tokens" + (", now" if n == now else ""), run=f"/hub context {alias} {n}") for n in cfg.CONTEXT_SIZES]
+    return _menu(f"CONTEXT · {alias}", rows, note="Longer holds more of a conversation and takes more graphics memory. A restart follows.")
 
 
 def _root() -> Menu | None:
@@ -317,8 +334,8 @@ def _chats(agent: Agent, words: list[str]) -> Menu | None:
     if step == "moving":
         rows = [Item("unsorted", "no folder", run=f"/chats move {number} unsorted")] + [Item(f.name, "", run=f"/chats move {number} {f.name}") for f in store.folders()]
         return _menu("MOVE TO", rows, note=chat.title)
-    if step == "deleting":
-        rows = [Item("delete it", "it is gone for good", run=f"/chats delete {number}"), Item("keep it", "back to the chat", more=f"/chats choose {number}")]
+    if step in ("deleting", "delete"):  # typed "/chats delete N" without "sure" asks the same
+        rows = [Item("delete it", "it is gone for good", run=f"/chats delete {number} sure"), Item("keep it", "back to the chat", more=f"/chats choose {number}")]
         return _menu("DELETE THIS CHAT?", rows, note=f"{chat.title} ({described})")
     return None
 

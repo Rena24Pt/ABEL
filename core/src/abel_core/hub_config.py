@@ -233,6 +233,39 @@ def removed(text: str, alias: str) -> tuple[str, dict]:
     return new, listed[n]
 
 
+CONTEXT_SIZES = (32768, 65536, 131072, 262144)  # offered in the menu; any size in the range may be typed
+_MIN_CONTEXT, _MAX_CONTEXT = 2048, 1048576
+
+
+def with_context(text: str, alias: str, size: int) -> tuple[str, int | None]:
+    """The text with that model's ``max-context`` set to ``size`` (its number replaced where it is, or
+    the key added as the entry's first), and the size it had."""
+    if isinstance(size, bool) or not isinstance(size, int) or not _MIN_CONTEXT <= size <= _MAX_CONTEXT:
+        raise ConfigError(f"A context size is a number of tokens from {_MIN_CONTEXT:,} to {_MAX_CONTEXT:,}.")
+    listed = models(text)
+    found = [n for n, m in enumerate(listed) if m.get("alias") == alias]
+    if len(found) != 1:
+        raise ConfigError(f"The model server has no model named {alias}." if not found else f"More than one model is named {alias}: edit the config file by hand.")
+    n = found[0]
+    old = listed[n].get("max-context")
+    plain, _opens, _closes, spans = _list(text)
+    start, end = spans[n]
+    keys = list(re.finditer(r'"max-context"\s*:\s*(-?\d+)', plain[start:end]))
+    if len(keys) == 1:
+        at, until = start + keys[0].start(1), start + keys[0].end(1)
+        new = text[:at] + str(size) + text[until:]
+    elif not keys and "max-context" not in listed[n]:
+        line = plain.rfind("\n", 0, start) + 1
+        pad = plain[line:start] if not plain[line:start].strip() else "    "
+        new = text[: start + 1] + f'\n{pad}  "max-context": {size},' + text[start + 1 :]
+    else:
+        raise ConfigError("That model's context could not be found safely, so the config file was left alone.")
+    wanted = [dict(m, **{"max-context": size}) if k == n else m for k, m in enumerate(listed)]
+    if models(new) != wanted or _rest(new) != _rest(text):
+        raise ConfigError("The context could not be changed safely, so the config file was left alone.")
+    return new, old if isinstance(old, int) and not isinstance(old, bool) else None
+
+
 # --- the file ---------------------------------------------------------------------------------------
 
 

@@ -511,8 +511,9 @@ def test_a_chats_own_menu_and_its_steps(chatty) -> None:
     assert rows(chatty, "/chats moving 1") == [("unsorted", "/chats move 1 unsorted", None, None), ("networking", "/chats move 1 networking", None, None), ("notes", "/chats move 1 notes", None, None)]
     sure = menus.menu(chatty, "/chats deleting 1")
     assert sure.title == "DELETE THIS CHAT?" and "Subnets" in sure.note and rows(chatty, "/chats deleting 1") == [
-        ("delete it", "/chats delete 1", None, None), ("keep it", None, "/chats choose 1", None)]  # fmt: skip
-    assert "/chats delete 1" not in [r[1] for r in rows(chatty, "/chats choose 1")]  # never one step from the list to gone
+        ("delete it", "/chats delete 1 sure", None, None), ("keep it", None, "/chats choose 1", None)]  # fmt: skip
+    assert "/chats delete 1 sure" not in [r[1] for r in rows(chatty, "/chats choose 1")]  # never one step from the list to gone
+    assert menus.menu(chatty, "/chats delete 1").title == "DELETE THIS CHAT?", "typed without 'sure', it asks the same"
 
 
 def test_the_folder_menus(chatty) -> None:
@@ -534,7 +535,7 @@ def test_a_folders_brain_is_chosen_among_the_brains_he_chats_with(with_brains, t
 
 
 def test_complete_chat_commands_and_unknown_things_have_no_menu(chatty) -> None:
-    for line in ["/save", "/save A title", "/chats open 1", "/chats new networking", "/chats rename 1 x", "/chats move 1 notes", "/chats delete 1", "/chats choose 99",
+    for line in ["/save", "/save A title", "/chats open 1", "/chats new networking", "/chats rename 1 x", "/chats move 1 notes", "/chats delete 1 sure", "/chats delete 99", "/chats choose 99",
                  "/chats in nosuch", "/chats moving 99", "/chats deleting x", "/folder choose nosuch", "/folder add x", "/folder braining nosuch", "/folder deleting nosuch",
                  "/chats choose", "/folder choose"]:  # fmt: skip
         assert menus.menu(chatty, line) is None, line

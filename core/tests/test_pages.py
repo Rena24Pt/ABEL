@@ -96,7 +96,7 @@ def test_the_chats_page_groups_by_folder_with_each_folders_brain_and_instruction
     assert "Answer like a teacher." in school.text
     assert school.rows[0].text == "Subnetting" and "1 turn" in school.rows[0].note
     assert school.rows[0].press == pages.Action("Open", f"/chats open {one.id}") and (school.icon, school.summary) == ("folder", "1")
-    assert [a.run for a in school.rows[0].actions] == [f"/chats move {one.id} unsorted", f"/chats delete {one.id}"] and school.rows[0].actions[1].sure
+    assert [a.run for a in school.rows[0].actions] == [f"/chats move {one.id} unsorted", f"/chats delete {one.id} sure"] and school.rows[0].actions[1].sure
     assert [a.run for a in school.menu] == ["/chats new school", "/folder instructions school ", "/folder brain school ", "/folder delete school"] and school.menu[3].sure
     loose = block(blocks, "Unsorted")
     assert loose.rows[0].press.run == f"/chats open {two.id}" and loose.rows[0].result == "Today" and "2 turns" in loose.rows[0].note
@@ -178,6 +178,12 @@ def test_the_models_page_lists_models_and_survives_a_dead_server(world) -> None:
     rows = block(pages.build(agent, files, home, "models"), "Installed").rows
     assert rows[0].text == "Inkling 2 Mini" and "loaded" in rows[0].note and [a.run for a in rows[0].actions] == ["/unload"]
     assert [a.run for a in rows[1].actions] == ["/load other"]
+    from types import SimpleNamespace
+
+    policy, agent.policy = agent.policy, SimpleNamespace(model_config=home / "server.json")  # with the server's config file named
+    rows = block(pages.build(agent, files, home, "models"), "Installed").rows
+    assert [a.run for a in rows[1].actions] == ["/load other", "/hub context other "], "its context is changed from its row"
+    agent.policy = policy
     agent.models = Models([ModelInfo("x" * 500, "long", "unloaded"), ModelInfo("two words\n/reset", "odd", "unloaded")])
     assert all(r.actions == () for r in block(pages.build(agent, files, home, "models"), "Installed").rows)  # no button that could not name it
     agent.models = Models(fail=True)

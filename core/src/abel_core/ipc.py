@@ -577,6 +577,12 @@ def _error(code: str, message: str, **extra: Any) -> dict[str, Any]:
 # --- the server ----------------------------------------------------------------------------
 
 
+def _logged_value(value: Any, most: int = 200) -> Any:
+    """A setting's value as the log keeps it: whole when short, cut to ``most`` characters when long."""
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    return value if len(text) <= most else text[:most] + "… (cut)"
+
+
 def _carry_brain(old: Any, new: Any) -> bool:
     """After a settings change: she goes on with the brain she was thinking with (a folder's, or her rest stand-in), when
     the new settings still have it and it needs no new yes. False: the new agent stays on its default brain."""
@@ -953,8 +959,9 @@ class IpcServer:
             elif isinstance(message, _ConfirmResponse):
                 link.send(_error("nothing_to_confirm", "There is no open confirmation."))
             elif isinstance(message, _Reset):
-                self.agent.reset()
+                self.agent.new_conversation()
                 link.send({"type": "reset_done"})
+                self._tell_brain(link)
             elif isinstance(message, _Complete):
                 try:
                     items = commands.complete(self.agent, message.text)
@@ -1002,8 +1009,9 @@ class IpcServer:
                 return
         if line in ("/reset", "/clear"):
             self._attached = []
-            self.agent.reset()
+            self.agent.new_conversation()
             link.send({"type": "reset_done"})
+            self._tell_brain(link)  # after a folder's brain, she may be back on the one before
             return
         if line == "/voice test":
             # Her voice as it is set, on a sentence of ours. With the online voice chosen it is that one
@@ -1758,7 +1766,7 @@ class IpcServer:
             link.send(_error("not_applied", "That change could not be taken into use, so it was put back.", field=planned.field))
             return False
         asked = planned.widens or always_ask
-        log("setting_changed", field=planned.field, asked=asked, old=planned.old, new=planned.new)
+        log("setting_changed", field=planned.field, asked=asked, old=_logged_value(planned.old), new=_logged_value(planned.new))
         link.send({"type": "settings_done", "field": planned.field, "ok": True, "asked": asked})
         self._send_settings(link)
         return True

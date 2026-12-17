@@ -282,7 +282,7 @@ def _chat_row(chat: Any, folders: list[str], today: datetime) -> Row:
     turns = f"{chat.turns} turn" + ("" if chat.turns == 1 else "s")
     places = [(f"Move to {name}", name) for name in folders if name != chat.folder] + ([("Move out of the folder", "unsorted")] if chat.folder else [])
     actions = tuple(Action(label, f"/chats move {chat.id} {place}") for label, place in places)
-    return Row(clean(chat.title), turns + (" · stays on this machine" if chat.local_only else ""), (*actions, Action("Delete", f"/chats delete {chat.id}", sure=True)),
+    return Row(clean(chat.title), turns + (" · stays on this machine" if chat.local_only else ""), (*actions, Action("Delete", f"/chats delete {chat.id} sure", sure=True)),
                result=_day(_when(chat.updated), today), icon="chat", press=Action("Open", f"/chats open {chat.id}"))  # fmt: skip
 
 
@@ -494,6 +494,7 @@ def _models(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     except Exception:
         return [_text("The model server is not answering. Is it running?", "warn")]
     rows = []
+    sized = getattr(getattr(agent, "policy", None), "model_config", None) is not None  # its config can be changed from here
     for model in found:
         parts = [model.status + (", in use" if model.current and model.status == "loaded" else "")]
         if model.context:
@@ -507,7 +508,8 @@ def _models(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
         # A name that is not one plain word of sensible length gets no button: the line it would
         # send could not name it.
         nameable = isinstance(model.id, str) and 0 < len(model.id) <= 120 and model.id == clean(model.id) and " " not in model.id
-        rows.append(Row(clean(model.name), " · ".join(parts), (action,) if loaded or (nameable and not model.problem) else (), "warn" if model.problem else ""))
+        actions = ((action,) if loaded or (nameable and not model.problem) else ()) + ((Action("Context", f"/hub context {model.id} ", kind="quiet"),) if sized and nameable else ())
+        rows.append(Row(clean(model.name), " · ".join(parts), actions, "warn" if model.problem else ""))
     blocks = [_text("The models the server has. Loading one takes a few seconds and most of the graphics memory."),
               Block("rows", "Installed", "" if rows else "The server lists no models.", tuple(rows))]  # fmt: skip
     # The server's own defaults, changed through its own interface (which checks each value itself).
@@ -522,7 +524,7 @@ def _models(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
         blocks.extend(_server_tiles(listed))
         context = next((f"{m.context} tokens" for m in found if m.status == "loaded" and m.context), None)
         if context:
-            blocks.append(_text(f"Context size of the loaded model: {context}. It is fixed when the model is installed and cannot be changed from here.", "dim"))
+            blocks.append(_text(f"Context size of the loaded model: {context}." + (" Change it with Context on its row (the server restarts)." if sized else " Name the server's config file on the Privacy page to change it from here."), "dim"))
     return blocks
 
 

@@ -576,6 +576,27 @@ def test_a_no_changes_nothing_and_a_declined_restart_is_remembered(server) -> No
     assert commands.run_text_command(agent, "/hub restart") == "The model server was restarted." and not agent._hub.restart_due
 
 
+def test_a_models_context_is_changed_after_a_yes_then_the_restart(server) -> None:
+    from abel_core import commands, hub_config, menus
+
+    agent, config, folder, ran = server
+    agent.confirmer = _Answers()
+    assert commands.run_text_command(agent, "/hub context old 131072") == "Nothing was changed."
+    assert config.read_text() == CONFIG and ran == []
+    shown = dict(agent.confirmer.requests[0].details)
+    assert shown["Context"] == "4,096 → 131,072 tokens" and "graphics memory" in shown["Note"] and shown["Config file"] == str(config)
+    agent.confirmer = _Answers("hub_context", "hub_restart")
+    said = commands.run_text_command(agent, "/hub context old 131072")
+    assert said == "old has a context of 131,072 tokens in the model server's config file. The model server was restarted."
+    assert hub_config.models(config.read_text())[0]["max-context"] == 131072 and ran == [["systemctl", "--user", "restart", "models.service"]]
+    assert ("hub_context", {"alias": "old", "old": 4096, "new": 131072, "outcome": "done"}) in [(e, {k: v for k, v in d.items() if k != "backup"}) for e, d in agent.audit.events]
+    assert "from 2,048" in commands.run_text_command(agent, "/hub context old lots")
+    assert "no model named" in commands.run_text_command(agent, "/hub context nosuch 65536")
+    sizes = menus.menu(agent, "/hub context old")
+    assert sizes.title == "CONTEXT · old" and [i.run for i in sizes.items] == [f"/hub context old {n}" for n in hub_config.CONTEXT_SIZES]
+    assert "now" in next(i.detail for i in sizes.items if i.run.endswith(" 131072"))
+
+
 def test_what_install_refuses_before_asking(server) -> None:
     from abel_core import commands
 

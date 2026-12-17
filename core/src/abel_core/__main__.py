@@ -177,7 +177,7 @@ def _repl(
             if line == "/help":
                 print(HELP, file=out)
             elif line in ("/reset", "/clear"):
-                agent.reset()
+                agent.new_conversation()
                 print("Conversation forgotten.", file=out)
             elif line == "/cd" or line.startswith("/cd "):
                 _cd_command(agent, line, out)

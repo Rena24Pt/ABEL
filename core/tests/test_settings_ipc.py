@@ -106,6 +106,15 @@ def test_a_change_that_does_not_widen_is_made_at_once(world) -> None:
     assert len(changed) == 1 and (changed[0]["field"], changed[0]["asked"], changed[0]["old"], changed[0]["new"]) == ("dont_ask.open_app", False, True, False)
 
 
+def test_a_long_value_is_logged_cut_short() -> None:
+    from abel_core.ipc import _logged_value
+
+    assert _logged_value(["a.example", "b.example"]) == ["a.example", "b.example"] and _logged_value(3) == 3 and _logged_value(None) is None
+    long = _logged_value([f"site{n}.example" for n in range(100)])
+    assert isinstance(long, str) and len(long) <= 220 and long.endswith("(cut)")
+    assert _logged_value("x" * 500) == "x" * 200 + "… (cut)"
+
+
 def test_a_change_that_widens_asks_and_yes_makes_it(world) -> None:
     w = world()
     seen = w.set("dont_ask.add_note", True, answer=True)

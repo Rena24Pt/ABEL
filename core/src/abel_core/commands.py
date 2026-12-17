@@ -50,7 +50,7 @@ Commands:
            /memory forget N removes fact N, /memory forget cN removes conversation note cN
   /save    keep this conversation as a saved chat (and every turn after); /save TITLE names it
   /chats   the saved chats: /chats open N continues one; /chats new FOLDER starts one in a folder;
-           /chats rename N TITLE, /chats move N FOLDER, /chats delete N
+           /chats rename N TITLE, /chats move N FOLDER, /chats delete N sure
   /folder  folders for saved chats: /folder add NAME; each can have its own instructions
            (/folder instructions NAME TEXT) and brain (/folder brain NAME BRAIN)
   /rest    is she resting (she does by herself while a game runs)? /rest on rests now,
@@ -346,7 +346,7 @@ def _direct_command(agent: Agent, line: str, out: TextIO) -> None:
         print("Usage: /direct [set KEY VALUE | clear | load NAME | unload]", file=out)
 
 
-HUB_USAGE = "Usage: /hub search [TEXT] | /hub next | /hub previous | /hub files OWNER/NAME | /hub web OWNER/NAME | /hub get OWNER/NAME FILE | /hub cancel | /hub discard FILE | /hub install FILE [NAME] | /hub remove NAME | /hub restart | /hub fits on|off | /hub back"
+HUB_USAGE = "Usage: /hub search [TEXT] | /hub next | /hub previous | /hub files OWNER/NAME | /hub web OWNER/NAME | /hub get OWNER/NAME FILE | /hub cancel | /hub discard FILE | /hub install FILE [NAME] | /hub remove NAME | /hub context NAME TOKENS | /hub restart | /hub fits on|off | /hub back"
 
 
 def _hub_command(agent: Agent, line: str, out: TextIO) -> None:
@@ -431,6 +431,8 @@ def _hub_command(agent: Agent, line: str, out: TextIO) -> None:
             _hub_install(agent, hub, rest, out)
         elif verb == "remove" and len(rest) == 1:
             _hub_remove(agent, hub, rest[0], out)
+        elif verb == "context" and len(rest) == 2:
+            _hub_context(agent, hub, rest[0], rest[1], out)
         elif verb == "restart" and not rest:
             _hub_restart(agent, hub, out)
         else:
@@ -529,6 +531,32 @@ def _hub_remove(agent: Agent, hub: Any, alias: str, out: TextIO) -> None:
     agent.audit.log("hub_remove", alias=alias, outcome="done", trashed=trashed, backup=backup.name)
     where = "its file is in the trash" if trashed else "its file was left where it is"
     print(f"{alias} is out of the model server's config file; {where}.", end=" ", file=out)
+    _hub_restart(agent, hub, out)
+
+
+def _hub_context(agent: Agent, hub: Any, alias: str, tokens: str, out: TextIO) -> None:
+    """Set how long a model's context is in the server's config file (after a yes), then offer the restart."""
+    from abel_core import hub as hubs  # noqa: PLC0415
+    from abel_core import hub_config as cfg  # noqa: PLC0415
+
+    size = int(tokens) if tokens.isascii() and tokens.isdigit() and len(tokens) <= 8 else -1
+    config = getattr(agent.policy, "model_config", None)
+    if config is None:
+        raise hubs.HubError("No config file is set for the model server: name it on the Privacy page, or change max-context there yourself and restart it.")
+    _hub_not_private(agent, config)
+    old = cfg.read(config)
+    new, before = cfg.with_context(old, alias, size)
+    details = (("Model", alias), ("Context", f"{before:,} → {size:,} tokens" if before else f"{size:,} tokens (the server's own default before)"),
+               ("Note", "a longer context takes more graphics memory: if it does not fit, the server says so when it loads the model. The backup puts it back"),
+               ("Config file", str(config)), ("Backup", "kept beside it, with today's date"), ("Then", "the server reads it after a restart: you are asked next"))  # fmt: skip
+    if not _hub_asks(agent, "hub_context", f"Give {alias} a context of {size:,} tokens?", details):
+        agent.audit.log("hub_context", alias=alias, old=before, new=size, outcome="declined")
+        print("Nothing was changed.", file=out)
+        return
+    backup = cfg.write(config, old, new)
+    hub.restart_due = True
+    agent.audit.log("hub_context", alias=alias, old=before, new=size, outcome="done", backup=backup.name)
+    print(f"{alias} has a context of {size:,} tokens in the model server's config file.", end=" ", file=out)
     _hub_restart(agent, hub, out)
 
 

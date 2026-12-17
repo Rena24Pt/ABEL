@@ -24,7 +24,7 @@ Usage (saved chats):
   /chats new [FOLDER]            a new conversation: in that folder, or a plain one
   /chats rename N TITLE
   /chats move N FOLDER           or: /chats move N unsorted
-  /chats delete N                for good
+  /chats delete N sure           for good (without "sure" it says which chat first)
   /folder                        list the folders
   /folder add NAME               a name is one word
   /folder rename NAME NEW
@@ -123,6 +123,9 @@ def _chats(agent: Agent, rest: str) -> str:
             agent.saved, agent.chat_folder = chat, store.folder(target) if target else None
         return sanitize(f"Moved {_named(chat)} to {target or 'unsorted'}.")
     if action == "delete" and len(arguments) == 1:
+        chat = store.get(number)  # a typed number may be the wrong one: say which, and wait
+        return sanitize(f"That deletes chat {chat.id} ({chat.title}, {chat.turns} turn{'' if chat.turns == 1 else 's'}) for good. To go on: /chats delete {chat.id} sure")
+    if action == "delete" and len(arguments) == 2 and arguments[1] == "sure":
         chat = store.delete(number)
         agent.audit.log("chat_deleted", chat=chat.id, turns=chat.turns)
         if agent.saved is not None and agent.saved.id == chat.id:

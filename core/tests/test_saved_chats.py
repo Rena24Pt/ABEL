@@ -364,6 +364,24 @@ def test_a_folders_brain_is_switched_to_and_asks_as_its_profile_says(with_brains
     assert agent.brain.name == "local" and agent.saved is None  # still on the old brain
 
 
+def test_a_new_conversation_after_a_folders_brain_goes_back_to_the_brain_before(with_brains, store) -> None:
+    store.add_folder("away")
+    store.set_folder("away", brain="far")
+    chat = store.create("Far talk", "away", [("q", "a")], local_only=False)
+    session, agent, _ = with_brains()
+    agent.open_chat(chat.id)
+    assert agent.brain.name == "far"
+    agent.new_conversation()
+    assert agent.brain.name == "local" and agent.history == [] and agent.saved is None
+    agent.new_conversation()
+    assert agent.brain.name == "local"
+    # A brain chosen by name stays: only the folder's own goes.
+    agent.open_chat(chat.id)
+    session.switch(agent, "far")
+    agent.new_conversation()
+    assert agent.brain.name == "far"
+
+
 def test_a_folder_whose_brain_is_gone_or_is_a_cloud_agent_says_so(with_brains, store, make) -> None:
     store.add_folder("gone")
     store.set_folder("gone", brain="nosuch")
@@ -534,7 +552,9 @@ def test_rename_move_and_delete_a_chat(make, store, tmp_path) -> None:
     assert "work" in say(agent, "/chats move 1 work") and store.get(1).folder == "work"
     assert "unsorted" in say(agent, "/chats move 1 unsorted").lower() and store.get(1).folder is None
     assert "no folder" in say(agent, "/chats move 1 nosuch").lower()
-    assert "Deleted chat 1" in say(agent, "/chats delete 1") and store.chats() == []
+    asked = say(agent, "/chats delete 1")
+    assert "A better name" in asked and "/chats delete 1 sure" in asked and len(store.chats()) == 1, "typed, it says which and waits"
+    assert "Deleted chat 1" in say(agent, "/chats delete 1 sure") and store.chats() == []
     for bad in ["/chats rename 1", "/chats rename x y", "/chats move 1", "/chats delete", "/chats delete 1", "/chats dance", "/chats choose 1", "/chats in work"]:
         reply = say(agent, bad).lower()
         assert "usage" in reply or "no saved chat" in reply, bad
@@ -551,7 +571,7 @@ def test_deleting_or_moving_the_open_chat(make, store) -> None:
     assert "teacher" in say(agent, "/chats move 1 teacher") and agent.chat_folder.name == "teacher" and agent.saved.folder == "teacher"
     agent.handle("go on")
     assert last_prompt(agent).endswith("Quiz me.") and store.get(1).turns == 2  # the new folder's instructions apply from the next turn
-    answer = say(agent, "/chats delete 1")
+    answer = say(agent, "/chats delete 1 sure")
     assert "this chat" in answer.lower() and agent.saved is None and agent.chat_folder is None
     agent.handle("still here?")
     assert store.chats() == [] and agent.chat_stopped is None  # nothing is stored any more, and nothing went wrong
@@ -629,7 +649,7 @@ def test_a_chat_that_was_saved_never_ends_up_in_the_general_notes(make, store, m
     agent.handle("I am planning a surprise walnut party")
     agent.save_chat()
     agent.handle("keep it between us")
-    say(agent, "/chats delete 1")  # "gone for good"
+    say(agent, "/chats delete 1 sure")  # "gone for good"
     agent.handle("one more thing")
     calls_before = len(agent.llm.calls)
     agent.reset()

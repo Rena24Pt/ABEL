@@ -323,7 +323,7 @@ _CLOUD_SPECS: tuple[_Spec, ...] = (
     _Spec("cloud.budget_per_day", "cloud", "Budget for a day", "number", "cloud", "cloud", "budget_per_day", "In your currency, counted from the log.", default=_DEFAULT_BUDGET_PER_DAY),
     _Spec("cloud.currency", "cloud", "Currency", "text", "cloud", "cloud", "currency", "A three-letter code such as EUR. Other than USD needs the rate below.", default="USD"),
     _Spec("cloud.usd_per_unit", "cloud", "US dollars for one unit of your currency", "number", "cloud", "cloud", "usd_per_unit", "Cloud agents count in dollars; this converts."),
-    _Spec("cloud.workspace", "cloud", "Workspace folder", "text", "cloud", "cloud", "workspace", "Where a cloud agent in workspace mode may write. Inside your home folder."),
+    _Spec("cloud.workspace", "cloud", "Workspace folder", "text", "cloud", "cloud", "workspace", "Where a cloud agent in workspace mode may write. Inside your home folder. Empty: workspace mode is off."),
     _Spec("cloud.allowed_domains", "cloud", "Sites a cloud agent's commands may reach", "list", "cloud", "cloud", "allowed_domains", "For workspace and full mode.", default=list(DEFAULT_ALLOWED_DOMAINS)),
     _Spec("cloud.sandbox_allow_read", "cloud", "Extra folders the sandbox may read", "folders", "cloud", "cloud", "sandbox_allow_read", "Toolchains such as ~/.cargo, for workspace mode."),
     _Spec("cloud.default_model", "cloud", "Model for Claude Code when a brain names none", "text", "cloud", "cloud", "default_model", "For example sonnet."),
