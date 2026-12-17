@@ -7,7 +7,7 @@ use std::rc::{Rc, Weak};
 use gtk::prelude::*;
 use gtk4 as gtk;
 
-use crate::desk::{Change, Changes, Desk, Diff, Group, Project, State, Terminal};
+use crate::desk::{Change, Changes, Desk, Diff, Project, State, Terminal};
 use crate::desk_list::{dressed, flat};
 use crate::sheet::label;
 
@@ -446,6 +446,7 @@ fn lines_view(lines: &[String]) -> gtk::TextView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::desk::Group;
 
     fn change(path: &str, added: Option<i64>, removed: Option<i64>, new: bool) -> Change {
         Change { path: path.into(), added, removed, new }
@@ -516,6 +517,7 @@ mod by_hand {
     use std::cell::RefCell;
 
     use super::*;
+    use crate::desk::Group;
     use crate::plan_view::by_hand::{save, wait};
 
     #[test]
