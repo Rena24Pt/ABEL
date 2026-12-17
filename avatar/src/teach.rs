@@ -1042,6 +1042,7 @@ fn overview(ws: &Workspace, course: &Course, view: &View, said: &str, tell: &Tel
     let typed = gtk::TextView::new();
     typed.set_wrap_mode(gtk::WrapMode::WordChar);
     typed.set_pixels_above_lines(2); // the tops of capitals stay inside what is drawn again (agent_card::writing)
+    typed.set_pixels_inside_wrap(2); // and above every wrapped line, not only a paragraph's first
     typed.buffer().set_text(&course.goal);
     typed.set_size_request(-1, 64);
     editing.append(&typed);
@@ -1803,6 +1804,7 @@ impl Dialog {
         let goal = gtk::TextView::new();
         goal.set_wrap_mode(gtk::WrapMode::WordChar);
         goal.set_pixels_above_lines(2); // the tops of capitals stay inside what is drawn again (agent_card::writing)
+        goal.set_pixels_inside_wrap(2); // and above every wrapped line, not only a paragraph's first
         goal.set_size_request(-1, 72);
         goal.set_accepts_tab(false);
         root.append(&goal);

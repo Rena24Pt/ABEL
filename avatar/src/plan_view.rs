@@ -400,7 +400,14 @@ impl PlanView {
         if !known {
             self.chosen.replace(rows(&plan).first().map(|(n, _)| plan.objectives[*n].key.clone()));
         }
+        let words = (plan.goal.clone(), plan.wants.clone());
+        let changed = self.plan.borrow().as_ref().is_none_or(|was| (&was.goal, &was.wants) != (&words.0, &words.1));
         self.plan.replace(Some(plan));
+        if changed && self.editor.borrow().is_none() {
+            // The boxes show what is kept, so a plan begun again cannot clear it unseen; what is typed stays while it is unchanged.
+            self.goal.set_text(&words.0);
+            self.notes.1.buffer().set_text(&words.1);
+        }
         if self.form.borrow().is_some() {
             return; // what is typed in it stays where it is; its revision says whether the plan moved meanwhile
         }
@@ -1331,6 +1338,11 @@ pub(crate) mod by_hand {
         assert_eq!(asked.borrow().as_slice(), [r#"{"project":1,"type":"plan_get"}"#]);
         view.take(Plan { project: 1, ..Default::default() });
         picture("none-1000", 1000);
+        // A goal kept without objectives: its words come back into the boxes, so "Write it myself" cannot clear what is wanted.
+        view.take(Plan { project: 1, goal: "Kept goal".into(), wants: "Kept wants".into(), revision: 1, ..Default::default() });
+        assert_eq!((view.goal.text().as_str(), text_of(&view.notes.1.buffer()).as_str()), ("Kept goal", "Kept wants"));
+        view.goal.set_text("");
+        view.notes.1.buffer().set_text("");
         press("Draft it with ABEL");
         assert!(texts(&root).iter().any(|text| text.starts_with("Say the goal first")), "an empty goal is said, not sent");
         view.goal.set_text("See who talked to whom");

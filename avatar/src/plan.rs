@@ -159,6 +159,9 @@ pub fn brief(plan: &Plan, key: &str) -> String {
     if !plan.goal.is_empty() {
         parts.push(format!("It is a part of this goal: {}", plan.goal));
     }
+    if !plan.wants.is_empty() {
+        parts.push(format!("What the owner wants for the whole project:\n{}", plan.wants));
+    }
     parts.join("\n\n")
 }
 
@@ -433,6 +436,8 @@ mod tests {
         // letter for letter as core/tests/test_handoff.py::test_the_brief_is_whole
         assert_eq!(brief(&plan, "O5"), "Objective O5: Draw the timeline\n\nOne bar for each flow, in the order the flows began.\n\nIt is done when:\n- every flow of a sample capture has one bar\n- the names found in O3 label the bars\n\nDone before this:\n- O3 Find names in DNS and TLS (branch abel/packet-lab-names)\n\nIt is a part of this goal: See who talked to whom in a capture");
         assert_eq!(brief(&plan, "O9"), "");
+        let wanted = Plan { wants: "Only Python.\nNo cloud.".into(), ..plan };
+        assert!(brief(&wanted, "O5").ends_with("It is a part of this goal: See who talked to whom in a capture\n\nWhat the owner wants for the whole project:\nOnly Python.\nNo cloud."));
     }
 
     #[test]

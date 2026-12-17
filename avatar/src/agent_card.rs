@@ -138,6 +138,7 @@ pub fn writing(name: &str, height: i32) -> (gtk::Box, gtk::TextView) {
     // A line's own room covers the tops of its capitals: with a size like 13.5 px the line is rounded shorter than they are, and the
     // cairo renderer, which draws again only what changed, cut them while typing and left them standing after a delete.
     view.set_pixels_above_lines(2);
+    view.set_pixels_inside_wrap(2); // and above every wrapped line, not only a paragraph's first
     for set in [gtk::TextView::set_left_margin, gtk::TextView::set_right_margin, gtk::TextView::set_top_margin, gtk::TextView::set_bottom_margin] {
         set(&view, 10);
     }
