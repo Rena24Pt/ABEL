@@ -57,6 +57,7 @@ _SHA = re.compile(r"^[0-9a-f]{64}$")
 _FREER = re.compile(r"uncensored|abliterat|unbound|unfiltered", re.IGNORECASE)
 _CURSOR = re.compile(r"^[A-Za-z0-9%_=.~+/-]{1,2000}$")
 MAX_PAGES = 40  # of one list: how far "Next" goes
+FILE_PAGES = 10  # of one repository's file list (the site sends it in pages too)
 _PRECISION = re.compile(r"(NVFP4|MXFP8|MXFP4|FP8|FP16|INT8|MX8)", re.IGNORECASE)
 
 
@@ -382,7 +383,13 @@ class Hub:
             raise HubError("The site's answer could not be read.") from None
 
     def packs(self, repo: str) -> list[Pack]:
-        return read_packs(self.ask(f"/api/models/{repo_name(repo)}/tree/main"))
+        path, packs, cursor = f"/api/models/{repo_name(repo)}/tree/main", [], ""
+        for _ in range(FILE_PAGES):
+            answer, cursor = self.ask_on(path + ("?" + urllib.parse.urlencode({"cursor": cursor}) if cursor else ""))
+            packs += read_packs(answer)
+            if not cursor:
+                break
+        return packs
 
     def search(self, text: str) -> list[Repo]:
         """Repositories tagged as packs for the local server that match the text, most downloaded

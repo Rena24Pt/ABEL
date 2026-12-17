@@ -48,6 +48,11 @@ class Site(BaseHTTPRequestHandler):
                         {"id": "other/Tiny-uncensored-Basalt", "downloads": 5, "likes": 1, "tags": ["basalt", "uncensored"]},
                         {"id": "../evil", "downloads": 1}, {"id": "hidden/One", "private": True}, "junk"],
                        '<https://huggingface.co/api/models?filter=basalt&cursor=TWO>; rel="next", <https://x/y>; rel="prev"')  # fmt: skip
+        elif "/paged/" in self.path and "/tree/main" in self.path:
+            more = "cursor=PAGE2" not in self.path
+            name = "first-NVFP4.basalt" if more else "second-NVFP4.basalt"
+            self._json([{"type": "file", "path": name, "size": 15, "lfs": {"oid": SHA, "size": len(BODY)}}],
+                       '<https://huggingface.co/api/models/maker/paged/tree/main?cursor=PAGE2>; rel="next"' if more else None)  # fmt: skip
         elif self.path.endswith("/tree/main"):
             if "nothing" in self.path:
                 self.send_error(404)
@@ -182,6 +187,10 @@ def test_a_search_text_that_looks_like_a_key_is_not_sent(site: str, models: Path
     with pytest.raises(HubError, match="not sent"):
         the.search("sk-ant-api03-" + "A" * 40)
     assert Site.asked == []
+
+
+def test_a_repository_whose_files_come_in_pages_lists_them_all(site: str, models: Path) -> None:
+    assert [pack.name for pack in Hub(models, site=site).packs("maker/paged")] == ["first-NVFP4.basalt", "second-NVFP4.basalt"]
 
 
 def test_an_unknown_repository_is_said_plainly(site: str, models: Path) -> None:
