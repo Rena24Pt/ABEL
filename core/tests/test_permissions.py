@@ -336,3 +336,13 @@ def test_the_owners_terminal_program_is_a_plain_list(tmp_path) -> None:
         config.write_text(f"[assistant]\nterminal = {bad}\n")
         with pytest.raises(PolicyError):
             Policy.load(home=tmp_path, config_path=config)
+
+
+def test_the_shell_is_one_of_a_few(tmp_path) -> None:
+    config = tmp_path / "policy.toml"
+    config.write_text('[assistant]\nshell = "fish"\n')
+    assert Policy.load(home=tmp_path, config_path=config).shell == "fish"
+    for wrong in ('"/tmp/evil"', '"git-shell"', "3"):
+        config.write_text(f"[assistant]\nshell = {wrong}\n")
+        with pytest.raises(PolicyError):
+            Policy.load(home=tmp_path, config_path=config)

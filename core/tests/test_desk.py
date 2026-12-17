@@ -176,7 +176,7 @@ def test_a_script_of_the_same_shell_is_not_a_prompt(make, tmp_path):
     (tmp_path / "deploy.sh").write_text("#!/bin/bash\nread x < /dev/tty\n")
     (tmp_path / "deploy.sh").chmod(0o755)
     desk = make()
-    desk.shell = "/bin/bash"
+    desk._shell = "/bin/bash"
     name = desk.terminal_in(str(tmp_path / "lab")).name
     wait_for(lambda: rows(desk)[name]["state"] == "prompt")
     keys(desk, name, "../deploy.sh\r")
@@ -393,3 +393,34 @@ def test_the_shell_is_the_login_shell(make, monkeypatch):
     assert os.path.isabs(module.login_shell()) and module.login_shell() != "/somewhere/else"
     monkeypatch.setattr(module.pwd, "getpwuid", lambda uid: type("P", (), {"pw_shell": "/no/such/shell"})())
     assert module.login_shell() == "/bin/sh"
+
+
+def test_the_owner_chooses_the_shell(tmp_path, tmux, audit, monkeypatch):
+    from types import SimpleNamespace
+
+    from abel_core import desk as module
+
+    monkeypatch.setattr(module, "login_shell", lambda: "/bin/sh")
+    monkeypatch.setattr(module, "shells", lambda: {"bash": "/bin/bash"})
+    one = Desk(DeskStore(tmp_path / "desk.db"), tmux, audit)
+    assert one.shell == "/bin/sh"
+    one.host = lambda: SimpleNamespace(policy=SimpleNamespace(shell="bash"))
+    assert one.shell == "/bin/bash"
+    one.host = lambda: SimpleNamespace(policy=SimpleNamespace(shell="fish"))  # it was taken off the machine since
+    assert one.shell == "/bin/sh"
+
+
+def test_a_shell_that_waits_is_at_its_prompt_after_another_was_chosen(desk, lab):
+    name = desk.terminal_new(lab).name
+    wait_for(lambda: rows(desk)[name]["state"] == "prompt")
+    desk._shell = "/usr/bin/fish"
+    assert rows(desk)[name]["state"] == "prompt"
+
+
+def test_shells_are_those_of_the_system(tmp_path):
+    from abel_core.permissions import shells
+
+    listed = tmp_path / "shells"
+    listed.write_text("# x\n/bin/sh\n/usr/bin/git-shell\n/nowhere/zsh\n/bin/bash\n/usr/bin/bash\n")
+    assert shells(listed) == {"bash": "/bin/bash"}
+    assert shells(tmp_path / "none") == {}

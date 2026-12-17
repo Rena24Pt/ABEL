@@ -23,6 +23,7 @@ from abel_core.agents import AgentKind, States
 from abel_core.audit import AuditLog
 from abel_core.compose import Improver, checked, is_typing
 from abel_core.desk_store import MAX_AGENTS, DeskError, DeskStore, Project, Terminal
+from abel_core.permissions import SHELLS, shells
 from abel_core.sessions import Sessions
 from abel_core.terminal_stream import Line, TerminalStream
 from abel_core.tmux import Late, Pane, Tmux, plain_env
@@ -69,7 +70,7 @@ class Desk:
     def __init__(self, store: DeskStore, tmux: Tmux, audit: AuditLog, shell: str | None = None, terminal: Sequence[str] | None = None,
                  run: Callable[[list[str]], None] = _run, kinds: Callable[[], dict[str, AgentKind]] | None = None) -> None:  # fmt: skip
         self.store, self.tmux, self.audit = store, tmux, audit
-        self.shell = shell or login_shell()
+        self._shell = shell
         self._terminal = tuple(terminal) if terminal else None
         self._run = run
         self.windows = Windows(self.shown_by)
@@ -83,6 +84,12 @@ class Desk:
         self._lock = threading.RLock()  # held by whatever changes rows or sessions
         self._streams: set[TerminalStream] = set()
         self._seen: dict[str, Pane] = {}  # as tmux last told it
+
+    @property
+    def shell(self) -> str:
+        """The one the owner chose, else the one of their account (also when the chosen one is gone)."""
+        chosen = getattr(getattr(self.host(), "policy", None), "shell", None)
+        return self._shell or shells().get(chosen or "") or login_shell()
 
     # --- what there is --------------------------------------------------------------------------
 
@@ -107,7 +114,7 @@ class Desk:
             return "ended"
         if row.kind == "agent":
             return self.states.of(row.name)[0]
-        at_prompt = pane is not None and pane.own and not row.command and pane.program == os.path.basename(self.shell)
+        at_prompt = pane is not None and pane.own and not row.command and pane.program in {os.path.basename(self.shell), os.path.basename(login_shell()), *SHELLS, "sh"}  # another may have been chosen since
         return "prompt" if at_prompt else "running"
 
     def _program(self, row: Terminal, pane: Pane | None) -> str:

@@ -207,3 +207,17 @@ def test_looking_runs_no_program_the_repository_names(trees, repo, tmp_path):
     assert trees.ground(str(repo)).unsaved == 1
     assert ("a", 1, 1, False) in told(trees.changed(str(repo), since)[0])
     assert not list(tmp_path.glob("ran-*"))
+
+
+def test_looking_does_not_go_into_a_submodule(trees, repo, tmp_path):
+    inner = repo / "inner"
+    git(inner, "init", "-q")
+    (inner / "a").write_text("one\n")
+    commit(inner)
+    commit(repo)
+    (inner / ".gitattributes").write_text("a filter=bad\n")
+    git(inner, "config", "filter.bad.clean", f"touch {tmp_path}/ran; cat")
+    (inner / "a").write_text("two\n")
+    trees.ground(str(repo))
+    trees.changed(str(repo), git(repo, "rev-parse", "HEAD"))
+    assert not (tmp_path / "ran").exists()

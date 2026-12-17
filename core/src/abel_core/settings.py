@@ -42,7 +42,7 @@ from abel_core.brains import (
     prepare_brain,
 )
 from abel_core.cloud import _DEFAULT_BUDGET_PER_DAY, _DEFAULT_BUDGET_PER_REQUEST, DEFAULT_ALLOWED_DOMAINS, CloudConfig, workspace_folder
-from abel_core.permissions import DONT_ASK_BY_DEFAULT, DONT_ASK_TOOLS, Policy, PolicyError
+from abel_core.permissions import DONT_ASK_BY_DEFAULT, DONT_ASK_TOOLS, Policy, PolicyError, shells
 from abel_core.tools import ToolError
 
 
@@ -170,6 +170,7 @@ _ASKS = {ONLINE_VOICE: "asks when you choose the online voice", NEVER: "", BOTH:
 WIDENS: dict[str, Rule] = {
     "assistant.address": NEVER,
     "assistant.show_steps": NEVER,  # what the owner sees on their own screen: nothing is loosened
+    "assistant.shell": NEVER,  # which of the system's own shells the owner types in
     "assistant.editable": ADDED,
     "assistant.notes_file": SET,
     "assistant.models_folder": SET,
@@ -288,6 +289,8 @@ _POLICY_SPECS: tuple[_Spec, ...] = (
     _Spec("assistant.address", "assistant", "How she addresses you", "text", "policy", "assistant", "address", 'A word such as "sir" or your name. Not set: "sir".'),
     _Spec("assistant.show_steps", "assistant", "Show how she got there", "switch", "policy", "assistant", "show_steps",
           "Her thinking and each tool step, live while she works and folded under the answer. Kept only in the chat window.", default=True),
+    _Spec("assistant.shell", "assistant", "Shell in her terminals", "choice", "policy", "assistant", "shell",
+          "For terminals you open from now on. fish suggests commands as you type. Not set: the shell of your account.", choices=tuple(shells())),
     _Spec("assistant.notes_file", "assistant", "Notes file", "text", "policy", "assistant", "notes_file", "The one file quick notes are added to."),
     _Spec("assistant.model_config", "assistant", "Model server's config file", "text", "policy", "assistant", "model_config", "The file your model server reads its models from. Not set: the Hub page shows the entry for you to paste."),
     _Spec("assistant.model_unit", "assistant", "Model server's service", "text", "policy", "assistant", "model_unit", "Its user service, for example basalt.service. Not set: you restart the server yourself."),

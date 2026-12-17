@@ -70,6 +70,7 @@ DEFAULT_DENY_IN_HOME: tuple[str, ...] = (
 # The low-risk actions the owner may set to "don't ask" (policy.toml, [dont_ask]). Nothing else can
 # be: pushing, committing, editing the vault and anything sent to a cloud brain always ask, and so
 # does opening a link (it can carry data out; the owner took it off this list).
+SHELLS = ("bash", "fish", "zsh")  # that the owner may choose for ABEL's terminals
 DONT_ASK_TOOLS: tuple[str, ...] = ("open_app", "open_path", "open_note", "add_reminder", "cancel_reminder", "add_note", "remember", "forget")
 # Of those, the ones that are "don't ask" unless the owner says otherwise (2026-12-09: a week of
 # use showed a card for every app and file opened, most of them answered yes).
@@ -148,6 +149,19 @@ def _is_under(path: Path, folder: Path) -> bool:
     return path == folder or path.is_relative_to(folder)
 
 
+def shells(listed: Path = Path("/etc/shells")) -> dict[str, str]:
+    """The shells the owner can choose from, by name: those the system lists and has."""
+    try:
+        paths = listed.read_text(encoding="utf-8", errors="replace").split("\n")
+    except OSError:
+        return {}
+    found: dict[str, str] = {}
+    for path in paths:
+        if os.path.isabs(path) and os.path.basename(path) in SHELLS and os.access(path, os.X_OK):
+            found.setdefault(os.path.basename(path), path)
+    return found
+
+
 @dataclass(frozen=True)
 class Policy:
     home: Path
@@ -163,6 +177,7 @@ class Policy:
     editable_paths: tuple[Path, ...] = ()  # folders where the note-editing tools may write (after asking)
     address: str | None = None  # how ABEL addresses the user ("Creator" when not set)
     tunnel: str | None = None  # the name of the one VPN connection she may switch (see tools/tunnel.py)
+    shell: str | None = None  # the shell in ABEL's terminals (see desk.py); None: the one of the owner's account
     terminal: tuple[str, ...] | None = None  # the owner's terminal program and its option to run something (see desk.py)
     show_steps: bool = True  # does the chat window show how she got to an answer (thinking, tool steps)?
     dont_ask: frozenset[str] = frozenset()  # tools that may run without the question (see DONT_ASK_TOOLS)
@@ -362,9 +377,9 @@ def _parse_config(
     assistant = data.get("assistant", {})
     if not all(isinstance(section, dict) for section in (deny, local_only, assistant)):
         raise fail("[deny], [local_only] and [assistant] must be tables")
-    unknown = set(assistant) - {"system_map", "notes_file", "models_folder", "model_config", "model_unit", "editable", "address", "tunnel", "show_steps", "terminal"}
+    unknown = set(assistant) - {"system_map", "notes_file", "models_folder", "model_config", "model_unit", "editable", "address", "tunnel", "show_steps", "terminal", "shell"}
     if unknown:
-        raise fail(f"unknown key(s) {sorted(unknown)} in [assistant]; use 'system_map', 'notes_file', 'models_folder', 'model_config', 'model_unit', 'editable', 'address', 'tunnel', 'show_steps' and 'terminal'")
+        raise fail(f"unknown key(s) {sorted(unknown)} in [assistant]; use 'system_map', 'notes_file', 'models_folder', 'model_config', 'model_unit', 'editable', 'address', 'tunnel', 'show_steps', 'terminal' and 'shell'")
     if "show_steps" in assistant and not isinstance(assistant["show_steps"], bool):
         raise fail("assistant.show_steps must be true or false")
 
@@ -400,6 +415,10 @@ def _parse_config(
         if not isinstance(given, list) or not 1 <= len(given) <= 8 or not all(isinstance(part, str) and part and part.isprintable() for part in given):
             raise fail('assistant.terminal must be a list like ["ghostty", "-e"]: the program, then its option to run something')
         places["terminal"] = tuple(given)
+    if "shell" in assistant:
+        if assistant["shell"] not in SHELLS:
+            raise fail(f"assistant.shell must be one of {', '.join(SHELLS)}")
+        places["shell"] = assistant["shell"]
     if "show_steps" in assistant:
         places["show_steps"] = assistant["show_steps"]
     if "editable" in assistant:

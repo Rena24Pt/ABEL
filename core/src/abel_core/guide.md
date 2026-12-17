@@ -843,6 +843,8 @@ Without the window:
   place of `attach` to list them).
 - No model can see, type into or start a terminal: there is no tool and no slash command for it. The log says
   that one was started, ended or typed in, and how much, never what.
+- **Which shell:** the one of your account, or another under Settings, Behaviour, "Shell in her terminals"; it holds for terminals opened from then on.
+  Choose **fish** for suggestions as you type (→ takes one, Tab lists what fits). An agent's PATH is read from that shell too.
 - To show a terminal in your own terminal program ABEL takes the first she finds of ghostty, kitty, foot and alacritty. Name
   another in `policy.toml`, as the program and its option to run something:
 

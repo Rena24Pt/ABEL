@@ -16,6 +16,8 @@ pub const CSS: &str = "
 .abel-file { padding: 6px 12px; }
 .abel-outer label.abel-file-path { font-family: 'JetBrainsMono Nerd Font', 'Adwaita Mono', monospace; font-size: 12.5px; color: #d5dae3; }
 .abel-outer label.abel-file-says { color: #b4bac6; font-size: 12.5px; }
+.abel-outer label.abel-file-says.more { color: #56d364; }
+.abel-outer label.abel-file-says.less { color: #ff8a80; }
 ";
 
 /// The project whose agents are listed: the one of the terminal that is shown, if it has any, else the first that has.
@@ -24,12 +26,12 @@ pub fn project<'a>(desk: &'a Desk, shown: Option<&str>) -> Option<&'a Project> {
     shown.and_then(|id| desk.project_of(id)).filter(has).or_else(|| desk.projects.iter().find(has))
 }
 
-/// How a file differs, in words and signs.
-pub fn says(change: &Change) -> String {
+/// How a file differs, in words and signs, each with its colour's class (green and red, whatever the brain's colour is).
+pub fn says(change: &Change) -> Vec<(String, &'static str)> {
     match (change.new, change.added, change.removed) {
-        (true, ..) => "new".to_string(),
-        (_, Some(added), Some(removed)) => format!("+{added} −{removed}"),
-        _ => "not text".to_string(),
+        (true, ..) => vec![("new".to_string(), "more")],
+        (_, Some(added), Some(removed)) => vec![(format!("+{added}"), "more"), (format!("−{removed}"), "less")],
+        _ => vec![("not text".to_string(), "plain")],
     }
 }
 
@@ -187,7 +189,13 @@ impl Files {
                 path.set_hexpand(true);
                 path.set_tooltip_text(Some(&change.path));
                 line.append(&path);
-                line.append(&label(&says(change), "abel-file-says"));
+                let counts = gtk::Box::new(gtk::Orientation::Horizontal, 7);
+                for (text, colour) in says(change) {
+                    let count = label(&text, "abel-file-says");
+                    count.add_css_class(colour);
+                    counts.append(&count);
+                }
+                line.append(&counts);
                 group.append(&line);
             }
             self.inside.append(&group);
@@ -210,7 +218,8 @@ mod tests {
         assert_eq!(of(2, "abel/x"), "On abel/x since it began: 2 files.");
         assert!(of(2, "").contains("your own changes included"));
         assert!(summary(&Changes::default()).ends_with("nothing has changed."));
-        assert_eq!([change("a", Some(3), Some(0), false), change("b", None, None, false), change("c", None, None, true)].map(|one| says(&one)), ["+3 −0", "not text", "new"]);
+        assert_eq!([change("a", Some(3), Some(0), false), change("b", None, None, false), change("c", None, None, true)].map(|one| says(&one).into_iter().map(|(text, _)| text).collect::<Vec<_>>().join(" ")), ["+3 −0", "not text", "new"]);
+        assert_eq!(says(&change("a", Some(3), Some(1), false)).iter().map(|one| one.1).collect::<Vec<_>>(), ["more", "less"]);
     }
 
     #[test]

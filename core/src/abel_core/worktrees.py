@@ -16,6 +16,7 @@ from pathlib import Path
 from abel_core.desk_store import DeskError
 from abel_core.pages import clean
 from abel_core.tmux import plain_env
+from abel_core.tools.git import LIST_FILTERS, filters_off
 
 MAX_FILES = 300
 INSTRUCTIONS = ("AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", "GEMINI.md", ".claude", ".codex", ".env")
@@ -62,14 +63,8 @@ def _ask(folder: str, *args: str, more: dict[str, str] | None = None) -> str:
 
 
 def _no_filters(folder: str) -> dict[str, str]:
-    """For a look at the files themselves: the repository's own config can name programs that git runs on each of
-    them (``filter.*.clean``). Those are switched off; the owner's own, from their global config, stay."""
-    told = _ask(folder, "config", "--show-scope", "--name-only", "-z", "--get-regexp", r"^filter\.").split("\0")
-    names = [name for scope, name in zip(told[::2], told[1::2]) if scope not in ("global", "system")]
-    off = {"GIT_CONFIG_COUNT": str(len(names))}  # not with -c: a name may hold a "="
-    for n, name in enumerate(names):
-        off |= {f"GIT_CONFIG_KEY_{n}": name, f"GIT_CONFIG_VALUE_{n}": "false" if name.endswith(".required") else ""}
-    return off
+    """For a look at the files themselves: no program runs that the repository's own config names for them."""
+    return filters_off(_ask(folder, *LIST_FILTERS))
 
 
 def _slug(text: str, limit: int) -> str:
@@ -87,7 +82,7 @@ class Worktrees:
         ignored = _ask(repo, "ls-files", "-oi", "--exclude-standard", "--directory", "-z").split("\0")
         places = {"", os.path.relpath(os.path.realpath(folder), os.path.realpath(repo)).removeprefix(".")}
         names = {os.path.basename(path.rstrip("/")) for path in ignored if os.path.dirname(path.rstrip("/")) in places}
-        unsaved = _ask(repo, "status", "--porcelain", "--no-renames", "-z", more=_no_filters(repo))
+        unsaved = _ask(repo, "status", "--porcelain", "--no-renames", "--ignore-submodules=dirty", "-z", more=_no_filters(repo))
         return Ground(repo, _ask(repo, "branch", "--show-current"), _ask(repo, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"),
                       tuple(name for name in INSTRUCTIONS if name in names), unsaved.count("\0"))  # fmt: skip
 
@@ -119,7 +114,7 @@ class Worktrees:
         top = _ask(worktree, "rev-parse", "--show-toplevel") if os.path.isdir(worktree) else ""
         if not top or Path(top).resolve().parent != self.base.resolve():
             raise DeskError("bad_folder", "That is not a folder made for an agent, or it is gone already.")
-        if _ask(top, "status", "--porcelain", "--untracked-files=normal", more=_no_filters(top)):  # named: the repository's config can hide new files
+        if _ask(top, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=dirty", more=_no_filters(top)):  # named: the repository's config can hide new files
             raise DeskError("unsaved", "There are changes in it that are not committed. Commit them, or throw them away yourself, first.")
         if not _ask(top, "for-each-ref", "--count=1", "--contains", "HEAD", "--format=%(refname)", "refs/heads", "refs/tags", "refs/remotes"):
             raise DeskError("unsaved", "Its last commits are on no branch and would be lost. Give them a branch first.")
@@ -151,7 +146,7 @@ class Worktrees:
         if not _COMMIT.fullmatch(since):
             raise DeskError("git", "It is not known what this agent began with.")
         top = _ask(worktree, "rev-parse", "--show-toplevel") if os.path.isdir(worktree) else ""
-        code, lines = _git(top, "diff", "--numstat", "--no-renames", "--no-ext-diff", "--no-textconv", "-z", since, "--", more=_no_filters(top)) if top else (1, "")
+        code, lines = _git(top, "diff", "--numstat", "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", "-z", since, "--", more=_no_filters(top)) if top else (1, "")
         if code:
             raise DeskError("git", "git could not say what changed there.")
         found = []

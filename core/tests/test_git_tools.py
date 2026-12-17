@@ -168,6 +168,38 @@ def test_repo_config_cannot_run_programs_during_reads(registry, repo, home, tmp_
     assert not marker.exists()
 
 
+def test_a_repositorys_own_filters_do_not_run_during_reads(registry, repo, home, tmp_path) -> None:
+    (repo / ".gitattributes").write_text("*.py filter=evil=x\n")
+    git(repo, home, "add", ".gitattributes")
+    git(repo, home, "commit", "-q", "-m", "attributes")
+    for kind in ("clean", "process"):
+        git(repo, home, "config", f"filter.evil=x.{kind}", f"touch {tmp_path}/pwned; cat")
+    git(repo, home, "config", "filter.evil=x.required", "true")
+    (repo / "app.py").write_text("print('changed')\n")
+    assert "app.py" in str(call(registry, "git_status"))
+    assert "changed" in str(call(registry, "git_diff"))
+    assert not (tmp_path / "pwned").exists()
+
+
+def test_a_submodules_config_cannot_run_programs_during_reads(registry, repo, home, tmp_path) -> None:
+    inner = repo / "inner"
+    inner.mkdir()
+    git(inner, home, "init", "-q")
+    git(inner, home, "config", "user.name", "Test User")
+    git(inner, home, "config", "user.email", "test" + "@" + "example.invalid")
+    (inner / "a").write_text("one\n")
+    git(inner, home, "add", "a")
+    git(inner, home, "commit", "-q", "-m", "x")
+    git(repo, home, "add", "inner")  # git then looks inside it, with the config that stands there
+    git(repo, home, "commit", "-q", "-m", "inner")
+    (inner / ".gitattributes").write_text("a filter=evil\n")
+    git(inner, home, "config", "filter.evil.clean", f"touch {tmp_path}/pwned; cat")
+    (inner / "a").write_text("two\n")
+    call(registry, "git_status")
+    call(registry, "git_diff")
+    assert not (tmp_path / "pwned").exists()
+
+
 # --- git_diff ------------------------------------------------------------------------
 
 

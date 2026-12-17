@@ -6,8 +6,9 @@ How git is run:
   engine checked, ``--`` before anything that came from the model;
 - a small environment (HOME for the user's identity, hooks and SSH; no credentials prompt);
 - **no programs from the repository's own config during reads.** A repository can name
-  programs for git to run (``core.fsmonitor`` on every status, external diff drivers, textconv
-  filters), so those are switched off: looking at a repository must not execute it;
+  programs for git to run (``core.fsmonitor`` on every status, external diff drivers, textconv,
+  ``filter.*`` on each changed file), so those are switched off, and submodules, which have a
+  config of their own, are not looked into: looking at a repository must not execute it;
 - **denied files stay out.** A tracked ``.env`` would otherwise reach the model through a diff:
   denied names and folders are excluded from diffs and hidden from status lists;
 - output is capped and every call has a timeout.
@@ -60,6 +61,20 @@ _BRANCH_RE = re.compile(r"^## (?P<branch>.+?)(?:\.\.\.(?P<upstream>\S+))?(?: \[(
 _REPO_HELP = "Folder of the repository, e.g. '~/Projects/demo'. Leave empty for the current folder."
 
 
+LIST_FILTERS = ("config", "--show-scope", "--name-only", "-z", "--get-regexp", r"^filter\.")
+
+
+def filters_off(listed: str) -> dict[str, str]:
+    """What ``LIST_FILTERS`` printed, as an environment in which those programs do not run. Only the repository's
+    own: the ones in the user's global config are theirs."""
+    told = listed.split("\0")
+    names = [name for scope, name in zip(told[::2], told[1::2]) if scope not in ("global", "system")]
+    off = {"GIT_CONFIG_COUNT": str(len(names))}  # not with -c: a name may hold a "="
+    for n, name in enumerate(names):
+        off |= {f"GIT_CONFIG_KEY_{n}": name, f"GIT_CONFIG_VALUE_{n}": "false" if name.endswith(".required") else ""}
+    return off
+
+
 class GitRunner:
     """Finds the repository a request is about and runs git in it."""
 
@@ -104,6 +119,9 @@ class GitRunner:
         env.update({k: os.environ[k] for k in _PASS_THROUGH if k in os.environ})
         if read_only:
             env["GIT_OPTIONAL_LOCKS"] = "0"  # do not even refresh the index
+            if args[0] in ("status", "diff"):  # these read the files themselves
+                env.update(filters_off(self.run(repo, list(LIST_FILTERS))[1]))
+                args = [args[0], "--ignore-submodules=dirty", *args[1:]]
         env.update(env_extra or {})
         limit = max_bytes if max_bytes is not None else 1024 * 1024
         try:

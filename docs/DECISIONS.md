@@ -911,3 +911,7 @@ Protocol 20 ([plan](plans/2026-12-16-agents.md)). Built with a stand-in program;
   until the older one is heard from again. Found by the review: before, "your turn" could stand over an open question.
 - **After a question is answered the line still counts as half typed,** and after a restart of the core too, until a turn is seen to begin.
 - **Cost:** with three agents at work the window takes 2.0% of one core and the core 1.3%, the same as without them.
+- **The shell in the terminals is the account's, or one the owner picks** (`[assistant] shell`: bash, fish or zsh, if `/etc/shells` has it). Completion and suggestions are the shell's work, not
+  tmux's. If the chosen one is gone, the account's is used: a missing program must not keep ABEL from starting.
+- **The git tools had the same gap as the worktrees** (found by the review, fixed 2026-12-17): `git status` and `git diff` ran a `filter.*.clean` program of the repository's own config, and of a
+  submodule's. Filters of the repository are now off for both, and submodules are not looked into, so uncommitted changes inside one are no longer shown.

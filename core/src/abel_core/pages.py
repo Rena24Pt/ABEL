@@ -470,7 +470,7 @@ def _privacy(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     return blocks
 
 
-_WITH_YOU = ("assistant.address", "assistant.show_steps")  # on the Behaviour page, not with her places
+_WITH_YOU = ("assistant.address", "assistant.show_steps", "assistant.shell")  # on the Behaviour page, not with her places
 
 
 def _behaviour(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
