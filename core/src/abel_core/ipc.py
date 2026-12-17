@@ -22,6 +22,7 @@ import dataclasses
 import json
 import os
 import shutil
+import select
 import socket
 import stat
 import subprocess
@@ -458,6 +459,9 @@ class _TooLong(Exception):
     pass
 
 
+SEND_TIMEOUT_S = 10.0  # a write that cannot go out in this long is dropped: the avatar is stuck or gone
+
+
 class _Link:
     """Line-based reading and writing on one connection."""
 
@@ -465,6 +469,9 @@ class _Link:
         self._sock = sock
         self._buffer = b""
         self._write_lock = threading.Lock()
+        self.state = ""  # the last state sent: what she is doing, as the avatar was told
+        # One timeout for the socket, set once: the reader waits with select, so a writer on another thread never gets its deadline.
+        sock.settimeout(SEND_TIMEOUT_S)
 
     def read_line(self, timeout: float | None) -> bytes | None:
         """The next line; None when the other side hung up. Raises ``TimeoutError`` or ``_TooLong``."""
@@ -472,18 +479,18 @@ class _Link:
         while b"\n" not in self._buffer:
             if len(self._buffer) > MAX_LINE_BYTES:
                 raise _TooLong
-            if deadline is not None:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise TimeoutError
-                self._sock.settimeout(remaining)
-            else:
-                self._sock.settimeout(None)
+            remaining = None if deadline is None else deadline - time.monotonic()
+            if remaining is not None and remaining <= 0:
+                raise TimeoutError
             try:
+                if not select.select([self._sock], [], [], remaining)[0]:
+                    raise TimeoutError
                 chunk = self._sock.recv(65536)
             except TimeoutError:
+                if remaining is None:
+                    continue  # readable, then nothing came within the socket's own timeout: wait on
                 raise
-            except OSError:
+            except (OSError, ValueError):
                 return None
             if not chunk:
                 return None
@@ -499,9 +506,10 @@ class _Link:
 
     def send(self, message: dict[str, Any]) -> None:
         data = (json.dumps(message, ensure_ascii=False) + "\n").encode("utf-8")
+        if message.get("type") == "state":
+            self.state = str(message.get("value", ""))
         with self._write_lock:
             try:
-                self._sock.settimeout(10)
                 self._sock.sendall(data)
             except OSError:
                 pass  # the avatar is gone; the reading side notices and ends the connection
@@ -564,6 +572,26 @@ def _error(code: str, message: str, **extra: Any) -> dict[str, Any]:
 
 
 # --- the server ----------------------------------------------------------------------------
+
+
+def _carry_brain(old: Any, new: Any) -> bool:
+    """After a settings change: she goes on with the brain she was thinking with (a folder's, or her rest stand-in), when
+    the new settings still have it and it needs no new yes. False: the new agent stays on its default brain."""
+    if old.brain is None or new.brain is None or old.brain.name == new.brain.name:
+        return True
+    if getattr(new, "session", None) is None:
+        return False
+    if getattr(old, "session", None) is not None:
+        new.session._asked |= old.session._asked  # the yeses of this run of ABEL still hold
+    try:
+        brain = new.session._chat_brain(old.brain.name)
+        remote = brain.location != "local"
+        if remote and new.session._must_ask(brain):
+            return False
+        new.session.switch(new, brain.name, asked=remote)
+    except Exception:  # noqa: BLE001  (gone from the settings, or its key: the default brain answers)
+        return False
+    return True
 
 
 class IpcServer:
@@ -1180,8 +1208,9 @@ class IpcServer:
         out = {
             "listening": {"type": "state", "value": "listening"},
             "speaking": {"type": "state", "value": "speaking"},
-            "quiet": {"type": "state", "value": self._at_ease()},
-            "spoken": {"type": "state", "value": self._at_ease()},
+            # the voice is done, she may not be: a request at work keeps its live steps
+            "quiet": {"type": "state", "value": avatar.state if avatar.state in ("thinking", "confirm_request") else self._at_ease()},
+            "spoken": {"type": "state", "value": avatar.state if avatar.state in ("thinking", "confirm_request") else self._at_ease()},
             "heard": {"type": "heard", "text": heard},
         }[message.event]
         if message.event == "heard" and message.by == "key":
@@ -1709,6 +1738,7 @@ class IpcServer:
         if self.rebuild is None:
             raise RuntimeError("no way to rebuild the agent")
         old, new = self.agent, self.rebuild()
+        carried = _carry_brain(old, new)  # first: the new agent has no conversation yet that a switch would note
         # The same conversation, the same folder, the same rest state: only the settings are new.
         new.history, new._local_only_seen, new.confirmer, new.about = old.history, old._local_only_seen, old.confirmer, self._about
         if getattr(old, "_hub", None) is not None:
@@ -1723,7 +1753,9 @@ class IpcServer:
         new._apart, new._noted, new._summary_tried, new.chat_stopped = old._apart, old._noted, old._summary_tried, old.chat_stopped
         if new.chats is None:
             new.chats = old.chats
-        self.agent, self._before_rest = new, None
+        self.agent = new
+        if not carried:
+            self._before_rest = None  # the stand-in, or a folder's brain, is gone with the old settings
 
     def _voice_reload(self) -> None:
         """Tell the voice service to read its settings again. One that is not running reads them when it starts."""

@@ -426,3 +426,35 @@ def test_he_knows_that_the_conversation_is_a_saved_chat(world) -> None:
     w.her.send({"type": "user_message", "text": "is this saved?"})
     w.her.until("assistant_message")
     assert "This conversation is the saved chat 'My networking chat'" in w.llm.calls[-1]["messages"][0]["content"]
+
+
+class _Session:
+    """Only what carrying the brain over uses."""
+
+    def __init__(self, brains: dict, asked=()) -> None:
+        self.brains, self._asked, self.switched = brains, set(asked), []
+
+    def _chat_brain(self, name):
+        return self.brains[name]
+
+    def _must_ask(self, brain) -> bool:
+        return brain.ask == "always" or (brain.ask == "session" and brain.name not in self._asked)
+
+    def switch(self, agent, name, *, asked=False):
+        self.switched.append((name, asked))
+        agent.brain = self.brains[name]
+
+
+@pytest.mark.parametrize(("ask", "said_yes", "kept"), [("session", True, True), ("never", False, True), ("session", False, False), ("always", True, False)])
+def test_a_rebuild_keeps_the_brain_she_thought_with(ask, said_yes, kept) -> None:
+    from types import SimpleNamespace
+
+    from abel_core.ipc import _carry_brain
+
+    brains = {"local": SimpleNamespace(name="local", location="local", ask="never"), "far": SimpleNamespace(name="far", location="remote", ask=ask)}
+    old = SimpleNamespace(brain=brains["far"], session=_Session(brains, ["far"] if said_yes else []))
+    new = SimpleNamespace(brain=brains["local"], session=_Session(brains))
+    assert _carry_brain(old, new) is kept
+    assert new.brain.name == ("far" if kept else "local")
+    old = SimpleNamespace(brain=brains["local"], session=_Session(brains))
+    assert _carry_brain(old, SimpleNamespace(brain=brains["local"], session=_Session(brains))) is True  # nothing to carry

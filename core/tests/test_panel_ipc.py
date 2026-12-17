@@ -494,3 +494,34 @@ def test_levels_are_taken_only_from_the_voice_service_while_it_runs(served, monk
     line.sendall(b"0.500\n")
     assert her.until("level") == {"type": "level", "source": "talk", "value": 0.5}
     line.close()
+
+
+def test_the_voice_going_quiet_mid_request_keeps_her_thinking(served) -> None:
+    server, _, tmp_path = served
+    her = Client(tmp_path / "abel.sock")
+    deadline = time.monotonic() + 5
+    while server._avatar is None and time.monotonic() < deadline:
+        time.sleep(0.01)
+    server._avatar.send({"type": "state", "value": "thinking"})  # a request is at work
+    assert her.until("state")["value"] == "thinking"
+    for event in ("quiet", "spoken"):
+        assert notice(tmp_path, {"type": "voice", "event": event})["shown"] is True
+        assert her.until("state")["value"] == "thinking", "the live steps must not end"
+    server._avatar.send({"type": "state", "value": "idle"})  # it is done
+    her.until("state")
+    notice(tmp_path, {"type": "voice", "event": "quiet"})
+    assert her.until("state")["value"] == "idle"
+
+
+def test_reading_with_a_deadline_does_not_change_the_writers_timeout() -> None:
+    a, b = socket.socketpair()
+    try:
+        link = ipc._Link(a)
+        with pytest.raises(TimeoutError):
+            link.read_line(0.05)
+        assert a.gettimeout() == ipc.SEND_TIMEOUT_S, "a writer on another thread would get the reader's deadline"
+        b.sendall(b'{"a": 1}\n')
+        assert link.read_line(None) == b'{"a": 1}' and a.gettimeout() == ipc.SEND_TIMEOUT_S
+    finally:
+        a.close()
+        b.close()
