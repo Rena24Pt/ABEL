@@ -162,6 +162,14 @@ impl Form {
 }
 
 /// What the list shows of the desk: the chosen project's terminals, their state and title. Only a change in it draws the list again.
+/// What a proposal says of one objective under its title: its goal, what makes it done, and its kind and agent.
+pub fn read_out(o: &Objective) -> String {
+    let who = if o.agent.is_empty() { "any agent" } else { o.agent.as_str() };
+    let done = format!("Done when: {}.", o.done_when.join("; "));
+    let kind = format!("{} work, for {who}", o.kind);
+    [o.goal.as_str(), &done, &kind].iter().filter(|part| !part.is_empty()).copied().collect::<Vec<_>>().join("\n")
+}
+
 pub fn seen(desk: &Desk, project: Option<i64>) -> Vec<(String, State, String)> {
     let terminals = desk.projects.iter().filter(|one| Some(one.id) == project).flat_map(|one| &one.terminals);
     terminals.map(|one| (one.id.clone(), one.state, one.title.clone())).collect()
@@ -380,6 +388,12 @@ impl PlanView {
     }
 
     fn draw(&self) {
+        let form = self.form.borrow().as_ref().map(|form| (form.root.clone(), form.problem.clone()));
+        if let Some((root, problem)) = form.as_ref().filter(|(root, _)| root.parent().as_ref() == Some(self.body.upcast_ref())) {
+            let why = self.problem.borrow().clone();
+            plain(problem, &why);
+            return root.set_visible(true); // left in place: taken out and put back, what has the keyboard would lose it
+        }
         while let Some(child) = self.body.first_child() {
             self.body.remove(&child);
         }
@@ -387,7 +401,6 @@ impl PlanView {
             self.body.append(&label("No project yet", "abel-empty-title"));
             return self.body.append(&label("Add a project; its plan is made here.", "abel-empty-text"));
         };
-        let form = self.form.borrow().as_ref().map(|form| (form.root.clone(), form.problem.clone()));
         if let Some((root, problem)) = form {
             let why = self.problem.borrow().clone();
             plain(&problem, &why);
@@ -464,12 +477,18 @@ impl PlanView {
             let number = label(&o.key, "abel-plan-key");
             number.set_width_chars(4);
             line.append(&number);
-            let title = label(&o.title, "abel-empty-text");
-            title.set_hexpand(true);
-            line.append(&title);
+            let words = gtk::Box::new(gtk::Orientation::Vertical, 2);
+            words.set_hexpand(true);
+            words.append(&label(&o.title, "abel-empty-text"));
+            words.append(&label(&read_out(o), "abel-plan-small"));
+            line.append(&words);
             if !o.needs.is_empty() {
-                line.append(&label(&format!("after {}", o.needs.join(", ")), "abel-plan-small"));
+                let after = label(&format!("after {}", o.needs.join(", ")), "abel-plan-small");
+                after.set_wrap(false);
+                after.set_valign(gtk::Align::Start);
+                line.append(&after);
             }
+            number.set_valign(gtk::Align::Start);
             list.append(&line);
         }
         let scroller = gtk::ScrolledWindow::new();
@@ -882,6 +901,13 @@ fn icon_of(step: Step) -> &'static str {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_proposal_is_read_whole_before_it_is_taken() {
+        let o = Objective { goal: "Each flow gets a bar.".into(), done_when: vec!["a capture shows it".into(), "the tests pass".into()], kind: "build".into(), ..Default::default() };
+        assert_eq!(read_out(&o), "Each flow gets a bar.\nDone when: a capture shows it; the tests pass.\nbuild work, for any agent");
+        assert_eq!(read_out(&Objective { goal: String::new(), agent: "codex".into(), ..o }), "Done when: a capture shows it; the tests pass.\nbuild work, for codex");
+    }
+
+    #[test]
     fn only_this_projects_terminals_are_seen() {
         use crate::desk::{Project, Terminal};
         let one = |id: &str, state| Terminal { id: id.into(), title: format!("Codex {id}"), state, ..Default::default() };
@@ -1157,7 +1183,10 @@ pub(crate) mod by_hand {
         views[1].buffer().set_text("every packet is in order\nnone is from the future");
         press("Save");
         assert!(asked.borrow().last().unwrap().contains("objective_save"));
+        entry.grab_focus();
         assert!(view.failed(1, "O13 needs itself, its whole or one of its parts."));
+        wait(50);
+        assert!(entry.has_focus() || entry.first_child().is_some_and(|text| text.has_focus()), "a refusal keeps the keyboard where it was");
         picture("form-refused-1000", 1000);
         // Leaving with changes not saved asks first.
         press("homelab");

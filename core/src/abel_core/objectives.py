@@ -274,14 +274,13 @@ class Objectives:
 
         def change(db: sqlite3.Connection, plan: Plan) -> None:
             stored = {o.key: o for o in plan.objectives}
-            places = [o.key for o in plan.objectives]
             if objective.key == "":
-                if len(places) >= MAX_OBJECTIVES:
+                if len(stored) >= MAX_OBJECTIVES:
                     raise _bad(f"A plan has at most {MAX_OBJECTIVES} objectives.")
                 key, was = self._numbers(db, project, 1)[0], Objective("", "", "", ())
-                places.append(key)
+                place = db.execute("SELECT COALESCE(MAX(place) + 1, 0) FROM objectives WHERE project = ?", (project,)).fetchone()[0]  # last, after a drop too
             elif objective.key in stored:
-                key, was = objective.key, self._row(db, project, objective.key)
+                key, was, place = objective.key, self._row(db, project, objective.key), self._place(db, project, objective.key)
             else:
                 raise DeskError("not_found", "There is no such objective in this plan.")
             whole = stored.get(objective.parent)
@@ -290,7 +289,7 @@ class Objectives:
             if key in stored and not is_leaf(plan, key) and objective.parent:
                 raise _bad(f"{key} has parts: it cannot be a part itself.")
             new = replace(objective, key=key, status=was.status if was.key else "pending", note=was.note, terminal=was.terminal, branch=was.branch, handed=was.handed, changed=plan.revision + 1)
-            self._put(db, project, places.index(key), new)
+            self._put(db, project, place, new)
 
         return self._write(project, revision, change)
 

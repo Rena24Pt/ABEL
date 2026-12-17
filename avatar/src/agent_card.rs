@@ -26,7 +26,7 @@ pub const CSS: &str = "
 ";
 
 /// Bytes of a first prompt: more does not fit on a command line of tmux's.
-const FIRST: usize = 12_000;
+pub const FIRST: usize = 12_000;
 
 /// What is chosen when the card opens: the first agent that can be started, and a branch of its own where there can be one.
 pub fn first(card: &Card) -> (usize, bool) {

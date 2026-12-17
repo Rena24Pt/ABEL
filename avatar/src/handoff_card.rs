@@ -84,6 +84,9 @@ pub fn why_not(card: &Handoff, who: Who, own_branch: bool, start: usize, text: &
         return "The brief is empty.".into();
     }
     match who {
+        Who::New(n) if text.trim().len() > agent_card::FIRST && card.agents.get(n).is_some_and(|agent| agent.why.is_empty()) => {
+            format!("A new agent is started with at most {} bytes, and this brief has {}: shorten it, or hand it to a running agent.", agent_card::FIRST, text.trim().len())
+        }
         Who::New(n) => agent_card::why_not(&as_card(card, start), n, own_branch, text),
         Who::Running(n) => match card.running.get(n) {
             None => "There is no agent to hand it to.".into(),
@@ -116,8 +119,8 @@ pub struct HandoffCard {
 }
 
 impl HandoffCard {
-    /// `kept`: a brief the owner edited on the card this one takes the place of.
-    pub fn show(sheet: &Rc<Sheet>, card: Handoff, kept: Option<String>, send: impl Fn(Chosen) + 'static, again: impl Fn() + 'static) -> Rc<HandoffCard> {
+    /// `kept`: a brief the owner edited on the card this one takes the place of; `stale`: the objective's own brief changed since.
+    pub fn show(sheet: &Rc<Sheet>, card: Handoff, kept: Option<String>, stale: bool, send: impl Fn(Chosen) + 'static, again: impl Fn() + 'static) -> Rc<HandoffCard> {
         let root = sheet::card();
         root.add_css_class("abel-handoff");
         root.append(&sheet::label(&format!("Hand over {}, {}", card.key, card.objective.title), "abel-sheet-title"));
@@ -154,6 +157,20 @@ impl HandoffCard {
         inside.append(&starts_box);
         inside.append(&notes);
         inside.append(&sheet::label("The brief: all of it is sent, as it stands here", "abel-sheet-name"));
+        let fresh = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        if stale && kept.is_some() {
+            let says = sheet::label("The objective changed meanwhile, and its brief with it. Your text is kept here.", "abel-sheet-why");
+            says.set_hexpand(true);
+            fresh.append(&says);
+            let new = flat("Use the new brief", "");
+            let (buffer, brief, row) = (view.buffer(), card.brief.clone(), fresh.clone());
+            new.connect_clicked(move |_| {
+                buffer.set_text(&brief);
+                row.set_visible(false);
+            });
+            fresh.append(&new);
+            inside.append(&fresh);
+        }
         inside.append(&place);
         inside.append(&maker);
         inside.append(&checks);
@@ -279,6 +296,11 @@ impl HandoffCard {
         (self.card.project, &self.card.key)
     }
 
+    /// The objective's brief, as the core wrote it.
+    pub fn brief(&self) -> &str {
+        &self.card.brief
+    }
+
     /// The brief, if the owner changed it.
     pub fn edited(&self) -> Option<String> {
         Some(text_of(&self.buffer)).filter(|text| *text != self.card.brief)
@@ -346,6 +368,9 @@ pub(crate) mod tests {
         assert_eq!(why_not(&card(), Who::New(1), true, 0, "  "), "The brief is empty.");
         assert!(why_not(&card(), Who::Running(1), true, 0, &"x".repeat(8001)).contains("at most"));
         assert!(why_not(&card(), Who::New(1), true, 0, &"x".repeat(8001)).contains("at most"));
+        let wide = "é".repeat(6500); // under 8,000 characters, over 12,000 bytes
+        assert!(why_not(&card(), Who::New(1), true, 0, &wide).contains("hand it to a running agent"));
+        assert_eq!(why_not(&card(), Who::Running(1), true, 0, &wide), "");
         assert!(why_not(&Handoff { room: 0, ..card() }, Who::New(1), true, 0, &brief).contains("end one"));
         assert_eq!(why_not(&Handoff { room: 0, ..card() }, Who::Running(1), true, 0, &brief), "", "a running one needs no room");
         let stale = Handoff { checks: vec![Checked { says: "It waits for O3.".into(), ok: false }], ..card() };
@@ -395,10 +420,11 @@ mod by_hand {
         let press = |words: &str| button(&root, words).unwrap_or_else(|| panic!("no button {words}: {:?}", texts(&root))).emit_clicked();
         let sent: Rc<RefCell<Vec<Chosen>>> = Rc::default();
         let looked = Rc::new(Cell::new(0));
-        let show = |card: Handoff, kept: Option<String>| {
+        let show_kept = |card: Handoff, kept: Option<String>, stale: bool| {
             let (into, again) = (sent.clone(), looked.clone());
-            HandoffCard::show(&sheet, card, kept, move |chosen| into.borrow_mut().push(chosen), move || again.set(again.get() + 1))
+            HandoffCard::show(&sheet, card, kept, stale, move |chosen| into.borrow_mut().push(chosen), move || again.set(again.get() + 1))
         };
+        let show = |card: Handoff, kept: Option<String>| show_kept(card, kept, false);
         let mut card = tests::card();
         card.objective.title = "Draw the timeline".into();
         card.brief = "Objective O5: Draw the timeline\nOne bar per flow, from its first packet to its last.\n\nIt is done when:\n- a sample capture shows every flow\n- the tests pass\n\nBefore it: O3 and O4 (done).".into();
@@ -423,7 +449,16 @@ mod by_hand {
         let kept = shown.edited();
         assert!(kept.as_deref().is_some_and(|text| text.ends_with("Mind the time zones.")));
         // A running one that waits: no place, no branch; a line that may not be empty is sent to only when said.
+        // The objective's brief changed too: the owner's text stays, and the new one is a click away.
+        let changed = Handoff { brief: format!("{}\nAnd the DNS names.", card.brief), ..card.clone() };
+        let shown = show_kept(changed.clone(), kept.clone(), true);
+        assert_eq!(text_of(&shown.buffer), kept.clone().unwrap());
+        picture("handoff-stale-1000", 1000);
+        press("Use the new brief");
+        assert_eq!(text_of(&shown.buffer), changed.brief);
+        assert!(button(&root, "Use the new brief").is_none());
         let shown = show(card.clone(), kept.clone());
+        assert!(button(&root, "Use the new brief").is_none(), "the same brief: nothing to say");
         assert_eq!(texts(&root).iter().filter(|text| text.ends_with("Mind the time zones.")).count(), 0, "a text view is no label");
         assert_eq!(text_of(&shown.buffer), kept.unwrap());
         press("Claude Code 4");

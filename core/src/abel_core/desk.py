@@ -205,7 +205,7 @@ class Desk:
         """What ``desk`` says of a plan: its stamp moves with a proposal being written, too."""
         moves = self.drafts.moves(project)
         stamp, done, of = stamps.get(project, (0, 0, 0))
-        return {"stamp": stamp + moves, "done": done, "of": of} if project in stamps or moves else None
+        return {"stamp": stamp + moves, "done": done, "of": of} if project in stamps or self.drafts.of(project) is not None else None
 
     def plan_draft(self, project: int, goal: str, notes: str) -> dict[str, Any]:
         """The local brain proposes; nothing is kept until ``plan_accept``."""

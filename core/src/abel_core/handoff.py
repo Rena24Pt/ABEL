@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from abel_core.agents import MAX_FIRST
 from abel_core.compose import checked
 from abel_core.desk_store import DeskError, Terminal
 from abel_core.objectives import STARTING, Objective, Plan, is_leaf, waits_for
@@ -124,6 +125,8 @@ def hand(desk: Desk, project: int, key: str, revision: int, text: str, agent: st
          sure: bool = False) -> dict[str, Any]:  # fmt: skip
     """The owner's yes."""
     text = checked(text)
+    if not terminal and len(text.encode()) > MAX_FIRST:
+        raise DeskError("bad_text", f"A new agent is started with at most {MAX_FIRST:,} bytes, and this brief has {len(text.encode()):,}: shorten it, or hand it to a running agent.")
     if place not in ("worktree", "folder"):
         raise DeskError("bad_message", "A new agent works in a branch of its own or in the project's folder.")
     with desk._lock:

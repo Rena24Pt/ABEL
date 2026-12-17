@@ -1,3 +1,4 @@
+from dataclasses import replace
 import sqlite3
 
 import pytest
@@ -226,3 +227,13 @@ def test_a_file_of_an_older_version_gets_the_tables(tmp_path):
     assert [p.name for p in store.projects()] == ["old"]
     plans = Objectives(store)
     assert plans.accept(1, 0, "g", [one("O1")]).objectives[0].key == "O1"
+
+
+def test_an_added_one_comes_last_after_a_drop(plans, project):
+    plan = plans.accept(project, 0, "g", [one("O1"), one("O2"), one("O3")])
+    plan = plans.drop(project, plan.revision, "O2")
+    places = lambda: plans.store._do(lambda db: dict(db.execute("SELECT key, place FROM objectives WHERE project = ?", (project,)).fetchall()))  # noqa: E731
+    plan = plans.save(project, plan.revision, one(""))
+    assert len(set(places().values())) == 3, places()
+    plan = plans.save(project, plan.revision, replace(by_key(plan, "O3"), title="Changed"))
+    assert [o.key for o in plan.objectives] == ["O1", "O3", "O4"] and places()["O3"] == 2, "an edit keeps its place"

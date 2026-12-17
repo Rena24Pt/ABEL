@@ -951,3 +951,5 @@ Protocol 20 ([plan](plans/2026-12-16-agents.md)). Built with a stand-in program;
   debug build. While nothing changes no desk is sent, so nothing is drawn.
 - **Tried without a window on the owner's screen:** the tab and the card are worked by their own buttons on Broadway (`plan_view::by_hand`, `handoff_card::by_hand`), with pictures through
   cairo; the whole way with an agent is a core test with the stand-in. Neither the whole window around them nor a real agent was tried.
+- **Files lists the owner's own terminals too, one for each folder, with what is not committed there** (the owner, 2026-12-17: an agent typed into a shell showed "No agent in this project").
+  ABEL does not know when such an agent began, so its changes and the owner's are shown together, from the last commit.

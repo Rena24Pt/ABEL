@@ -1009,7 +1009,8 @@ impl AppWindow {
 
     /// The card for handing an objective over. One for the same objective takes the place of the last, and keeps its edited brief.
     fn show_handoff(&self, card: crate::plan::Handoff) {
-        let kept = self.handing().filter(|old| old.of() == (card.project, card.key.as_str())).and_then(|old| old.edited());
+        let old = self.handing().filter(|old| old.of() == (card.project, card.key.as_str()));
+        let (kept, stale) = (old.as_ref().and_then(|old| old.edited()), old.is_some_and(|old| old.brief() != card.brief));
         let (project, key, revision) = (card.project, card.key.clone(), card.revision);
         let (link, again) = (self.link.clone(), self.link.clone());
         let asked = key.clone();
@@ -1017,7 +1018,7 @@ impl AppWindow {
             link.ask(&Ask::HandoffStart { project, key: key.clone(), revision, text: chosen.text, agent: chosen.agent, own_branch: chosen.own_branch, start: chosen.start,
                                           terminal: chosen.terminal, sure: chosen.sure }) // fmt: skip
         };
-        let shown = HandoffCard::show(&self.sheet, card, kept, send, move || again.ask(&Ask::HandoffCard { project, key: asked.clone() }));
+        let shown = HandoffCard::show(&self.sheet, card, kept, stale, send, move || again.ask(&Ask::HandoffCard { project, key: asked.clone() }));
         self.handing.replace(Some(shown));
         self.starts.take();
     }

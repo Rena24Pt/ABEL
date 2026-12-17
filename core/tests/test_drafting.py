@@ -193,3 +193,13 @@ def refused(code, work, *args):
     with pytest.raises(DeskError) as e:
         work(*args)
     assert e.value.code == code
+
+
+def test_a_discarded_proposal_leaves_no_plan_behind(desk, lab):
+    """Forgetting the project then does not say that a plan goes too."""
+    desk.brain.answers = [proposal(one("a"))]
+    desk.plan_draft(lab, "See who talked", "")
+    ready(desk, lab)
+    assert desk.view()["projects"][0]["plan"] is not None
+    desk.plan_draft_stop(lab)
+    assert desk.view()["projects"][0]["plan"] is None

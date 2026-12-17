@@ -317,3 +317,10 @@ def test_a_late_start_is_logged(desk, lab, two, audit, monkeypatch):  # noqa: F8
     refused("no_tmux", go, desk, lab)
     logged = [e for e in events(audit) if e["event"] == "handoff"]
     assert [e["terminal"] for e in logged] == [desk.plans.get(lab).objectives[0].terminal]
+
+
+def test_a_brief_too_long_to_start_with_says_so_and_stays_free(desk, lab, two, home):  # noqa: F811
+    brief = "é" * 6500  # under 8,000 characters, over 12,000 bytes
+    why = refused("bad_text", go, desk, lab, text=brief)
+    assert "running agent" in why and "Start the agent" not in why
+    assert desk.plans.get(lab).objectives[0].status == "pending"
