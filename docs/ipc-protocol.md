@@ -606,6 +606,9 @@ that carries `project`. Only the owner's clicks come this way; no model can writ
 | `objective_save` | `project`, `revision`, `objective`: `{key, title, goal, done_when, needs, parent, kind, agent}` | `key` empty: a new one. Its status and who is on it stay as they were |
 | `objective_drop` | `project`, `revision`, `key` | refused while it is in progress or has parts; it is taken out of every `needs` |
 | `objective_status` | `project`, `key`, `status`, `note` | a step of the design's table; `blocked` and `cancelled` need a `note`. `in-progress` from here means the owner does it, with no terminal on it |
+| `plan_draft` | `project`, `goal`, `notes` | the brain on this machine proposes a plan; one at a time in the whole desk. Refused with `exists` when the project has objectives, `not_ready` when that brain is not the one in use or rests |
+| `plan_draft_stop` | `project` | stops a proposal, or throws one away |
+| `plan_accept` | `project`, `revision` | the proposal becomes the plan, its ids given then |
 
 ```json
 {"type": "oplan", "project": 1, "goal": "See who talked to whom", "revision": 6, "stamp": 11,
@@ -618,6 +621,10 @@ that carries `project`. Only the owner's clicks come this way; no model can writ
 `revision` goes up with every change of content, and an edit names the revision it was made on: an older one is
 refused with `old_plan`. `stamp` goes up with statuses too. `kind` is `build`, `fix`, `review`, `research` or `write`;
 `status` is `pending`, `in-progress`, `done`, `blocked` or `cancelled`; the status of one with parts is worked out from them.
+`draft`: null, or `{"goal", "working": true, "titles": [...], "objectives": [], "problem": ""}` while it is written;
+then `working` is false and `objectives` is as in the plan, or empty with `problem` saying why. Nothing of a proposal is
+kept until `plan_accept`, and the stamp also moves with it. The brain gets the goal, the notes, the names at the top of
+the folder and the first 8 KB of its README, each through the owner's rules for folders, and one tool that only proposes.
 `waits`: what it needs that is not done. `changed`: edited since it was handed over. `there`: its terminal is still on the list.
 At most 40 objectives, on two levels. Codes: `bad_plan` (its message names the objective), `old_plan`, `bad_status`.
 

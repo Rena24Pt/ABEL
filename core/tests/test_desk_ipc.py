@@ -378,6 +378,9 @@ def test_an_edit_goes_over_the_line(up, tmp_path):
     assert line.ask(type="plan_goal", project=project, revision=2, goal="See who talked")["goal"] == "See who talked"
     assert line.ask(type="plan_clear", project=project, revision=3)["revision"] == 4
     assert line.ask(type="desk_get")["projects"][0]["plan"] is None
+    assert line.ask(type="plan_draft_stop", project=project)["draft"] is None
+    assert line.ask(type="plan_accept", project=project, revision=4)["code"] == "not_ready"
+    assert (gone := line.ask(type="plan_get", project=9))["code"] == "not_found" and gone["project"] == 9
 
 
 @pytest.mark.parametrize("message", [
@@ -387,6 +390,8 @@ def test_an_edit_goes_over_the_line(up, tmp_path):
     {"type": "objective_save", "project": 1, "revision": 0, "objective": {"key": "", "title": "t", "goal": "g", "done_when": ["c"], "needs": [], "parent": "", "kind": "dance", "agent": ""}},
     {"type": "objective_save", "project": 1, "revision": 0, "objective": {"key": "O1;x", "title": "t", "goal": "g", "done_when": ["c"], "needs": [], "parent": "", "kind": "build", "agent": ""}},
     {"type": "objective_drop", "project": 1, "revision": "0", "key": "O1"},
+    {"type": "plan_draft", "project": 1, "goal": "g"},
+    {"type": "plan_accept", "project": 1},
 ])  # fmt: skip
 def test_what_is_not_a_plan_message_is_refused(up, tmp_path, message):
     _, _, _, line = up()

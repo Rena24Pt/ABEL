@@ -219,6 +219,8 @@ class Objectives:
         """Read, check and write in one transaction. ``change(db, plan)`` writes the rows; the plan's row follows."""
 
         def work(db: sqlite3.Connection) -> Plan:
+            if db.execute("SELECT 1 FROM projects WHERE id = ?", (project,)).fetchone() is None:
+                raise DeskError("not_found", "There is no such project.")
             plan = self._read(db, project)
             if revision is not None and revision != plan.revision:
                 raise DeskError("old_plan", _OLD)

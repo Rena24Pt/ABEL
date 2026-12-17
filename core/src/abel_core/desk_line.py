@@ -170,6 +170,24 @@ class ObjectiveStatus(_Strict):
     note: str = Field(default="", max_length=1000)
 
 
+class PlanDraft(_Strict):
+    type: Literal["plan_draft"]
+    project: int
+    goal: str = Field(max_length=4000)
+    notes: str = Field(max_length=16000)
+
+
+class PlanDraftStop(_Strict):
+    type: Literal["plan_draft_stop"]
+    project: int
+
+
+class PlanAccept(_Strict):
+    type: Literal["plan_accept"]
+    project: int
+    revision: int
+
+
 class StreamOpen(_Strict):
     type: Literal["terminal_stream"]
     terminal: str = _TERMINAL
@@ -184,7 +202,7 @@ _KINDS: dict[str, type[_Strict]] = {
     "compose_send": ComposeSend, "compose_improve": ComposeImprove, "compose_stop": ComposeStop,
     "terminal_stream": StreamOpen, "windows_get": WindowsGet, "window_go": WindowGo, "window_here": WindowGo,
     "plan_get": PlanGet, "plan_goal": PlanGoal, "plan_clear": PlanClear, "objective_save": ObjectiveSave, "objective_drop": ObjectiveDrop,
-    "objective_status": ObjectiveStatus,
+    "objective_status": ObjectiveStatus, "plan_draft": PlanDraft, "plan_draft_stop": PlanDraftStop, "plan_accept": PlanAccept,
 }  # fmt: skip
 
 
@@ -271,7 +289,7 @@ class DeskLine:
             if isinstance(asked, ComposeStop):
                 self.desk.improver.stop()
                 return
-            if isinstance(asked, PlanGet | PlanGoal | PlanClear | ObjectiveSave | ObjectiveDrop | ObjectiveStatus):
+            if isinstance(asked, PlanGet | PlanGoal | PlanClear | ObjectiveSave | ObjectiveDrop | ObjectiveStatus | PlanDraft | PlanDraftStop | PlanAccept):
                 self._send(self._plan(asked))
                 return
             if isinstance(asked, DeskWatch):
@@ -320,6 +338,12 @@ class DeskLine:
             return desk.objective_drop(asked.project, asked.revision, asked.key)
         if isinstance(asked, ObjectiveStatus):
             return desk.objective_status(asked.project, asked.key, asked.status, asked.note)
+        if isinstance(asked, PlanDraft):
+            return desk.plan_draft(asked.project, asked.goal, asked.notes)
+        if isinstance(asked, PlanDraftStop):
+            return desk.plan_draft_stop(asked.project)
+        if isinstance(asked, PlanAccept):
+            return desk.plan_accept(asked.project, asked.revision)
         return desk.plan_view(asked.project)
 
     def _watching(self, on: bool) -> None:

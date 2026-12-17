@@ -23,6 +23,7 @@ from abel_core.agents import AgentKind, States
 from abel_core.audit import AuditLog
 from abel_core.compose import Improver, checked, is_typing
 from abel_core.desk_store import MAX_AGENTS, DeskError, DeskStore, Project, Terminal
+from abel_core.drafting import Drafts
 from abel_core.objectives import Objective, Objectives, Plan, is_leaf, waits_for
 from abel_core.permissions import SHELLS, shells
 from abel_core.sessions import Sessions
@@ -80,6 +81,7 @@ class Desk:
         self._kinds = kinds or (lambda: agents.load(agents.default_path(Path.home())))
         self.host: Callable[[], Any] = lambda: None  # ABEL's agent as it is now, with the owner's rules for folders (set by the server)
         self.improver = Improver(lambda: self.host(), audit.log)
+        self.drafts = Drafts(lambda: self.host(), audit.log, lambda: self.changed())
         self.states = States()
         self._notices = Sessions()  # only for what is worth a word, and in which words
         self.watchers: set[threading.Event] = set()  # set when an agent's state changes: the next look is now
@@ -160,7 +162,7 @@ class Desk:
         return {
             "type": "desk", "away": panes is None,
             "projects": [{"id": project.id, "name": project.name, "folder": project.folder, "there": os.path.isdir(project.folder),
-                          "plan": dict(zip(("stamp", "done", "of"), stamps[project.id], strict=True)) if project.id in stamps else None,
+                          "plan": self._plan_line(project.id, stamps),
                           "terminals": [told(row) for row in rows if row.project == project.id]} for project in projects],
             "found": [{"id": pane.name, "program": pane.program} for pane in seen.values() if pane.name not in known],
         }  # fmt: skip
@@ -188,17 +190,38 @@ class Desk:
     def plan_view(self, project: int, plan: Plan | None = None) -> dict[str, Any]:
         """The plan as the window shows it: with each objective, whether it is a leaf, what it waits for, whether it
         changed since it was handed over, and whether the terminal on it is still there."""
+        self._project(project)
         plan = plan or self.plans.get(project)
         open_rows = {row.name for row in self.store.terminals(project) if row.ended is None}
+        draft = self.drafts.of(project)
+        if draft is not None:
+            shown = Plan(project, draft["goal"], 0, tuple(draft["objectives"]), 0)
+            draft["objectives"] = [_told(shown, o, open_rows) for o in shown.objectives]
+        return {"type": "oplan", "project": project, "goal": plan.goal, "revision": plan.revision, "stamp": plan.stamp + self.drafts.moves(project),
+                "objectives": [_told(plan, o, open_rows) for o in plan.objectives], "draft": draft}  # fmt: skip
 
-        def told(o: Objective) -> dict[str, Any]:
-            return {"key": o.key, "title": o.title, "goal": o.goal, "done_when": list(o.done_when), "needs": list(o.needs), "parent": o.parent,
-                    "kind": o.kind, "agent": o.agent, "status": o.status, "note": o.note, "terminal": o.terminal, "branch": o.branch,
-                    "leaf": is_leaf(plan, o.key), "waits": [w.key for w in waits_for(plan, o.key)], "changed": o.handed > 0 and o.changed > o.handed,
-                    "there": bool(o.terminal) and o.terminal in open_rows}  # fmt: skip
+    def _plan_line(self, project: int, stamps: dict[int, tuple[int, int, int]]) -> dict[str, int] | None:
+        """What ``desk`` says of a plan: its stamp moves with a proposal being written, too."""
+        moves = self.drafts.moves(project)
+        stamp, done, of = stamps.get(project, (0, 0, 0))
+        return {"stamp": stamp + moves, "done": done, "of": of} if project in stamps or moves else None
 
-        return {"type": "oplan", "project": project, "goal": plan.goal, "revision": plan.revision, "stamp": plan.stamp,
-                "objectives": [told(o) for o in plan.objectives], "draft": None}  # fmt: skip
+    def plan_draft(self, project: int, goal: str, notes: str) -> dict[str, Any]:
+        """The local brain proposes; nothing is kept until ``plan_accept``."""
+        if self.plans.get(project).objectives:
+            raise DeskError("exists", "This project has a plan already. Throw it away first, or add to it.")
+        self.drafts.ask(self._project(project), goal, notes)
+        return self.plan_view(project)
+
+    def plan_draft_stop(self, project: int) -> dict[str, Any]:
+        self.drafts.stop(project)
+        return self.plan_view(project)
+
+    def plan_accept(self, project: int, revision: int) -> dict[str, Any]:
+        goal, objectives = self.drafts.take(project)
+        plan = self.plans.accept(project, revision, goal, objectives)
+        self.drafts.stop(project)
+        return self._planned(project, "accept", plan)
 
     def _planned(self, project: int, what: str, plan: Plan) -> dict[str, Any]:
         """Logged without a word of it, and the watchers told."""
@@ -584,3 +607,11 @@ class Desk:
             streams = list(self._streams)
         for stream in streams:
             stream.close()
+
+
+def _told(plan: Plan, o: Objective, open_rows: set[str]) -> dict[str, Any]:
+    """One objective as the window shows it."""
+    return {"key": o.key, "title": o.title, "goal": o.goal, "done_when": list(o.done_when), "needs": list(o.needs), "parent": o.parent,
+            "kind": o.kind, "agent": o.agent, "status": o.status, "note": o.note, "terminal": o.terminal, "branch": o.branch,
+            "leaf": is_leaf(plan, o.key), "waits": [w.key for w in waits_for(plan, o.key)], "changed": o.handed > 0 and o.changed > o.handed,
+            "there": bool(o.terminal) and o.terminal in open_rows}  # fmt: skip
