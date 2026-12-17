@@ -1421,11 +1421,14 @@ pub struct MiniDot {
     pub state: String,
 }
 
-/// The plan's points for the small map: the units in the rings of the knowledge map (clockwise
-/// from the top, the first innermost), each unit's own steps round it.
+/// The plan's points for the small map: the units on the arm of the knowledge map, seen from above
+/// (the first at the rim, the last near the middle), each unit's own steps round it.
 pub fn mini_dots(course: &Course) -> Vec<MiniDot> {
-    let keys: Vec<&str> = course.units.iter().map(|unit| unit.key.as_str()).collect();
-    let spots = crate::map::rings(&keys, &std::collections::HashMap::new(), 1.0, 1.0);
+    let stars = crate::galaxy::arm(course.units.len());
+    // So large that the nearest two units are 1 apart, whatever the number of them.
+    let apart = |a: usize, b: usize| (stars[a].place.0 - stars[b].place.0).hypot(stars[a].place.2 - stars[b].place.2);
+    let least = (0..stars.len()).flat_map(|a| (a + 1..stars.len()).map(move |b| (a, b))).map(|(a, b)| apart(a, b)).fold(f64::MAX, f64::min);
+    let spots = stars.iter().map(|star| (star.place.0 / least, star.place.2 / least));
     let mut dots = Vec::new();
     for (unit, spot) in course.units.iter().zip(spots) {
         dots.push(MiniDot { x: spot.0, y: spot.1, radius: 0.17, key: unit.key.clone(), title: unit.title.clone(), state: unit.state.clone() });

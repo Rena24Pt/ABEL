@@ -14,6 +14,6 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 
 [profile.release]
-opt-level = "s"     # small code: the work is done by GTK, not by hot loops of ours
+opt-level = 2         # the knowledge map is drawn by hand, pixel by pixel: "s" makes that twice as slow
 lto = "thin"
 strip = true

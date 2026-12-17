@@ -1,13 +1,14 @@
-//! The knowledge map: every course's steps and the records kept about them as points, grouped by
-//! unit, with arrows from what comes first to what builds on it.
+//! The knowledge map: every course's steps and the records kept about them as points, each course a
+//! galaxy whose steps stand on one arm, from what comes first in to what builds on it.
 //!
-//! This file is the map's rules and has no window in it: what the core sends, the points and links
-//! made from it, where they settle (a force layout stepped a frame at a time until it is still), and
-//! the view onto it. The drawing is in `map_view.rs`.
+//! This file is the map's rules and has no window in it: what the core sends, and the points and links
+//! made from it. Where they stand is in `galaxy.rs`, the drawing in `map_view.rs`.
 
 use std::collections::HashMap;
 
 use serde::Deserialize;
+
+use crate::galaxy::{self, P3};
 
 // --- what the core sends ---------------------------------------------------------------------------------------
 
@@ -83,6 +84,13 @@ pub struct Record {
     pub members: Vec<u64>,
 }
 
+impl Record {
+    /// A point of its own on the map (a chain is a line through others).
+    fn is_point(&self) -> bool {
+        self.kind == "proposition" || self.kind == "confusion"
+    }
+}
+
 // --- the points and the links ------------------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,7 +104,7 @@ pub enum Kind {
 }
 
 /// How a point looks, on top of its group's colour.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Look {
     Bright,
     Dim,
@@ -118,7 +126,7 @@ pub enum Link {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Node {
-    /// Stable between starts: where its place is remembered under.
+    /// Its lasting name: the points are made anew with every answer of the core.
     pub id: String,
     pub kind: Kind,
     pub look: Look,
@@ -133,24 +141,11 @@ pub struct Node {
     pub state: String,
     pub day: String,
     pub places: Vec<Place>,
-    /// A step that is taught through steps of its own: drawn larger, the middle of its group.
-    pub unit: bool,
-    /// Where it is pulled to: its unit's place, or (in a plan without units) its own place in the rows.
-    pub home: (f64, f64),
-    pub x: f64,
-    pub y: f64,
-    pub vx: f64,
-    pub vy: f64,
-}
-
-impl Node {
-    pub fn radius(&self) -> f64 {
-        match (self.kind, self.unit) {
-            (Kind::Step, true) => 7.5,
-            (Kind::Step, false) => 5.2,
-            _ => 2.6,
-        }
-    }
+    /// A step of the plan itself, not of one of its units: it stands on the arm.
+    pub star: bool,
+    /// Where it is in its course's galaxy, and how far along the arm (what goes round a star: as far as that).
+    pub place: P3,
+    pub along: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -167,10 +162,6 @@ pub struct Edge {
 pub struct Group {
     pub course: usize,
     pub name: String,
-    pub hue: f64,
-    /// Where its points are pulled to.
-    pub x: f64,
-    pub y: f64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -189,14 +180,7 @@ pub struct Graph {
     pub edges: Vec<Edge>,
     pub groups: Vec<Group>,
     pub chains: Vec<Chain>,
-    /// How much the layout still moves: 1 at the start, cooling to nothing.
-    pub heat: f64,
 }
-
-pub type Places = HashMap<String, (f64, f64)>;
-
-/// Under this the layout counts as still, and nothing is worked out any more.
-pub const STILL: f64 = 0.02;
 
 /// Levels of a plan: a step with nothing under it is in the first, and every other one is a level
 /// after the last step it builds on, so that every arrow points onwards. Within a row the steps
@@ -254,41 +238,6 @@ pub fn rows(keys: &[&str], needs: &HashMap<&str, Vec<&str>>) -> Vec<(usize, f64)
     (0..keys.len()).map(|n| (row[n], place[n])).collect()
 }
 
-/// Where each step of a plan stands: in rings, read clockwise from the top and from the inside
-/// out. The steps go in the order of their levels (see `rows`: what nothing else is needed for
-/// comes first), so a plan that is one line of steps is a circle, and a larger one is a few rings
-/// with its basics innermost. A ring is `gap` beyond the one before, and holds as many steps as can
-/// stand `apart` on it. The topmost place is at y = 0, the middle of the rings at x = 0.
-pub fn rings(keys: &[&str], needs: &HashMap<&str, Vec<&str>>, gap: f64, apart: f64) -> Vec<(f64, f64)> {
-    use std::f64::consts::{FRAC_PI_2, TAU};
-    let found = rows(keys, needs);
-    let mut order: Vec<usize> = (0..keys.len()).collect();
-    order.sort_by(|&a, &b| found[a].0.cmp(&found[b].0).then(found[a].1.partial_cmp(&found[b].1).unwrap_or(std::cmp::Ordering::Equal)).then(a.cmp(&b)));
-    let mut spot = vec![(0.0, 0.0); keys.len()];
-    const ONE_RING: usize = 14; // up to here a plan is one circle, as wide as it needs
-    let (mut done, mut ring) = (0, 0);
-    while done < order.len() {
-        let left = order.len() - done;
-        let mut round = apart * 1.3 + ring as f64 * gap;
-        let mut here = left.min(((TAU * round / apart).floor() as usize).max(1));
-        if ring == 0 && left <= ONE_RING {
-            here = left;
-            round = if here == 1 { 0.0 } else { (here as f64 * apart * 1.1 / TAU).max(apart * 0.6) };
-        }
-        for slot in 0..here {
-            let turn = slot as f64 / here as f64 * TAU - FRAC_PI_2;
-            spot[order[done + slot]] = (round * turn.cos(), round * turn.sin());
-        }
-        done += here;
-        ring += 1;
-    }
-    let top = spot.iter().map(|one| one.1).fold(f64::MAX, f64::min);
-    if top != f64::MAX {
-        spot.iter_mut().for_each(|one| one.1 -= top);
-    }
-    spot
-}
-
 fn look_of_step(state: &str) -> Look {
     match state {
         "checked" | "known" | "assumed" => Look::Bright,
@@ -298,71 +247,49 @@ fn look_of_step(state: &str) -> Look {
     }
 }
 
-/// A number between 0 and 1 from a whole number: the same every time, so a map starts the same way.
-fn scatter(seed: u64) -> f64 {
-    let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add(0xD1B5_4A32_D192_ED03);
-    x ^= x >> 31;
-    x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    x ^= x >> 29;
-    (x % 10_000) as f64 / 10_000.0
-}
-
 impl Graph {
-    /// The map of these courses. A point whose place is remembered starts there; the others start
-    /// near their group, and the layout is warm only when some had no place.
-    pub fn build(courses: &[Course], remembered: &Places) -> Graph {
+    /// The map of these courses.
+    pub fn build(courses: &[Course]) -> Graph {
         let mut graph = Graph::default();
-        // Each course's plan in rows, the basics on top; the courses stand side by side.
-        struct Laid<'a> {
-            grouped: bool,
-            tops: Vec<&'a Step>,
-            spot: Vec<(f64, f64)>,
-            wide: f64,
-            high: f64,
-        }
-        let laid: Vec<Laid> = courses.iter().map(|course| {
-            let tops: Vec<&Step> = course.steps.iter().filter(|step| step.parent.is_empty()).collect();
-            let grouped = course.units || course.steps.iter().any(|step| !step.parent.is_empty());
-            let keys: Vec<&str> = tops.iter().map(|step| step.key.as_str()).collect();
-            let needs: HashMap<&str, Vec<&str>> = tops.iter().map(|step| (step.key.as_str(), step.needs.iter().map(String::as_str).collect())).collect();
-            // A unit needs room for its own steps and records; a plain step only for its records.
-            let (across, down) = if grouped { (230.0, 210.0) } else { (90.0, 95.0) };
-            let spot = rings(&keys, &needs, down, across);
-            let wide = spot.iter().map(|s| s.0.abs()).fold(0.0, f64::max) * 2.0 + across;
-            let top = spot.iter().map(|s| s.1).fold(f64::MAX, f64::min).min(0.0);
-            let high = spot.iter().map(|s| s.1).fold(0.0, f64::max) - top + down;
-            Laid { grouped, tops, spot, wide: wide.max(360.0), high: high.max(300.0) }
-        }).collect();
-        let mut left = 0.0; // from a fixed edge: a new course comes after the others and moves none of them
         for (at, course) in courses.iter().enumerate() {
             graph.courses.push((course.id, course.title.clone()));
-            let one = &laid[at];
-            let (cx, cy) = (left + one.wide / 2.0, -one.high / 2.0);
-            left += one.wide + 260.0;
-            let (tops, grouped) = (&one.tops, one.grouped);
+            let tops: Vec<&Step> = course.steps.iter().filter(|step| step.parent.is_empty()).collect();
+            let grouped = course.units || course.steps.iter().any(|step| !step.parent.is_empty());
+            // Along the arm by level: what nothing else is needed for comes first, at the rim.
+            let keys: Vec<&str> = tops.iter().map(|step| step.key.as_str()).collect();
+            let needs: HashMap<&str, Vec<&str>> = tops.iter().map(|step| (step.key.as_str(), step.needs.iter().map(String::as_str).collect())).collect();
+            let found = rows(&keys, &needs);
+            let mut order: Vec<usize> = (0..tops.len()).collect();
+            order.sort_by(|&a, &b| found[a].0.cmp(&found[b].0).then(found[a].1.total_cmp(&found[b].1)).then(a.cmp(&b)));
+            let star_of: HashMap<&str, galaxy::Star> = order.iter().zip(galaxy::arm(tops.len())).map(|(&n, star)| (keys[n], star)).collect();
+            let kept = |step: &str| course.records.iter().filter(|record| record.step == step && record.is_point()).count();
             let mut group_of: HashMap<&str, usize> = HashMap::new();
-            let mut home_of: HashMap<&str, (f64, f64)> = HashMap::new();
-            for (n, top) in tops.iter().enumerate() {
-                let home = (cx + one.spot[n].0, cy + one.spot[n].1);
-                home_of.insert(top.key.as_str(), home);
-                if grouped {
-                    group_of.insert(top.key.as_str(), graph.groups.len());
-                    graph.groups.push(Group { course: at, name: top.title.clone(), hue: (at as f64 * 97.0 + n as f64 * 137.5) % 360.0, x: home.0, y: home.1 });
-                }
+            for top in tops.iter().filter(|_| grouped) {
+                group_of.insert(top.key.as_str(), graph.groups.len());
+                graph.groups.push(Group { course: at, name: top.title.clone() });
             }
             let whole = graph.groups.len();
             if !grouped || tops.is_empty() {
-                graph.groups.push(Group { course: at, name: course.title.clone(), hue: (at as f64 * 97.0 + 30.0) % 360.0, x: cx, y: cy + one.high / 2.0 });
+                graph.groups.push(Group { course: at, name: course.title.clone() });
             }
             let mut step_at: HashMap<&str, usize> = HashMap::new();
+            let mut round: HashMap<&str, usize> = HashMap::new(); // how many of a unit's own steps have a place already
             for step in &course.steps {
                 let top = if step.parent.is_empty() { step.key.as_str() } else { step.parent.as_str() };
                 let group = group_of.get(top).copied().unwrap_or(whole.min(graph.groups.len() - 1));
+                let star = star_of.get(top).copied().unwrap_or(galaxy::Star { place: (0.0, 0.0, 0.0), along: 1.0 });
+                let place = if step.parent.is_empty() {
+                    star.place
+                } else {
+                    let nth = round.entry(top).or_default();
+                    *nth += 1;
+                    galaxy::orbit(star.place, galaxy::planets_from(kept(top)), 0.0115, *nth - 1, course.steps.iter().filter(|one| one.parent == step.parent).count())
+                };
                 step_at.insert(step.key.as_str(), graph.nodes.len());
                 graph.nodes.push(Node {
                     id: format!("{}:s:{}", course.id, step.key), kind: Kind::Step, look: look_of_step(&step.state), course: at, group, step: None,
                     label: step.title.clone(), key: step.key.clone(), record: 0, state: step.state.clone(), day: step.stamp.clone(), places: step.places.clone(),
-                    unit: grouped && step.parent.is_empty(), home: home_of.get(top).copied().unwrap_or((graph.groups[group].x, graph.groups[group].y)), x: 0.0, y: 0.0, vx: 0.0, vy: 0.0,
+                    star: step.parent.is_empty(), place, along: star.along,
                 });
             }
             for step in &course.steps {
@@ -372,24 +299,23 @@ impl Graph {
                         graph.edges.push(Edge { from, to, link: Link::Needs });
                     }
                 }
-                // A unit is the base of its own steps' group: its first step hangs on it.
-                if !step.parent.is_empty() && step.needs.iter().all(|need| !step_at.contains_key(need.as_str()) || course.steps.iter().any(|s| &s.key == need && s.parent != step.parent)) {
-                    if let Some(&unit) = step_at.get(step.parent.as_str()) {
-                        graph.edges.push(Edge { from: unit, to, link: Link::Record });
-                    }
-                }
             }
+            let mut moons: HashMap<usize, usize> = HashMap::new();
             let mut record_at: HashMap<u64, usize> = HashMap::new();
-            for record in course.records.iter().filter(|record| record.kind == "proposition" || record.kind == "confusion") {
+            for record in course.records.iter().filter(|record| record.is_point()) {
                 let Some(&step) = step_at.get(record.step.as_str()) else { continue };
                 let confusion = record.kind == "confusion";
+                let nth = moons.entry(step).or_default();
+                *nth += 1;
+                let (base, gap) = if graph.nodes[step].star { (galaxy::MOONS, 0.007) } else { (0.010, 0.003) };
+                let place = galaxy::orbit(graph.nodes[step].place, base, gap, *nth - 1, kept(&record.step));
                 record_at.insert(record.id, graph.nodes.len());
                 graph.edges.push(Edge { from: graph.nodes.len(), to: step, link: Link::Record });
                 graph.nodes.push(Node {
                     id: format!("{}:r:{}", course.id, record.id), kind: if confusion { Kind::Confusion } else { Kind::Statement },
                     look: if confusion && !record.repaired { Look::Repair } else { Look::Bright }, course: at, group: graph.nodes[step].group, step: Some(step),
                     label: record.text.clone(), key: record.step.clone(), record: record.id, state: if confusion && record.repaired { "repaired".to_string() } else { String::new() },
-                    day: record.day.clone(), places: Vec::new(), unit: false, home: graph.nodes[step].home, x: 0.0, y: 0.0, vx: 0.0, vy: 0.0,
+                    day: record.day.clone(), places: Vec::new(), star: false, place, along: graph.nodes[step].along,
                 });
             }
             for record in course.records.iter().filter(|record| record.kind == "chain") {
@@ -403,147 +329,11 @@ impl Graph {
                 graph.chains.push(Chain { name: record.text.clone(), course: at, group: graph.nodes[nodes[0]].group, nodes });
             }
         }
-        let mut new = 0;
-        for at in 0..graph.nodes.len() {
-            if let Some(&(x, y)) = remembered.get(&graph.nodes[at].id) {
-                (graph.nodes[at].x, graph.nodes[at].y) = (x, y);
-                continue;
-            }
-            new += 1;
-            // Beside its step when that has a place, else somewhere in its group.
-            let (near_x, near_y, reach) = match graph.nodes[at].step {
-                Some(step) if remembered.contains_key(&graph.nodes[step].id) => (graph.nodes[step].x, graph.nodes[step].y, 26.0),
-                _ => (graph.nodes[at].home.0, graph.nodes[at].home.1, if graph.nodes[at].kind == Kind::Step && graph.nodes[at].key.contains('.') { 110.0 } else { 60.0 }),
-            };
-            graph.nodes[at].x = near_x + (scatter(at as u64 * 2 + 1) - 0.5) * reach;
-            graph.nodes[at].y = near_y + (scatter(at as u64 * 2 + 2) - 0.5) * reach;
-        }
-        graph.heat = if new == 0 { 0.0 } else if new == graph.nodes.len() { 1.0 } else { 0.35 };
         graph
     }
 
-    pub fn still(&self) -> bool {
-        self.heat <= STILL
-    }
-
-    /// Warm it up again (a point was dragged, a course was chosen).
-    pub fn wake(&mut self, heat: f64) {
-        self.heat = self.heat.max(heat);
-    }
-
-    fn shown(&self, node: &Node, only: Option<usize>) -> bool {
-        only.is_none_or(|course| node.course == course)
-    }
-
-    /// One step of the layout: points push each other apart (only near ones are looked at, through
-    /// a grid), links pull like springs, and each point is pulled towards its group. `held` is the
-    /// point under the pointer's drag: it stays where it was put.
-    pub fn tick(&mut self, only: Option<usize>, held: Option<usize>) {
-        const CELL: f64 = 70.0;
-        let mut grid: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
-        for (at, node) in self.nodes.iter().enumerate() {
-            if self.shown(node, only) {
-                grid.entry(((node.x / CELL).floor() as i32, (node.y / CELL).floor() as i32)).or_default().push(at as u32);
-            }
-        }
-        for at in 0..self.nodes.len() {
-            if !self.shown(&self.nodes[at], only) {
-                continue;
-            }
-            let (x, y, step) = (self.nodes[at].x, self.nodes[at].y, self.nodes[at].kind == Kind::Step);
-            let (gx, gy) = ((x / CELL).floor() as i32, (y / CELL).floor() as i32);
-            let (mut fx, mut fy) = (0.0, 0.0);
-            for dx in -1..=1 {
-                for dy in -1..=1 {
-                    let Some(near) = grid.get(&(gx + dx, gy + dy)) else { continue };
-                    for &other in near {
-                        let other = other as usize;
-                        if other == at {
-                            continue;
-                        }
-                        let (ex, ey) = (x - self.nodes[other].x, y - self.nodes[other].y);
-                        let far = ex * ex + ey * ey + 0.01;
-                        if far > CELL * CELL {
-                            continue;
-                        }
-                        let push = if step && self.nodes[other].kind == Kind::Step { 260.0 } else { 70.0 } / far;
-                        fx += ex * push;
-                        fy += ey * push;
-                    }
-                }
-            }
-            // Towards its own place: this is what keeps the rows in rows, whatever the links pull at.
-            let home = self.nodes[at].home;
-            let pull = if step { 0.03 } else { 0.004 };
-            self.nodes[at].vx += fx + (home.0 - x) * pull;
-            self.nodes[at].vy += fy + (home.1 - y) * pull;
-        }
-        for edge in 0..self.edges.len() {
-            let Edge { from, to, link } = self.edges[edge];
-            if !self.shown(&self.nodes[from], only) || !self.shown(&self.nodes[to], only) {
-                continue;
-            }
-            let (length, strength) = match link {
-                Link::Record => (20.0, 0.09),
-                Link::Chain => (24.0, 0.05),
-                Link::Needs => (58.0, 0.05),
-            };
-            // Two steps that each have a place of their own are held there: the line between them only shows the order.
-            if link == Link::Needs && self.nodes[from].home != self.nodes[to].home {
-                continue;
-            }
-            let (ex, ey) = (self.nodes[to].x - self.nodes[from].x, self.nodes[to].y - self.nodes[from].y);
-            let far = (ex * ex + ey * ey).sqrt() + 0.01;
-            let pull = (far - length) / far * strength;
-            self.nodes[from].vx += ex * pull;
-            self.nodes[from].vy += ey * pull;
-            self.nodes[to].vx -= ex * pull;
-            self.nodes[to].vy -= ey * pull;
-        }
-        for (at, node) in self.nodes.iter_mut().enumerate() {
-            if Some(at) == held {
-                (node.vx, node.vy) = (0.0, 0.0);
-                continue;
-            }
-            node.vx *= 0.62;
-            node.vy *= 0.62;
-            // Never a jump: a point moves a little at a time, however hard it is pushed.
-            let speed = (node.vx * node.vx + node.vy * node.vy).sqrt();
-            let slow = if speed > 40.0 { 40.0 / speed } else { 1.0 };
-            node.x += node.vx * slow * self.heat;
-            node.y += node.vy * slow * self.heat;
-        }
-        self.heat *= 0.985;
-    }
-
-    /// The corners of what is shown (or of these points only): left, top, right, bottom.
-    pub fn bounds(&self, only: Option<usize>, these: Option<&[usize]>) -> Option<(f64, f64, f64, f64)> {
-        let mut found: Option<(f64, f64, f64, f64)> = None;
-        for (at, node) in self.nodes.iter().enumerate() {
-            if !self.shown(node, only) || these.is_some_and(|these| !these.contains(&at)) {
-                continue;
-            }
-            found = Some(match found {
-                None => (node.x, node.y, node.x, node.y),
-                Some((l, t, r, b)) => (l.min(node.x), t.min(node.y), r.max(node.x), b.max(node.y)),
-            });
-        }
-        found
-    }
-
-    /// The point at this place of the map, within `reach`: the nearest one.
-    pub fn at(&self, x: f64, y: f64, reach: f64, only: Option<usize>) -> Option<usize> {
-        let mut best: Option<(usize, f64)> = None;
-        for (at, node) in self.nodes.iter().enumerate() {
-            if !self.shown(node, only) {
-                continue;
-            }
-            let far = (node.x - x).powi(2) + (node.y - y).powi(2);
-            if far <= reach * reach && best.is_none_or(|(_, least)| far < least) {
-                best = Some((at, far));
-            }
-        }
-        best.map(|(at, _)| at)
+    pub fn shown(&self, at: usize, only: Option<usize>) -> bool {
+        self.nodes.get(at).is_some_and(|node| only.is_none_or(|course| node.course == course))
     }
 
     /// The points whose words hold what was typed (case ignored); none for less than two letters.
@@ -552,113 +342,13 @@ impl Graph {
         if typed.chars().count() < 2 {
             return Vec::new();
         }
-        self.nodes.iter().enumerate().filter(|(_, node)| self.shown(node, only) && node.label.to_lowercase().contains(&typed)).map(|(at, _)| at).collect()
-    }
-
-    /// Where each point is: remembered, so that the map opens as it was left.
-    pub fn places(&self) -> Places {
-        self.nodes.iter().map(|node| (node.id.clone(), ((node.x * 10.0).round() / 10.0, (node.y * 10.0).round() / 10.0))).collect()
-    }
-
-    /// The middle of a group's points and how far they reach from it: where its glow goes.
-    pub fn glow(&self, group: usize, only: Option<usize>) -> Option<(f64, f64, f64)> {
-        let mine: Vec<&Node> = self.nodes.iter().filter(|node| node.group == group && self.shown(node, only)).collect();
-        if mine.is_empty() {
-            return None;
-        }
-        let (x, y) = (mine.iter().map(|n| n.x).sum::<f64>() / mine.len() as f64, mine.iter().map(|n| n.y).sum::<f64>() / mine.len() as f64);
-        let reach = mine.iter().map(|n| ((n.x - x).powi(2) + (n.y - y).powi(2)).sqrt()).fold(0.0, f64::max);
-        Some((x, y, reach))
+        self.nodes.iter().enumerate().filter(|(at, node)| self.shown(*at, only) && node.label.to_lowercase().contains(&typed)).map(|(at, _)| at).collect()
     }
 
     /// Whether anything is on record yet: without it the map shows the plan only, dim, and says so.
     pub fn bare(&self) -> bool {
         self.nodes.iter().all(|node| node.kind == Kind::Step && node.look == Look::Dim)
     }
-}
-
-// --- the view onto it ---------------------------------------------------------------------------------------------
-
-/// Which part of the map is on screen: a map place (x, y) is drawn at (x * k + self.x, y * k + self.y).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct View {
-    pub x: f64,
-    pub y: f64,
-    pub k: f64,
-}
-
-pub const ZOOM: (f64, f64) = (0.12, 6.0);
-
-impl Default for View {
-    fn default() -> View {
-        View { x: 0.0, y: 0.0, k: 0.5 }
-    }
-}
-
-impl View {
-    /// The view that shows these corners whole in a window of this size, no closer than `closest`.
-    pub fn fit(bounds: (f64, f64, f64, f64), width: f64, height: f64, closest: f64) -> View {
-        let (l, t, r, b) = bounds;
-        let k = (width / (r - l + 260.0)).min(height / (b - t + 260.0)).clamp(ZOOM.0, closest);
-        View { k, x: width / 2.0 - (l + r) / 2.0 * k, y: height / 2.0 - (t + b) / 2.0 * k }
-    }
-
-    /// Nearer or further, with the place under the pointer staying under it.
-    pub fn zoomed(self, factor: f64, at_x: f64, at_y: f64) -> View {
-        let k = (self.k * factor).clamp(ZOOM.0, ZOOM.1);
-        View { k, x: at_x - (at_x - self.x) * k / self.k, y: at_y - (at_y - self.y) * k / self.k }
-    }
-
-    /// The map place under a place of the window.
-    pub fn place(self, x: f64, y: f64) -> (f64, f64) {
-        ((x - self.x) / self.k, (y - self.y) / self.k)
-    }
-
-    /// A step of the way from here to there (0 = here, 1 = there), easing out.
-    pub fn towards(self, there: View, part: f64) -> View {
-        let ease = 1.0 - (1.0 - part.clamp(0.0, 1.0)).powi(3);
-        View { x: self.x + (there.x - self.x) * ease, y: self.y + (there.y - self.y) * ease, k: self.k + (there.k - self.k) * ease }
-    }
-}
-
-/// Which words are written at this zoom: a group's name always, a step's from the middle on, a
-/// record's only close up. A point under the pointer, chosen, found or lit always has its words.
-pub fn labelled(kind: Kind, zoom: f64) -> bool {
-    match kind {
-        Kind::Step => zoom > 1.15,
-        _ => zoom > 2.6,
-    }
-}
-
-/// A colour of the group's hue as red, green and blue (0 to 1).
-pub fn hsl(hue: f64, saturation: f64, light: f64) -> (f64, f64, f64) {
-    let c = (1.0 - (2.0 * light - 1.0).abs()) * saturation;
-    let h = (hue.rem_euclid(360.0)) / 60.0;
-    let x = c * (1.0 - (h % 2.0 - 1.0).abs());
-    let (r, g, b) = match h as u32 {
-        0 => (c, x, 0.0),
-        1 => (x, c, 0.0),
-        2 => (0.0, c, x),
-        3 => (0.0, x, c),
-        4 => (x, 0.0, c),
-        _ => (c, 0.0, x),
-    };
-    let m = light - c / 2.0;
-    (r + m, g + m, b + m)
-}
-
-/// The two back corners of an arrowhead whose tip is `back` short of the end of the line from
-/// (x1, y1) to (x2, y2): the tip, then the corners. None for a line too short to carry one.
-pub fn arrow(x1: f64, y1: f64, x2: f64, y2: f64, back: f64, size: f64) -> Option<[(f64, f64); 3]> {
-    let (dx, dy) = (x2 - x1, y2 - y1);
-    let far = (dx * dx + dy * dy).sqrt();
-    if far < back + size * 1.5 {
-        return None;
-    }
-    let (ux, uy) = (dx / far, dy / far);
-    let (tx, ty) = (x2 - ux * back, y2 - uy * back);
-    let (bx, by) = (tx - ux * size, ty - uy * size);
-    Some([(tx, ty), (bx - uy * size * 0.5, by + ux * size * 0.5), (bx + uy * size * 0.5, by - ux * size * 0.5)])
 }
 
 #[cfg(test)]
@@ -694,7 +384,7 @@ mod tests {
 
     #[test]
     fn steps_records_and_chains_become_points_and_links_with_a_direction() {
-        let graph = Graph::build(&[course()], &Places::new());
+        let graph = Graph::build(&[course()]);
         let ids: Vec<&str> = graph.nodes.iter().map(|n| n.id.as_str()).collect();
         assert_eq!(ids, ["3:s:keys", "3:s:tickets", "3:s:exchanges", "3:r:1", "3:r:2", "3:r:4"]); // a record of no step is left out
         assert_eq!(graph.nodes.iter().map(|n| n.look).collect::<Vec<_>>(), [Look::Bright, Look::Current, Look::Repair, Look::Bright, Look::Bright, Look::Repair]);
@@ -702,131 +392,62 @@ mod tests {
         assert_eq!(needs, [(0, 1), (1, 2)]); // from the base to what builds on it; a need that is no step is dropped
         let chain: Vec<(usize, usize)> = graph.edges.iter().filter(|e| e.link == Link::Chain).map(|e| (e.from, e.to)).collect();
         assert_eq!((chain, graph.chains.len(), graph.chains[0].nodes.clone()), (vec![(3, 4)], 1, vec![3, 4])); // a chain of one is none
-        assert_eq!((graph.groups.len(), graph.groups[0].name.as_str(), graph.heat), (1, "Kerberos", 1.0)); // no units: the course is the group
+        assert_eq!((graph.groups.len(), graph.groups[0].name.as_str()), (1, "Kerberos")); // no units: the course is the group
         assert!(!graph.bare());
     }
 
     #[test]
     fn a_course_with_units_has_a_group_for_each_and_the_bare_plan_says_so() {
         let plan = Course { id: 1, units: true, steps: vec![step("a", "", "", &[]), step("b", "", "", &["a"]), step("b.one", "b", "", &[]), step("b.two", "b", "", &["b.one"])], ..Course::default() };
-        let graph = Graph::build(&[plan, Course { id: 2, title: "Empty".into(), ..Course::default() }], &Places::new());
+        let graph = Graph::build(&[plan, Course { id: 2, title: "Empty".into(), ..Course::default() }]);
         assert_eq!(graph.groups.iter().map(|g| (g.course, g.name.as_str())).collect::<Vec<_>>(), [(0, "A"), (0, "B"), (1, "Empty")]);
         assert_eq!(graph.nodes.iter().map(|n| n.group).collect::<Vec<_>>(), [0, 1, 1, 1]);
-        assert!(graph.edges.contains(&Edge { from: 1, to: 2, link: Link::Record })); // the unit holds its first step
         assert!(graph.bare());
     }
 
     #[test]
-    fn a_plan_stands_in_rows_with_every_arrow_pointing_down() {
+    fn a_plan_is_read_level_by_level() {
         let needs: HashMap<&str, Vec<&str>> = [("a", vec![]), ("b", vec![]), ("c", vec!["a"]), ("d", vec!["b", "c"]), ("e", vec!["a", "gone", "e"]), ("f", vec!["d"])].into_iter().collect();
         let found = rows(&["a", "b", "c", "d", "e", "f"], &needs);
         assert_eq!(found.iter().map(|one| one.0).collect::<Vec<_>>(), [0, 0, 1, 2, 1, 3]); // a row below the lowest it builds on
         assert_eq!((found[0].1 + found[1].1, found[5].1), (0.0, 0.0)); // a row is centred; one alone is in the middle
-        let plan = Course { id: 1, units: true, steps: vec![step("a", "", "", &[]), step("b", "", "", &["a"]), step("c", "", "", &["a"]), step("d", "", "", &["b", "c"])], ..Course::default() };
-        let graph = Graph::build(&[plan], &Places::new());
-        // A small plan is one circle, read clockwise from the top: the first step on top, the last to its left.
-        let homes: Vec<(f64, f64)> = (0..4).map(|n| graph.nodes[n].home).collect();
-        let middle = (homes.iter().map(|h| h.0).sum::<f64>() / 4.0, homes.iter().map(|h| h.1).sum::<f64>() / 4.0);
-        let far: Vec<f64> = homes.iter().map(|h| (h.0 - middle.0).hypot(h.1 - middle.1)).collect();
-        assert!(far.iter().all(|one| (one - far[0]).abs() < 1e-6 && *one > 50.0), "{far:?}");
-        assert!(homes[0].1 < homes[1].1 && homes[1].0 > homes[0].0 && homes[3].0 < homes[0].0, "{homes:?}");
-        // A larger one is rings, the first steps innermost; no two share a place, and the top is at 0.
-        let keys: Vec<String> = (0..30).map(|n| format!("k{n:02}")).collect();
-        let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
-        let needs: HashMap<&str, Vec<&str>> = keys.iter().enumerate().map(|(n, key)| (*key, if n > 0 { vec![keys[n - 1]] } else { vec![] })).collect();
-        let found = rings(&keys, &needs, 100.0, 100.0);
-        assert!((0..30).all(|a| (a + 1..30).all(|b| (found[a].0 - found[b].0).hypot(found[a].1 - found[b].1) > 90.0)), "{found:?}");
-        let out = |n: usize| found[n].0.hypot(found[n].1 - (found[0].1 + 100.0));
-        assert!(out(0) < out(10) && out(10) < out(29), "{found:?}");
-        assert!(found.iter().map(|one| one.1).fold(f64::MAX, f64::min).abs() < 1e-9 && rings(&[], &HashMap::new(), 1.0, 1.0).is_empty());
-        assert_eq!(rings(&["only"], &HashMap::new(), 100.0, 100.0), [(0.0, 0.0)]);
-        assert!(graph.nodes[0].unit && graph.nodes[0].radius() > 5.2);
         assert!(rows(&[], &HashMap::new()).is_empty());
     }
 
     #[test]
-    fn the_layout_cools_to_a_standstill_and_keeps_points_apart() {
-        let mut graph = Graph::build(&[course()], &Places::new());
-        let mut steps = 0;
-        while !graph.still() && steps < 2000 {
-            graph.tick(None, None);
-            steps += 1;
+    fn what_comes_first_is_further_out() {
+        // Given backwards: the order on the arm is the plan's, not the list's.
+        let plan = Course { id: 1, steps: vec![step("d", "", "", &["b", "c"]), step("c", "", "", &["a"]), step("b", "", "", &["a"]), step("a", "", "", &[])], ..Course::default() };
+        let graph = Graph::build(&[plan]);
+        for edge in &graph.edges {
+            assert!(graph.nodes[edge.from].along < graph.nodes[edge.to].along);
         }
-        assert!(graph.still() && steps < 400, "{steps}");
-        for a in 0..graph.nodes.len() {
-            for b in a + 1..graph.nodes.len() {
-                let far = ((graph.nodes[a].x - graph.nodes[b].x).powi(2) + (graph.nodes[a].y - graph.nodes[b].y).powi(2)).sqrt();
-                assert!(far > 3.0 && far < 600.0, "{a} {b} {far}");
-            }
-        }
-        let before = graph.places();
-        graph.tick(None, None); // still: nothing moves any more to speak of
-        assert!(graph.nodes.iter().all(|n| (before[&n.id].0 - n.x).abs() < 0.5));
-        graph.wake(0.3);
-        assert!(!graph.still());
+        assert!(graph.nodes[3].place.0.hypot(graph.nodes[3].place.2) > 0.9);
     }
 
     #[test]
-    fn a_remembered_map_opens_where_it_was_and_only_new_points_move() {
-        let mut first = Graph::build(&[course()], &Places::new());
-        for _ in 0..300 {
-            first.tick(None, None);
-        }
-        let places = first.places();
-        let again = Graph::build(&[course()], &places);
-        assert!(again.still() && again.nodes.iter().all(|n| (places[&n.id].0 - n.x).abs() < 0.06));
-        let mut more = course();
-        more.records.push(record(9, "tickets", "proposition", &[]));
-        let grown = Graph::build(&[more], &places);
-        let (new, its_step) = (grown.nodes.last().unwrap(), &grown.nodes[1]);
-        assert!(!grown.still() && grown.heat < 1.0);
-        assert!((new.x - its_step.x).abs() <= 13.0 && (new.y - its_step.y).abs() <= 13.0); // it starts beside its step
+    fn what_belongs_to_a_star_goes_round_it() {
+        let mut records: Vec<Record> = (0..30).map(|n| record(n, "b", "proposition", &[])).collect();
+        records.push(record(50, "b.one", "confusion", &[]));
+        let plan = Course { id: 1, units: true, steps: vec![step("a", "", "", &[]), step("b", "", "", &["a"]), step("b.one", "b", "", &[]), step("b.two", "b", "", &[]), step("lost", "nowhere", "", &[])], records, ..Course::default() };
+        let graph = Graph::build(&[plan]);
+        let far = |a: usize, b: usize| (graph.nodes[a].place.0 - graph.nodes[b].place.0).hypot(graph.nodes[a].place.2 - graph.nodes[b].place.2);
+        let at = |id: &str| graph.nodes.iter().position(|node| node.id == id).unwrap();
+        let (unit, one) = (at("1:s:b"), at("1:s:b.one"));
+        let furthest = (0..30).map(|n| far(unit, at(&format!("1:r:{n}")))).fold(0.0, f64::max);
+        assert!(graph.nodes[unit].star && !graph.nodes[one].star && graph.nodes[one].along == graph.nodes[unit].along);
+        assert!(furthest < far(unit, one) && far(unit, one) < 0.11); // the records within, the steps outside them
+        assert!(far(one, at("1:r:50")) < 0.02 && far(one, at("1:s:b.two")) > 0.03);
     }
 
     #[test]
     fn a_new_course_moves_none_of_those_there() {
         let other = Course { id: 8, title: "Other".into(), steps: vec![step("x", "", "", &[])], ..Course::default() };
-        let (one, two) = (Graph::build(&[course()], &Places::new()), Graph::build(&[course(), other], &Places::new()));
-        assert!(one.nodes.iter().zip(&two.nodes).all(|(was, now)| was.home == now.home) && one.groups[0].hue == two.groups[0].hue);
-    }
-
-    #[test]
-    fn a_held_point_stays_put_and_one_course_can_be_shown_alone() {
-        let mut graph = Graph::build(&[course(), Course { id: 8, title: "Other".into(), steps: vec![step("x", "", "", &[])], ..Course::default() }], &Places::new());
-        (graph.nodes[0].x, graph.nodes[0].y) = (500.0, 500.0);
-        let other = graph.nodes.len() - 1;
-        let was = (graph.nodes[other].x, graph.nodes[other].y);
-        graph.tick(Some(0), Some(0));
-        assert_eq!((graph.nodes[0].x, graph.nodes[0].y, graph.nodes[other].x, graph.nodes[other].y), (500.0, 500.0, was.0, was.1));
-        assert_eq!(graph.at(500.0, 500.0, 5.0, Some(0)), Some(0));
-        assert_eq!(graph.at(was.0, was.1, 5.0, Some(0)), None); // the other course's point is not there to be clicked
-        assert_eq!(graph.found("ICK", None), [1]);
-        assert_eq!((graph.found("x", None), graph.found("ticket", Some(1))), (vec![], vec![]));
-        assert_eq!(graph.bounds(Some(1), None), Some((was.0, was.1, was.0, was.1)));
-    }
-
-    #[test]
-    fn the_view_fits_zooms_about_the_pointer_and_eases() {
-        let view = View::fit((-100.0, -50.0, 300.0, 150.0), 1000.0, 600.0, 3.2);
-        assert!((view.k - 1.3043).abs() < 0.001);
-        let (x, y) = view.place(500.0, 300.0);
-        assert!((x - 100.0).abs() < 0.01 && (y - 50.0).abs() < 0.01); // the middle of the corners is the middle of the window
-        assert_eq!(View::fit((0.0, 0.0, 1.0, 1.0), 1000.0, 600.0, 1.9).k, 1.9); // never closer than asked
-        let near = view.zoomed(1.15, 200.0, 100.0);
-        let (before, after) = (view.place(200.0, 100.0), near.place(200.0, 100.0));
-        assert!((before.0 - after.0).abs() < 1e-9 && (before.1 - after.1).abs() < 1e-9 && near.k > view.k);
-        assert_eq!(view.zoomed(1000.0, 0.0, 0.0).k, ZOOM.1);
-        let there = View { x: 10.0, y: 20.0, k: 2.0 };
-        assert_eq!((view.towards(there, 0.0), view.towards(there, 1.0)), (view, there));
-        assert!(labelled(Kind::Step, 1.2) && !labelled(Kind::Step, 1.0) && !labelled(Kind::Statement, 1.2) && labelled(Kind::Confusion, 3.0));
-    }
-
-    #[test]
-    fn an_arrow_points_at_what_builds_on_the_base_and_short_lines_carry_none() {
-        let [tip, left, right] = arrow(0.0, 0.0, 100.0, 0.0, 6.0, 8.0).unwrap();
-        assert_eq!((tip, left, right), ((94.0, 0.0), (86.0, 4.0), (86.0, -4.0)));
-        assert_eq!(arrow(0.0, 0.0, 10.0, 0.0, 6.0, 8.0), None);
-        let (r, g, b) = hsl(120.0, 1.0, 0.5);
-        assert!(r.abs() < 1e-9 && (g - 1.0).abs() < 1e-9 && b.abs() < 1e-9);
+        let (one, two) = (Graph::build(&[course()]), Graph::build(&[course(), other]));
+        assert!(one.nodes.iter().zip(&two.nodes).all(|(was, now)| was == now));
+        // One course alone: the others are neither shown nor found.
+        assert_eq!((two.shown(0, Some(0)), two.shown(0, Some(1)), two.shown(0, None), two.shown(99, None)), (true, false, true, false));
+        assert_eq!(two.found("ICK", None), [1]);
+        assert_eq!((two.found("x", None), two.found("ticket", Some(1)), two.found("t", None)), (vec![], vec![], vec![]));
     }
 }

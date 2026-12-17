@@ -1479,9 +1479,6 @@ impl Chat {
 
     /// The window is closed: what is half typed on a page is kept or sent, as when another page is chosen.
     fn leave_pages(&self) {
-        if let Some(map) = self.map.borrow().as_ref() {
-            map.keep(); // where its points are, for the next time
-        }
         self.settle_page();
         self.drop_palette();
         self.show_tab(Tab::Chat);

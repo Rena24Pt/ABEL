@@ -182,10 +182,10 @@ Give her a goal and your own material (PDF, Markdown, text), and she makes a cou
   say so and it counts.
 - **Practice** on what was checked, the weakest first, with hints that begin as a nudge.
 - **Records:** what you showed you understand, as short plain statements you can read and forget. No scores.
-- **A knowledge map** across all courses: steps and statements as points, with arrows from the base to what
-  builds on it. A place in your material opens its file.
+- **A knowledge map** across all courses: each is a galaxy whose steps wind in to the goal and light up as you learn
+  them. Turn it, fly in, choose a step to see what it builds on and what it opens the way to. A place in your material opens its file.
 
-![The knowledge map: two courses as rings of points joined by arrows, the current step in white and a confusion ringed in amber](docs/screenshots/map.png)
+![The knowledge map: a course as a galaxy, what is known lit in green along its arm, the current step in white with lines to what it builds on and what it leads to, a step to repair ringed in amber](docs/screenshots/map.png)
 
 The model words the lessons; the core decides what comes next, so a small local model cannot lose the thread.
 The local brain teaches by default and nothing leaves the machine. A course can be given to a cloud brain, for

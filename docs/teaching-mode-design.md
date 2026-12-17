@@ -374,19 +374,30 @@ from what comes first to what builds on it. Built so far, in the core:
   here" and "Practice this"). A lesson is refused when the step builds on steps that are not behind the
   owner, and names them; practice takes only a checked step.
 
-In the avatar (`map.rs` for the rules, `map_view.rs` for the drawing): one cairo drawing, no web view. A
-plan is laid out in rings: each step has a place of its own, read clockwise from the top and from the
-inside out in the order of what builds on what (a short plan is one circle), courses side by side; links from one unit
-to another are faint until one of their ends is pointed at. Around those places, a force layout stepped a frame at a time until it is still, then nothing is worked out; glows drawn small and
-stretched; pan, zoom about the pointer, drag a point; an arrowhead on every link with a direction (a step
-to the step that builds on it, a statement to the next of its chain); search that dims the rest and glides
-to what was found; the courses list (one can be shown alone) and the chains list (a picked chain is lit and
-its statements numbered, the base first); the panel of the chosen point with its buttons, each a `/course`
-command of the open course. Where the points are is kept in `map4.json` beside her small state file. It is
-reached from the workspace's sidebar and the list of courses ("Knowledge map").
+In the avatar, since 2026-12-17, **a galaxy** (the owner's choice from three mockups). `galaxy.rs` says where
+everything is, `map.rs` makes the points and links, `sky.rs` paints them, `map_view.rs` is the widget.
 
-The plan column has a switch between its list and a small map of the same rings: a dot a step in the
-list's states, the one being asked white, a click chooses a step as a click on its row does.
+- **A course is one long arm.** It begins at the rim with what needs nothing first and winds in to the middle, all
+  steps equally far apart. A place therefore means something, so a point can no longer be dragged elsewhere. A
+  unit's own steps go round it, and so do the records of a step. Courses are galaxies beside each other, in
+  rows of two; a new one moves none of those there.
+- **What is known is lit**, with its stretch of the arm; what is ahead is a ring in cold dust; a mistake to repair has
+  an amber ring; the current step is white, with orbits. Each time the map opens the light comes in from the rim, and
+  a step that became known since lights up after it.
+- **Links show only for the point that is chosen or pointed at:** white from what it builds on, in the brain's
+  colour to what builds on it. The panel names both.
+- **By hand:** drag turns, Shift or the middle button moves, the wheel zooms, a click chooses, a click on the middle of a
+  galaxy shows that course alone. With the keyboard: left and right along the arm, up to what a step builds on, down
+  to what builds on it, plus, minus and 0.
+- It turns slowly while nothing is looked at, and only in the window that is being used. With less motion it is one
+  still picture. Names are written whole or not at all, never over each other.
+
+The list of courses (one can be shown alone), the chains (a picked one is joined and numbered, the base first),
+the search, and the panel with its buttons, each a `/course` command of the open course, are as before. No places
+are kept any more: `map4.json` is neither read nor written.
+
+The plan column has a switch between its list and a small map along the same arm, seen from above: a dot a step in
+the list's states, the one being asked white, a click chooses a step as a click on its row does.
 
 A place opens its file. A course keeps where each file was read from (`files.source`, in the store only:
 never sent to a brain, the avatar or a plan file). A place's chip in the plan, a lesson or the map is a

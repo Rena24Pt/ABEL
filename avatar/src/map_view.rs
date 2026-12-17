@@ -1,26 +1,29 @@
-//! The knowledge map on screen: one drawing we make ourselves with cairo (no web view), the list
-//! beside it (courses, or chains of reasoning), the search field, and the panel of the chosen point.
+//! The knowledge map on screen: the galaxies, turned and flown into with the pointer or the keys, the
+//! list beside them (courses, or chains of reasoning), the search field, and the panel of the chosen point.
 //!
-//! What a point is and where it goes is decided in `map.rs`; this file draws that and passes on
-//! what the owner does. Every button is one of the core's `/course` commands. While nothing moves
-//! nothing is worked out: the frame clock is asked for only while the layout settles or the view glides.
+//! Where a point is, is decided in `galaxy.rs`, and the picture is painted in `sky.rs`; this file holds
+//! what the owner does and the clock. Every button is one of the core's `/course` commands. The clock
+//! runs only while the map is on screen, in the window that is being used.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
-use std::f64::consts::TAU;
+use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
-use gtk::cairo;
 use gtk::glib;
 use gtk::prelude::*;
+use gtk::subclass::prelude::ObjectSubclassIsExt;
 use gtk4 as gtk;
 
-use crate::map::{arrow, hsl, labelled, Course, Graph, Kind, Link, Look, Part, Places, View};
+use crate::galaxy::{self, Eye};
+use crate::map::{Course, Graph, Kind, Link, Look, Part};
+use crate::sky::{self, Go, Hit, Painter, Scene, Sky};
 use crate::pages::Kind as ButtonKind;
 use crate::teach::{label, run, sure_as, Act, Tell};
 
 pub const CSS: &str = "
 .abel-map-side { padding: 6px 12px 14px 16px; }
+.abel-teach .abel-map-sky:focus-visible { outline: 2px solid alpha(@abel_accent, 0.6); outline-offset: -3px; }
 .abel-map-panel { padding: 10px 18px 16px 18px; box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.06); }
 .abel-teach .abel-map-list button { background-image: none; background-color: transparent; border: none; outline: none; box-shadow: none; border-radius: 8px; padding: 6px 9px; min-height: 0; transition: background-color 150ms ease; }
 .abel-teach .abel-map-list button:hover { background-color: rgba(255, 255, 255, 0.045); }
@@ -43,26 +46,90 @@ pub const CSS: &str = "
 
 const SIDE: i32 = 248;
 const PANEL: i32 = 320;
-/// How long the view glides to a place, in millionths of a second.
-const GLIDE: i64 = 420_000;
-const FONT: &str = "Adwaita Sans";
+/// Seconds: the view glides to a place, the light comes in along the arms, a step lights up.
+const GLIDE: f64 = 0.42;
+const ARRIVE: f64 = 2.2;
+const LIGHT_UP: f64 = 0.9;
+/// How fast it turns by itself, in radians a second.
+const TURN: f64 = 0.018;
+/// Nearer than this many times the view of all of it, it does not turn: what is looked at would drift away.
+const FAR_ENOUGH: f64 = 1.25;
+/// The legend along the top, and the buttons along the bottom.
+const TOP: f64 = 44.0;
+const BOTTOM: f64 = 24.0;
+const CARD: f64 = 84.0;
+/// The nearest a view of everything, and one of a few points, comes.
+const WHOLE: f64 = 900.0;
+const CLOSE: f64 = 1150.0;
 
+/// What the pointer is doing to the map: where the view was, and what was pressed.
+#[derive(Clone, Copy)]
 enum Drag {
     None,
-    Pan { x: f64, y: f64 },
-    Point { at: usize, moved: bool },
+    Turn { was: Eye, on: Option<Hit>, moved: bool },
+    Move { was: Eye },
+}
+
+/// All that goes by itself, in seconds: only `pass` moves it, so that nothing jumps after a rest.
+#[derive(Default)]
+struct Motion {
+    time: f64,
+    arrived: f64,
+    glide: Option<(Eye, Eye, f64)>,
+    /// Steps that became known with the core's last answer (by name), and for how long they have lit up.
+    fresh: Vec<(String, f64)>,
+}
+
+impl Motion {
+    fn pass(&mut self, seconds: f64, eye: &mut Eye) {
+        self.time += seconds;
+        if let Some((from, to, spent)) = self.glide {
+            let spent = spent + seconds;
+            *eye = from.towards(to, spent / GLIDE);
+            self.glide = (spent < GLIDE).then_some((from, to, spent));
+        }
+        if self.arrived < ARRIVE {
+            self.arrived += seconds;
+        } else {
+            self.fresh.iter_mut().for_each(|one| one.1 += seconds);
+            self.fresh.retain(|one| one.1 < LIGHT_UP);
+        }
+    }
+
+    /// Everything where it was going to (the light has come in, the view is there).
+    fn end(&mut self, eye: &mut Eye) {
+        if let Some((_, to, _)) = self.glide.take() {
+            *eye = to;
+        }
+        self.arrived = ARRIVE;
+        self.fresh.clear();
+    }
+
+    fn light(&self) -> f64 {
+        1.0 - (1.0 - (self.arrived / ARRIVE).min(1.0)).powi(3)
+    }
+
+    fn busy(&self) -> bool {
+        self.glide.is_some() || self.arrived < ARRIVE || !self.fresh.is_empty()
+    }
+}
+
+/// When the next picture is due: never while it cannot be seen, is not being used, or is to stand still.
+/// A picture costs about 4 ms with GTK's CPU renderer, so there are 30 a second only while something is on its way,
+/// 15 while a light runs along the links of a point, and 12 while all it does is turn, by about a pixel each.
+fn pace(seen: bool, used: bool, less: bool, busy: bool, asked: bool) -> Option<Duration> {
+    (seen && used && !less).then(|| Duration::from_millis(if busy { 33 } else if asked { 66 } else { 83 }))
 }
 
 struct State {
     graph: Graph,
+    sky: Sky,
     courses: Vec<Course>,
     coming: Vec<Course>,
-    places: Places,
-    view: View,
-    /// The view glides: from, to, and when it began (frame time).
-    glide: Option<(View, View, Option<i64>)>,
+    eye: Eye,
+    motion: Motion,
     only: Option<usize>,
-    hover: Option<usize>,
+    hover: Option<Hit>,
     /// The chosen point, by its lasting name (the points are made anew with every answer of the core).
     chosen: Option<String>,
     lit: Vec<usize>,
@@ -72,18 +139,92 @@ struct State {
     drag: Drag,
     pointer: (f64, f64),
     size: (f64, f64),
-    glow: Option<cairo::ImageSurface>,
     accent: (f64, f64, f64),
+    /// There was a first look at it.
     fitted: bool,
-    still: bool,
-    moved: bool,
-    /// The owner has not moved the view yet: when the layout comes to rest, everything is put in view once more.
-    untouched: bool,
+    /// The owner looks at all of it, and it stays whole when the window or the plan changes.
+    whole: bool,
+}
+
+impl State {
+    fn chosen_at(&self) -> Option<usize> {
+        self.chosen.as_ref().and_then(|id| self.graph.nodes.iter().position(|node| &node.id == id))
+    }
+
+    fn seeking(&self) -> bool {
+        self.typed.chars().count() >= 2
+    }
+
+    /// The view that shows all of it (or these points), clear of what lies along its edges.
+    fn fitted(&self, these: Option<&[usize]>) -> Eye {
+        let bottom = if self.graph.bare() { CARD } else { BOTTOM };
+        let spots = sky::outline(&self.graph, &self.eye, self.only, these);
+        let eye = self.eye.fitted(&spots, (self.size.0, self.size.1 - TOP - bottom), if these.is_some() { CLOSE } else { WHOLE });
+        if spots.is_empty() { eye } else { Eye { y: eye.y + TOP, ..eye } }
+    }
+
+    /// Whether it turns by itself: not while something is looked at or held.
+    fn turns(&self) -> bool {
+        self.hover.is_none() && self.chosen.is_none() && self.lit.is_empty() && !self.seeking() && matches!(self.drag, Drag::None) && self.eye.k <= self.fitted(None).k * FAR_ENOUGH
+    }
+
+    fn glide(&mut self, to: Eye) {
+        self.motion.glide = Some((self.eye, to, 0.0));
+    }
+
+    /// A point that would be off the map or at its very edge is brought in.
+    fn bring_in(&mut self, at: usize) {
+        let Some(node) = self.graph.nodes.get(at) else { return };
+        let eye = self.motion.glide.map_or(self.eye, |glide| glide.1);
+        let (x, y, _) = eye.project(galaxy::centre(node.course), node.place);
+        let within = |at: f64, from: f64, to: f64| at.clamp(from, to.max(from));
+        let (nx, ny) = (within(x, 90.0, self.size.0 - 90.0), within(y, TOP + 30.0, self.size.1 - 70.0));
+        if (nx, ny) != (x, y) {
+            self.glide(Eye { x: eye.x + nx - x, y: eye.y + ny - y, ..eye });
+        }
+    }
+}
+
+/// A drawing area that is drawn with GTK's own nodes instead of cairo.
+mod canvas {
+    use super::*;
+    use gtk::subclass::prelude::*;
+
+    type Draw = Box<dyn Fn(&gtk::Snapshot)>;
+
+    #[derive(Default)]
+    pub struct Canvas {
+        pub draw: RefCell<Option<Draw>>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for Canvas {
+        const NAME: &'static str = "AbelCanvas";
+        type Type = super::Canvas;
+        type ParentType = gtk::DrawingArea;
+    }
+
+    impl ObjectImpl for Canvas {}
+    impl DrawingAreaImpl for Canvas {}
+
+    impl WidgetImpl for Canvas {
+        fn snapshot(&self, to: &gtk::Snapshot) {
+            if let Some(draw) = self.draw.borrow().as_ref() {
+                draw(to);
+            }
+        }
+    }
+}
+
+glib::wrapper! {
+    pub struct Canvas(ObjectSubclass<canvas::Canvas>) @extends gtk::DrawingArea, gtk::Widget, @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
 }
 
 pub struct MapView {
     pub root: gtk::Box,
-    area: gtk::DrawingArea,
+    area: Canvas,
+    /// What lies over the map, where no name may be written.
+    over: [gtk::Widget; 2],
     list: gtk::Box,
     heading: gtk::Label,
     count: gtk::Label,
@@ -93,7 +234,12 @@ pub struct MapView {
     said: gtk::Label,
     search: gtk::Entry,
     state: RefCell<State>,
-    ticking: Cell<bool>,
+    painter: RefCell<Painter>,
+    clock: RefCell<Option<glib::SourceId>>,
+    /// When the last picture was made; none after a rest.
+    last: Cell<Option<Instant>>,
+    /// Tells when the window is used or left: kept while the map is in it.
+    watch: RefCell<Option<(gtk::Window, glib::SignalHandlerId)>>,
     /// What is said over the map is a problem of the core's: gone with its next good answer.
     troubled: Cell<bool>,
     tell: Tell,
@@ -111,27 +257,6 @@ fn state_words(state: &str) -> &'static str {
         "skipped" => "skipped",
         _ => "not reached yet",
     }
-}
-
-fn rounded(cr: &cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
-    cr.new_sub_path();
-    cr.arc(x + w - r, y + r, r, -TAU / 4.0, 0.0);
-    cr.arc(x + w - r, y + h - r, r, 0.0, TAU / 4.0);
-    cr.arc(x + r, y + h - r, r, TAU / 4.0, TAU / 2.0);
-    cr.arc(x + r, y + r, r, TAU / 2.0, TAU * 0.75);
-    cr.close_path();
-}
-
-/// The view that shows these corners in a map of this size, clear of the legend along its top.
-fn fitted(bounds: (f64, f64, f64, f64), size: (f64, f64), closest: f64) -> View {
-    // The legend along the top, and room for the note that lies along the bottom of a plan with nothing on record yet.
-    const TOP: f64 = 44.0;
-    let size = (size.0, size.1 - 70.0);
-    // Room at the sides for the names, which reach further out than their points.
-    let bounds = (bounds.0 - 170.0, bounds.1, bounds.2 + 170.0, bounds.3);
-    let mut view = View::fit(bounds, size.0.max(200.0), (size.1 - TOP).max(200.0), closest);
-    view.y += TOP;
-    view
 }
 
 /// Words cut to what a point's label may take.
@@ -174,14 +299,17 @@ impl MapView {
         root.append(&side);
 
         // The map itself, with what lies over it.
-        let area = gtk::DrawingArea::new();
+        let area: Canvas = glib::Object::new();
         area.set_hexpand(true);
         area.set_vexpand(true);
+        area.set_focusable(true);
+        area.add_css_class("abel-map-sky");
+        area.update_property(&[gtk::accessible::Property::Label("Knowledge map"), gtk::accessible::Property::Description("Arrow keys go from step to step, plus and minus zoom, 0 shows everything")]);
         let over = gtk::Overlay::new();
         over.set_child(Some(&area));
         over.set_hexpand(true);
         let legend = gtk::Label::new(None);
-        legend.set_markup("<span foreground='#dfe6ee'>●</span> known or checked   <span foreground='#56606d'>●</span> to be taught   <span foreground='#e6b450'>◯</span> confusion, to repair   <span foreground='#ffffff'>◉</span> the current step   → builds on");
+        legend.set_markup("<span foreground='#ffffff'>●</span> you know this   <span foreground='#a0b0cc'>○</span> still ahead   <span foreground='#e6b450'>◎</span> to repair   <span foreground='#ffffff'>◉</span> you are here   drag to turn, Shift to move");
         legend.add_css_class("abel-teach-dim");
         legend.add_css_class("abel-map-legend");
         legend.set_halign(gtk::Align::Start);
@@ -241,12 +369,12 @@ impl MapView {
         root.append(&panel);
 
         let state = State {
-            graph: Graph::default(), courses: Vec::new(), coming: Vec::new(), places: crate::state::map_places(), view: View::default(), glide: None, only: None,
+            graph: Graph::default(), sky: Sky::default(), courses: Vec::new(), coming: Vec::new(), eye: Eye::default(), motion: Motion::default(), only: None,
             hover: None, chosen: None, lit: Vec::new(), typed: String::new(), found: Vec::new(), chains: false, drag: Drag::None, pointer: (0.0, 0.0),
-            size: (0.0, 0.0), glow: None, accent: (0.27, 0.88, 0.63), fitted: false, still: false, moved: false, untouched: true,
+            size: (0.0, 0.0), accent: (0.27, 0.88, 0.63), fitted: false, whole: true,
         };
         let map = Rc::new(MapView {
-            root, area, list, heading, count, panel, card, card_words, said, search, state: RefCell::new(state), ticking: Cell::new(false), troubled: Cell::new(false), tell, me: RefCell::new(std::rc::Weak::new()),
+            over: [legend.upcast(), keys.upcast()], root, area, list, heading, count, panel, card, card_words, said, search, state: RefCell::new(state), painter: RefCell::new(Painter::new()), clock: RefCell::new(None), last: Cell::new(None), watch: RefCell::new(None), troubled: Cell::new(false), tell, me: RefCell::new(std::rc::Weak::new()),
         });
         *map.me.borrow_mut() = Rc::downgrade(&map);
 
@@ -258,7 +386,7 @@ impl MapView {
                     map.state.borrow_mut().chains = which == "chains";
                     map.state.borrow_mut().lit.clear();
                     map.lists();
-                    map.area.queue_draw();
+                    map.tick();
                 }
             })
         };
@@ -279,159 +407,193 @@ impl MapView {
         let weak = Rc::downgrade(&map);
         further.connect_clicked(move |_| weak.upgrade().into_iter().for_each(|map| map.zoom_by(1.0 / 1.3, None)));
         let weak = Rc::downgrade(&map);
-        whole.connect_clicked(move |_| weak.upgrade().into_iter().for_each(|map| map.fit(None, 3.2)));
+        whole.connect_clicked(move |_| weak.upgrade().into_iter().for_each(|map| map.fit(None)));
 
         let weak = Rc::downgrade(&map);
-        map.area.set_draw_func(move |_, cr, width, height| {
-            if let Some(map) = weak.upgrade() {
-                map.draw(cr, f64::from(width), f64::from(height));
-            }
-        });
+        map.area.imp().draw.replace(Some(Box::new(move |to| weak.upgrade().into_iter().for_each(|map| map.draw(to)))));
         let weak = Rc::downgrade(&map);
         map.area.connect_resize(move |_, width, height| {
             if let Some(map) = weak.upgrade() {
-                let first = {
-                    let mut state = map.state.borrow_mut();
-                    state.size = (f64::from(width), f64::from(height));
-                    state.glow = None;
-                    !state.fitted && !state.graph.nodes.is_empty()
-                };
-                if first {
-                    map.fit_now();
-                }
+                map.resized((f64::from(width), f64::from(height)));
             }
         });
+        let weak = Rc::downgrade(&map);
+        map.area.connect_map(move |area| {
+            let Some(map) = weak.upgrade() else { return };
+            if let Some(window) = area.root().and_downcast::<gtk::Window>() {
+                let weak = weak.clone();
+                let told = window.connect_is_active_notify(move |_| weak.upgrade().into_iter().for_each(|map| map.tick()));
+                map.unwatch(Some((window, told)));
+            }
+            map.tick();
+        });
+        let weak = Rc::downgrade(&map);
+        map.area.connect_unmap(move |_| {
+            if let Some(map) = weak.upgrade() {
+                map.unwatch(None);
+                map.rest();
+            }
+        });
+        map.pointer_and_keys();
+        map.lists();
+        map
+    }
 
+    /// Drag turns, with Shift or the middle button it moves; the wheel zooms; a click chooses; the keys do all of it too.
+    fn pointer_and_keys(self: &Rc<Self>) {
         let drag = gtk::GestureDrag::new();
-        let weak = Rc::downgrade(&map);
-        drag.connect_drag_begin(move |_, x, y| {
-            let Some(map) = weak.upgrade() else { return };
-            let mut state = map.state.borrow_mut();
-            let (px, py) = state.view.place(x, y);
-            let reach = 9.0 / state.view.k + 3.0;
-            state.glide = None;
-            state.untouched = false;
-            state.drag = match state.graph.at(px, py, reach, state.only) {
-                Some(at) => Drag::Point { at, moved: false },
-                None => Drag::Pan { x: state.view.x, y: state.view.y },
-            };
+        drag.set_button(0);
+        let weak = Rc::downgrade(self);
+        drag.connect_drag_begin(move |gesture, x, y| {
+            let shift = gesture.current_event_state().contains(gtk::gdk::ModifierType::SHIFT_MASK);
+            weak.upgrade().into_iter().for_each(|map| map.pressed(gesture.current_button(), shift, (x, y)));
         });
-        let weak = Rc::downgrade(&map);
-        drag.connect_drag_update(move |gesture, dx, dy| {
-            let Some(map) = weak.upgrade() else { return };
-            let Some((sx, sy)) = gesture.start_point() else { return };
-            let wake = {
-                let mut state = map.state.borrow_mut();
-                match state.drag {
-                    Drag::Pan { x, y } => {
-                        (state.view.x, state.view.y) = (x + dx, y + dy);
-                        state.glow = None;
-                        false
-                    }
-                    Drag::Point { at, moved } => {
-                        if !moved && dx.abs() + dy.abs() < 4.0 {
-                            false
-                        } else {
-                            let (px, py) = state.view.place(sx + dx, sy + dy);
-                            if let Some(node) = state.graph.nodes.get_mut(at) {
-                                (node.x, node.y) = (px, py);
-                            }
-                            state.drag = Drag::Point { at, moved: true };
-                            state.graph.wake(0.25);
-                            state.moved = true;
-                            true
-                        }
-                    }
-                    Drag::None => false,
-                }
-            };
-            if wake {
-                map.run();
-            }
-            map.area.queue_draw();
-        });
-        let weak = Rc::downgrade(&map);
-        drag.connect_drag_end(move |_, _, _| {
-            let Some(map) = weak.upgrade() else { return };
-            // Taken out first: what is borrowed in a `match` stays borrowed for all of it.
-            let was = std::mem::replace(&mut map.state.borrow_mut().drag, Drag::None);
-            let pressed = match was {
-                Drag::Point { at, moved: false } => Some(Some(at)),
-                Drag::Pan { x, y } => {
-                    let state = map.state.borrow();
-                    ((state.view.x - x).abs() + (state.view.y - y).abs() < 3.0).then_some(None) // a click on nothing: nothing is chosen
-                }
-                _ => None,
-            };
-            if let Some(at) = pressed {
-                map.choose(at);
-            }
-        });
-        map.area.add_controller(drag);
+        let weak = Rc::downgrade(self);
+        drag.connect_drag_update(move |_, dx, dy| weak.upgrade().into_iter().for_each(|map| map.dragged(dx, dy)));
+        let weak = Rc::downgrade(self);
+        drag.connect_drag_end(move |_, _, _| weak.upgrade().into_iter().for_each(|map| map.released()));
+        self.area.add_controller(drag);
 
         let motion = gtk::EventControllerMotion::new();
-        let weak = Rc::downgrade(&map);
+        let weak = Rc::downgrade(self);
         motion.connect_motion(move |_, x, y| {
-            let Some(map) = weak.upgrade() else { return };
-            let changed = {
-                let mut state = map.state.borrow_mut();
-                state.pointer = (x, y);
-                if !matches!(state.drag, Drag::None) {
-                    return;
-                }
-                let (px, py) = state.view.place(x, y);
-                let over = state.graph.at(px, py, 9.0 / state.view.k + 3.0, state.only);
-                (std::mem::replace(&mut state.hover, over) != over).then_some(over.is_some())
-            };
-            if let Some(on_point) = changed {
-                map.area.set_cursor_from_name(Some(if on_point { "pointer" } else { "grab" }));
-                map.area.queue_draw();
-            }
-        });
-        let weak = Rc::downgrade(&map);
-        motion.connect_leave(move |_| {
             if let Some(map) = weak.upgrade() {
-                if map.state.borrow_mut().hover.take().is_some() {
-                    map.area.queue_draw();
-                }
+                map.pointed((x, y));
             }
         });
-        map.area.add_controller(motion);
+        let weak = Rc::downgrade(self);
+        motion.connect_leave(move |_| {
+            let Some(map) = weak.upgrade() else { return };
+            let was = map.state.borrow_mut().hover.take();
+            if was.is_some() {
+                map.tick();
+            }
+        });
+        self.area.add_controller(motion);
 
         let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
-        let weak = Rc::downgrade(&map);
+        let weak = Rc::downgrade(self);
         wheel.connect_scroll(move |_, _, dy| {
             if let Some(map) = weak.upgrade() {
                 let at = map.state.borrow().pointer;
-                map.zoom_by(if dy < 0.0 { 1.15 } else { 1.0 / 1.15 }, Some(at));
+                map.zoom_by(1.15f64.powf(-dy.clamp(-3.0, 3.0)), Some(at));
             }
             glib::Propagation::Stop
         });
-        map.area.add_controller(wheel);
-        map.lists();
-        map
+        self.area.add_controller(wheel);
+
+        let keys = gtk::EventControllerKey::new();
+        let weak = Rc::downgrade(self);
+        keys.connect_key_pressed(move |_, key, _, held| {
+            use gtk::gdk::{Key, ModifierType};
+            let Some(map) = weak.upgrade() else { return glib::Propagation::Proceed };
+            if held.intersects(ModifierType::CONTROL_MASK | ModifierType::ALT_MASK | ModifierType::SUPER_MASK) {
+                return glib::Propagation::Proceed;
+            }
+            match key {
+                Key::Left | Key::KP_Left => map.go(Go::Back),
+                Key::Right | Key::KP_Right => map.go(Go::On),
+                Key::Up | Key::KP_Up => map.go(Go::Base),
+                Key::Down | Key::KP_Down => map.go(Go::Over),
+                Key::plus | Key::equal | Key::KP_Add => map.zoom_by(1.3, None),
+                Key::minus | Key::KP_Subtract => map.zoom_by(1.0 / 1.3, None),
+                Key::_0 | Key::KP_0 => map.fit(None),
+                _ => return glib::Propagation::Proceed,
+            }
+            glib::Propagation::Stop
+        });
+        self.area.add_controller(keys);
+    }
+
+    fn pressed(&self, button: u32, shift: bool, at: (f64, f64)) {
+        self.area.grab_focus();
+        let mut state = self.state.borrow_mut();
+        state.motion.glide = None;
+        state.drag = match button {
+            gtk::gdk::BUTTON_PRIMARY if !shift => Drag::Turn { was: state.eye, on: sky::pick(&state.graph, &state.eye, state.only, at), moved: false },
+            gtk::gdk::BUTTON_PRIMARY | gtk::gdk::BUTTON_MIDDLE => Drag::Move { was: state.eye },
+            _ => Drag::None,
+        };
+    }
+
+    fn dragged(&self, dx: f64, dy: f64) {
+        {
+            let mut state = self.state.borrow_mut();
+            let drag = state.drag;
+            match drag {
+                Drag::Turn { was, on, moved } if moved || dx.abs() + dy.abs() >= 4.0 => {
+                    state.eye = was.turned(dx, dy);
+                    state.drag = Drag::Turn { was, on, moved: true };
+                }
+                Drag::Move { was } => {
+                    state.eye = Eye { x: was.x + dx, y: was.y + dy, ..was };
+                    state.whole = false;
+                }
+                _ => return,
+            }
+        }
+        self.tick();
+    }
+
+    fn released(&self) {
+        let (was, several) = {
+            let mut state = self.state.borrow_mut();
+            (std::mem::replace(&mut state.drag, Drag::None), state.only.is_none() && state.graph.courses.len() > 1)
+        };
+        match was {
+            Drag::Turn { on: Some(Hit::Point(at)), moved: false, .. } => self.choose(Some(at)),
+            Drag::Turn { on: Some(Hit::Core(course)), moved: false, .. } if several => self.alone(Some(course)),
+            Drag::Turn { moved: false, .. } => self.choose(None), // a click on nothing: nothing is chosen
+            _ => self.tick(),
+        }
+    }
+
+    fn pointed(&self, at: (f64, f64)) {
+        let over = {
+            let mut state = self.state.borrow_mut();
+            state.pointer = at;
+            if !matches!(state.drag, Drag::None) {
+                return;
+            }
+            let several = state.only.is_none() && state.graph.courses.len() > 1;
+            let over = sky::pick(&state.graph, &state.eye, state.only, at).filter(|hit| several || matches!(hit, Hit::Point(_)));
+            if std::mem::replace(&mut state.hover, over) == over {
+                return;
+            }
+            over
+        };
+        self.area.set_cursor_from_name(Some(if over.is_some() { "pointer" } else { "grab" }));
+        self.tick();
+    }
+
+    fn go(&self, go: Go) {
+        let to = {
+            let state = self.state.borrow();
+            sky::next(&state.graph, state.chosen_at(), go, state.only)
+        };
+        if to.is_some() {
+            self.choose(to);
+        }
     }
 
     pub fn shown(&self) -> bool {
         self.root.is_visible()
     }
 
-    /// On screen or away. Going away, where the points are is written down.
+    /// On screen or away. Each time it opens, the light comes in from the rim.
     pub fn show(&self, shown: bool) {
-        self.root.set_visible(shown);
         if shown {
             self.said.set_visible(false);
-            self.run();
-        } else {
-            self.keep();
+            self.state.borrow_mut().motion.arrived = 0.0;
         }
+        self.root.set_visible(shown);
     }
 
     /// The brain's colour: what is lit, and the chosen point's ring.
     pub fn set_accent(&self, rgb: (f32, f32, f32)) {
         let rgb = (f64::from(rgb.0), f64::from(rgb.1), f64::from(rgb.2));
         if std::mem::replace(&mut self.state.borrow_mut().accent, rgb) != rgb && self.shown() {
-            self.area.queue_draw();
+            self.tick();
         }
     }
 
@@ -441,8 +603,8 @@ impl MapView {
         self.said.set_visible(!text.is_empty());
     }
 
-    /// One course of the map, as the core sends them; with the last, the map is made anew. Points
-    /// that were there keep their places. When the core could not read them, the map stays as it is and says so.
+    /// One course of the map, as the core sends them; with the last, the map is made anew, and what
+    /// became known since the last one lights up. The view and the choice stay. When the core could not read them, the map stays as it is and says so.
     pub fn part(&self, part: Part) {
         if !part.problem.is_empty() {
             self.troubled.set(true);
@@ -465,27 +627,43 @@ impl MapView {
         if !done {
             return;
         }
-        let (first, has_size) = {
+        {
             let mut state = self.state.borrow_mut();
-            let mut places = std::mem::take(&mut state.places);
-            places.extend(state.graph.places());
             let courses = std::mem::take(&mut state.coming);
             let only = state.only.and_then(|was| state.courses.get(was).map(|course| course.id)).and_then(|id| courses.iter().position(|course| course.id == id));
-            let heat = state.graph.heat;
-            state.graph = Graph::build(&courses, &places);
-            state.graph.wake(heat); // an answer that comes while it settles does not freeze it half laid out
-            state.drag = Drag::None; // it holds a point by its number, and the numbers are new
-            state.places = places;
+            let before: HashMap<&str, Look> = state.graph.nodes.iter().map(|node| (node.id.as_str(), node.look)).collect();
+            let graph = Graph::build(&courses);
+            let dim = |id: &str| before.get(id) == Some(&Look::Dim) || before.get(id) == Some(&Look::Current);
+            let fresh: Vec<(String, f64)> = graph.nodes.iter().filter(|node| node.kind == Kind::Step && node.look == Look::Bright && dim(&node.id)).map(|node| (node.id.clone(), 0.0)).collect();
+            state.motion.fresh.extend(fresh);
+            let chain: Vec<String> = state.lit.iter().filter_map(|&at| state.graph.nodes.get(at)).map(|node| node.id.clone()).collect();
+            if graph.courses != state.graph.courses || graph.nodes.len() != state.graph.nodes.len() {
+                state.sky = Sky::of(&graph);
+            } else if graph.nodes.iter().zip(&state.graph.nodes).any(|(now, was)| now.id != was.id || now.along != was.along || now.place != was.place) {
+                state.sky = Sky::of(&graph);
+            }
+            let lit: Vec<usize> = chain.iter().filter_map(|id| graph.nodes.iter().position(|node| &node.id == id)).collect();
+            state.lit = if lit.len() == chain.len() { lit } else { Vec::new() };
+            let moved = only != state.only || courses.len() != state.courses.len();
+            state.graph = graph;
             state.courses = courses;
             state.only = only;
-            state.hover = None;
-            state.lit.clear();
-            state.glow = None;
-            state.still = false;
+            state.hover = None; // a point by its number, and the numbers are new
+            if let Drag::Turn { was, .. } = state.drag {
+                state.drag = Drag::Turn { was, on: None, moved: true };
+            }
             let typed = state.typed.clone();
             state.found = state.graph.found(&typed, state.only);
-            (!state.fitted, state.size.0 > 0.0)
-        };
+            if state.size.0 > 0.0 {
+                if !state.fitted {
+                    state.eye = state.fitted(None);
+                    state.fitted = !state.graph.courses.is_empty();
+                } else if moved && state.whole {
+                    let to = state.fitted(None);
+                    state.glide(to);
+                }
+            }
+        }
         self.lists();
         self.details();
         let bare = self.state.borrow().graph.bare();
@@ -494,140 +672,156 @@ impl MapView {
         self.card_words.set_text(if none {
             "There is no course yet. A course's plan is its first points here."
         } else {
-            "What you check in lessons, and what she keeps about what you understand, becomes points here. For now: the plan, clockwise from the top, the basics innermost."
+            "What you check in lessons, and what she keeps about what you understand, becomes points here. For now: the plan, from the basics at the outer end of the arm in to the middle."
         });
-        if first && has_size {
-            self.fit_now();
-        }
-        self.run();
-        self.area.queue_draw();
-    }
-
-    /// Where the points are, written down (only when something moved since).
-    pub fn keep(&self) {
-        let mut state = self.state.borrow_mut();
-        if state.moved && !state.graph.nodes.is_empty() {
-            state.moved = false;
-            crate::state::keep_map_places(&state.graph.places());
-        }
+        self.tick();
     }
 
     fn less_motion(&self) -> bool {
         !gtk::Settings::default().is_some_and(|settings| settings.is_gtk_enable_animations())
     }
 
-    /// Work the layout out while it moves, a frame at a time; with less motion, all at once.
-    fn run(&self) {
-        if !self.shown() || self.ticking.get() {
+    fn unwatch(&self, now: Option<(gtk::Window, glib::SignalHandlerId)>) {
+        let was = self.watch.replace(now);
+        if let Some((window, told)) = was {
+            window.disconnect(told);
+        }
+    }
+
+    fn rest(&self) {
+        let clock = self.clock.take();
+        if let Some(clock) = clock {
+            clock.remove();
+        }
+        self.last.set(None);
+    }
+
+    /// Move everything to now, have it drawn, and see when the next picture is due.
+    fn tick(&self) {
+        let clock = self.clock.take();
+        if let Some(clock) = clock {
+            clock.remove();
+        }
+        if !self.area.is_mapped() {
             return;
         }
-        if self.less_motion() {
-            {
-                let mut state = self.state.borrow_mut();
-                let mut turns = 0;
-                while !state.graph.still() && turns < 600 {
-                    let only = state.only;
-                    state.graph.tick(only, None);
-                    turns += 1;
+        let used = self.watch.borrow().as_ref().is_some_and(|(window, _)| window.is_active());
+        let (busy, asked) = {
+            let mut state = self.state.borrow_mut();
+            let state = &mut *state;
+            if pace(true, used, self.less_motion(), true, false).is_none() {
+                state.motion.end(&mut state.eye);
+                self.last.set(None);
+            } else if !state.courses.is_empty() {
+                let now = Instant::now();
+                // A picture that came late does not make it jump.
+                let seconds = self.last.replace(Some(now)).map_or(0.0, |last| now.duration_since(last).as_secs_f64().min(0.1));
+                state.motion.pass(seconds, &mut state.eye);
+                if state.motion.glide.is_none() && state.turns() {
+                    state.eye.yaw += TURN * seconds;
                 }
-                if let Some((_, to, _)) = state.glide.take() {
-                    state.view = to;
-                }
-                state.moved |= turns > 0;
-                state.glow = None;
-                state.still = true;
             }
-            self.keep();
-            self.area.queue_draw();
-            return;
+            (state.motion.busy() || !matches!(state.drag, Drag::None), state.hover.is_some() || state.chosen.is_some())
+        };
+        self.area.queue_draw();
+        if let Some(due) = pace(true, used, self.less_motion(), busy, asked).filter(|_| !self.state.borrow().courses.is_empty()) {
+            let weak = self.me.borrow().clone();
+            let clock = glib::timeout_add_local_once(due, move || {
+                if let Some(map) = weak.upgrade() {
+                    map.clock.take(); // it has fired: GLib has let go of it, and removing it again would be an error
+                    map.tick();
+                }
+            });
+            self.clock.replace(Some(clock));
         }
+    }
+
+    /// The map got another size: all of it stays in view, or what was in the middle stays there.
+    fn resized(&self, size: (f64, f64)) {
         {
-            let state = self.state.borrow();
-            if state.graph.still() && state.glide.is_none() {
-                return;
+            let mut state = self.state.borrow_mut();
+            let was = std::mem::replace(&mut state.size, size);
+            if !state.fitted {
+                state.eye = state.fitted(None);
+                state.fitted = !state.graph.courses.is_empty();
+            } else if state.whole {
+                let to = state.fitted(None);
+                state.glide(to);
+            } else {
+                let by = ((size.0 - was.0) / 2.0, (size.1 - was.1) / 2.0);
+                let eye = state.eye;
+                state.motion.glide = None;
+                state.eye = Eye { x: eye.x + by.0, y: eye.y + by.1, ..eye };
+                if let Some(at) = state.chosen_at() {
+                    state.bring_in(at);
+                }
             }
         }
-        self.ticking.set(true);
+        // Not from within GTK's own layout.
         let weak = self.me.borrow().clone();
-        self.area.add_tick_callback(move |_, clock| {
-            let Some(map) = weak.upgrade() else { return glib::ControlFlow::Break };
-            let on = {
-                let mut state = map.state.borrow_mut();
-                let now = clock.frame_time();
-                if !state.graph.still() {
-                    let (only, held) = (state.only, if let Drag::Point { at, moved: true } = state.drag { Some(at) } else { None });
-                    state.graph.tick(only, held);
-                    state.moved = true;
-                    state.glow = None;
-                }
-                if let Some((from, to, began)) = state.glide {
-                    let began = began.unwrap_or(now);
-                    let part = (now - began) as f64 / GLIDE as f64;
-                    state.view = from.towards(to, part);
-                    state.glide = if part >= 1.0 { None } else { Some((from, to, Some(began))) };
-                    state.glow = None;
-                }
-                // Come to rest for the first time, and the owner has not looked elsewhere: all of it in view.
-                if state.graph.still() && state.glide.is_none() && state.untouched && !state.still {
-                    if let Some(bounds) = state.graph.bounds(state.only, None) {
-                        let (from, to) = (state.view, fitted(bounds, state.size, 3.2));
-                        if (from.k - to.k).abs() > 0.01 || (from.x - to.x).abs() > 4.0 || (from.y - to.y).abs() > 4.0 {
-                            state.glide = Some((from, to, None));
-                        }
-                    }
-                    state.still = true;
-                }
-                map.shown() && (!state.graph.still() || state.glide.is_some())
-            };
-            map.area.queue_draw();
-            if on {
-                return glib::ControlFlow::Continue;
-            }
-            map.ticking.set(false);
-            map.keep();
-            glib::ControlFlow::Break
+        glib::idle_add_local_once(move || {
+            let Some(map) = weak.upgrade() else { return };
+            // A legend wider than the map would run over the panel beside it.
+            let legend = &map.over[0];
+            legend.set_visible(f64::from(legend.measure(gtk::Orientation::Horizontal, -1).1) + 28.0 <= size.0);
+            map.tick();
         });
     }
 
-    fn glide_to(&self, to: View) {
+    /// Show everything, or these points.
+    fn fit(&self, these: Option<Vec<usize>>) {
         {
             let mut state = self.state.borrow_mut();
-            let from = state.view;
-            state.glide = Some((from, to, None));
+            let to = state.fitted(these.as_deref());
+            state.whole = these.is_none();
+            state.glide(to);
         }
-        self.run();
-    }
-
-    /// Show everything (or these points) whole.
-    fn fit(&self, these: Option<Vec<usize>>, closest: f64) {
-        let to = {
-            let state = self.state.borrow();
-            let Some(bounds) = state.graph.bounds(state.only, these.as_deref()) else { return };
-            fitted(bounds, state.size, closest)
-        };
-        self.glide_to(to);
-    }
-
-    /// The first look at a map: everything in view at once, no glide.
-    fn fit_now(&self) {
-        let mut state = self.state.borrow_mut();
-        // A map that still settles from scratch is looked at where its points will be: around their groups.
-        let Some(bounds) = state.graph.bounds(state.only, None) else { return };
-        state.view = fitted(bounds, state.size, 3.2);
-        state.fitted = true;
-        state.glow = None;
+        self.tick();
     }
 
     fn zoom_by(&self, factor: f64, at: Option<(f64, f64)>) {
         {
             let mut state = self.state.borrow_mut();
-            let (x, y) = at.unwrap_or((state.size.0 / 2.0, state.size.1 / 2.0));
-            state.glide = None;
-            state.untouched = false;
-            state.view = state.view.zoomed(factor, x, y);
-            state.glow = None;
+            let at = at.unwrap_or((state.size.0 / 2.0, state.size.1 / 2.0));
+            state.motion.glide = None;
+            state.whole = false;
+            state.eye = state.eye.zoomed(factor, at);
         }
-        self.area.queue_draw();
+        self.tick();
+    }
+
+    /// One course alone, or all of them.
+    fn alone(&self, course: Option<usize>) {
+        {
+            let mut state = self.state.borrow_mut();
+            state.only = course;
+            state.hover = None;
+            state.lit.clear();
+            let typed = state.typed.clone();
+            state.found = state.graph.found(&typed, course);
+            let gone = state.chosen_at().is_some_and(|at| !state.graph.shown(at, course));
+            if gone {
+                state.chosen = None;
+            }
+        }
+        self.details();
+        // The list's own button may be what was pressed: the list is made anew after its click.
+        let weak = self.me.borrow().clone();
+        crate::teach::soon(move || weak.upgrade().into_iter().for_each(|map| map.lists()));
+        self.fit(None);
+    }
+
+    /// A chain of reasoning: its statements lit, joined and numbered.
+    fn pick_chain(&self, at: usize) {
+        let nodes = {
+            let mut state = self.state.borrow_mut();
+            let nodes = state.graph.chains.get(at).map(|chain| chain.nodes.clone()).unwrap_or_default();
+            state.lit = nodes.clone();
+            nodes
+        };
+        let weak = self.me.borrow().clone();
+        crate::teach::soon(move || weak.upgrade().into_iter().for_each(|map| map.lists()));
+        self.fit(Some(nodes));
     }
 
     fn sought(&self, typed: &str) {
@@ -638,19 +832,26 @@ impl MapView {
             state.found.clone()
         };
         if !found.is_empty() {
-            self.fit(Some(found.into_iter().take(400).collect()), 1.9);
+            self.fit(Some(found));
         }
-        self.area.queue_draw();
+        self.tick();
     }
 
     fn choose(&self, at: Option<usize>) {
         {
             let mut state = self.state.borrow_mut();
             state.chosen = at.and_then(|at| state.graph.nodes.get(at).map(|node| node.id.clone()));
+            if at.is_none() {
+                state.lit.clear();
+            }
+            if let Some(at) = at {
+                state.bring_in(at);
+            }
         }
         self.say("");
         self.details();
-        self.area.queue_draw();
+        self.lists();
+        self.tick();
     }
 
     /// The list beside the map: the courses (one can be shown alone), or the chains of reasoning.
@@ -690,15 +891,7 @@ impl MapView {
                 let button = line(&chain.name, &format!("{} statements, {group}", chain.nodes.len()), state.lit == chain.nodes);
                 let weak = self.me.borrow().clone();
                 button.connect_clicked(move |_| {
-                    let Some(map) = weak.upgrade() else { return };
-                    let nodes = map.state.borrow().graph.chains.get(at).map(|chain| chain.nodes.clone()).unwrap_or_default();
-                    map.state.borrow_mut().lit = nodes.clone();
-                    crate::teach::soon({
-                        let map = map.clone();
-                        move || map.lists()
-                    });
-                    map.fit(Some(nodes), 1.9);
-                    map.area.queue_draw();
+                    weak.upgrade().into_iter().for_each(|map| map.pick_chain(at));
                 });
                 self.list.append(&button);
             }
@@ -717,23 +910,7 @@ impl MapView {
             let button = line(&title, &of(course), state.only == course);
             let weak = self.me.borrow().clone();
             button.connect_clicked(move |_| {
-                let Some(map) = weak.upgrade() else { return };
-                {
-                    let mut state = map.state.borrow_mut();
-                    state.only = course;
-                    state.untouched = true;
-                    state.still = false;
-                    state.lit.clear();
-                    state.glow = None;
-                    state.graph.wake(0.3);
-                    let typed = state.typed.clone();
-                    state.found = state.graph.found(&typed, course);
-                }
-                crate::teach::soon({
-                    let map = map.clone();
-                    move || map.lists()
-                });
-                map.fit(None, 3.2);
+                weak.upgrade().into_iter().for_each(|map| map.alone(course));
             });
             self.list.append(&button);
         }
@@ -779,10 +956,14 @@ impl MapView {
         if let Some(step) = step {
             self.panel.append(&label(&format!("From the step: {}", step.label), "abel-map-text", 38));
         }
-        let builds: Vec<&str> = state.graph.edges.iter().filter(|edge| edge.to == at && edge.link != Link::Record).filter_map(|edge| state.graph.nodes.get(edge.from)).map(|n| n.label.as_str()).collect();
-        if !builds.is_empty() {
-            self.panel.append(&label(&format!("Builds on: {}", builds.iter().map(|title| short(title, 60)).collect::<Vec<_>>().join("; ")), "abel-map-text", 38));
-        }
+        let linked = |lead: &str, other: fn(&crate::map::Edge, usize) -> Option<usize>| {
+            let titles: Vec<String> = state.graph.edges.iter().filter(|edge| edge.link != Link::Record).filter_map(|edge| other(edge, at)).filter_map(|one| state.graph.nodes.get(one)).map(|node| short(&node.label, 60)).collect();
+            if !titles.is_empty() {
+                self.panel.append(&label(&format!("{lead}: {}", titles.join("; ")), "abel-map-text", 38));
+            }
+        };
+        linked("Builds on", |edge, at| (edge.to == at).then_some(edge.from));
+        linked("Opens the way to", |edge, at| (edge.from == at).then_some(edge.to));
         let places = step.map_or(&node.places, |step| &step.places);
         if !places.is_empty() {
             let chips = gtk::Box::new(gtk::Orientation::Vertical, 6);
@@ -838,229 +1019,211 @@ impl MapView {
             show.set_halign(gtk::Align::Start);
             let weak = self.me.borrow().clone();
             show.connect_clicked(move |_| {
-                let Some(map) = weak.upgrade() else { return };
-                let nodes = map.state.borrow().graph.chains.get(number).map(|chain| chain.nodes.clone()).unwrap_or_default();
-                map.state.borrow_mut().lit = nodes.clone();
-                map.fit(Some(nodes), 1.9);
-                map.area.queue_draw();
+                weak.upgrade().into_iter().for_each(|map| map.pick_chain(number));
             });
             self.panel.append(&show);
         }
         self.panel.set_visible(true);
     }
 
-    fn draw(&self, cr: &cairo::Context, width: f64, height: f64) {
-        let mut state = self.state.borrow_mut();
-        state.size = (width, height);
-        let view = state.view;
-        let only = state.only;
-        let bare = state.graph.bare();
-        // The glows: once, small, and stretched (which softens them); made anew only when something moved.
-        if state.glow.is_none() {
-            let (gw, gh) = ((width / 4.0).ceil().max(1.0) as i32, (height / 4.0).ceil().max(1.0) as i32);
-            if let Ok(surface) = cairo::ImageSurface::create(cairo::Format::ARgb32, gw, gh) {
-                if let Ok(small) = cairo::Context::new(&surface) {
-                    small.set_operator(cairo::Operator::Add);
-                    for (at, group) in state.graph.groups.iter().enumerate() {
-                        let Some((x, y, reach)) = state.graph.glow(at, only) else { continue };
-                        let (sx, sy, r) = ((x * view.k + view.x) / 4.0, (y * view.k + view.y) / 4.0, (reach * 1.35 + 40.0) * view.k / 4.0);
-                        if sx + r < 0.0 || sy + r < 0.0 || sx - r > f64::from(gw) || sy - r > f64::from(gh) {
-                            continue;
-                        }
-                        let strength = if bare { 0.10 } else { 0.26 };
-                        let (red, green, blue) = hsl(group.hue, 0.7, 0.5);
-                        let glow = cairo::RadialGradient::new(sx, sy, 0.0, sx, sy, r);
-                        glow.add_color_stop_rgba(0.0, red, green, blue, strength);
-                        glow.add_color_stop_rgba(0.55, red, green, blue, strength * 0.42);
-                        glow.add_color_stop_rgba(1.0, red, green, blue, 0.0);
-                        let _ = small.set_source(&glow);
-                        small.arc(sx, sy, r, 0.0, TAU);
-                        let _ = small.fill();
-                    }
-                }
-                state.glow = Some(surface);
-            }
-        }
-        if let Some(glow) = &state.glow {
-            let _ = cr.save();
-            cr.scale(4.0, 4.0);
-            let _ = cr.set_source_surface(glow, 0.0, 0.0);
-            cr.source().set_filter(cairo::Filter::Bilinear);
-            let _ = cr.paint();
-            let _ = cr.restore();
-        }
-        let graph = &state.graph;
-        let lit: HashSet<usize> = state.lit.iter().copied().collect();
-        let found: HashSet<usize> = state.found.iter().copied().collect();
-        let seeking = state.typed.chars().count() >= 2;
-        let chosen = state.chosen.as_ref().and_then(|id| graph.nodes.iter().position(|node| &node.id == id));
-        let dimmed = |at: usize| (!lit.is_empty() && !lit.contains(&at)) || (seeking && !found.contains(&at));
-        let on_screen = |x: f64, y: f64, pad: f64| x > -pad && y > -pad && x < width + pad && y < height + pad;
-        let to_screen = |x: f64, y: f64| (x * view.k + view.x, y * view.k + view.y);
-        let size_of = |at: usize| graph.nodes[at].radius() * view.k.sqrt() * if Some(at) == state.hover || Some(at) == chosen { 1.5 } else { 1.0 };
-        let shown = |at: usize| only.is_none_or(|only| graph.nodes[at].course == only);
-        let accent = state.accent;
+    fn draw(&self, to: &gtk::Snapshot) {
+        let state = self.state.borrow();
+        let point = |hit: Option<Hit>| if let Some(Hit::Point(at)) = hit { Some(at) } else { None };
+        let fresh: HashMap<usize, f64> = state.motion.fresh.iter().filter_map(|(id, spent)| state.graph.nodes.iter().position(|node| &node.id == id).map(|at| (at, (spent / LIGHT_UP).min(1.0)))).collect();
+        let taken: Vec<(f64, f64, f64, f64)> = self.over.iter().filter(|one| one.is_visible()).filter_map(|one| one.compute_bounds(&self.area)).map(|at| {
+            let (x, y) = (f64::from(at.x()), f64::from(at.y()));
+            (x, y, x + f64::from(at.width()), y + f64::from(at.height()))
+        }).collect();
+        let scene = Scene {
+            graph: &state.graph, sky: &state.sky, eye: state.eye, size: state.size, only: state.only, hover: point(state.hover), chosen: state.chosen_at(), chain: &state.lit,
+            found: state.seeking().then_some(&state.found[..]), accent: state.accent, time: state.motion.time, arrived: state.motion.light(), fresh: &fresh, taken: &taken,
+        };
+        self.painter.borrow_mut().paint(to, &scene, self.area.scale_factor());
+    }
+}
 
-        // Links first, under the points. An arrow points at what builds on the other end.
-        for edge in &graph.edges {
-            if !shown(edge.from) || !shown(edge.to) {
-                continue;
-            }
-            let on = lit.contains(&edge.from) && lit.contains(&edge.to) && edge.link != Link::Needs;
-            let touches = Some(edge.from) == state.hover || Some(edge.to) == state.hover || Some(edge.from) == chosen || Some(edge.to) == chosen;
-            if edge.link == Link::Record && view.k < 0.3 && !touches {
-                continue;
-            }
-            let (x1, y1) = to_screen(graph.nodes[edge.from].x, graph.nodes[edge.from].y);
-            let (x2, y2) = to_screen(graph.nodes[edge.to].x, graph.nodes[edge.to].y);
-            if !on_screen(x1, y1, 40.0) && !on_screen(x2, y2, 40.0) {
-                continue;
-            }
-            let faded = !on && (dimmed(edge.from) || dimmed(edge.to));
-            let (alpha, wide) = match (on, faded, edge.link) {
-                (true, _, _) => (1.0, 2.0),
-                (_, true, _) => (0.03, 0.8),
-                // A long line from one unit to another is faint until one of its ends is asked about: the rows
-                // already say what comes first, and forty of them at full strength hide everything else.
-                (_, _, Link::Needs) if graph.nodes[edge.from].home != graph.nodes[edge.to].home => (if touches { 0.8 } else { 0.10 }, if touches { 1.4 } else { 1.0 }),
-                (_, _, Link::Needs) => (if touches { 0.55 } else { 0.22 }, 1.0),
-                (_, _, Link::Chain) => (if touches { 0.6 } else { 0.30 }, 1.0),
-                (_, _, Link::Record) => (if touches { 0.25 } else { 0.07 }, 0.7),
-            };
-            if on {
-                cr.set_source_rgba(accent.0, accent.1, accent.2, 1.0);
-            } else {
-                cr.set_source_rgba(1.0, 1.0, 1.0, alpha);
-            }
-            cr.set_line_width(wide);
-            cr.move_to(x1, y1);
-            cr.line_to(x2, y2);
-            let _ = cr.stroke();
-            // The head: on every link with a direction, once it is large enough to be read.
-            if edge.link != Link::Record && !faded && (edge.link == Link::Needs || view.k > 0.5 || on || touches) {
-                let head = if on { 8.0 } else { (4.5 + view.k * 1.6).min(8.0) };
-                if let Some([tip, left, right]) = arrow(x1, y1, x2, y2, size_of(edge.to) + 2.5, head) {
-                    if on {
-                        cr.set_source_rgba(accent.0, accent.1, accent.2, 1.0);
-                    } else {
-                        cr.set_source_rgba(1.0, 1.0, 1.0, (alpha * 2.2).min(0.85));
-                    }
-                    cr.move_to(tip.0, tip.1);
-                    cr.line_to(left.0, left.1);
-                    cr.line_to(right.0, right.1);
-                    cr.close_path();
-                    let _ = cr.fill();
-                }
-            }
-        }
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-        for (at, node) in graph.nodes.iter().enumerate() {
-            if !shown(at) {
-                continue;
-            }
-            let (x, y) = to_screen(node.x, node.y);
-            if !on_screen(x, y, 30.0) {
-                continue;
-            }
-            let (r, dim) = (size_of(at), dimmed(at));
-            let hue = graph.groups.get(node.group).map_or(0.0, |group| group.hue);
-            let look = if bare { Look::Dim } else { node.look };
-            if look == Look::Current {
-                let halo = cairo::RadialGradient::new(x, y, 0.0, x, y, r * 4.5);
-                halo.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.55);
-                halo.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.0);
-                let _ = cr.set_source(&halo);
-                cr.arc(x, y, r * 4.5, 0.0, TAU);
-                let _ = cr.fill();
-            }
-            let bright = matches!(look, Look::Bright | Look::Current);
-            let (red, green, blue) = if look == Look::Current { (1.0, 1.0, 1.0) } else { hsl(hue, if bright { 0.62 } else { 0.30 }, if bright { if node.kind == Kind::Step { 0.76 } else { 0.66 } } else if node.unit { 0.50 } else { 0.40 }) };
-            cr.set_source_rgba(red, green, blue, if dim { 0.12 } else if bright { 1.0 } else { 0.8 });
-            cr.arc(x, y, r, 0.0, TAU);
-            let _ = cr.fill();
-            if look == Look::Repair {
-                cr.set_source_rgba(0.90, 0.71, 0.31, if dim { 0.2 } else { 1.0 });
-                cr.set_line_width(1.4);
-                cr.arc(x, y, r + 2.0, 0.0, TAU);
-                let _ = cr.stroke();
-            }
-            if Some(at) == chosen {
-                cr.set_source_rgba(accent.0, accent.1, accent.2, 1.0);
-                cr.set_line_width(1.6);
-                cr.arc(x, y, r + 4.0, 0.0, TAU);
-                let _ = cr.stroke();
-            }
+    #[test]
+    fn it_moves_only_where_it_is_seen_and_used() {
+        let every = |busy: bool, asked: bool| pace(true, true, false, busy, asked).map(|due| due.as_millis());
+        assert_eq!((every(false, false), every(false, true), every(true, true)), (Some(83), Some(66), Some(33)));
+        for (seen, used, less) in [(false, true, false), (true, false, false), (true, true, true)] {
+            assert_eq!((pace(seen, used, less, true, true), pace(seen, used, less, false, false)), (None, None));
         }
+    }
 
-        // Words: a group's name always; a point's by how near the view is, or when it is asked about.
-        cr.select_font_face(FONT, cairo::FontSlant::Normal, cairo::FontWeight::Bold);
-        cr.set_font_size((11.0 + view.k * 4.0).clamp(9.5, 15.0));
-        // A name that would run into one already written is left out until the view is nearer; the
-        // group of the point under the pointer or chosen is written first, so it is never the one left out.
-        let wanted = state.hover.or(chosen).and_then(|at| graph.nodes.get(at)).map(|node| node.group);
-        let mut taken: Vec<(f64, f64, f64, f64)> = Vec::new();
-        let mut order: Vec<usize> = (0..graph.groups.len()).collect();
-        order.sort_by_key(|&at| Some(at) != wanted);
-        for at in order {
-            let group = &graph.groups[at];
-            if only.is_some_and(|only| group.course != only) || (graph.groups.iter().filter(|g| g.course == group.course).count() == 1 && only.is_some()) {
-                continue;
-            }
-            let Some((x, y, reach)) = graph.glow(at, only) else { continue };
-            let (sx, sy) = to_screen(x, y - reach - 14.0);
-            if !on_screen(sx, sy, 120.0) {
-                continue;
-            }
-            let name = short(&group.name, if view.k < 0.9 && Some(at) != wanted { 24 } else { 40 });
-            let wide = cr.text_extents(&name).map_or(0.0, |extents| extents.width());
-            let rect = (sx - wide / 2.0 - 6.0, sy - 14.0, sx + wide / 2.0 + 6.0, sy + 5.0);
-            if taken.iter().any(|other| rect.0 < other.2 && other.0 < rect.2 && rect.1 < other.3 && other.1 < rect.3) {
-                continue;
-            }
-            taken.push(rect);
-            let (red, green, blue) = hsl(group.hue, 0.45, 0.8);
-            cr.set_source_rgba(red, green, blue, if view.k > 1.6 { 0.35 } else { 0.8 });
-            cr.move_to(sx - wide / 2.0, sy);
-            let _ = cr.show_text(&name);
+    #[test]
+    fn the_light_comes_in_first_and_then_what_is_new() {
+        let (mut eye, there) = (Eye::default(), Eye { k: 900.0, ..Eye::default() });
+        let mut motion = Motion { glide: Some((eye, there, 0.0)), fresh: vec![("1:s:a".into(), 0.0)], ..Motion::default() };
+        assert!(motion.busy() && motion.light() == 0.0);
+        motion.pass(0.2, &mut eye);
+        assert!(eye.k > 400.0 && eye.k < 900.0 && motion.fresh[0].1 == 0.0);
+        for _ in 0..21 {
+            motion.pass(0.1, &mut eye);
         }
-        cr.select_font_face(FONT, cairo::FontSlant::Normal, cairo::FontWeight::Normal);
-        cr.set_font_size(12.0);
-        let mut written = 0;
-        for (at, node) in graph.nodes.iter().enumerate() {
-            if !shown(at) {
-                continue;
-            }
-            let asked = Some(at) == state.hover || Some(at) == chosen || lit.contains(&at) || (seeking && found.contains(&at) && view.k > 0.7);
-            if !asked && (dimmed(at) || !labelled(node.kind, view.k) || written > 400) {
-                continue;
-            }
-            let (x, y) = to_screen(node.x, node.y);
-            if !on_screen(x, y, 100.0) {
-                continue;
-            }
-            written += 1;
-            // A statement of the chain that is lit says which place it has in it: 1 is the base.
-            let place = state.lit.iter().position(|&one| one == at).map_or(String::new(), |place| format!("{}  ", place + 1));
-            let words = format!("{place}{}", short(&node.label, if asked { 80 } else { 44 }));
-            let wide = cr.text_extents(&words).map_or(0.0, |extents| extents.width());
-            let lift = size_of(at) + if asked { 12.0 } else { 6.0 };
-            if asked {
-                // Kept inside the map's edges, on a plate of its own so that it can be read over anything.
-                let left = (x - wide / 2.0 - 7.0).clamp(4.0, (width - wide - 18.0).max(4.0));
-                cr.set_source_rgba(0.04, 0.05, 0.06, 0.92);
-                rounded(cr, left, y - lift - 15.0, wide + 14.0, 21.0, 7.0);
-                let _ = cr.fill();
-                cr.set_source_rgba(0.93, 0.95, 0.96, 1.0);
-                cr.move_to(left + 7.0, y - lift);
-            } else {
-                if node.kind == Kind::Step {
-                    cr.set_source_rgba(0.86, 0.89, 0.92, 0.85);
-                } else {
-                    cr.set_source_rgba(0.67, 0.70, 0.75, 0.75);
-                }
-                cr.move_to(x - wide / 2.0, y - lift);
-            }
-            let _ = cr.show_text(&words);
+        assert!(eye == there && motion.glide.is_none() && motion.light() == 1.0);
+        motion.pass(0.5, &mut eye);
+        assert!(motion.fresh[0].1 > 0.0 && motion.busy());
+        motion.pass(0.5, &mut eye);
+        assert!(!motion.busy());
+        // With less motion all of it is there at once.
+        let mut still = Motion { glide: Some((Eye::default(), there, 0.0)), fresh: vec![("1:s:a".into(), 0.0)], ..Motion::default() };
+        still.end(&mut eye);
+        assert!(eye == there && !still.busy() && still.light() == 1.0);
+    }
+
+    fn plan(id: u64, steps: usize, known: usize) -> Course {
+        const TITLES: [&str; 12] = ["Counting steps", "Binary search", "Recursion", "Divide and conquer", "Heaps", "Merge sort", "Quicksort", "Graphs", "Breadth-first search", "Shortest paths", "Hash tables", "Dynamic programming"];
+        let course = serde_json::json!({
+            "id": id, "title": if id == 1 { "Algorithms" } else { "Backups" }, "open": id == 1, "units": false,
+            "steps": (0..steps).map(|n| serde_json::json!({
+                "key": format!("k{n}"), "title": TITLES[n % 12], "state": if n == 1 && known > 1 { "to repair" } else if n < known { "checked" } else if n == known && known > 0 { "teaching" } else { "" },
+                "needs": if n > 0 { vec![format!("k{}", n - 1), format!("k{}", n / 2)] } else { Vec::new() },
+            })).collect::<Vec<_>>(),
+            "records": [{"id": 1, "step": "k0", "kind": "proposition", "text": "Doubling the input doubles the steps of a linear scan."}, {"id": 2, "step": "k1", "kind": "proposition", "text": "Each look halves what is left."},
+                        {"id": 4, "step": "k1", "kind": "confusion", "text": "Took an unsorted list for a sorted one."}, {"id": 3, "step": "k1", "kind": "chain", "text": "Why halving is fast", "members": [1, 2]}],
+        });
+        serde_json::from_value(course).unwrap()
+    }
+
+    /// The real widget in a real window, worked by its own handlers, on a display nobody sees:
+    /// `gtk4-broadwayd :7 & GDK_BACKEND=broadway BROADWAY_DISPLAY=:7 cargo test map_view::tests::by_hand -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn by_hand() {
+        assert_eq!(std::env::var("GDK_BACKEND").as_deref(), Ok("broadway"), "never on the screen that is worked on");
+        gtk::init().unwrap();
+        let map = MapView::new(Rc::new(|_| {}));
+        let window = gtk::Window::builder().default_width(1500).default_height(860).child(&map.root).build();
+        window.present();
+        let wait = |ms: u64| {
+            let (until, turning) = (Instant::now() + Duration::from_millis(ms), glib::MainContext::default());
+            while Instant::now() < until { if !turning.iteration(false) { std::thread::sleep(Duration::from_millis(1)); } }
+        };
+        let answer = |known: usize| {
+            for at in 1..=2 { map.part(Part { at, of: 2, course: Some(plan(at as u64, 12, if at == 1 { known } else { 3 })), ..Part::default() }); }
+        };
+        map.show(true);
+        wait(300);
+        answer(4);
+        wait(2600);
+        // Until the window has its size and nothing glides any more.
+        let settle = || {
+            let mut quiet = 0;
+            while quiet < 5 { wait(100); quiet = if map.state.borrow().motion.glide.is_some() { 0 } else { quiet + 1 }; }
+        };
+        let eye = || map.state.borrow().eye;
+        let place = |at: usize| { let state = map.state.borrow(); let spot = sky::spots(&state.graph, &state.eye, state.only)[at].unwrap(); (spot.x, spot.y) };
+        println!("size {:?} active {} k {:.0} arrived {:.2} clock {}", map.state.borrow().size, window.is_active(), eye().k, map.state.borrow().motion.light(), map.clock.borrow().is_some());
+        assert!(map.state.borrow().size.0 > 500.0 && map.state.borrow().fitted && map.state.borrow().motion.light() == 1.0);
+        // Turned, with an answer in the middle of it: the view stays and nothing is chosen by it.
+        map.pressed(1, false, place(2));
+        map.dragged(60.0, 10.0);
+        let turned = eye();
+        answer(5);
+        map.dragged(80.0, 10.0);
+        map.released();
+        assert!(eye().yaw < turned.yaw && map.state.borrow().chosen.is_none());
+        // Moved, with Shift and an answer; then zoomed at a star, which stays where it is.
+        map.pressed(1, true, (300.0, 300.0));
+        map.dragged(-40.0, 25.0);
+        answer(5);
+        let before = eye();
+        map.dragged(-50.0, 25.0);
+        map.released();
+        assert!((eye().x - before.x + 10.0).abs() < 1e-9 && !map.state.borrow().whole);
+        let star = place(4);
+        map.zoom_by(2.0, Some(star));
+        assert!((place(4).0 - star.0).abs() < 1.0);
+        // Clicked: chosen, with its panel; an answer keeps the choice and the view; a click on nothing lets go.
+        map.pressed(1, false, place(4));
+        map.dragged(1.0, 1.0);
+        map.released();
+        assert!(map.state.borrow().chosen.as_deref() == Some("1:s:k4") && map.panel.is_visible());
+        settle();
+        let before = eye();
+        answer(6);
+        wait(100);
+        assert!(map.state.borrow().chosen.as_deref() == Some("1:s:k4") && eye() == before && map.panel.is_visible());
+        map.pressed(3, false, (5.0, 400.0));
+        map.released();
+        assert!(map.state.borrow().chosen.is_some()); // the other button does nothing
+        map.go(Go::On);
+        map.go(Go::Over);
+        assert_eq!(map.state.borrow().chosen.as_deref(), Some("1:s:k6"));
+        map.fit(None);
+        settle();
+        map.pressed(1, false, (5.0, 400.0));
+        map.released();
+        assert!(map.state.borrow().chosen.is_none() && !map.panel.is_visible());
+        settle();
+        // A galaxy's middle, with two on screen: that course alone, all of it in view. Then both again.
+        let core = { let state = map.state.borrow(); let (x, y, _) = state.eye.project(galaxy::centre(1), (0.0, 0.0, 0.0)); (x, y) };
+        map.pointed(core);
+        map.pressed(1, false, core);
+        map.released();
+        settle();
+        let one = eye().k;
+        assert!(map.state.borrow().only == Some(1) && one > before.k * 0.5);
+        map.alone(None);
+        settle();
+        assert!(eye().k < one);
+        map.pick_chain(0);
+        settle();
+        assert_eq!(map.state.borrow().lit.len(), 2);
+        answer(6);
+        assert_eq!(map.state.borrow().lit.len(), 2);
+        map.choose(None);
+        map.search.set_text("sort");
+        settle();
+        assert_eq!(map.state.borrow().found.len(), 6); // two steps and a confusion, in each course
+        map.search.set_text("");
+        map.fit(None);
+        window.set_default_size(800, 600);
+        settle();
+        let state_is = || { let state = map.state.borrow(); (state.size, state.eye, state.fitted(None)) };
+        let (size, is, fits) = state_is();
+        println!("size {size:?} k {:.1}, fits {:.1}", is.k, fits.k);
+        assert!((is.k - fits.k).abs() < 1.0);
+        // Away and back: the clock rests, and the light comes in again.
+        map.show(false);
+        wait(50);
+        assert!(map.clock.borrow().is_none() && map.watch.borrow().is_none());
+        map.show(true);
+        wait(150);
+        assert!(map.watch.borrow().is_some() && (!window.is_active() || map.state.borrow().motion.light() < 1.0));
+        // No course left, and one that has no steps.
+        map.part(Part { at: 0, of: 0, ..Part::default() });
+        wait(100);
+        map.part(Part { at: 1, of: 1, course: Some(plan(9, 0, 0)), ..Part::default() });
+        wait(100);
+        map.go(Go::On);
+        map.part(Part { problem: "The records could not be read".into(), ..Part::default() });
+        answer(4);
+        wait(2500);
+        if let Ok(folder) = std::env::var("SKY") {
+            window.add_css_class("abel-outer");
+            let css = gtk::CssProvider::new();
+            css.load_from_string(&format!("@define-color abel_accent #45e0a0; .abel-teach {{ background: #07090c; }} {} {} {}", crate::page_view::CSS, crate::teach::CSS, CSS));
+            gtk::style_context_add_provider_for_display(&gtk::prelude::WidgetExt::display(&window), &css, 900);
+            window.maximize();
+            map.alone(Some(0));
+            let here = map.state.borrow().graph.nodes.iter().position(|node| node.look == Look::Current);
+            map.choose(here);
+            let paintable = gtk::WidgetPaintable::new(Some(&map.root));
+            settle();
+            let (wide, high) = (map.root.width(), map.root.height());
+            let renderer = gtk::gsk::CairoRenderer::new();
+            renderer.realize_for_display(&gtk::prelude::WidgetExt::display(&window)).unwrap();
+            let snapshot = gtk::Snapshot::new();
+            paintable.snapshot(&snapshot, f64::from(wide), f64::from(high));
+            renderer.render_texture(snapshot.to_node().unwrap(), None).save_to_png(format!("{folder}/window.png")).unwrap();
+            renderer.unrealize();
         }
+        window.destroy();
     }
 }

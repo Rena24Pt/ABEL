@@ -915,3 +915,16 @@ Protocol 20 ([plan](plans/2026-12-16-agents.md)). Built with a stand-in program;
   tmux's. If the chosen one is gone, the account's is used: a missing program must not keep ABEL from starting.
 - **The git tools had the same gap as the worktrees** (found by the review, fixed 2026-12-17): `git status` and `git diff` ran a `filter.*.clean` program of the repository's own config, and of a
   submodule's. Filters of the repository are now off for both, and submodules are not looked into, so uncommitted changes inside one are no longer shown.
+
+## 2026-12-17: The knowledge map as a galaxy
+
+- **The owner chose the galaxy for knowledge and lines of light for a project's plan,** from three mockups. Of the old map one thing is given up: dragging a point to another place.
+- **The soft lights are added up by hand at half the size and stretched by GTK; discs, rings and lines are GTK's nodes; a name is a small picture made once.** The first version, one full-size picture,
+  cost 4.6 to 8 ms with everything; this one 3.8 ms at 1640 x 1000 with 25 of 28 steps lit (GTK's CPU renderer, the one the avatar uses).
+- **So it turns at 12 pictures a second (about 4.6% of one core), 15 while the links of a point show and 30 while something is on its way.** At 30 all the time it would take 11%. Worked out from the cost of a picture
+  drawn off screen: not yet measured in the running window.
+- **The avatar's release build is `opt-level = 2`, no longer "s":** the hand-written loops are twice as fast, the program 0.4 MB larger.
+- **Courses stand in rows of two, not in one row** (the plan said one row): three in a row used a third of the window's height.
+- **It does not turn while zoomed in,** nor while something is chosen, pointed at, searched or held: what is looked at would drift away.
+- **Trying it without a window on the owner's screen:** pictures are drawn off screen (`sky::tests::pictures`), and the widget is worked by its handlers on GTK's Broadway backend (`map_view::tests::by_hand`).
+  Broadway's server crashes on the whole app window, and Hyprland does not start without a real display, so the whole app cannot be tried that way yet.
