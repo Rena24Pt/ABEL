@@ -1132,6 +1132,12 @@ pub(crate) mod by_hand {
         let many = Plan { objectives: (1..=40).map(|n| one(&format!("O{n}"), &format!("Objective number {n} of the plan"), if n % 3 == 0 { Status::Done } else { Status::Pending }, "", if n > 1 { &["O1"] } else { &[] }, "")).collect(), stamp: 13, ..plan(13) };
         view.take(many);
         picture("forty-1500", 1500);
+        let began = Instant::now();
+        for _ in 0..20 {
+            view.show(&desk(13), Some("t1")); // a desk that changed elsewhere: the list is drawn again
+            wait(0);
+        }
+        eprintln!("a desk with forty objectives shown: {:.1} ms", began.elapsed().as_secs_f64() * 1000.0 / 20.0);
         assert_eq!(progress(view.plan.borrow().as_ref().unwrap()), "13 of 40 done");
         window.destroy();
     }

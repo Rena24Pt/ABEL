@@ -888,7 +888,36 @@ program = "/opt/claude/bin/claude"   # a name on your PATH, or a full path
 name = "My agent"
 program = "my-agent"
 prompt = ["--prompt"]                # what stands before a first prompt; leave it out when it takes none
+kinds = ["build", "fix"]             # the kinds of objective it is offered (see PLANS); all five when left out
 ```
+
+## Plans
+
+A project can have a plan: one goal, split into objectives that you hand to agents one by one. It is the **Plan** tab beside
+Terminals (or "Its plan" in a project's menu).
+
+- **Make one:** write the goal, and notes if you like. **Draft it with ABEL** has the local model propose objectives; it reads
+  your goal and notes, the names at the top of the project's folder and the first 8 KB of its `README.md`, each under your rules
+  for folders. Only the brain on this machine drafts, and not while she rests. Read the proposal, then **Use this plan** or
+  **Discard**. **Write it myself** starts an empty one. A proposal is only for a project with no objectives yet.
+- **An objective** has a title (a result somebody can check), a goal, what makes it done (one check a line, at most six), what it
+  needs first, the whole it is part of, its kind (build, fix, review, research, write) and, if you like, the agent it is for. At most
+  40 in a plan, on two levels: a part has no parts. Its number (O3) is never used again in the project, also after the plan was
+  thrown away.
+- **What each one is at** stands beside it in words and a mark: not begun, waits for O2, Codex 1 works on it, **needs you**, ready
+  for your check, stopped with an error, nobody on it (its agent is gone: **Take it back**), you are on it, blocked or cancelled
+  with your reason, done. Only you change it: an agent saying it is finished is not read. **Mark done** when you have checked it.
+- **Hand over** opens a card: who takes it (a new agent, or one that runs and waits for its next prompt), where a new one works,
+  and the branch it begins from. When the work it builds on is done but not merged, the card offers to begin from that branch, or
+  says what will be missing. Below that the **whole brief** stands, and you may change it: it is sent as it stands, at most
+  8,000 characters, to the agent and so to its maker. Everything the card shows is checked again when you say yes; when the plan
+  changed meanwhile it says so, and **Look again** keeps your edited brief.
+- **One objective for each terminal.** To give a running agent the next one, mark its last one done or take it back first.
+- **Changed since it was handed over:** after you edit an objective someone is on, **Tell the agent** opens the composer with the
+  new brief, to send when it is its turn.
+- Forgetting the project takes its plan. No model can read, change or hand over a plan: drafting gives a proposal and nothing
+  else. The log says that the plan changed and that an objective was handed over, with the brief's length, never a title or a
+  word of it.
 
 ## Settings
 

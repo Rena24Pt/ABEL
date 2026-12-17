@@ -298,6 +298,13 @@ when the agent waits for one. She never answers an agent's questions.
 
 ![Three coding agents in her window: one needs an answer, one is working, and a prompt for the third is being written](docs/screenshots/agents.png)
 
+A project can have **a plan**: one goal split into objectives, each with what makes it done and what it needs first. The local model may
+draft one from your goal and the project's README; you read it before it is yours. **Hand over** shows the whole brief an agent will
+get, who can take it and which branch it begins from, and checks all of it again at your yes. Only you mark an objective done. No model
+has any way to a plan, a hand-off or a terminal. Which agent is offered which kind of work is `kinds` in `~/.config/abel/agents.toml`.
+
+![A project's plan: twelve objectives, each with a mark and words for where it is, and the chosen one beside them with its checks and its next step](docs/screenshots/plan.png)
+
 The full user guide is [`core/src/abel_core/guide.md`](core/src/abel_core/guide.md); the same text is shown
 inside the terminal by `/guide` and `/guide TOPIC`.
 
@@ -563,7 +570,7 @@ Built, in this order:
 | Interface | Pages as tiles, how she got to an answer, the listening pill with live words, the orb with its rings above the chat | done |
 | Model hub | Finding and downloading model packs for the local server, each step confirmed | done |
 | Teaching | Courses from the owner's own material: plans, measuring, lessons, practice, records, the knowledge map, a cloud teacher by choice | done |
-| App mode | Her window with projects, their terminals and the coding agents in them. Next: a plan to hand them. Design: [`docs/app-mode-design.md`](docs/app-mode-design.md) | shells and agents done |
+| App mode | Her window with projects, their terminals and the coding agents in them, and a plan to hand them. Design: [`docs/app-mode-design.md`](docs/app-mode-design.md) | shells, agents and plans done |
 
 Ideas for later, none started:
 

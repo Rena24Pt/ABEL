@@ -930,3 +930,24 @@ Protocol 20 ([plan](plans/2026-12-16-agents.md)). Built with a stand-in program;
 - **Close up it turns about the point in the middle of the view,** so what is looked at stays (at first it stopped, and the owner had to zoom out for it to move). It does not turn while something is chosen, pointed at, searched or held.
 - **Trying it without a window on the owner's screen:** pictures are drawn off screen (`sky::tests::pictures`), and the widget is worked by its handlers on GTK's Broadway backend (`map_view::tests::by_hand`).
   Broadway's server crashes on the whole app window, and Hyprland does not start without a real display, so the whole app cannot be tried that way yet. It was tried on the owner's screen, with their leave.
+
+## 2026-12-17: A project's plan, and hand-offs
+
+- **The plan lives in `desk.db` beside the terminals, and the desk stays the only door to it.** No model has a tool, a slash command or any other path to a plan, a hand-off or a
+  terminal. Drafting gives a proposal and nothing else; accepting, editing, handing over and marking done are the owner's buttons. What an agent writes about being finished is not read.
+- **The local brain drafts only for a project without objectives,** from the goal and notes the owner typed, the names at the top of the folder and the first 8 KB of its `README.md`, each
+  under the owner's rules for folders. Merging a second draft into a plan with work in progress has no answer that is always right. A README written to mislead can shape a proposal, never
+  an action: the owner reads the plan before it is theirs and the brief before it is sent.
+- **At most 40 objectives, on two levels, and a number is never used again** in a project, also after its plan was thrown away, so an old brief or branch never names another objective.
+- **The brief is a sent text:** at most 8,000 characters, through the same checks as the composer, shown whole and editable on the card. Every check is made again at the yes; the plan's
+  revision is part of the yes, so a card that is out of date is refused ("Look again" keeps the edited brief), and two yeses start one agent.
+- **One objective in progress for each terminal.** "Changed since it was handed over" is kept for each objective, not read off the plan's revision, or one edit would mark them all.
+- **An objective that builds on work that is done but not merged** may begin its branch from that work; with more than one such branch the card says what will be missing.
+- **The core stopping between the yes and the start** leaves the objective "in progress, nobody on it", with "Take it back".
+- **Which agent gets which kind of work** is `kinds` in `agents.toml`; an agent without a first prompt (Antigravity) is listed on the card, greyed, with the reason.
+- **The Plan tab is a list with the chosen objective beside it,** for now. The design needs that list anyway, for narrow windows, long plans and the keyboard; the lines of light come next.
+- **After a hand-off the desk names its terminal as new,** as after a start: the core's answer comes before the desk that has the new terminal in it.
+- **Cost:** a plan of 40 objectives adds 0.3 ms to each look at the desk (one every two seconds while the window watches); drawing the tab again for a desk that changed takes 2.7 ms in a
+  debug build. While nothing changes no desk is sent, so nothing is drawn.
+- **Tried without a window on the owner's screen:** the tab and the card are worked by their own buttons on Broadway (`plan_view::by_hand`, `handoff_card::by_hand`), with pictures through
+  cairo; the whole way with an agent is a core test with the stand-in. Neither the whole window around them nor a real agent was tried.
