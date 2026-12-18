@@ -32,7 +32,8 @@ _STATES = (("UserPromptSubmit", "working"), ("PostToolUse", "working"), ("Permis
            ("StopFailure", "error"), ("SessionEnd", "gone"))
 CLAUDE_HOOKS = json.dumps({"hooks": {event: [{"hooks": [{"type": "command", "command": f"/opt/abel/bin/abel session {state}", "timeout": 5, "async": True}]}]
                                      for event, state in _STATES}})
-CODEX_HOOKS = json.dumps({"hooks": {event: [{"hooks": [{"type": "command", "command": f"/opt/abel/bin/abel session {state} --source codex", "timeout": 5}]}]
+CODEX_HOOKS = json.dumps({"hooks": {event: [{"hooks": [{"type": "command", "command": f"/opt/abel/bin/abel session {state} --source codex",
+                                                                 "timeout": 3 if event == "SessionEnd" else 5}]}]  # Codex allows 3 s there
                                     for event, state in _STATES if event != "StopFailure"}}, indent=2) + "\n"
 
 

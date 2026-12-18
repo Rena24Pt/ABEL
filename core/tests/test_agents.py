@@ -581,6 +581,7 @@ def test_a_private_home_gets_the_hooks_that_report_state(tmp_path):
             command = groups[0]["hooks"][0]["command"].split()
             assert command[:2] == ["/opt/abel/bin/abel", "session"] and command[2] in ("working", "waiting", "done", "error", "gone"), event
             assert (command[3:] or ["--source", "claude-code"]) == ["--source", source]
+    assert json.loads(guest.CODEX_HOOKS)["hooks"]["SessionEnd"][0]["hooks"][0]["timeout"] <= 3  # more, and Codex warns at each start
     guest.codex_hooks(tmp_path)
     written = tmp_path / ".codex" / "hooks.json"
     assert written.read_text() == guest.CODEX_HOOKS and written.stat().st_mode & 0o777 == 0o600

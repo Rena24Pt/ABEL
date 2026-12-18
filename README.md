@@ -297,8 +297,10 @@ Claude Code and Codex can run in those terminals too, each in a git worktree of 
 when the agent waits for one. She never answers an agent's questions.
 
 **Protected interactive agents** require Arch packages `sway`, `wayvnc`, `bubblewrap` and `slirp4netns`, working user namespaces and a Wayland application. Install `grim` for the optional window list previews.
-Open a trusted project and sign in separately for each CLI (once: its home is kept). ABEL sets up their session hooks;
-trust Codex's once in its `/hooks`.
+Open a trusted project and sign in separately for each CLI (once: its home is kept). Sign in **with a code**: a browser
+sign-in opens inside the agents' own desktop, which has none of your browsers or accounts, so choose the CLI's sign-in
+by code (a device code, or a code to paste) and finish it in your own browser or on another device. ABEL sets up their
+session hooks; trust Codex's once in its `/hooks`.
 Workspace shows their shared headless desktop. Choose **Take control** to type and click, then **Hand back** or Ctrl+Esc to release.
 Switching away releases control. The desktop has no clipboard connection to yours.
 

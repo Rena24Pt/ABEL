@@ -857,8 +857,9 @@ terminal = ["ghostty", "-e"]
 
 ## Agents
 
-Claude Code, Codex or Antigravity (`agy`) can run in a terminal of ABEL's window, at most three at once. It is your own program with your own
-login: ABEL starts it, shows what it is doing, and helps you write to it. She never answers its questions.
+Claude Code, Codex or Antigravity (`agy`) can run in a terminal of ABEL's window, at most three at once. It is your own program, in a sandbox
+with a login of its own: sign in once per program, by code (a device code, or a code to paste), finishing it in your
+own browser or on another device, since a browser sign-in opens in the agents' desktop with none of your accounts. ABEL starts it, shows what it is doing, and helps you write to it. She never answers its questions.
 
 - **Start one:** the **+** beside a project, "Start an agent". The card asks which one and where:
   - **A branch of its own:** a second folder of the repository (a git worktree) under `~/.local/state/abel/worktrees`, on a new branch `abel/...` (`abel-...` where a branch is called `abel` already). Your folder stays as it is. It
