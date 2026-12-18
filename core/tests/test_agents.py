@@ -601,3 +601,30 @@ def test_hooks_are_never_written_through_a_link_the_agent_planted(tmp_path, wher
     with pytest.raises(OSError):
         guest.codex_hooks(home)
     assert owners.read_text() == "mine" and not (tmp_path / "hooks.json").exists()
+
+
+def test_codex_runs_without_its_server_and_with_its_whole_package(tmp_path, monkeypatch):
+    from abel_core import guest
+    assert guest.no_daemon(()) == ("--no-daemon",) and guest.no_daemon(("a prompt",)) == ("--no-daemon", "a prompt")
+    assert guest.no_daemon(("resume", "an-id")) == ("resume", "--no-daemon", "an-id")
+    monkeypatch.setattr(guest, "_check_socket", lambda _: None)
+    package = tmp_path / "releases" / "1"
+    (package / "bin").mkdir(parents=True)
+    (package / "codex-package.json").write_text("{}")
+    made = guest.mounts(package / "bin" / "codex", tmp_path, tmp_path / "home", tmp_path / "display", tmp_path / "hook", "")
+    assert made[made.index(str(package)) - 1] == "--ro-bind" and str(package / "bin" / "codex") not in made
+
+
+def test_a_network_helper_that_comes_late_still_gets_in(tmp_path):
+    """After a boot it is slow to load, and bwrap has moved on to its second user namespace by then."""
+    from abel_core import guest
+    from abel_core.bridge import binary
+    slirp = binary("slirp4netns")
+    if not slirp.is_file() or subprocess.run(["bwrap", "--unshare-all", "--ro-bind", "/", "/", "true"], capture_output=True).returncode:
+        pytest.skip("needs slirp4netns and a working bubblewrap")
+    late = tmp_path / "late"
+    late.write_text(f'#!/bin/sh\nsleep 0.3\nexec {slirp} "$@"\n')
+    late.chmod(0o755)
+    options = ["--unshare-all", "--die-with-parent", "--cap-drop", "ALL", "--ro-bind", "/usr", "/usr", "--symlink", "usr/lib", "/lib64",
+               "--proc", "/proc", "--dev", "/dev"]  # --dev is what makes the second one
+    assert guest._sandbox(options, str(late), "t1", ["/usr/bin/true"], tmp_path) == 0

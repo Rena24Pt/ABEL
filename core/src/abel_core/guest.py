@@ -5,6 +5,7 @@ endpoint in it is the agents' Wayland display. No fallback to a host process.
 """
 from __future__ import annotations
 
+import fcntl
 from ipaddress import IPv4Network
 import json
 import os
@@ -24,6 +25,7 @@ GUEST_HOME = "/var/lib/abel-agent"
 # Reserve a virtual subnet in shared address space, away from common home LANs.
 # slirp4netns assigns its DNS proxy the fourth address of the supplied network.
 GUEST_NETWORK = IPv4Network("100.127.254.0/24")
+NS_GET_USERNS = 0xB701  # linux/nsfs.h
 
 
 # The hooks that tell ABEL what an agent is doing, as the owner's own config has them, but calling the guest's command
@@ -57,6 +59,12 @@ def codex_hooks(home: Path) -> None:
         os.close(at)
 
 
+def no_daemon(args: tuple[str, ...]) -> tuple[str, ...]:
+    """Codex's background server would end with this sandbox and leave its files in the shared home: it runs without one."""
+    at = 1 if args[:1] in (("resume",), ("fork",)) else 0
+    return (*args[:at], "--no-daemon", *args[at:])
+
+
 def _check_socket(path: Path) -> None:
     if path.is_symlink() or not path.is_socket() or path.stat().st_uid != os.getuid():
         raise ValueError("The private display is unavailable.")
@@ -80,8 +88,9 @@ def mounts(program: Path, folder: Path, home: Path, display: Path, hook: Path, r
         if source.exists():
             args += ["--ro-bind", str(source), str(source)]
     if not program.is_relative_to("/usr"):
-        # A standalone executable, or the package directory of an npm installation.
-        base = next((p for p in program.parents if (p / "package.json").is_file() and p.parent.name.startswith("@")), program)
+        # A standalone executable, or the package directory of an npm or a standalone Codex installation.
+        base = next((p for p in program.parents if (p / "codex-package.json").is_file()
+                     or (p / "package.json").is_file() and p.parent.name.startswith("@")), program)
         args += ["--ro-bind", str(base), str(base)]
     if repo:
         git = Path(repo) / ".git"
@@ -155,6 +164,7 @@ def run(kind, slirp, repo, program, *args):
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
     if kind == "codex":
         codex_hooks(home)
+        args = no_daemon(args)
     elif kind == "claude":
         args = ("--settings", CLAUDE_HOOKS, *args)
     folder = Path.cwd()
@@ -199,8 +209,14 @@ def _sandbox(options, slirp, marker, command, display):
         os.close(publish)
         opened.remove(publish)
         pid = int(json.loads(_line(info, info=True))["child-pid"])
+        # bwrap moves on to a second user namespace, which has no rights over the network: name the one that owns it.
+        net = os.open(f"/proc/{pid}/ns/net", os.O_RDONLY | os.O_CLOEXEC)
+        opened.add(net)
+        owner = fcntl.ioctl(net, NS_GET_USERNS)
+        opened.add(owner)
         network = subprocess.Popen([slirp, "--configure", f"--cidr={GUEST_NETWORK}", "--disable-host-loopback", "--exit-fd", str(exit_read), "--ready-fd", str(signal_ready),
-                                    str(pid), "tap0"], pass_fds=(signal_ready, exit_read), env={"PATH": "/usr/bin"},
+                                    f"--userns-path=/proc/self/fd/{owner}", "--netns-type=path", f"/proc/self/fd/{net}", "tap0"],
+                                   pass_fds=(signal_ready, exit_read, net, owner), env={"PATH": "/usr/bin"},
                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
         os.close(signal_ready)
         opened.remove(signal_ready)
