@@ -22,6 +22,7 @@ Exit codes: 0 ok, 1 the request failed (e.g. model server down), 2 bad configura
 from __future__ import annotations
 
 import getpass
+import os
 import json
 import shlex
 import signal
@@ -101,6 +102,9 @@ def main(
     args = sys.argv[1:] if argv is None else argv
     out = stdout or sys.stdout
     err = stderr or sys.stderr
+    if os.geteuid() == 0:
+        print("[error] Run ABEL as an ordinary user.", file=err)
+        return 2
     try:
         agent = agent_factory()
     except PolicyError as exc:
@@ -118,6 +122,17 @@ def main(
     return _repl(agent, input_fn, out, err, secret_fn)
 
 
+def _avatar_process(pid: int) -> bool:
+    target = Path(__file__).resolve().parents[3] / "avatar" / "target"
+    for profile in ("release", "debug"):
+        try:
+            if Path(f"/proc/{pid}/exe").samefile(target / profile / "abel-avatar"):
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def serve(agent: Agent, out: TextIO) -> int:
     """--serve: no terminal; wait for the avatar on the Unix socket until Ctrl-C."""
     try:
@@ -125,7 +140,7 @@ def serve(agent: Agent, out: TextIO) -> int:
         state = agent.audit.path.parent
         desk = Desk(DeskStore(state / "desk.db"), Tmux(private_dir() / "tmux.sock"), agent.audit,
                     terminal=agent.policy.terminal if agent.policy is not None else None, screen=Screen(runtime_dir() / "abel-agents"))  # fmt: skip
-        server = IpcServer(agent, default_socket_path(), notify_path=default_notify_path(),
+        server = IpcServer(agent, default_socket_path(), avatar_check=_avatar_process, notify_path=default_notify_path(),
                            voice_path=default_voice_path(),
                            files=Files.default(home), rebuild=build_agent, desk=desk)  # settings can be changed from the avatar
         server.start()

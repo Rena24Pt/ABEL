@@ -13,6 +13,7 @@ import sys
 
 import json
 import socket
+from abel_core.framing import reply_line
 
 USAGE = """\
 usage: abel notify [--title TITLE] [--no-fallback] TEXT...
@@ -25,6 +26,7 @@ usage: abel notify [--title TITLE] [--no-fallback] TEXT...
        abel app
        abel panel [open|close]
        abel term [FOLDER]
+       abel agent KIND [ARG...]
        abel screen
        abel session working|waiting|done|error|gone [--source claude-code|codex] [--project NAME]
 
@@ -57,7 +59,7 @@ def panel(action: str) -> int:
             sock.settimeout(3)
             sock.connect(str(path))
             sock.sendall(json.dumps({"type": "panel", "action": action}).encode("utf-8") + b"\n")
-            reply = json.loads(sock.recv(4096).split(b"\n", 1)[0].decode("utf-8"))
+            reply = reply_line(sock)
     except (OSError, ValueError, IpcError):
         return 1
     return 0 if isinstance(reply, dict) and reply.get("shown") is True else 1
@@ -73,7 +75,7 @@ def overlay(action: str) -> int:
             sock.settimeout(3)
             sock.connect(str(path))
             sock.sendall(json.dumps({"type": "overlay", "action": action}).encode("utf-8") + b"\n")
-            reply = json.loads(sock.recv(4096).split(b"\n", 1)[0].decode("utf-8"))
+            reply = reply_line(sock)
     except (OSError, ValueError, IpcError):
         return 1
     return 0 if isinstance(reply, dict) and reply.get("shown") is True else 1
@@ -93,7 +95,7 @@ def term(folder: str) -> int:
             sock.settimeout(15)  # the first one starts tmux too
             sock.connect(str(path))
             sock.sendall(json.dumps({"type": "term", "folder": os.path.abspath(folder)}).encode("utf-8") + b"\n")
-            reply = json.loads(sock.makefile("rb").readline(65536))
+            reply = reply_line(sock)
     except (OSError, ValueError, IpcError):
         print("abel: ABEL is not running.", file=sys.stderr)
         return 1
@@ -103,10 +105,9 @@ def term(folder: str) -> int:
     os.execvp(reply["attach"][0], reply["attach"])
 
 
-def screen() -> int:
-    """``abel screen``: the agents' screen's settings, as ``export`` lines for the shell functions. Prints nothing when ABEL does not answer."""
+def _display() -> dict | None:
+    """Return only a checked reply from the running core."""
     import re
-    import shlex
 
     from abel_core import markers
     from abel_core.ipc import IpcError, default_notify_path
@@ -117,14 +118,44 @@ def screen() -> int:
             sock.settimeout(8)  # starting the screen takes up to 5 s
             sock.connect(str(default_notify_path()))
             sock.sendall(json.dumps({"type": "agents_screen", **({"agent": agent} if markers.valid(agent) else {})}).encode() + b"\n")
-            reply = json.loads(sock.makefile("rb").readline(65536))
+            reply = reply_line(sock)
     except (OSError, ValueError, IpcError):
-        return 1
+        return None
     env = reply.get("env") if isinstance(reply, dict) and reply.get("type") == "agents_screen" else None
     if not isinstance(env, dict) or not all(isinstance(env.get(name), str) for name in ("WAYLAND_DISPLAY", "DISPLAY", "SWAYSOCK")):
-        return 1
+        return None
     paths = [env["WAYLAND_DISPLAY"], env["SWAYSOCK"]]  # the shell runs what is printed: checked again here
     if not all(path == "" or (path.startswith("/") and path.isprintable()) for path in paths) or not re.fullmatch(r"(:[0-9]{1,3})?", env["DISPLAY"]):
+        return None
+    return env
+
+
+def agent_command(args):
+    from pathlib import Path
+    from abel_core import agents, fullmode
+    from abel_core.audit import default_audit_path
+    from abel_core.desk_store import DeskError
+    from abel_core.permissions import Policy, PolicyError
+
+    try:
+        fullmode.check_workdir(Path.cwd(), Policy.load())
+        kind = agents.load(agents.default_path(Path.home()))[args[0]]
+        command = agents.protected(kind.key, "", [*agents.argv(kind, os.environ.get("PATH", "")), *args[1:]])
+        os.environ["ABEL_AGENT"] = f"pid:{os.getpid()}"
+        display = _display()
+        if not display or not display["WAYLAND_DISPLAY"]:
+            raise ValueError("The private screen is unavailable.")
+        os.environ.update(WAYLAND_DISPLAY=display["WAYLAND_DISPLAY"], ABEL_GUEST_HOME=str(default_audit_path().parent / "agent-homes"))
+        os.execv(command[0], command)
+    except (OSError, KeyError, ValueError, DeskError, PolicyError) as error:
+        print(f"Protected agent unavailable: {error}", file=sys.stderr)
+        return 1
+
+
+def screen() -> int:
+    import shlex
+    env = _display()
+    if not env:
         return 1
     for name in ("WAYLAND_DISPLAY", "DISPLAY", "SWAYSOCK"):
         print(f"export {name}={shlex.quote(env[name])}")
@@ -142,7 +173,7 @@ def voice(request: dict, show: bool = False) -> int:
             sock.settimeout(3)
             sock.connect(str(path))
             sock.sendall(json.dumps(request).encode("utf-8") + b"\n")
-            reply = json.loads(sock.recv(4096).split(b"\n", 1)[0].decode("utf-8"))
+            reply = reply_line(sock)
     except (OSError, ValueError, IpcError):
         print("abel: ABEL's voice is not running.", file=sys.stderr)
         return 1
@@ -189,6 +220,8 @@ def main(argv: list[str] | None = None) -> int:
         return panel(args[1] if len(args) == 2 else "toggle")
     if args[:1] == ["term"] and len(args) <= 2 and args[1:] not in (["-h"], ["--help"]):
         return term(args[1] if len(args) == 2 else ".")
+    if args[:1] == ["agent"] and len(args) > 1:
+        return agent_command(args[1:])
     if args == ["screen"]:
         return screen()
     asked_for_help = args[:1] in (["-h"], ["--help"], ["help"])

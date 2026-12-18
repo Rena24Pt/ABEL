@@ -13,7 +13,7 @@ Rules:
   cannot make us append to another file; ``O_NONBLOCK`` plus a regular-file check, so a FIFO
   planted there cannot freeze the core.
 - **No forged lines:** JSON escapes newlines, so one event is always exactly one line.
-- **No file contents:** tool calls record the tool's ``audit`` summary (paths, counts,
+- **No file contents:** tool calls record the tool's ``audit`` numeric summary (counts,
   sizes), never its ``data``; replies record their length only, because a reply can
   quote a file the model just read. Long values are cut.
 - **Fail closed:** if the log cannot be written, ``AuditError`` is raised, and
@@ -35,6 +35,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from abel_core.outgoing import find_secrets
 from abel_core.tools.base import Confirmer, ConfirmRequest, ToolError, ToolRegistry, ToolResult
 
 MAX_FIELD_CHARS = 2000
@@ -62,6 +63,15 @@ class AuditLog:
     # --- events --------------------------------------------------------------------
 
     def log(self, event: str, **fields: Any) -> None:
+        # Strip content before truncation, including refused calls and error events.
+        if "text" in fields:
+            fields["chars"] = len(str(fields.pop("text")))
+        for key in ("arguments", "details", "message", "task", "prompt"):
+            fields.pop(key, None)
+        if event == "confirm_request":
+            fields.pop("summary", None)
+        if event == "tool_call" and isinstance(fields.get("summary"), dict):
+            fields["summary"] = {k: v for k, v in fields["summary"].items() if isinstance(v, (int, float, bool))}
         record = {"ts": datetime.now(UTC).isoformat(timespec="milliseconds"), "event": event, **fields}
         line = json.dumps(_clean(record), ensure_ascii=False, separators=(",", ":")) + "\n"
         fd = self._open()
@@ -137,7 +147,7 @@ class AuditLog:
     ) -> ToolResult:
         """Run a tool through the registry and log the outcome, whatever it is.
 
-        A confirmation, if the tool needs one, is logged too: what the user was shown
+        A confirmation, if the tool needs one, is logged too: the action and number of fields
         (``confirm_request``) and what they answered (``confirm_response``).
         """
         os.close(self._open())  # fail before the tool runs, not after
@@ -146,7 +156,7 @@ class AuditLog:
             "request_id": request_id,
             "tool": name,
             "level": level.value if level else None,
-            "arguments": _arguments_for_log(arguments),
+            "argument_count": len(arguments) if isinstance(arguments, dict) else None,
         }
         start = time.monotonic()
 
@@ -208,8 +218,7 @@ class _AuditedConfirmer:
             confirm_id=request.id,
             tool=request.action,
             level=request.level.value,
-            summary=request.summary,
-            details=[list(pair) for pair in request.details],
+            detail_count=len(request.details),
         )
         start = time.monotonic()
         extra: dict[str, Any] = {}
@@ -229,17 +238,6 @@ class _AuditedConfirmer:
         return approved
 
 
-def _arguments_for_log(arguments: str | dict[str, Any]) -> Any:
-    """Parsed arguments when they are a JSON object, else the raw text (it is evidence too)."""
-    if isinstance(arguments, dict):
-        return arguments
-    try:
-        parsed = json.loads(arguments)
-    except (TypeError, ValueError):
-        return arguments
-    return parsed if isinstance(parsed, dict) else arguments
-
-
 def _clean(value: Any) -> Any:
     """Make a value JSON-safe and cut long strings, recursively."""
     if isinstance(value, dict):
@@ -249,4 +247,6 @@ def _clean(value: Any) -> Any:
     if value is None or isinstance(value, (bool, int, float)):
         return value
     text = value if isinstance(value, str) else str(value)
+    if find_secrets(text):
+        return "[redacted]"
     return text if len(text) <= MAX_FIELD_CHARS else text[:MAX_FIELD_CHARS] + _CUT_MARK

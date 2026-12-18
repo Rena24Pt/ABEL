@@ -529,7 +529,7 @@ pub fn grouped(number: u64) -> String {
     let digits = number.to_string();
     let mut out = String::new();
     for (at, digit) in digits.chars().enumerate() {
-        if at > 0 && (digits.len() - at) % 3 == 0 {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
             out.push(',');
         }
         out.push(digit);
@@ -858,7 +858,8 @@ fn says(into: &gtk::Box, ws: &Workspace, said: &str) {
         return;
     }
     let line = if !ws.problem.is_empty() { (ws.problem.as_str(), true) } else if !said.is_empty() { (said, false) } else { (ws.said.as_str(), false) };
-    for (text, warn) in [line] {
+    {
+        let (text, warn) = line;
         if !text.is_empty() {
             let line = label(text, "abel-teach-said", 90);
             if warn {
@@ -1897,11 +1898,10 @@ impl Dialog {
         cancel.connect_clicked(move |_| leave(Asked::Cancel));
         let (weak, make) = (Rc::downgrade(&dialog), asked.clone());
         dialog.create.connect_clicked(move |_| {
-            if let Some(dialog) = weak.upgrade() {
-                if let Some(course) = dialog.filled() {
+            if let Some(dialog) = weak.upgrade()
+                && let Some(course) = dialog.filled() {
                     make(course);
                 }
-            }
         });
         // Dropped from the file manager: the same as chosen in the file window.
         let target = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);

@@ -986,11 +986,10 @@ impl PlanView {
             Step::Block | Step::Cancel => {
                 let (weak, key) = (self.me.clone(), key.to_string());
                 menu::ask(over, if step == Step::Block { "What is it blocked by?" } else { "Why is it cancelled?" }, move |note| {
-                    if let Some(view) = weak.upgrade() {
-                        if let Some(ask) = status_ask(step, project, &key, note) {
+                    if let Some(view) = weak.upgrade()
+                        && let Some(ask) = status_ask(step, project, &key, note) {
                             view.send(ask, Waiting::Other);
                         }
-                    }
                 });
             }
             _ => {

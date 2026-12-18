@@ -170,12 +170,12 @@ def test_two_claims_one_wins(plans, project):
 def test_taken_back_it_is_free_again(plans, project):
     plan = plans.accept(project, 0, "g", [one("O1")])
     plans.claim(project, plan.revision, "O1")
-    plans.tie(project, "O1", "t7", "abel/lab-o1")
+    plans.tie(project, "O1", "t7", "abel/lab-o1", claim_id=plans.get(project).stamp)
     assert (by_key(plans.get(project), "O1").branch) == "abel/lab-o1"
     back = by_key(plans.status(project, "O1", "pending"), "O1")
     assert (back.status, back.terminal, back.branch, back.handed) == ("pending", "", "", 0)
     plans.claim(project, plan.revision, "O1", "t7")
-    plans.release(project, "O1", "t7")
+    plans.release(project, "O1", "t7", claim_id=plans.get(project).stamp)
     back = by_key(plans.get(project), "O1")
     assert (back.status, back.terminal, back.branch, back.handed) == ("pending", "", "", 0)
 
@@ -257,3 +257,16 @@ def test_an_older_file_gets_a_place_for_what_the_owner_wants(tmp_path):
     store = DeskStore(path)
     project = store.add_project(str(tmp_path)).id
     assert Objectives(store).goal(project, 0, "g", "w").wants == "w"
+
+
+def test_old_claim_cannot_take_or_release_replacement(plans, project):
+    plan = plans.accept(project, 0, "g", [one("O1")])
+    old = plans.claim(project, plan.revision, "O1")
+    plans.status(project, "O1", "pending")
+    new = plans.claim(project, plan.revision, "O1")
+    with pytest.raises(DeskError):
+        plans.tie(project, "O1", "t1", "", claim_id=old.stamp)
+    plans.release(project, "O1", claim_id=old.stamp)
+    plans.tie(project, "O1", "t2", "", claim_id=new.stamp)
+    plans.release(project, "O1", "t2", claim_id=old.stamp)
+    assert by_key(plans.get(project), "O1").terminal == "t2"

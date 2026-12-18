@@ -193,6 +193,10 @@ class Policy:
         home = Path(home or Path.home()).resolve()
         etc = Path(etc).resolve()
         deny = [home / p for p in DEFAULT_DENY_IN_HOME] + [etc / p for p in DEFAULT_DENY_IN_ETC]
+        for key in ("XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME"):
+            root = Path(os.environ.get(key, ""))
+            if root.is_absolute():
+                deny.append(root / "abel")
         return cls(
             home=home,
             read_roots=(home, etc),

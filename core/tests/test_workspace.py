@@ -84,14 +84,14 @@ def test_a_window_without_a_usable_capture_or_pid_is_left_out(proc):
 def test_closing_a_window_that_left_does_nothing(proc):
     sway = Sway(node(5, 40))
     with pytest.raises(DeskError) as raised:
-        Workspace(lambda: SOCK, run=sway, proc=proc).close(6)
+        Workspace(lambda: SOCK, run=sway, proc=proc).close(6, "a")
     assert raised.value.code == "not_found" and all(argv[3:] == ["-t", "get_tree"] for argv in sway.asked)
 
 
 def test_close_says_exactly_what_it_does(proc):
     sway = Sway(node(5, 40))
-    assert Workspace(lambda: SOCK, run=sway, proc=proc).close(5) == "chromium"
-    assert sway.asked[-1] == ["swaymsg", "-s", SOCK, "[con_id=5] kill"]
+    assert Workspace(lambda: SOCK, run=sway, proc=proc).close(5, f"{5:032x}") == "chromium"
+    assert sway.asked[-1] == ["swaymsg", "-s", SOCK, "-r", "[con_id=5] kill"]
 
 
 def test_an_outside_agent_is_named_and_its_state_kept(proc, tmp_path):
@@ -133,13 +133,13 @@ def test_the_desk_shows_the_workspace(desk):
 
 
 def test_the_audit_keeps_no_title(desk, audit):  # noqa: F811
-    desk.workspace_close(5)
+    desk.workspace_close(5, f"{5:032x}")
     logged = [one for one in events(audit) if one.get("event") == "workspace_close"]
     assert logged and logged[-1]["program"] == "chromium" and "secret" not in json.dumps(events(audit))
 
 
 def test_the_close_message_is_read_as_the_protocol_says():
-    assert isinstance(parse(b'{"type": "workspace_close", "window": 5}'), WorkspaceClose)
+    assert isinstance(parse(b'{"type": "workspace_close", "window": 5, "capture": "abcd"}'), WorkspaceClose)
     for bad in (b'{"type": "workspace_close", "window": "5"}', b'{"type": "workspace_close", "window": 0}', b'{"type": "workspace_close"}'):
         assert parse(bad) is None
 
@@ -178,3 +178,17 @@ def test_reports_can_come_while_the_desk_is_looked_at(proc):
 
 def test_the_desk_says_where_the_screen_is(desk):
     assert desk.view()["workspace"]["display"] == "/run/abel-agents/wayland-1"
+
+
+def test_stale_focus_and_unconfirmed_close(proc):
+    sway = Sway(node(5, 40))
+    space = Workspace(lambda: SOCK, run=sway, proc=proc)
+    with pytest.raises(DeskError):
+        space.focus(5, "old")
+    assert len(sway.asked) == 1
+    space.focus(5, f"{5:032x}")
+    assert sway.asked[-1][-1] == "[con_id=5] focus"
+    space._run = lambda args: sway(args) if args[-1] == "get_tree" else None
+    with pytest.raises(DeskError) as error:
+        space.close(5, f"{5:032x}")
+    assert error.value.code == "close_failed"

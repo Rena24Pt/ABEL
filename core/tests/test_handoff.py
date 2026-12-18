@@ -150,7 +150,7 @@ def finish_on_a_branch(desk, lab, home, key="O1", name="abel/o1"):  # noqa: F811
     commit(tree)
     plan = desk.plans.get(lab)
     desk.plans.claim(lab, plan.revision, key)
-    desk.plans.tie(lab, key, "", name)
+    desk.plans.tie(lab, key, "", name, claim_id=desk.plans.get(lab).stamp)
     desk.plans.status(lab, key, "done")
     return tree
 
@@ -335,3 +335,19 @@ def test_a_brief_too_long_to_start_with_says_so_and_stays_free(desk, lab, two, h
     why = refused("bad_text", go, desk, lab, text=brief)
     assert "running agent" in why and "Start the agent" not in why
     assert desk.plans.get(lab).objectives[0].status == "pending"
+
+
+def test_audit_failure_after_enter_keeps_claim(desk, lab, two, one, monkeypatch):
+    from abel_core.audit import AuditError
+    one("working")
+    one("done")
+    wait_for(lambda: desk.tmux.takes_a_block(one.name))
+    record = desk.audit.log
+    def fail_after_enter(event, **fields):
+        if event == "compose_send":
+            assert fields["sent"]
+            raise AuditError("disk full")
+        record(event, **fields)
+    monkeypatch.setattr(desk.audit, "log", fail_after_enter)
+    refused("io_error", go, desk, lab, terminal=one.name)
+    assert desk.plans.get(lab).objectives[0].terminal == one.name

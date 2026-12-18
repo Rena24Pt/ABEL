@@ -241,8 +241,8 @@ def test_confirmation_is_audited_around_the_tool_call(registry, tmp_path) -> Non
     assert request["event"] == "confirm_request"
     assert request["tool"] == "send_away"
     assert request["level"] == "cloud"
-    assert request["summary"] == "Send a task to the cloud"
-    assert ["Task", "explain this"] in request["details"]
+    assert "summary" not in request
+    assert "details" not in request and request["detail_count"] > 0
     assert response["event"] == "confirm_response"
     assert response["confirm_id"] == request["confirm_id"]
     assert response["approved"] is True

@@ -16,6 +16,21 @@ material kept outside the repository; it is listed because the faces and sprites
 | `assets/faces/*.png` | Kling AI (Prompt 3, expression sheet 1) | 2026-11-24 | Same | Isolated; glitch, scanlines and bezel removed; transparent background; upscaled 4× |
 | `assets/sprites/idle.png` | Leonardo AI, Hailuo 03 (image-to-video from `mr-kiri-v1-kling.png`) | 2026-11-24 | Free plan; public use allowed (confirmed by me) | Background removed; 16 frames 240×384 resampled; 2026-11-28: leftover background enclosed between the left arm and the body made transparent in all frames (edge pixels blended); the same for the small pockets around the left hand from frames 1–144 |
 
+## Historical art in `kiri-v1`
+
+The MIT code licence does not grant rights to the generated images or model weights.
+The table above records early versions. My animation set changed on 29 November 2026.
+The final files in `assets/sprites/` are inventoried below against the tag and its `clips.json`.
+
+| Files | Evidence and limits |
+|---|---|
+| `idle.png`, `wave.png`, `talk_gesture.png`, `think_start.png`, `think.png`, `walk.png` | Replacement animation clips supplied to the project and cut into strips. The original idle terms above cannot establish the terms of this set. |
+| `grab_start.png`, `grab.png`, `grab_end.png`, `sit_down.png`, `sit.png` | Same replacement batch. Source videos and generation receipts are absent. |
+| `head.png`, `idle_preview.gif` | Historical head artwork and preview. Exact inputs and redistribution terms unverified. |
+| `clips.json` | Project metadata describing frames and playback. |
+
+Treat the art as unavailable for reuse until the corresponding generation records and redistribution terms can be established. Public display permission alone does not establish a right to relicense.
+
 ## Voice models (not in this repository)
 
 Downloaded to `~/.local/share/abel/voice/` on the machine that runs the voice; nothing of them is committed here.

@@ -34,7 +34,7 @@ from abel_voice.service import Voice
 
 SOCKET_NAME = "abel-voice.sock"
 CORE_SOCKET_NAME = "abel-notify.sock"
-MAX_LINE = 16 * 1024
+MAX_LINE = 64 * 1024  # 8,000 characters, including JSON escapes
 MAX_SPEAK_CHARS = 8000
 
 

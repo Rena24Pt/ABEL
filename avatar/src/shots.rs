@@ -12,16 +12,17 @@ use gtk::{cairo, gio, glib};
 use gtk4 as gtk;
 
 /// Bigger than any screen this runs on: a header that says more is not believed.
-const MOST: usize = 8192;
+const MOST: usize = 4096;
 
 /// What a started `grim` hands back: its output, or None when it failed or took too long.
+type Capture = Box<dyn Fn(&str, Done)>;
 pub type Done = Box<dyn FnOnce(Option<Vec<u8>>)>;
 
 pub struct Shots {
     busy: Rc<Cell<bool>>,
     /// The agents' screen's socket, as the core checked it and sent it with the desk ("" while there is none).
     display: Rc<RefCell<String>>,
-    start: Box<dyn Fn(&str, Done)>,
+    start: Capture,
 }
 
 impl Shots {
@@ -124,7 +125,7 @@ pub fn parse_ppm(bytes: &[u8]) -> Option<cairo::ImageSurface> {
         let mut data = surface.data().ok()?;
         for (y, row) in body.chunks_exact(width * 3).enumerate() {
             let line = &mut data[y * stride..y * stride + width * 4];
-            for (pixel, rgb) in line.chunks_exact_mut(4).zip(row.chunks_exact(3)) {
+            for (pixel, rgb) in line.as_chunks_mut::<4>().0.iter_mut().zip(row.as_chunks::<3>().0) {
                 pixel.copy_from_slice(&(u32::from(rgb[0]) << 16 | u32::from(rgb[1]) << 8 | u32::from(rgb[2])).to_ne_bytes());
             }
         }

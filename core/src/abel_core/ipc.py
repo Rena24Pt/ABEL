@@ -25,6 +25,7 @@ import os
 import shutil
 import select
 import socket
+from abel_core.framing import reply_line
 import stat
 import subprocess
 import struct
@@ -51,7 +52,7 @@ from abel_core.tools.base import ConfirmRequest, PermissionLevel
 from abel_core.text import sanitize
 from abel_core.tools import system as system_tools
 
-PROTOCOL = 25
+PROTOCOL = 26
 MAX_TYPED_CHARS = 200  # how much typed text a suggestion request may carry
 CONTEXT_SIZE_TTL_S = 30.0
 MAX_LINE_BYTES = 64 * 1024
@@ -283,6 +284,7 @@ class _SessionEvent(_Strict):
     name, nothing of what it is working on."""
 
     type: Literal["session"]
+    launch: str = Field(default="", pattern=r"^[a-f0-9]{32}\z")
     source: Literal["claude-code", "codex"]
     event: Literal["working", "waiting", "done", "error", "gone"]
     id: str = Field(min_length=1, max_length=80)
@@ -452,7 +454,7 @@ def _parse(line: bytes) -> _Strict | None:
     try:
         data = json.loads(line.decode("utf-8"))
         return _INCOMING[data["type"]].model_validate(data)
-    except (UnicodeDecodeError, ValueError, KeyError, TypeError, ValidationError):
+    except (UnicodeDecodeError, ValueError, KeyError, TypeError, RecursionError, ValidationError):
         return None
 
 
@@ -516,13 +518,21 @@ class _Link:
         if asking is not None and asking[0] == threading.get_ident() and message.get("type") in ("command_result", "error"):
             message = {**message, "ask": asking[1]}
         data = (json.dumps(message, ensure_ascii=False) + "\n").encode("utf-8")
+        if len(data) > 8 * 1024 * 1024:
+            replacement = _error("too_large", "Reply exceeds 8 MiB.")
+            if "ask" in message:
+                replacement["ask"] = message["ask"]
+            data = (json.dumps(replacement) + "\n").encode()
         if message.get("type") == "state" and message.get("value") not in ("listening", "speaking"):
             self.state = str(message.get("value", ""))  # her work's state: the voice's own come and go over it
         with self._write_lock:
             try:
                 self._sock.sendall(data)
             except OSError:
-                pass  # the avatar is gone; the reading side notices and ends the connection
+                try:
+                    self._sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
 
 
 class _IpcConfirmer:
@@ -581,6 +591,8 @@ class _IpcConfirmer:
                 self._link.send(_error("bad_message", "That message is not valid."))
             else:  # a new question or a reset while a confirmation is open: dropped, never queued
                 named = {"field": message.field} if isinstance(message, _SettingsSet) else {}
+                if isinstance(message, _Command) and message.ask is not None:
+                    named["ask"] = message.ask
                 self._link.send(_error("waiting_for_confirmation", "Answer the open confirmation first.", **named))
 
 
@@ -638,7 +650,9 @@ class IpcServer:
         rebuild: Callable[[], Agent] | None = None,
         status: Callable[[], dict] | None = None,
         desk: Desk | None = None,
+        avatar_check: Callable[[int], bool] | None = None,
     ) -> None:
+        self.avatar_check = avatar_check
         self.desk = desk  # the owner's projects and terminals; None: this core has none
         if desk is not None:
             desk.host = lambda: self.agent  # looked up each time: changed settings make a new one
@@ -679,6 +693,7 @@ class IpcServer:
         self.voice_pid: Callable[[], int | None] = voice_service_pid  # who is believed about a spoken yes
         self.allowed_uid = os.geteuid() if allowed_uid is None else allowed_uid
         self._listener: socket.socket | None = None
+        self._avatar_pid = None
         self._active = threading.Lock()  # held while an avatar is connected
         self._current: socket.socket | None = None
         self._closed = False
@@ -694,6 +709,8 @@ class IpcServer:
             raise IpcError(f"Cannot create the folder {folder}: {exc}") from exc
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
             raise IpcError(f"{folder} is not a folder of yours; it was left alone.")
+        if folder.name == "abel":
+            folder.chmod(0o700)
         self._listener = self._bind(self.path)
         if self.notify_path is not None:
             try:
@@ -853,16 +870,21 @@ class IpcServer:
     def _handle(self, conn: socket.socket) -> None:
         with conn:
             try:
-                _, uid, _ = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))
+                pid, uid, _ = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))
             except OSError:
                 return
-            if uid != self.allowed_uid:
-                return  # another user: not a word
+            if uid != self.allowed_uid or (self.avatar_check and not self.avatar_check(pid)):
+                return
             link = _Link(conn)
             if not self._active.acquire(blocking=False):
-                self._second(conn, link)
+                primary = self._avatar
+                if pid != self._avatar_pid or primary is None:
+                    link.send(_error("busy", "Another avatar is already connected."))
+                    return
+                self._second(conn, link, primary)
                 return
             try:
+                self._avatar_pid = pid
                 self._current = conn
                 self._avatar = link
                 self._brain_told = None  # a new avatar knows nothing yet
@@ -875,6 +897,7 @@ class IpcServer:
                 self.agent.confirmer = DenyAll()
                 self._hub_tells(None)
                 self._course_tells(None)
+                self._avatar_pid = None
                 self._current = None
                 with self._notice_lock:
                     self._avatar = None
@@ -892,7 +915,7 @@ class IpcServer:
                     pass
                 self._active.release()
 
-    def _second(self, conn: socket.socket, link: _Link) -> None:
+    def _second(self, conn: socket.socket, link: _Link, primary: _Link) -> None:
         """A connection beside the avatar's: the desk, or one terminal. Its first line says which; any
         other, or none, is a second avatar."""
         try:
@@ -901,7 +924,7 @@ class IpcServer:
             first = None
         asked = desk_line.parse(first) if first is not None else None
         with self._notice_lock:
-            room = asked is not None and self._avatar is not None and len(self._beside) < MAX_BESIDE
+            room = asked is not None and self._avatar is primary and len(self._beside) < MAX_BESIDE
             if room:
                 self._beside.add(conn)
         if not room:
@@ -911,6 +934,9 @@ class IpcServer:
             line = link.handed_over()
             if self.desk is None:
                 line.send(desk_line.error("unavailable", "This core has no terminals.", asked))
+            elif isinstance(asked, desk_line.WorkspaceStream):
+                from abel_core.bridge import watch
+                watch(self.desk, conn, asked.capture, asked.control)
             elif isinstance(asked, desk_line.StreamOpen):
                 desk_line.show(self.desk, line, asked)
             else:
@@ -1182,6 +1208,15 @@ class IpcServer:
     def _session_event(self, message: _SessionEvent) -> dict[str, Any]:
         """A coding agent reports its state. The avatar is told who is at work and who waits; what is
         worth a word (it needs the user, it finished a real piece of work, it failed) becomes a notice."""
+        desk = self.desk
+        if isinstance(desk, Desk) and message.terminal:
+            with desk.report_lock:
+                if not desk.accepts_report(message.terminal, message.launch):
+                    return _error("denied", "This report does not belong to this launch.")
+                return self._apply_session(message)
+        return self._apply_session(message)
+
+    def _apply_session(self, message):
         now = time.monotonic()
         desk, name = self.desk, message.terminal
         if desk is not None and name and desk.states.repeats(name, message.id, message.event):
@@ -1357,8 +1392,8 @@ class IpcServer:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
                 sock.settimeout(VOICE_ANSWER_TIMEOUT_S)
                 sock.connect(str(self.voice_path))
-                sock.sendall(json.dumps(request).encode("utf-8") + b"\n")
-                reply = json.loads(sock.recv(4096).split(b"\n", 1)[0].decode("utf-8"))
+                sock.sendall(json.dumps(request, ensure_ascii=False).encode("utf-8") + b"\n")
+                reply = reply_line(sock)
         except (OSError, ValueError):
             return None
         return reply if isinstance(reply, dict) else None

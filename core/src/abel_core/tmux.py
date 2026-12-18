@@ -142,7 +142,11 @@ class Tmux:
 
     def kill(self, name: str) -> None:
         try:
-            self._run("kill-session", "-t", f"=abel-{name}")  # one that is gone already: an error we do not mind
+            done = self._run("kill-session", "-t", f"=abel-{name}")
+            if done.returncode:
+                remaining = self.panes()
+                if remaining is None or any(pane.name == name for pane in remaining):
+                    raise DeskError("no_tmux", "Cannot confirm that the terminal ended. Its entry was kept.")
         except (OSError, subprocess.SubprocessError):
             raise DeskError("no_tmux", "The terminals' server (tmux) did not answer.") from None
 

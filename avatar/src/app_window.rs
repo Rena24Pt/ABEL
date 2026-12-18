@@ -340,7 +340,8 @@ impl AppWindow {
             let workspace = WorkspaceView::new(move |act| {
                 if let Some(app) = weak.upgrade() {
                     match act {
-                        workspace_view::Act::Close(window) => app.link.ask(&Ask::WorkspaceClose(window)),
+                        workspace_view::Act::Focus(window, capture) => app.link.ask(&Ask::WorkspaceFocus(window, capture)),
+                        workspace_view::Act::Close(window, capture) => app.link.ask(&Ask::WorkspaceClose(window, capture)),
                         workspace_view::Act::Terminal(id) => app.act(desk_list::Act::Terminal(id)),
                     }
                 }
@@ -639,12 +640,9 @@ impl AppWindow {
         if on_workspace {
             let came = !self.workspace.root.is_visible();
             self.workspace.root.set_visible(true);
+            if came && self.chat.less_motion() { self.workspace.reduced_motion(); }
             self.workspace.show(&self.desk.borrow().clone());
-            let live = self.window.is_active() && !self.chat.less_motion();
-            self.workspace.set_live(live);
-            if came && !live {
-                self.workspace.look_once();
-            }
+            self.workspace.set_live(self.open.get() && self.window.is_active() && shape.middle);
         } else {
             self.workspace.root.set_visible(false);
             self.workspace.set_live(false);
@@ -1449,6 +1447,9 @@ impl AppWindow {
     // --- keys ----------------------------------------------------------------------------------
 
     fn pressed(&self, key: gdk::Key, modifiers: gdk::ModifierType) -> glib::Propagation {
+        if self.workspace.desktop.typing() {
+            return glib::Propagation::Proceed;
+        }
         if self.sheet.is_open() {
             return glib::Propagation::Proceed; // the card has them
         }
@@ -1512,7 +1513,7 @@ impl AppWindow {
             desk_link::Told::Message(Message::ComposeSent { terminal, sent, why }) => return if sent { self.sent(terminal) } else { self.composer.failed(&terminal, &why) },
             desk_link::Told::Message(Message::AgentCard(card)) => return self.show_agent_card(card),
             desk_link::Told::Message(Message::Oplan(plan)) => return self.plan_view.take(plan),
-            desk_link::Told::Message(Message::Handoff(card)) => return self.show_handoff(card),
+            desk_link::Told::Message(Message::Handoff(card)) => return self.show_handoff(*card),
             desk_link::Told::Message(Message::Handed { sent, why, .. }) => return self.handed(sent, &why),
             desk_link::Told::Message(Message::Windows { windows }) => {
                 self.others.replace(windows);

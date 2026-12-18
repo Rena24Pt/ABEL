@@ -364,11 +364,10 @@ fn following(list: &gtk::Box, lesson: &Lesson) -> (gtk::Overlay, gtk::ScrolledWi
             now.follow = at_end(adjustment.value(), adjustment.upper(), adjustment.page_size());
             now.from_end = adjustment.upper() - adjustment.value();
             SCROLL.set(now);
-            if now.follow {
-                if let Some(jump) = jump.upgrade() {
+            if now.follow
+                && let Some(jump) = jump.upgrade() {
                     jump.set_visible(false);
                 }
-            }
         });
     }
     {

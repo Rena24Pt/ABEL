@@ -694,9 +694,8 @@ impl MapView {
             let fresh: Vec<(String, f64)> = graph.nodes.iter().filter(|node| node.kind == Kind::Step && node.look == Look::Bright && dim(&node.id)).map(|node| (node.id.clone(), 0.0)).collect();
             state.motion.fresh.extend(fresh);
             let chain: Vec<String> = state.lit.iter().filter_map(|&at| state.graph.nodes.get(at)).map(|node| node.id.clone()).collect();
-            if graph.courses != state.graph.courses || graph.nodes.len() != state.graph.nodes.len() {
-                state.sky = Sky::of(&graph);
-            } else if graph.nodes.iter().zip(&state.graph.nodes).any(|(now, was)| now.id != was.id || now.along != was.along || now.place != was.place) {
+            if graph.courses != state.graph.courses || graph.nodes.len() != state.graph.nodes.len()
+                || graph.nodes.iter().zip(&state.graph.nodes).any(|(now, was)| now.id != was.id || now.along != was.along || now.place != was.place) {
                 state.sky = Sky::of(&graph);
             }
             let lit: Vec<usize> = chain.iter().filter_map(|id| graph.nodes.iter().position(|node| &node.id == id)).collect();

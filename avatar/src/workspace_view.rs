@@ -4,7 +4,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::{Rc, Weak};
-use std::time::Duration;
+
 
 use gtk::prelude::*;
 use gtk::{cairo, glib};
@@ -104,7 +104,7 @@ pub fn cards(desk: &Desk) -> Vec<Card> {
         found.push(card);
     }
     for card in &mut found {
-        card.windows.sort_by(|a, b| b.id.cmp(&a.id));
+        card.windows.sort_by_key(|a| std::cmp::Reverse(a.id));
     }
     let rank = |card: &Card| if card.agent.is_empty() { 4 } else if card.needs { 0 } else if card.working { 1 } else if card.ended { 3 } else { 2 };
     found.sort_by(|a, b| rank(a).cmp(&rank(b)).then(b.windows[0].id.cmp(&a.windows[0].id)));
@@ -112,7 +112,8 @@ pub fn cards(desk: &Desk) -> Vec<Card> {
 }
 
 pub enum Act {
-    Close(i64),
+    Close(i64, String),
+    Focus(i64, String),
     Terminal(String),
 }
 
@@ -129,8 +130,11 @@ pub struct WorkspaceView {
     areas: RefCell<Vec<(String, gtk::DrawingArea)>>,
     looking: Rc<RefCell<Option<String>>>,
     shots: Shots,
-    timer: RefCell<Option<glib::SourceId>>,
-    rounds: Cell<u32>,
+    pub desktop: Rc<crate::live_desktop::Desktop>,
+    overview: gtk::ToggleButton,
+    picker: gtk::MenuButton,
+    visible: Cell<bool>,
+    generation: Cell<u64>,
     queue: RefCell<VecDeque<String>>,
     act: Rc<dyn Fn(Act)>,
 }
@@ -145,7 +149,20 @@ impl WorkspaceView {
         list.add_css_class("abel-ws");
         let scroller = gtk::ScrolledWindow::builder().child(&list).hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).hexpand(true).build();
         let root = gtk::Overlay::new();
-        root.set_child(Some(&scroller));
+        let desktop = crate::live_desktop::Desktop::new();
+        let body = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        body.add_css_class("abel-ws");
+        let overview = gtk::ToggleButton::with_label("Window list");
+        overview.set_halign(gtk::Align::Start);
+        let picker = gtk::MenuButton::builder().hexpand(true).label("Guest windows").build();
+        let tools = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        tools.append(&overview);
+        tools.append(&picker);
+        body.append(&tools);
+        body.append(&desktop.root);
+        body.append(&scroller);
+        scroller.set_visible(false);
+        root.set_child(Some(&body));
         root.set_visible(false);
         let closer = gtk::Box::new(gtk::Orientation::Vertical, 0);
         closer.add_css_class("abel-ws-closer");
@@ -172,8 +189,18 @@ impl WorkspaceView {
         }
         let view = Rc::new(WorkspaceView {
             root, list, closer: closer.clone(), closer_area, shown: RefCell::default(), chosen: RefCell::default(), pictures, failed,
-            areas: RefCell::default(), looking, shots, timer: RefCell::default(), rounds: Cell::new(0), queue: RefCell::default(), act: Rc::new(act),
+            areas: RefCell::default(), looking, shots, desktop, picker, overview: overview.clone(), visible: Cell::new(false), generation: Cell::new(0), queue: RefCell::default(), act: Rc::new(act),
         });  // fmt: skip
+        let weak = Rc::downgrade(&view);
+        overview.connect_toggled(move |button| {
+            let Some(view) = weak.upgrade() else { return };
+            let on = button.is_active();
+            button.set_label(if on { "Back to desktop" } else { "Window list" });
+            view.desktop.root.set_visible(!on);
+            scroller.set_visible(on);
+            view.set_live(view.visible.get());
+            if on && view.visible.get() { view.look_once(); }
+        });
         let weak = Rc::downgrade(&view);
         let click = gtk::GestureClick::new();
         click.connect_released(move |_, _, _, _| {
@@ -209,33 +236,58 @@ impl WorkspaceView {
         self.pictures.borrow_mut().retain(|capture, _| captures.contains(capture.as_str()));
         self.failed.borrow_mut().retain(|capture| captures.contains(capture.as_str()));
         self.chosen.borrow_mut().retain(|agent, _| now.iter().any(|card| card.agent == *agent));
+        let menu = gtk::Popover::new();
+        let choices = gtk::Box::new(gtk::Orientation::Vertical, 3);
+        self.picker.set_label("Guest windows");
+        for card in &now {
+            for win in &card.windows {
+                let title = format!("{} · {} · {}", card.name, card.project, win.program);
+                if win.focused {
+                    self.picker.set_label(&format!("Guest · {}", title.chars().take(48).collect::<String>()));
+                }
+                let button = gtk::Button::with_label(&format!("{}  #{}", title.chars().take(48).collect::<String>(), win.id));
+                button.set_tooltip_text(Some(&win.title));
+                let (weak, id, key) = (Rc::downgrade(self), win.id, win.capture.clone());
+                button.connect_clicked(move |_| {
+                    if let Some(view) = weak.upgrade() {
+                        view.picker.popdown();
+                        view.overview.set_active(false);
+                        (view.act)(Act::Focus(id, key.clone()));
+                    }
+                });
+                choices.append(&button);
+            }
+        }
+        let scroll = gtk::ScrolledWindow::builder().child(&choices).propagate_natural_height(true).max_content_height(360)
+            .hscrollbar_policy(gtk::PolicyType::Never).build();
+        menu.set_child(Some(&scroll));
+        self.picker.set_popover(Some(&menu));
         self.shown.replace(now);
         self.build();
     }
 
-    /// Pictures on a timer while this is true; else none (the tab is away, the window not active, or less motion is on).
-    pub fn set_live(self: &Rc<Self>, live: bool) {
-        if !live {
-            if let Some(timer) = self.timer.take() {
-                timer.remove();
-            }
-            return;
-        }
-        if self.timer.borrow().is_some() {
-            return;
-        }
-        let weak = Rc::downgrade(self);
-        let timer = glib::timeout_add_local(Duration::from_millis(500), move || match weak.upgrade() {
-            Some(view) => {
-                view.next(false);
-                glib::ControlFlow::Continue
-            }
-            None => glib::ControlFlow::Break,
-        });
-        self.timer.replace(Some(timer));
+    pub fn reduced_motion(&self) {
+        self.overview.set_active(true);
     }
 
-    /// One picture of every window, one after the other: when the tab opens with less motion on, and on "Look again".
+    pub fn set_live(self: &Rc<Self>, live: bool) {
+        let was_live = self.visible.replace(live);
+        if live && !was_live && self.overview.is_active() {
+            self.look_once();
+        }
+        if !live || !self.overview.is_active() {
+            self.generation.set(self.generation.get().wrapping_add(1));
+            self.queue.borrow_mut().clear();
+            self.pictures.borrow_mut().clear();
+            self.close_look();
+        }
+        let capture = if live && !self.overview.is_active() {
+            self.shown.borrow().iter().flat_map(|card| &card.windows).max_by_key(|win| (win.focused, win.id)).map(|w| w.capture.clone())
+        } else { None };
+        self.desktop.display(capture.as_deref().unwrap_or_default());
+    }
+
+    /// One explicit batch of snapshots.
     pub fn look_once(self: &Rc<Self>) {
         let all: Vec<String> = self.shown.borrow().iter().flat_map(|card| card.windows.iter().map(|one| one.capture.clone())).collect();
         self.queue.replace(all.into());
@@ -243,17 +295,7 @@ impl WorkspaceView {
     }
 
     fn next(self: &Rc<Self>, chain: bool) {
-        if self.queue.borrow().is_empty() && !chain {
-            let round = self.rounds.get();
-            self.rounds.set(round.wrapping_add(1));
-            let shown = self.shown.borrow();
-            let mut all: VecDeque<String> = shown.iter().filter_map(|card| self.big(card).map(|one| one.capture.clone())).collect();
-            if round % 10 == 0 {
-                all.extend(shown.iter().flat_map(|card| card.windows.iter().map(|one| one.capture.clone())).filter(|one| !all.contains(one)).collect::<Vec<_>>());
-            }
-            drop(shown);
-            self.queue.replace(all);
-        }
+        let generation = self.generation.get();
         if self.shots.busy() {
             return; // the picture being taken carries on with the queue, or the next tick does
         }
@@ -262,10 +304,21 @@ impl WorkspaceView {
         let key = capture.clone();
         self.shots.take(&capture, move |picture| {
             let Some(view) = weak.upgrade() else { return };
+            if generation != view.generation.get() || !view.shown.borrow().iter().flat_map(|c| &c.windows).any(|w| w.capture == key) {
+                if view.visible.get() && view.overview.is_active() { view.next(true); }
+                return;
+            }
             match picture {
                 Some(picture) => {
                     view.failed.borrow_mut().remove(&key);
-                    view.pictures.borrow_mut().insert(key.clone(), picture);
+                    let mut cache = view.pictures.borrow_mut();
+                    let cost = |p: &cairo::ImageSurface| p.stride() as usize * p.height() as usize;
+                    cache.remove(&key);
+                    if cache.values().map(cost).sum::<usize>() + cost(&picture) <= 64 * 1024 * 1024 {
+                        cache.insert(key.clone(), picture);
+                    } else {
+                        view.failed.borrow_mut().insert(key.clone());
+                    }
                 }
                 None => {
                     view.failed.borrow_mut().insert(key.clone());
@@ -315,7 +368,7 @@ impl WorkspaceView {
             self.list.remove(&child);
         }
         self.areas.borrow_mut().clear();
-        let head = label("Windows that agents open come here: never on your screen, never with your keyboard.", "abel-ws-head");
+        let head = label("Snapshots · choose Look again to refresh", "abel-ws-head");
         self.list.append(&head);
         let shown = self.shown.borrow().clone();
         for card in &shown {
@@ -395,10 +448,10 @@ impl WorkspaceView {
             }
         });
         buttons.append(&again);
-        let ids: Vec<i64> = if card.ended { card.windows.iter().map(|one| one.id).collect() } else { vec![big.id] };
+        let ids: Vec<_> = card.windows.iter().filter(|w| card.ended || w.id == big.id).map(|w| (w.id, w.capture.clone())).collect();
         let close = crate::desk_list::dressed("close", if card.ended && ids.len() > 1 { "Close all" } else { "Close this window" }, "Asks the window to close, as its own close button would");
         let act = self.act.clone();
-        close.connect_clicked(move |_| ids.iter().for_each(|id| act(Act::Close(*id))));
+        close.connect_clicked(move |_| ids.iter().for_each(|(id, capture)| act(Act::Close(*id, capture.clone()))));
         buttons.append(&close);
         if let Some(terminal) = card.terminal.clone() {
             let open = crate::desk_list::dressed("term", "Its terminal", "");
@@ -452,7 +505,7 @@ mod tests {
     use std::rc::Rc;
 
     fn window(id: i64, agent: &str) -> AgentWin {
-        AgentWin { id, capture: format!("{id:032x}"), program: "chromium".into(), title: format!("w{id}"), width: 1920, height: 1050, agent: agent.into() }
+        AgentWin { id, focused: false, capture: format!("{id:032x}"), program: "chromium".into(), title: format!("w{id}"), width: 1920, height: 1050, agent: agent.into() }
     }
 
     fn desk(windows: Vec<AgentWin>) -> Desk {
@@ -503,7 +556,7 @@ mod tests {
         });
         let asked: Rc<RefCell<Vec<i64>>> = Rc::default();
         let into = asked.clone();
-        let view = WorkspaceView::with(move |act| if let Act::Close(id) = act { into.borrow_mut().push(id) }, shots);
+        let view = WorkspaceView::with(move |act| if let Act::Close(id, _) = act { into.borrow_mut().push(id) }, shots);
         let frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
         frame.add_css_class("abel-outer");
         frame.add_css_class("abel-app");
@@ -593,6 +646,10 @@ mod tests {
         view.look_once();
         view.next(false); // the timer, while the first picture is being taken
         assert_eq!((held.borrow().len(), view.failed.borrow().len(), view.queue.borrow().len()), (1, 0, 1));
+        view.set_live(false);
+        let late = held.borrow_mut().remove(0);
+        late(None);
+        assert!(held.borrow().is_empty() && view.failed.borrow().is_empty() && view.queue.borrow().is_empty());
     }
 
     #[test]

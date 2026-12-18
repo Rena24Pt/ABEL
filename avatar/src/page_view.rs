@@ -914,11 +914,10 @@ pub fn drop_saved(root: &gtk::Widget) {
         }
         None
     }
-    if let Some(line) = find(root) {
-        if let Some(parent) = line.parent().and_then(|parent| parent.downcast::<gtk::Box>().ok()) {
+    if let Some(line) = find(root)
+        && let Some(parent) = line.parent().and_then(|parent| parent.downcast::<gtk::Box>().ok()) {
             parent.remove(&line);
         }
-    }
 }
 
 /// What stands inside one block: its text, and in one panel its fields, rows and entry line.

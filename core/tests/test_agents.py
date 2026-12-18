@@ -54,6 +54,11 @@ def desk(tmp_path, home, tmux, audit):  # noqa: F811
     policy = dataclasses.replace(Policy.default(home=home, etc=tmp_path / "etc"), local_only_paths=(home / "vault",))
     brains = SimpleNamespace(all={"friend": SimpleNamespace(local_only=True)})
     made.host = lambda: SimpleNamespace(policy=policy, session=SimpleNamespace(brains=brains))
+    # Only the synthetic stand-in needs access to the test harness and log.
+    def fixture_launch(row, program):
+        return (["/usr/bin/bwrap", "--dev-bind", "/", "/", "--tmpfs", str(tmux.socket.parent), "--", *program],
+                made.screen.for_agents() if made.screen else {})
+    made._launch_agent = fixture_launch
     yield made
     made.close()
 
@@ -506,20 +511,19 @@ def test_a_file_that_is_wrong_is_refused_whole(tmp_path, text):
     assert "agents.toml" in refused("bad_agents", agents.load, tmp_path / "agents.toml")
 
 
-def test_hyprland_is_covered_in_an_agents_sandbox(tmp_path, monkeypatch):
-    monkeypatch.setattr(agents.shutil, "which", lambda name, path=None: f"/usr/bin/{name}")
-    (tmp_path / "hypr").mkdir()
-    (tmp_path / "wayland-1").touch()
-    made = agents.argv(AgentKind("a", "A", "sh"), tmp_path / "abel", "/usr/bin", covered=[tmp_path / "hypr", tmp_path / "wayland-1"])
-    assert made[:9] == ["/usr/bin/bwrap", "--dev-bind", "/", "/", "--tmpfs", str(tmp_path / "abel"), "--tmpfs", str(tmp_path / "hypr"), "--ro-bind"]
-    assert made[9:12] == ["/dev/null", str(tmp_path / "wayland-1"), "--"]
+def test_only_guest_paths_are_mounted(tmp_path, monkeypatch):
+    from abel_core import guest
+    monkeypatch.setattr(guest, "_check_socket", lambda _: None)
+    made = guest.mounts(Path("/usr/bin/sh"), tmp_path, tmp_path / "home", tmp_path / "display", tmp_path / "hook", "")
+    assert "--unshare-all" in made and "--dev-bind" not in made
+    assert "/" not in made and "/run/user" not in made and "/run/guest/wayland-0" in made
 
 
 @pytest.mark.parametrize("session", ["-x", "--help", "", "a b", "a" * 81])
 def test_a_conversation_id_is_never_an_option(tmp_path, monkeypatch, session):
     monkeypatch.setattr(agents.shutil, "which", lambda name, path=None: f"/usr/bin/{name}")
     kind = AgentKind("a", "A", "sh", resume=("--resume",))
-    assert agents.argv(kind, tmp_path, "/usr/bin", resume=session)[-1].endswith("/sh")
+    assert agents.argv(kind, "/usr/bin", resume=session)[-1].endswith("/sh")
 
 
 def test_path_is_the_login_shells(tmp_path, monkeypatch):
@@ -560,3 +564,11 @@ def test_each_message_about_a_folder_does_what_it_says(desk, lab, log):
     assert ask(type="worktree_remove", terminal=row.name)["code"] == "not_sure"
     assert ask(type="worktree_remove", terminal=row.name, sure=True)["type"] == "desk"
     assert not Path(row.folder).exists() and row.name not in rows(desk)
+
+
+def test_launch_identity_expires(desk, one):
+    token = desk.store.launch(one.name)
+    assert token and desk.accepts_report(one.name, token)
+    assert not desk.accepts_report(one.name, "")
+    desk.store.launch(one.name, "1" * 32)
+    assert not desk.accepts_report(one.name, token)

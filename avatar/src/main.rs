@@ -60,6 +60,7 @@ mod lines_view;
 mod map;
 mod map_view;
 mod workspace_view;
+mod live_desktop;
 mod teach;
 mod terminal_rules;
 mod terminal_view;
@@ -396,15 +397,14 @@ impl Abel {
     fn place(&self) {
         self.gone_now(); // called back while she was leaving: hidden first, so that her monitor may change
         let left = self.remembered.borrow().corner_left;
-        if let Some((monitor, _)) = self.monitor() {
-            if !self.window.is_visible() {
+        if let Some((monitor, _)) = self.monitor()
+            && !self.window.is_visible() {
                 self.window.set_monitor(Some(&monitor));
                 self.bubble.window().set_monitor(Some(&monitor));
                 if !self.chat.is_open() {
                     self.chat.window().set_monitor(Some(&monitor));
                 }
             }
-        }
         for (edge, on) in [(Edge::Top, true), (Edge::Left, left), (Edge::Right, !left), (Edge::Bottom, false)] {
             self.window.set_anchor(edge, on);
             self.window.set_margin(edge, if on { overlay::EDGE } else { 0 });

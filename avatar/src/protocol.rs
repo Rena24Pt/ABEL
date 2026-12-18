@@ -1,4 +1,4 @@
-//! The messages between the avatar and the core (see `docs/ipc-protocol.md`, version 5).
+//! The messages between the avatar and the core (see `docs/ipc-protocol.md`, version 26).
 //!
 //! One JSON object per line. The avatar shows what the core sends and passes on what the user
 //! typed or clicked; it decides nothing. Everything here is plain data and is unit tested.
@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The protocol version this avatar speaks.
-pub const VERSION: u32 = 25;
+pub const VERSION: u32 = 26;
 /// The longest API key the core accepts.
 pub const MAX_KEY_CHARS: usize = 512;
 /// The longest typed text a request for suggestions may carry.
@@ -282,7 +282,7 @@ pub enum FromCore {
     },
     /// Something one of the user's scripts (or a reminder) wants said: shown, never answered.
     /// The teaching workspace as it stands (see teach.rs).
-    Teach(crate::teach::Workspace),
+    Teach(Box<crate::teach::Workspace>),
     /// The knowledge map, a course to a message.
     Map(crate::map::Part),
     /// More of the turn she is writing in a course session: shown in place.

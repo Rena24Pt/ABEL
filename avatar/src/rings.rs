@@ -53,11 +53,13 @@ pub fn sweep(share: Option<f64>) -> f64 {
     }
 }
 
+type Readings = [(Option<f64>, bool); 4];
+
 /// The rings under her on the desktop: four, small, each with its name. They take no clicks.
 pub struct Dots {
     pub root: gtk::Box,
     areas: Vec<gtk::DrawingArea>,
-    shown: Rc<Cell<[(Option<f64>, bool); 4]>>,
+    shown: Rc<Cell<Readings>>,
     accent: Rc<Cell<(f32, f32, f32)>>,
 }
 

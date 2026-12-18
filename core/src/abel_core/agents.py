@@ -1,9 +1,7 @@
 """Which coding agents the owner can start in a terminal, and how each is started.
 
 ``agents.toml`` (beside brains.toml) changes these or adds one. What is in it is the owner's: no model reads
-or writes it. A program is started as a list of arguments with no shell under it, and with the folder of
-ABEL's sockets hidden, so that it does not type into another terminal or answer a card by accident.
-That hiding stops accidents, not intent: what an agent may do is decided by its own permission prompts.
+or writes it. guest.py builds a separate filesystem and network namespace for each launch.
 """
 
 from __future__ import annotations
@@ -12,10 +10,10 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import tomllib
-from collections.abc import Sequence
 from dataclasses import dataclass, fields, replace
 from pathlib import Path
 from typing import Any
@@ -204,8 +202,8 @@ def found_at(kind: AgentKind, path: str) -> str | None:
     return shutil.which(kind.program, path=path)
 
 
-def argv(kind: AgentKind, hidden: Path, path: str, prompt: str = "", resume: str = "", covered: Sequence[Path] = ()) -> list[str]:
-    """``hidden``: ABEL's private folder. ``covered``: Hyprland's sockets (a folder, or one socket), so its windows stay off the owner's screen."""
+def argv(kind: AgentKind, path: str, prompt: str = "", resume: str = "") -> list[str]:
+    """The inner command, only for use by protected()."""
     program, bwrap = found_at(kind, path), shutil.which("bwrap")
     if program is None:
         raise DeskError("no_agent", f"{kind.name} ({kind.program}) is not installed.")
@@ -220,5 +218,13 @@ def argv(kind: AgentKind, hidden: Path, path: str, prompt: str = "", resume: str
         if len(prompt.encode()) > MAX_FIRST:
             raise DeskError("bad_text", "That is too long to start with. Start the agent, then send it the text.")
         more = [*kind.prompt, prompt]
-    cover = [part for one in covered for part in (("--tmpfs", str(one)) if one.is_dir() else ("--ro-bind", "/dev/null", str(one)))]
-    return [bwrap, "--dev-bind", "/", "/", "--tmpfs", str(hidden), *cover, "--", program, *more]
+    return [program, *more]
+
+
+def protected(key: str, repo: str, program: list[str]) -> list[str]:
+    from abel_core.bridge import binary
+
+    slirp = binary("slirp4netns")
+    if not os.access(slirp, os.X_OK) or not os.access("/usr/bin/bwrap", os.X_OK):
+        raise DeskError("no_agent", "Protected agents need bubblewrap and slirp4netns.")
+    return [sys.executable, "-I", str(Path(__file__).with_name("guest.py")), key, str(slirp), repo, *program]

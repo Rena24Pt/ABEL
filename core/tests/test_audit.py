@@ -57,7 +57,7 @@ def test_writes_one_json_object_per_line(audit: AuditLog, log_path: Path) -> Non
     [first, second] = records(log_path)
     assert first["event"] == "request"
     assert first["request_id"] == "r1"
-    assert first["text"] == "hello"
+    assert first["chars"] == 5 and "text" not in first
     assert first["ts"].endswith("+00:00")  # UTC, ISO 8601
     assert second["event"] == "reply"
 
@@ -132,14 +132,14 @@ def test_newlines_in_values_cannot_forge_records(audit: AuditLog, log_path: Path
     sneaky = 'hi\n{"event": "tool_call", "outcome": "ok"}'
     audit.log("request", text=sneaky)
     assert len(log_path.read_text().splitlines()) == 1
-    assert records(log_path)[0]["text"] == sneaky
+    assert sneaky not in log_path.read_text()
 
 
 def test_long_values_are_cut(audit: AuditLog, log_path: Path) -> None:
     audit.log("request", text="a" * (MAX_FIELD_CHARS * 3), nested={"list": ["b" * (MAX_FIELD_CHARS * 2)]})
     rec = records(log_path)[0]
-    assert len(rec["text"]) <= MAX_FIELD_CHARS + 20
-    assert rec["text"].endswith("[cut]")
+    assert rec["chars"] == MAX_FIELD_CHARS * 3
+    assert "text" not in rec
     assert len(rec["nested"]["list"][0]) <= MAX_FIELD_CHARS + 20
 
 
@@ -151,7 +151,7 @@ def test_paths_and_other_objects_are_written_as_text(audit: AuditLog, log_path: 
 def test_two_writers_append_to_the_same_file(log_path: Path) -> None:
     AuditLog(log_path).log("request", text="one")
     AuditLog(log_path).log("request", text="two")
-    assert [r["text"] for r in records(log_path)] == ["one", "two"]
+    assert [r["chars"] for r in records(log_path)] == [3, 3]
 
 
 def test_request_ids_are_unique() -> None:
@@ -188,7 +188,7 @@ def test_request_event(audit: AuditLog, log_path: Path) -> None:
         **records(log_path)[0],
         "event": "request",
         "request_id": "r1",
-        "text": "where is my hyprland config?",
+        "chars": len("where is my hyprland config?"),
     }
 
 
@@ -227,9 +227,9 @@ def test_successful_call_logs_the_summary_but_never_the_content(audit, registry,
     assert rec["request_id"] == "r1"
     assert rec["tool"] == "read_file"
     assert rec["level"] == "read"
-    assert rec["arguments"] == {"path": "~/Documents/notes.md"}
+    assert "arguments" not in rec
     assert rec["outcome"] == "ok"
-    assert rec["summary"] == result.audit
+    assert rec["summary"] == {k: v for k, v in result.audit.items() if isinstance(v, (int, float))}
     assert isinstance(rec["duration_ms"], int) and rec["duration_ms"] >= 0
 
 
@@ -239,7 +239,7 @@ def test_denied_call_is_logged_and_re_raised(audit, registry, log_path) -> None:
     rec = records(log_path)[0]
     assert rec["outcome"] == "error"
     assert rec["error_code"] == "denied_path"
-    assert rec["arguments"] == {"path": "~/.ssh/id_ed25519"}
+    assert "arguments" not in rec
 
 
 def test_invalid_arguments_are_logged(audit, registry, log_path) -> None:
@@ -247,14 +247,14 @@ def test_invalid_arguments_are_logged(audit, registry, log_path) -> None:
         audit.call_tool(registry, "r1", "read_file", '{"path": "~/x", "shell": "rm -rf ~"}')
     rec = records(log_path)[0]
     assert rec["error_code"] == "invalid_arguments"
-    assert rec["arguments"] == {"path": "~/x", "shell": "rm -rf ~"}  # what the model tried is evidence
+    assert "arguments" not in rec
 
 
-def test_unparseable_arguments_are_logged_raw(audit, registry, log_path) -> None:
+def test_unparseable_arguments_are_omitted(audit, registry, log_path) -> None:
     with pytest.raises(ToolError):
         audit.call_tool(registry, "r1", "read_file", "not json {")
     rec = records(log_path)[0]
-    assert rec["arguments"] == "not json {"
+    assert "arguments" not in rec
     assert rec["error_code"] == "invalid_arguments"
 
 

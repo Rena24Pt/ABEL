@@ -301,7 +301,7 @@ class LocalLLM:
         try:
             if on_thought is not None and not self._no_stream:
                 try:
-                    reply = self._streamed(model, messages, extra, on_thought, on_text)
+                    reply = self._streamed(model, messages, extra, on_thought, on_text, deadline=time.monotonic() + self.config.timeout_s)
                     self._has_streamed = True
                     return reply
                 except openai.APIStatusError as exc:
@@ -311,6 +311,8 @@ class LocalLLM:
                     # asked to again; one that has refused this request for another reason (too long, say).
                     self._no_stream = not self._has_streamed
             resp = self._client.chat.completions.create(model=model, messages=messages, **extra)
+        except _TooLong:
+            raise LLMUnavailableError("The model exceeded its response time limit.") from None
         except openai.APITimeoutError as exc:  # subclass of APIConnectionError: check it first
             raise LLMUnavailableError(f"The model did not answer within {self.config.timeout_s:.0f} s.") from exc
         except openai.APIConnectionError as exc:
@@ -403,43 +405,58 @@ class LocalLLM:
         kept = 0
         calls: dict[int, dict[str, str]] = {}
         finish, said_model, usage, any_choice = None, "", None, False
-        for chunk in stream:
-            if deadline is not None and time.monotonic() > deadline:
-                stream.close()
-                raise _TooLong
-            usage = getattr(chunk, "usage", None) or usage
-            said_model = getattr(chunk, "model", None) or said_model
-            for choice in getattr(chunk, "choices", None) or []:
-                any_choice = True
-                finish = choice.finish_reason or finish
-                delta = choice.delta
-                if delta is None:
-                    continue
-                piece = getattr(delta, "reasoning_content", None)
-                if isinstance(piece, str) and piece:
-                    if kept < MAX_REASONING_CHARS:
-                        thinking.append(piece)
-                        kept += len(piece)
-                    on_thought(piece)
-                    if on_piece is not None:
-                        on_piece(len(piece))
-                if isinstance(delta.content, str) and delta.content:
-                    if on_piece is not None:
-                        on_piece(len(delta.content))
-                    content.append(delta.content)
-                    if on_text is not None:
-                        on_text(delta.content)
-                for part in delta.tool_calls or []:
-                    call = calls.setdefault(part.index if isinstance(part.index, int) else len(calls), {"id": "", "name": "", "arguments": ""})
-                    call["id"] = part.id or call["id"]
-                    function = getattr(part, "function", None)
-                    if function is not None:
-                        call["name"] += function.name or ""
-                        call["arguments"] += function.arguments or ""
-                        if on_piece is not None and function.arguments:
-                            on_piece(len(function.arguments))
-                        if on_arguments is not None and function.arguments:
-                            on_arguments(function.arguments)
+        remaining = 2 * 1024 * 1024
+
+        def count(*parts: str | None) -> None:
+            nonlocal remaining
+            # Bound small fragments too. Charging the JSON envelope per token
+            # would prematurely cut off long answers with fine-grained deltas.
+            remaining -= 8 + sum(len(value.encode("utf-8")) for value in parts if isinstance(value, str))
+            if remaining < 0:
+                raise LLMUnavailableError("The streamed reply exceeded 2 MiB.")
+
+        try:
+            for chunk in stream:
+                if deadline is not None and time.monotonic() > deadline:
+                    raise _TooLong
+                usage = getattr(chunk, "usage", None) or usage
+                said_model = getattr(chunk, "model", None) or said_model
+                for choice in getattr(chunk, "choices", None) or []:
+                    any_choice = True
+                    finish = choice.finish_reason or finish
+                    delta = choice.delta
+                    if delta is None:
+                        continue
+                    piece = getattr(delta, "reasoning_content", None)
+                    count(piece, delta.content)
+                    if isinstance(piece, str) and piece:
+                        if kept < MAX_REASONING_CHARS:
+                            thinking.append(piece)
+                            kept += len(piece)
+                        on_thought(piece)
+                        if on_piece is not None:
+                            on_piece(len(piece))
+                    if isinstance(delta.content, str) and delta.content:
+                        if on_piece is not None:
+                            on_piece(len(delta.content))
+                        content.append(delta.content)
+                        if on_text is not None:
+                            on_text(delta.content)
+                    for part in delta.tool_calls or []:
+                        count(part.id)
+                        call = calls.setdefault(part.index if isinstance(part.index, int) else len(calls), {"id": "", "name": "", "arguments": ""})
+                        call["id"] = part.id or call["id"]
+                        function = getattr(part, "function", None)
+                        if function is not None:
+                            count(function.name, function.arguments)
+                            call["name"] += function.name or ""
+                            call["arguments"] += function.arguments or ""
+                            if on_piece is not None and function.arguments:
+                                on_piece(len(function.arguments))
+                            if on_arguments is not None and function.arguments:
+                                on_arguments(function.arguments)
+        finally:
+            stream.close()
         if not any_choice:
             raise LLMUnavailableError("The model returned an empty reply.")
         return ChatReply(

@@ -145,6 +145,7 @@ pub struct AgentWin {
     pub id: i64,
     /// What `grim -T` takes to photograph it.
     pub capture: String,
+    pub focused: bool,
     pub program: String,
     pub title: String,
     pub width: i64,
@@ -253,7 +254,7 @@ pub enum Message {
     ComposeText { n: u32, #[serde(default)] text: String, #[serde(default)] problem: String },
     Windows { windows: Vec<Other> },
     Oplan(crate::plan::Plan),
-    Handoff(crate::plan::Handoff),
+    Handoff(Box<crate::plan::Handoff>),
     /// `sent` false: the text stands in the agent's line.
     Handed { project: i64, key: String, terminal: String, #[serde(default)] sent: bool, #[serde(default)] why: String },
     Error {
@@ -302,7 +303,8 @@ pub enum Ask {
     WindowGo(String),
     WindowHere(String),
     /// A window on the agents' screen, at the owner's click.
-    WorkspaceClose(i64),
+    WorkspaceClose(i64, String),
+    WorkspaceFocus(i64, String),
     PlanGet(i64),
     /// `wants`: what the owner wants for the whole project ("" for nothing).
     PlanGoal { project: i64, revision: i64, goal: String, wants: String },
@@ -345,7 +347,8 @@ pub fn line(ask: &Ask) -> String {
         Ask::WindowsGet => json!({ "type": "windows_get" }),
         Ask::WindowHere(window) => json!({ "type": "window_here", "window": window }),
         Ask::WindowGo(window) => json!({ "type": "window_go", "window": window }),
-        Ask::WorkspaceClose(window) => json!({ "type": "workspace_close", "window": window }),
+        Ask::WorkspaceFocus(window, capture) => json!({ "type": "workspace_focus", "window": window, "capture": capture }),
+        Ask::WorkspaceClose(window, capture) => json!({ "type": "workspace_close", "window": window, "capture": capture }),
         Ask::PlanGet(project) => json!({ "type": "plan_get", "project": project }),
         Ask::PlanGoal { project, revision, goal, wants } => json!({ "type": "plan_goal", "project": project, "revision": revision, "goal": goal, "wants": wants }),
         Ask::PlanClear { project, revision } => json!({ "type": "plan_clear", "project": project, "revision": revision }),
@@ -571,7 +574,7 @@ mod tests {
             (Ask::AgentCard(2), r#"{"type":"agent_card","project":2}"#), (Ask::WorktreeRemove { terminal: t(), sure: false }, r#"{"type":"worktree_remove","terminal":"t7","sure":false}"#),
             (Ask::AgentStart { project: 2, agent: "codex".into(), own_branch: true, prompt: "a\nb".into() }, r#"{"type":"agent_start","project":2,"agent":"codex","place":"worktree","prompt":"a\nb"}"#),
             (Ask::WindowsGet, r#"{"type":"windows_get"}"#), (Ask::WindowGo("0x1".into()), r#"{"type":"window_go","window":"0x1"}"#),
-            (Ask::WindowHere("0x1".into()), r#"{"type":"window_here","window":"0x1"}"#), (Ask::WorkspaceClose(9), r#"{"type":"workspace_close","window":9}"#),
+            (Ask::WindowHere("0x1".into()), r#"{"type":"window_here","window":"0x1"}"#), (Ask::WorkspaceClose(9, "abcd".into()), r#"{"type":"workspace_close","window":9,"capture":"abcd"}"#),
             (Ask::PlanGet(1), r#"{"type":"plan_get","project":1}"#), (Ask::PlanClear { project: 1, revision: 4 }, r#"{"type":"plan_clear","project":1,"revision":4}"#),
             (Ask::PlanGoal { project: 1, revision: 4, goal: "g".into(), wants: "w".into() }, r#"{"type":"plan_goal","project":1,"revision":4,"goal":"g","wants":"w"}"#),
             (Ask::ObjectiveSave { project: 1, revision: 4, objective: crate::plan::Edit { title: "t".into(), done_when: vec!["c".into()], kind: "build".into(), ..Default::default() } },

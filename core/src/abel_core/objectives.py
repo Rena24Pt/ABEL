@@ -50,6 +50,7 @@ class Objective:
     terminal: str = ""  # who is on it, or was
     branch: str = ""  # where that work is
     handed: int = 0  # the revision it was handed over at; 0: never
+    claim_id: int = 0
     changed: int = 0  # the revision its content last changed at
 
 
@@ -174,12 +175,12 @@ def _worked_out(objectives: list[Objective]) -> tuple[Objective, ...]:
                 status = "in-progress"
             else:
                 status = "pending"
-            o = replace(o, status=status, note="", terminal="", branch="", handed=0)
+            o = replace(o, status=status, note="", terminal="", branch="", claim_id=0, handed=0)
         out.append(o)
     return tuple(out)
 
 
-_COLUMNS = "key, parent, title, goal, done_when, needs, kind, agent, status, note, terminal, branch, handed, changed"
+_COLUMNS = "key, parent, title, goal, done_when, needs, kind, agent, status, note, terminal, branch, handed, claim_id, changed"
 
 
 class Objectives:
@@ -194,8 +195,8 @@ class Objectives:
         row = db.execute("SELECT goal, revision, stamp, wants FROM plans WHERE project = ?", (project,)).fetchone()
         goal, revision, stamp, wants = row or ("", 0, 0, "")
         objectives = [
-            Objective(key, title, goal_, tuple(json.loads(done_when)), tuple(json.loads(needs)), parent, kind, agent, status, note, terminal, branch, handed, changed)
-            for key, parent, title, goal_, done_when, needs, kind, agent, status, note, terminal, branch, handed, changed in db.execute(
+            Objective(key, title, goal_, tuple(json.loads(done_when)), tuple(json.loads(needs)), parent, kind, agent, status, note, terminal, branch, handed, claim_id, changed)
+            for key, parent, title, goal_, done_when, needs, kind, agent, status, note, terminal, branch, handed, claim_id, changed in db.execute(
                 f"SELECT {_COLUMNS} FROM objectives WHERE project = ? ORDER BY place", (project,)
             )
         ]
@@ -247,8 +248,8 @@ class Objectives:
     @staticmethod
     def _put(db: sqlite3.Connection, project: int, place: int, o: Objective) -> None:
         db.execute(
-            f"INSERT OR REPLACE INTO objectives (project, place, {_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (project, place, o.key, o.parent, o.title.strip(), o.goal.strip(), json.dumps(list(o.done_when)), json.dumps(list(o.needs)), o.kind, o.agent, o.status, o.note, o.terminal, o.branch, o.handed, o.changed),
+            f"INSERT OR REPLACE INTO objectives (project, place, {_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (project, place, o.key, o.parent, o.title.strip(), o.goal.strip(), json.dumps(list(o.done_when)), json.dumps(list(o.needs)), o.kind, o.agent, o.status, o.note, o.terminal, o.branch, o.handed, o.claim_id, o.changed),
         )
 
     @staticmethod
@@ -297,7 +298,7 @@ class Objectives:
                 raise _bad(f"{whole.key} is under way: it cannot be given parts now.")
             if key in stored and not is_leaf(plan, key) and objective.parent:
                 raise _bad(f"{key} has parts: it cannot be a part itself.")
-            new = replace(objective, key=key, status=was.status if was.key else "pending", note=was.note, terminal=was.terminal, branch=was.branch, handed=was.handed, changed=plan.revision + 1)
+            new = replace(objective, key=key, status=was.status if was.key else "pending", note=was.note, terminal=was.terminal, branch=was.branch, handed=was.handed, claim_id=was.claim_id, changed=plan.revision + 1)
             self._put(db, project, place, new)
 
         return self._write(project, revision, change)
@@ -308,8 +309,8 @@ class Objectives:
         row = db.execute(f"SELECT {_COLUMNS} FROM objectives WHERE project = ? AND key = ?", (project, key)).fetchone()
         if row is None:
             raise DeskError("not_found", "There is no such objective in this plan.")
-        key, parent, title, goal, done_when, needs, kind, agent, status, note, terminal, branch, handed, changed = row
-        return Objective(key, title, goal, tuple(json.loads(done_when)), tuple(json.loads(needs)), parent, kind, agent, status, note, terminal, branch, handed, changed)
+        key, parent, title, goal, done_when, needs, kind, agent, status, note, terminal, branch, handed, claim_id, changed = row
+        return Objective(key, title, goal, tuple(json.loads(done_when)), tuple(json.loads(needs)), parent, kind, agent, status, note, terminal, branch, handed, claim_id, changed)
 
     def drop(self, project: int, revision: int, key: str) -> Plan:
         def change(db: sqlite3.Connection, plan: Plan) -> None:
@@ -348,7 +349,7 @@ class Objectives:
                 raise DeskError("bad_status", f"{key} has parts: its status follows theirs.")
             if status not in _STEPS[o.status]:
                 raise DeskError("bad_status", f"{key} cannot go from {o.status} to {status}.")
-            kept = o if status != "pending" else replace(o, terminal="", branch="", handed=0)
+            kept = o if status != "pending" else replace(o, terminal="", branch="", claim_id=0, handed=0)
             self._put(db, project, self._place(db, project, key), replace(kept, status=status, note=note if status in ("blocked", "cancelled") else ""))
 
         return self._write(project, None, change, content=False)
@@ -367,28 +368,28 @@ class Objectives:
                 raise DeskError("not_ready", f"{key} has parts: hand one of them over.")
             if o.status != "pending":
                 raise DeskError("not_ready", f"{key} is not waiting any more: it is {o.status}.")
-            self._put(db, project, self._place(db, project, key), replace(o, status="in-progress", note="", terminal=terminal, branch=branch, handed=plan.revision))
+            self._put(db, project, self._place(db, project, key), replace(o, status="in-progress", note="", terminal=terminal, branch=branch, handed=plan.revision, claim_id=plan.stamp + 1))
 
         return self._write(project, revision, change, content=False)
 
-    def tie(self, project: int, key: str, terminal: str, branch: str) -> None:
+    def tie(self, project: int, key: str, terminal: str, branch: str, *, claim_id: int) -> None:
         """The new agent of a claim is there. Refused when the claim was taken back meanwhile: then it must not start."""
 
         def change(db: sqlite3.Connection, plan: Plan) -> None:
             o = self._row(db, project, key)
-            if (o.status, o.terminal) != ("in-progress", STARTING):
+            if o.claim_id != claim_id or (o.status, o.terminal) != ("in-progress", STARTING):
                 raise DeskError("not_ready", f"{key} was taken back while its agent started.")
             self._put(db, project, self._place(db, project, key), replace(o, terminal=terminal, branch=branch))
 
         self._write(project, None, change, content=False)
 
-    def release(self, project: int, key: str, *terminals: str) -> None:
+    def release(self, project: int, key: str, *terminals: str, claim_id: int) -> None:
         """Undo a claim whose agent never started: pending, and nobody on it. Only a claim of these terminals (STARTING when
         none is named): one made since by another hand-off stays."""
 
         def change(db: sqlite3.Connection, plan: Plan) -> None:
             o = self._row(db, project, key)
-            if o.status == "in-progress" and o.terminal in (terminals or (STARTING,)):
-                self._put(db, project, self._place(db, project, key), replace(o, status="pending", terminal="", branch="", handed=0))
+            if o.claim_id == claim_id and o.status == "in-progress" and o.terminal in (terminals or (STARTING,)):
+                self._put(db, project, self._place(db, project, key), replace(o, status="pending", terminal="", branch="", claim_id=0, handed=0))
 
         self._write(project, None, change, content=False)

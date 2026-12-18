@@ -10,6 +10,10 @@ use gtk4::glib;
 use crate::desk::{self, Ask, Message};
 use crate::wire::Wire;
 
+type Handler = Box<dyn Fn(Told)>;
+
+// Events are immediately matched by the sole listener and never queued.
+#[allow(clippy::large_enum_variant)]
 pub enum Told {
     Message(Message),
     /// The core is gone: what is shown is as it was.
@@ -17,7 +21,7 @@ pub enum Told {
 }
 
 pub struct DeskLink {
-    on: RefCell<Option<Box<dyn Fn(Told)>>>,
+    on: RefCell<Option<Handler>>,
     wire: RefCell<Option<Rc<Wire>>>,
     online: Cell<bool>,
     watched: Cell<bool>,

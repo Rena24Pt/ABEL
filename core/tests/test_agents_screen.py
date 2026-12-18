@@ -192,14 +192,13 @@ def test_abel_screen_without_abel_prints_nothing(tmp_path, monkeypatch, capsys):
 def test_the_shell_function_gives_the_agent_its_screen(tmp_path):
     bin_ = tmp_path / "bin"
     bin_.mkdir()
-    (bin_ / "abel").write_text("#!/bin/sh\necho \"export WAYLAND_DISPLAY='/run/agents/wayland-1'\"\n")
+    (bin_ / "abel").write_text('#!/bin/sh\necho "$@"\nexit 1\n')
     (bin_ / "claude").write_text('#!/bin/sh\necho "$ABEL_AGENT $$ $WAYLAND_DISPLAY $*"\n')
     for one in bin_.iterdir():
         one.chmod(0o755)
     done = subprocess.run(["bash", "-c", f"source {TOP}/contrib/shell/abel-agents.sh; claude --x"], capture_output=True, text=True,
                           env={"PATH": f"{bin_}:/usr/bin:/bin"}, timeout=30)  # fmt: skip
-    marker, pid, display, args = done.stdout.split()
-    assert marker == f"pid:{pid}" and display == "/run/agents/wayland-1" and args == "--x"
+    assert done.stdout.strip() == "agent claude --x" and done.returncode == 1
 
 
 def test_while_it_runs_the_desk_is_asked_to_look(tmp_path, screens):
@@ -270,3 +269,13 @@ def test_sways_complaints_go_to_the_cores_log(monkeypatch, tmp_path):
     monkeypatch.setattr(agents_screen.subprocess, "Popen", lambda argv, **kw: seen.update(kw))
     agents_screen._start_sway(tmp_path, tmp_path / "config")
     assert seen["stderr"] is None and seen["stdout"] == agents_screen.subprocess.DEVNULL
+
+
+def test_outside_only_recovers_after_death(tmp_path, screens):
+    calls = []
+    screen = screens(tmp_path / "abel-agents", fake_sway(GOOD, calls))
+    screen.need(f"pid:{os.getpid()}")
+    screen._process.kill()
+    screen._process.wait(timeout=2)
+    screen.settle(False)
+    assert screen.alive() and len(calls) == 2

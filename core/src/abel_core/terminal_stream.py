@@ -15,6 +15,9 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import os
+import select
+import time
 import socket
 import struct
 import subprocess
@@ -55,10 +58,14 @@ class Line:
                 return None
             self._buffer += piece
         line, _, self._buffer = self._buffer.partition(b"\n")
-        return line
+        return line if len(line) <= MAX_LINE else None
 
     def send(self, message: dict[str, Any]) -> None:
-        self._sock.sendall(json.dumps(message).encode("ascii") + b"\n")
+        line = json.dumps(message, ensure_ascii=False).encode()
+        if len(line) > 8 * 1024 * 1024:
+            self.hang_up()
+            raise OSError("Oversized desk reply")
+        self._sock.sendall(line + b"\n")
 
     def hang_up(self) -> None:
         try:
@@ -100,6 +107,7 @@ class TerminalStream:
         """Until the terminal, the window or the tmux client ends."""
         self._client = subprocess.Popen(self._tmux.argv("-C", "attach-session", "-f", f"pause-after={PAUSE_AFTER_S}", "-t", f"=abel-{self._name}"),
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=plain_env())  # fmt: skip
+        os.set_blocking(self._client.stdin.fileno(), False)
         reader = threading.Thread(target=self._down, daemon=True)
         try:
             self._tell(f"refresh-client -C {self._size[0]}x{self._size[1]}")
@@ -123,7 +131,11 @@ class TerminalStream:
             self.close()
             if reader.ident is not None:
                 reader.join(5)
-            self._client.wait()
+            try:
+                self._client.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                self._client.kill()
+                self._client.wait(timeout=2)
             for pipe in (self._client.stdin, self._client.stdout):
                 try:
                     pipe.close()
@@ -140,10 +152,18 @@ class TerminalStream:
     def _tell(self, command: str) -> None:
         with self._writing:
             try:
-                self._client.stdin.write(command.encode("ascii") + b"\n")
-                self._client.stdin.flush()
+                fd = self._client.stdin.fileno()
+                poll = select.poll()
+                poll.register(fd, select.POLLOUT)
+                end = time.monotonic() + SEND_S
+                data = command.encode("ascii") + b"\n"
+                while data:
+                    left = end - time.monotonic()
+                    if left <= 0 or not poll.poll(int(left * 1000)):
+                        raise TimeoutError
+                    data = data[os.write(fd, data):]
             except (OSError, ValueError):
-                pass  # the client has ended: the reading side notices
+                self.close()
 
     def _resync(self, paused: str = "") -> None:
         """Ask for the whole screen. One line of commands, so that its replies come together."""

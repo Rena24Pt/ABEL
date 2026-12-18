@@ -1,13 +1,13 @@
 # IPC protocol: avatar ↔ core
 
-Version 25. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
+Version 26. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
 user typed or clicked. They talk over a Unix socket.
 
 - **Socket:** `$XDG_RUNTIME_DIR/abel/abel.sock`, in a folder of its own (mode 700, hidden from the coding agents ABEL starts), created by the core with mode 600. Start the core with
   `uv run python -m abel_core --serve`.
-- **Framing:** one JSON object per line (UTF-8, `\n` at the end). A line may be at most 64 KB.
-- **One avatar at a time.** A second connection gets `{"type":"error","code":"busy",...}` and is closed, unless its
-  first line, sent within a second, opens the desk or a terminal (see "The desk").
+- **Framing:** one JSON object per line (UTF-8, `\n` at the end). The main and notice request limit is 64 KiB before LF. After desk or terminal handover the limit is 72 KiB. Core replies to GTK are bounded at 8 MiB. Voice commands and replies use a 64 KiB UTF-8 limit. Oversized replies produce an error or disconnect. A failed write ends the connection. The binary viewer stream below has separate framing.
+- **One avatar at a time.** The server checks Linux peer credentials and the avatar executable in this checkout's release or debug target. The avatar waits for a matching hello before installing the connection. Side connections must come from the same PID and active connection generation. A second connection gets `{"type":"error","code":"busy",...}` and is closed, unless its
+  first line, sent within a second, opens the desk, a viewer or a terminal (see "The desk").
 - **Text is data.** Message texts can contain anything, including newlines and control characters (they are
   escaped by JSON on the wire). The avatar must draw them as plain text and never interpret them.
 
@@ -569,9 +569,14 @@ sway with no output of its own). When the core has one, `desk` carries `workspac
 started outside ABEL), "" when not known whose. `capture`: what `grim -T` takes to photograph it, against the agents'
 screen: `display`, its Wayland socket as a full path the core checked ("" while it is off). The avatar runs `grim` only when
 that path is a socket, never a link. `outside`: the agents started outside ABEL that
-have windows, with what their hooks last said. `{"type": "workspace_close", "window": 9}` asks that window to close, as its
+have windows, with what their hooks last said. Each window has a boolean `focused`. Both `workspace_focus` and `workspace_close` require a matching capture and window ID. For example `{"type":"workspace_close","window":9,"capture":"a7f9"}` asks that window to close, as its
 own close button would, and is answered with a fresh `desk`, or `not_found` when it is gone. The log keeps its program,
-never its title.
+never its title. A positive compositor reply means the close was requested. A failed command gives `close_failed`.
+
+**Live viewer (26).** Open a dedicated side socket with one line such as
+`{"type":"workspace_stream","capture":"a7f9","control":false}`. The capture must still exist. Control also requires current guest focus and an available lease. Each new stream is a new grant. On success the next four bytes are ASCII `VIEW` or `USE!`. An error or EOF ends the attempt. After this acknowledgement there is no JSON.
+
+The output is fixed at 1280 × 720. Each rectangle is four unsigned big-endian 16-bit integers x, y, width and height followed by width × height × 4 bytes in BGRX row order. On a control stream only, send eight-byte packets. Key packets are 4, down (0 or 1), two zeros and a big-endian 32-bit keysym. Pointer packets are 5, button mask, two big-endian 16-bit coordinates and two zeros. Wheel events use temporary bits 3 and 4. Disconnect revokes input and releases held buttons and keys. Control expires after 300 seconds or a guest focus, open or close event. Hand back opens a new view-only stream. Reconnect never restores control.
 
 Codes: `bad_message`, `bad_text`, `bad_folder`, `not_found`, `exists`, `full`, `still_running`, `no_tmux`, `no_terminal`,
 `io_error`, `failed`, `unavailable`.
@@ -723,6 +728,8 @@ takes no command to run.
 if need be and answers `{"type": "agents_screen", "env": {"WAYLAND_DISPLAY": ..., "DISPLAY": ..., "SWAYSOCK": ...}}`: the
 settings that send an agent's windows there. All three are "" when it cannot run, so that the windows fail instead of
 showing on the owner's screen. An agent named in `agent` keeps it running while its process lives.
+
+Protected terminal session reports carry `launch`, a 32-character lowercase hexadecimal identifier set by the host supervisor. The guest hook forwards only event, source, session ID and project name through a private relay. A missing or stale launch cannot establish readiness. The public shell helpers call `abel agent KIND` and fail closed. `abel screen` alone supplies no sandbox.
 
 ## Not in this version yet
 

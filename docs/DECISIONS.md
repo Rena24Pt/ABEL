@@ -994,3 +994,11 @@ Protocol 20 ([plan](plans/2026-12-16-agents.md)). Built with a stand-in program;
   in the audit log, cut at 200 characters; the video-memory ring stays in the crown only (a second one on the local brain's
   card would repeat it); the small map keeps the plan's order, like the list beside it; a program's colour after a terminal
   resync is not restored (tmux does not report it); the video-memory readout keeps its 0.1 GB steps.
+
+## 2026-12-18 · Protected agents, live Workspace and audit privacy
+
+I replaced the snapshot-first Workspace and the shell fallback from 17 December. I chose a private wayvnc server on headless sway, raw validated rectangles in GTK and a separate, time-limited control connection. Switching to another guest window releases control. The window list still offers snapshots. Protocol 26 requires matching versions and ties side sockets to the active avatar process. See [the design and measurements](agents-workspace-design.md).
+
+I require Bubblewrap and a private slirp4netns network for protected interactive agents, including the shell wrappers. Each CLI has its own persistent home and login. I chose Wayland only to exclude host X11 access. Projects, Git metadata and outbound connections remain real capabilities. I treat the guest desktop as one trust group.
+
+I chose audit metadata over retaining raw prompts, arguments and confirmation details. Existing logs are unchanged. Plan claims carry a persistent generation so delayed work cannot take over a replacement claim. If sending a prompt may have succeeded, I keep its assignment until I can check the terminal.

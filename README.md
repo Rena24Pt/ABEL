@@ -249,7 +249,7 @@ try to give it instructions. So the design limits what it *can* do instead of tr
   that obeys an injected instruction can only reach what the permission engine allows, and cannot send
   anything out without your confirmation.
 - **Audit log** (`~/.local/state/abel/audit.jsonl`, mode 600): every request, model call, tool call,
-  confirmation and cloud run with its estimated cost. Never file contents or answers. If it cannot be
+  confirmation and cloud run as metadata with estimated cost. Raw requests, arguments and confirmation details are omitted. If it cannot be
   written, nothing runs.
 - **Bounded.** Timeouts on every subprocess, caps on results, rounds, tool calls and context use, and a
   daily cloud budget.
@@ -296,8 +296,15 @@ Claude Code and Codex can run in those terminals too, each in a git worktree of 
 **needs you** (told by their own hooks), and Files shows what each has changed. A prompt can be written with the local model's help; it is sent by your click and only
 when the agent waits for one. She never answers an agent's questions.
 
-Windows the agents open never come to my screen: they appear on a screen of their own (a `sway` with no monitor), and the Workspace tab shows live
-pictures of them beside what each agent is doing. Agents I start in my own terminal go there too, through the shell functions in `contrib/shell`.
+**Protected interactive agents** require Arch packages `sway`, `wayvnc`, `bubblewrap` and `slirp4netns`, working user namespaces and a Wayland application. Install `grim` for the optional window list previews.
+Open a trusted project and sign in separately for each CLI. Configure its session hooks inside that guest home.
+Workspace shows their shared headless desktop. Choose **Take control** to type and click, then **Hand back** or Ctrl+Esc to release.
+Switching away releases control. The desktop has no clipboard connection to yours.
+
+For the same protection in a shell, reload the matching file in `contrib/shell` and use `abel agent KIND` or its wrapper.
+A direct executable, ordinary shell or already running agent has no such protection. End older sessions before relying on isolation.
+Agents have network access and can change project files and Git metadata. Review their changes before running them.
+See [security and reporting](SECURITY.md) and [Workspace setup](docs/agents-workspace-design.md).
 
 ![Three coding agents in her window: one needs an answer, one is working, and a prompt for the third is being written](docs/screenshots/agents.png)
 

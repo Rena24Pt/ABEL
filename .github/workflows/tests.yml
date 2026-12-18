@@ -17,11 +17,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  image:
+    name: Record Arch image digest
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ref: ${{ steps.arch.outputs.ref }}
+    steps:
+      - id: arch
+        run: |
+          docker pull archlinux:latest
+          ref=$(docker image inspect --format '{{index .RepoDigests 0}}' archlinux:latest)
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "Arch image $ref" >> "$GITHUB_STEP_SUMMARY"
+
   core:
     name: core (Python)
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    container: archlinux:latest
+    needs: image
+    container: ${{ needs.image.outputs.ref }}
     steps:
       - name: Install the tools the core calls
         run: pacman -Syu --noconfirm --needed git uv fd ripgrep tmux bubblewrap socat xdg-utils
@@ -39,7 +54,8 @@ jobs:
     name: voice (Python)
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    container: archlinux:latest
+    needs: image
+    container: ${{ needs.image.outputs.ref }}
     steps:
       - name: Install uv
         run: pacman -Syu --noconfirm --needed git uv
@@ -56,7 +72,8 @@ jobs:
     name: avatar (Rust)
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    container: archlinux:latest
+    needs: image
+    container: ${{ needs.image.outputs.ref }}
     steps:
       - name: Install Rust and GTK
         run: pacman -Syu --noconfirm --needed git rust gcc pkgconf gtk4 gtk4-layer-shell vte4
@@ -64,4 +81,8 @@ jobs:
         with:
           persist-credentials: false
       - name: Build and run the tests
-        run: cd avatar && cargo test --locked
+        run: |
+          cd avatar
+          cargo clippy --version
+          cargo test --locked
+          cargo clippy --locked --release -- -D warnings

@@ -31,6 +31,7 @@ class AgentWindow:
     title: str
     width: int
     height: int
+    focused: bool
     agent: str  # its agent's marker; "": not known whose
 
 
@@ -59,17 +60,28 @@ class Workspace:
                 continue
             program = one.get("app_id") or (one.get("window_properties") or {}).get("class") or ""
             found.append(AgentWindow(one["id"], capture, clean(program, 40), clean(one.get("name"), MAX_NAME), int(rect.get("width") or 0),
-                                     int(rect.get("height") or 0), self._marker(pid)))  # fmt: skip
+                                     int(rect.get("height") or 0), one.get("focused") is True, self._marker(pid)))  # fmt: skip
         self._windows = sorted(found, key=lambda window: window.id, reverse=True)[:MAX_WINDOWS]
         return self._windows
 
-    def close(self, id: int) -> str:
+    def close(self, id: int, capture: str) -> str:
         """Ask this window to close, as its own close button would. Its program, for the log."""
-        window = next((one for one in self.look() if one.id == id), None)
+        return self._action(id, capture, "kill")
+
+    def focus(self, id: int, capture: str) -> str:
+        return self._action(id, capture, "focus")
+
+    def _action(self, id: int, capture: str, action: str) -> str:
         socket = self._socket()
-        if window is None or socket is None:
+        window = next((one for one in self.look() if one.id == id and one.capture == capture), None)
+        if window is None or socket is None or socket != self._socket():
             raise DeskError("not_found", "That window is gone.")
-        self._run(["swaymsg", "-s", socket, f"[con_id={id}] kill"])
+        try:
+            result = json.loads(self._run(["swaymsg", "-s", socket, "-r", f"[con_id={id}] {action}"]) or "")
+        except ValueError:
+            result = None
+        if not isinstance(result, list) or not result or not all(isinstance(item, dict) and item.get("success") is True for item in result):
+            raise DeskError("close_failed" if action == "kill" else "failed", "The screen did not confirm the window request.")
         return window.program
 
     def heard(self, agent: str, source: str, state: str, project: str) -> None:

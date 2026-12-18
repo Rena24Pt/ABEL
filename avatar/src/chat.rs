@@ -33,7 +33,9 @@ use crate::pages::{self, Tab};
 use crate::panel;
 use crate::picker::{self, Picker};
 use crate::protocol::{self, FromCore, Suggestion, ToCore, Typed};
-use crate::wire::socket_path;
+use crate::wire::Wire;
+
+type Rgb = (f32, f32, f32);
 
 const MAX_ENTRIES: usize = 60;
 /// The sound starts a moment after it is asked for: typing waits this long so that they begin together.
@@ -471,7 +473,7 @@ pub struct Chat {
     slash: gtk::Box,
     send: gtk::Button,
     /// The window's colour: (as it is drawn now, the one it is becoming), and which change is under way.
-    accent: Cell<((f32, f32, f32), (f32, f32, f32))>,
+    accent: Cell<(Rgb, Rgb)>,
     accent_turn: Cell<u32>,
     /// The command palette (Ctrl+K): a veil over the window, the line to type in, the places found,
     /// and what had the focus before.
@@ -496,7 +498,7 @@ pub struct Chat {
     /// The monitor's size, as the avatar last told it: where the full size goes depends on it.
     status: RefCell<panel::Status>,
     context: Cell<Option<(u64, u64)>>,
-    connection: RefCell<Option<gio::SocketConnection>>,
+    connection: RefCell<Option<Rc<Wire>>>,
     /// The id of the confirmation the core is waiting for, if any.
     pending: RefCell<Option<String>>,
     retrying: Cell<bool>,
@@ -513,8 +515,6 @@ const SAVED_LINE_S: u64 = 6;
 fn chars_for(width: i32) -> i32 {
     ((width - 44) as f32 / 7.4) as i32
 }
-
-/// How long a readout's bar is, in pixels (the studio's width less its padding).
 
 /// How much of a model's thinking the direct chat shows above its answer, in characters.
 /// The most a live card keeps of one kind of text (the core stops sooner).
@@ -1762,13 +1762,11 @@ impl Chat {
         let rest = if page == "hub" { pages::besides_the_download(blocks) } else { String::new() };
         let same_rest = page != "hub" || self.hub_rest.replace(rest.clone()) == rest;
         let stale = self.page_stale.take(); // another width: nothing of the old one is kept
-        if !stale && (page == "server" || page == "hub") && same_rest && self.page_drawn.borrow().0 == page {
-            if let Some(old) = self.page.child() {
-                if page_view::carried(&old, built.upcast_ref()) {
+        if !stale && (page == "server" || page == "hub") && same_rest && self.page_drawn.borrow().0 == page
+            && let Some(old) = self.page.child()
+                && page_view::carried(&old, built.upcast_ref()) {
                     return;
                 }
-            }
-        }
         self.show_side(if self.side_open.get() { page_view::side(blocks, &tell) } else { None });
         if column {
             // One column to read down, in the middle of what the drawer leaves.
@@ -2067,20 +2065,18 @@ impl Chat {
         };
         let was = self.teach_place.first_child().and_then(|old| main(&old)).map(|scroller| scroller.vadjustment().value()).unwrap_or(0.0);
         let built = crate::teach::build(&ws, &self.teach_view.borrow(), &self.page_said.borrow(), &tell);
-        if was > 0.0 {
-            if let Some(scroller) = main(&built) {
+        if was > 0.0
+            && let Some(scroller) = main(&built) {
                 // Put back once the new content has its height.
                 let wanted = Cell::new(Some(was));
                 scroller.vadjustment().connect_changed(move |adjustment| {
-                    if let Some(value) = wanted.get() {
-                        if adjustment.upper() - adjustment.page_size() >= value - 1.0 {
+                    if let Some(value) = wanted.get()
+                        && adjustment.upper() - adjustment.page_size() >= value - 1.0 {
                             wanted.set(None);
                             adjustment.set_value(value);
                         }
-                    }
                 });
             }
-        }
         // Somebody typing in the field over the sessions goes on typing in the new one.
         let typing = self.teach_place.first_child().and_then(|old| crate::teach::find_field(&old)).filter(|field| field.focus_child().is_some()).map(|field| field.position());
         let answering = self.teach_place.first_child().and_then(|old| crate::teach::named(&old, crate::lesson::ANSWER)).is_some_and(|view| view.has_focus());
@@ -2876,11 +2872,10 @@ impl Chat {
         folds.push_back(fold.downgrade());
         while folds.len() > crate::steps::KEPT {
             // An older answer keeps its words and loses its steps: they are not kept for ever.
-            if let Some(old) = folds.pop_front().and_then(|weak| weak.upgrade()) {
-                if let Some(parent) = old.parent().and_downcast::<gtk::Box>() {
+            if let Some(old) = folds.pop_front().and_then(|weak| weak.upgrade())
+                && let Some(parent) = old.parent().and_downcast::<gtk::Box>() {
                     parent.remove(&old);
                 }
-            }
         }
         self.fold.replace(Some(fold));
     }
@@ -3263,11 +3258,10 @@ impl Chat {
 
     /// The live card goes: the reply has arrived, the conversation was cleared, or the core is gone.
     fn end_direct_live(&self) {
-        if let Some(live) = self.direct_live.take() {
-            if live.card.parent().is_some() {
+        if let Some(live) = self.direct_live.take()
+            && live.card.parent().is_some() {
                 self.direct_log.remove(&live.card);
             }
-        }
     }
 
     /// What the model thought before an answer, folded away under one line.
@@ -3453,9 +3447,7 @@ impl Chat {
                 self.direct_log.remove(&entry);
             }
         }
-        // A short line into a local socket: written at once. If it fails, the reading side notices
-        // the broken connection and the box goes back to looking for the core.
-        let _ = connection.output_stream().write_all(message.line().as_bytes(), gio::Cancellable::NONE);
+        connection.send(message.line().trim_end_matches('\n').to_owned());
     }
 
     // --- choices (the picker) --------------------------------------------------------------------
@@ -4038,7 +4030,7 @@ impl Chat {
                 self.send(&ToCore::UserMessage { text: text.to_string(), spoken: true, quoted: false });
             }
             FromCore::Teach(ws) => {
-                self.teach.replace(Some(ws));
+                self.teach.replace(Some(*ws));
                 self.draw_teach();
                 if self.map_on() {
                     self.send(&ToCore::MapGet); // something about a course changed: the map follows
@@ -4209,37 +4201,36 @@ impl Chat {
     // --- the connection ------------------------------------------------------------------------
 
     fn connect(self: &Rc<Self>) {
-        let Some(path) = socket_path().filter(|p| p.exists()) else {
-            self.lost("ABEL's core is not running.");
-            return;
-        };
         let weak = Rc::downgrade(self);
-        gio::SocketClient::new().connect_async(&gio::UnixSocketAddress::new(&path), gio::Cancellable::NONE, move |result| {
-            let Some(chat) = weak.upgrade() else { return };
-            match result {
-                Ok(connection) => {
-                    let lines = gio::DataInputStream::new(&connection.input_stream());
-                    chat.connection.replace(Some(connection));
-                    chat.read_next(lines);
+        glib::spawn_future_local(async move {
+            let Some(wire) = Wire::open().await else {
+                if let Some(chat) = weak.upgrade() {
+                    chat.lost("ABEL's core is not running.");
                 }
-                Err(_) => chat.lost("ABEL's core is not answering."),
-            }
-        });
-    }
-
-    fn read_next(self: &Rc<Self>, lines: gio::DataInputStream) {
-        let weak = Rc::downgrade(self);
-        let stream = lines.clone();
-        lines.read_line_utf8_async(glib::Priority::DEFAULT, gio::Cancellable::NONE, move |result| {
-            let Some(chat) = weak.upgrade() else { return };
-            match result {
-                Ok(Some(line)) => {
-                    if let Some(message) = protocol::parse(&line) {
-                        chat.handle(message);
+                return;
+            };
+            let mut ready = false;
+            while let Some(line) = wire.read().await {
+                let Some(chat) = weak.upgrade() else { return };
+                let parsed = protocol::parse(&line);
+                if !ready {
+                    if !matches!(parsed, Some(FromCore::Hello { protocol: protocol::VERSION })) {
+                        wire.hang_up();
+                        chat.lost("Incompatible or busy ABEL core. Check both versions.");
+                        return;
                     }
-                    chat.read_next(stream);
+                    chat.connection.replace(Some(wire.clone()));
+                    ready = true;
+                } else if matches!(parsed, Some(FromCore::Hello { .. })) {
+                    break;
                 }
-                _ => chat.lost("ABEL's core went away."),
+                if let Some(message) = parsed {
+                    chat.handle(message);
+                }
+            }
+            wire.hang_up();
+            if let Some(chat) = weak.upgrade() {
+                chat.lost("ABEL's connection ended. Check any pending requests.");
             }
         });
     }

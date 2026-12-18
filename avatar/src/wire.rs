@@ -23,8 +23,8 @@ pub fn socket_path() -> Option<PathBuf> {
 
 pub struct Wire {
     connection: gio::SocketConnection,
-    lines: gio::DataInputStream,
-    queue: RefCell<VecDeque<String>>,
+    pending: RefCell<Vec<u8>>,
+    queue: RefCell<VecDeque<Vec<u8>>>,
     waiting: Cell<usize>,
     writing: Cell<bool>,
 }
@@ -34,21 +34,76 @@ impl Wire {
     pub async fn open() -> Option<Rc<Wire>> {
         let path = socket_path().filter(|path| path.exists())?;
         let connection = gio::SocketClient::new().connect_future(&gio::UnixSocketAddress::new(&path)).await.ok()?;
-        let lines = gio::DataInputStream::new(&connection.input_stream());
-        Some(Rc::new(Wire { connection, lines, queue: RefCell::default(), waiting: Cell::new(0), writing: Cell::new(false) }))
+        let pending = RefCell::default();
+        Some(Rc::new(Wire {
+            connection,
+            pending,
+            queue: RefCell::default(),
+            waiting: Cell::new(0),
+            writing: Cell::new(false),
+        }))
     }
 
     /// The next line. None: it is over.
     pub async fn read(&self) -> Option<String> {
-        self.lines.read_line_utf8_future(glib::Priority::DEFAULT).await.ok().flatten().map(|line| line.to_string())
+        let mut bytes = self.pending.take();
+        let mut start = 0;
+        loop {
+            if let Some(end) = bytes[start..].iter().position(|&b| b == b'\n').map(|i| i + start) {
+                if end > WAITING {
+                    return None;
+                }
+                self.pending.replace(bytes.split_off(end + 1));
+                bytes.pop();
+                return String::from_utf8(bytes).ok();
+            }
+            if bytes.len() > WAITING {
+                return None;
+            }
+            start = bytes.len();
+            let chunk = self
+                .connection
+                .input_stream()
+                .read_bytes_future(65536, glib::Priority::DEFAULT)
+                .await
+                .ok()?;
+            if chunk.is_empty() {
+                return None;
+            }
+            bytes.extend_from_slice(&chunk);
+        }
     }
 
     pub fn send(self: &Rc<Self>, line: String) {
+        self.write((line + "\n").into_bytes());
+    }
+
+    pub async fn exact(&self, len: usize) -> Option<Vec<u8>> {
+        if len > WAITING {
+            return None;
+        }
+        let mut data = Vec::with_capacity(len);
+        while data.len() < len {
+            let bytes = self
+                .connection
+                .input_stream()
+                .read_bytes_future(len - data.len(), glib::Priority::DEFAULT)
+                .await
+                .ok()?;
+            if bytes.is_empty() {
+                return None;
+            }
+            data.extend_from_slice(&bytes);
+        }
+        Some(data)
+    }
+
+    pub fn write(self: &Rc<Self>, line: Vec<u8>) {
         self.waiting.set(self.waiting.get() + line.len());
         if self.waiting.get() > WAITING {
             return self.hang_up();
         }
-        self.queue.borrow_mut().push_back(line + "\n");
+        self.queue.borrow_mut().push_back(line);
         if self.writing.replace(true) {
             return;
         }
@@ -57,7 +112,11 @@ impl Wire {
             loop {
                 let Some(line) = wire.queue.borrow_mut().pop_front() else { break };
                 wire.waiting.set(wire.waiting.get().saturating_sub(line.len()));
-                if wire.connection.output_stream().write_all_future(line.into_bytes(), glib::Priority::DEFAULT).await.is_err() {
+                let write = wire.connection.output_stream().write_all_future(line, glib::Priority::DEFAULT);
+                if !matches!(
+                    glib::future_with_timeout(std::time::Duration::from_secs(10), write).await,
+                    Ok(Ok((_, _, None)))
+                ) {
                     wire.hang_up();
                     break;
                 }

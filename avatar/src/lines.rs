@@ -261,7 +261,7 @@ pub fn lay_out(needs: &[Vec<usize>]) -> Laid {
     longest.sort_by_key(|&l| (std::cmp::Reverse(lanes[l].len()), l));
     let mut row = vec![0; lanes.len()];
     for (i, &l) in longest.iter().enumerate() {
-        row[l] = ((i + 1) / 2) as i32 * if i % 2 == 1 { 1 } else { -1 };
+        row[l] = i.div_ceil(2) as i32 * if i % 2 == 1 { 1 } else { -1 };
     }
     let high = lanes.len().min(7) as i32;
     let mut grid = Grid::new(goal + 1, high.max(lanes.len() as i32 / 2 + 1)); // the rows tried, and those the lines begin on

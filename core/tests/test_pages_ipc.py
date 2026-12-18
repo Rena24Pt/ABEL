@@ -64,7 +64,7 @@ def test_a_hostile_chat_title_arrives_plain_and_cut(world) -> None:  # noqa: F81
 def test_hello_says_protocol_11(world) -> None:  # noqa: F811
     from abel_core.ipc import PROTOCOL
 
-    assert PROTOCOL == 25
+    assert PROTOCOL == 26
 
 
 def test_a_refused_change_says_which_setting_it_was(world) -> None:  # noqa: F811
@@ -97,6 +97,8 @@ def test_while_a_page_s_command_waits_on_its_card_other_refusals_carry_no_number
     w.her.send({"type": "command", "text": "/help"})  # typed meanwhile
     refused = w.her.until("error")
     assert refused["code"] == "waiting_for_confirmation" and "ask" not in refused, "the page's number is for its own answer only"
+    w.her.send({"type": "command", "text": "/hub cancel", "ask": 6})
+    assert w.her.until("error")["ask"] == 6
     w.her.send({"type": "confirm_response", "id": card["id"], "approved": False})
     assert w.her.until("command_result")["ask"] == 5
 

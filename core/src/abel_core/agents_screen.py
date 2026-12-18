@@ -1,7 +1,7 @@
 """The agents' screen: a sway with no monitor, where the windows that coding agents open appear instead of on the owner's.
 
 The core starts it when an agent needs it and stops it a minute after the last agent has ended. Agents reach it through
-three settings in their environment (WAYLAND_DISPLAY, DISPLAY, SWAYSOCK); its folder holds its sockets and an ``env``
+a single Wayland socket in the guest. The private compositor folder holds its sockets and an ``env``
 file that sway's configuration writes once it runs, so that the core learns the names it picked.
 """
 
@@ -23,23 +23,29 @@ _WAYLAND = re.compile(r"wayland-[0-9]{1,3}")
 _SWAYSOCK = re.compile(r"sway-ipc\.[0-9]{1,10}\.[0-9]{1,10}\.sock")
 _DISPLAY = re.compile(r"(:[0-9]{1,3})?")
 
-# No bar, no keys, no input: nobody works on this screen. Tabbed: each window gets about the whole screen, as on a real one.
-CONFIG = """output HEADLESS-1 resolution 1920x1080
-xwayland enable
-workspace_layout tabbed
+# Fixed geometry for the private viewer. Only Wayland applications are supported.
+CONFIG = """output HEADLESS-1 resolution 1280x720
+xwayland disable
+workspace_layout default
+focus_follows_mouse no
+floating_modifier Mod1
+bindsym Mod1+space floating toggle
+bindsym Mod1+f fullscreen toggle
 default_border pixel 2
 exec sh -c 'printf "WAYLAND_DISPLAY=%s\\nDISPLAY=%s\\nSWAYSOCK=%s\\n" "$WAYLAND_DISPLAY" "$DISPLAY" "$SWAYSOCK" > "$XDG_RUNTIME_DIR/env.tmp" && mv "$XDG_RUNTIME_DIR/env.tmp" "$XDG_RUNTIME_DIR/env"'
 """
 
 
 def _start_sway(folder: Path, config: Path) -> subprocess.Popen:
+    from abel_core.bridge import isolated_server
+
     program = shutil.which("sway")
     if program is None:
         raise FileNotFoundError("sway")
     keep = {key: os.environ[key] for key in ("HOME", "PATH", "USER", "LANG") if key in os.environ}  # never the owner's display
-    env = {**keep, "XDG_RUNTIME_DIR": str(folder), "WLR_BACKENDS": "headless", "WLR_RENDERER": "pixman", "WLR_LIBINPUT_NO_DEVICES": "1"}
+    env = {**keep, "HOME": str(folder), "XDG_RUNTIME_DIR": str(folder), "WLR_BACKENDS": "headless", "WLR_RENDERER": "pixman", "WLR_LIBINPUT_NO_DEVICES": "1"}
     # its complaints (it logs errors only) go to the core's own log: `journalctl --user -u abel-core`
-    return subprocess.Popen([program, "-c", str(config)], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=None, start_new_session=True)
+    return subprocess.Popen([*isolated_server(folder, compositor=True), "--", program, "-c", str(config)], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=None, start_new_session=True)
 
 
 def hyprland_paths(environ: Mapping[str, str] = os.environ) -> list[Path]:
@@ -104,7 +110,7 @@ class Screen:
         """From the desk's looks: stop it a minute after the last agent ended."""
         with self._lock:
             self._outside = {pid for pid in self._outside if Path(f"/proc/{pid}").exists()}
-            if agents_running and not self.alive() and (self._failed_at is None or self._now() - self._failed_at >= IDLE_S):
+            if (agents_running or self._outside) and not self.alive() and (self._failed_at is None or self._now() - self._failed_at >= IDLE_S):
                 try:  # agents run without their screen: the core was restarted, or the screen died
                     self._told = self._started()
                 except DeskError:
@@ -130,7 +136,7 @@ class Screen:
             process.wait(2)
         except subprocess.TimeoutExpired:
             process.kill()
-            process.wait()
+            process.wait(timeout=2)
 
     def _started(self) -> dict[str, str]:
         self._stop()
@@ -164,7 +170,7 @@ class Screen:
         """The desk is not looked at while ABEL's window is closed: this is what stops the screen then."""
         while True:
             time.sleep(self._every)
-            if process is not self._process or process.poll() is not None:
+            if process is not self._process:
                 return
             if self.tick is not None:
                 try:

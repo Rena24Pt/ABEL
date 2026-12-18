@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import pwd
+import secrets
 import shutil
 import subprocess
 import threading
@@ -18,10 +19,10 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from abel_core import agents, agents_screen, fullmode, markers
+from abel_core import agents, agents_screen, fullmode
 from abel_core.workspace import Workspace
 from abel_core.agents import AgentKind, States
-from abel_core.audit import AuditLog
+from abel_core.audit import AuditError, AuditLog
 from abel_core.compose import Improver, checked, is_typing
 from abel_core.desk_store import MAX_AGENTS, DeskError, DeskStore, Project, Terminal
 from abel_core import handoff
@@ -91,7 +92,8 @@ class Desk:
         self._lock = threading.RLock()  # held by whatever changes rows or sessions
         self._streams: set[TerminalStream] = set()
         self._seen: dict[str, Pane] = {}  # as tmux last told it
-        self.screen = screen  # where agents' windows appear; None: on the owner's own (tests)
+        self.screen = screen
+        self.report_lock = threading.RLock()
         self.workspace = Workspace(lambda: self.screen.socket() if self.screen is not None else None)
         if screen is not None:
             screen.tick = self._tidy
@@ -263,9 +265,26 @@ class Desk:
 
     def objective_status(self, project: int, key: str, status: str, note: str = "") -> dict[str, Any]:
         """The owner's: from the window "in progress" means "I do this myself", with no terminal on it; a hand-off is handoff.py's."""
-        return self._planned(project, "status", self.plans.status(project, key, status, note))
+        with self._lock:
+            return self._planned(project, "status", self.plans.status(project, key, status, note))
 
     # --- terminals ------------------------------------------------------------------------------
+
+    def _launch_agent(self, row, program):
+        if self.screen is None or not program:
+            raise DeskError("no_screen", "Protected agents require a private screen.")
+        command = agents.protected(row.agent, row.repo, program)
+        env = self.screen.need()
+        return command, {"WAYLAND_DISPLAY": env["WAYLAND_DISPLAY"], "XDG_RUNTIME_DIR": str(self.screen.folder.parent),
+                         "ABEL_GUEST_HOME": str(self.store.path.parent / "agent-homes")}
+
+    def accepts_report(self, name, token):
+        try:
+            if self.store.terminal(name).kind == "shell":
+                return True
+            return bool(token) and secrets.compare_digest(self.store.launch(name), token)
+        except DeskError:
+            return False
 
     def _start(self, row: Terminal, program: list[str] | None = None, path: str = "") -> None:
         """``program``: an agent's, and then ``path`` is its PATH."""
@@ -273,12 +292,15 @@ class Desk:
         self.audit.log("terminal_start", terminal=row.name, kind=row.kind)  # first: nothing runs that is not logged
         self.tmux.ensure()
         shell = [self.shell, "-i", "-c", row.command] if row.command else [self.shell, "-l"]
+        env = None
         if row.kind == "agent":
-            self.states.started(row.name)  # before it can report
+            program, env = self._launch_agent(row, program)
+            with self.report_lock:
+                env.update(ABEL_LAUNCH=self.store.launch(row.name, secrets.token_hex(16)), ABEL_AGENT=row.name)
+                self.states.started(row.name)  # before it can report
             kind = self._kinds().get(row.agent)
             if kind is None or kind.source is None:
                 self.states.silent(row.name)
-        env = {markers.NAME: row.name, **(self.screen.for_agents() if self.screen is not None else {})} if row.kind == "agent" else None
         self.tmux.start(row.name, row.folder, program or shell, path=path, env=env)
 
     def terminal_new(self, project: int, title: str = "", command: str = "", folder: str | None = None) -> Terminal:
@@ -323,7 +345,7 @@ class Desk:
                 if not row.branch:
                     self._alone_in(row.folder)
                 path = agents.login_path(self.shell)
-                program = agents.argv(kind, self.tmux.socket.parent, path, resume=row.session, covered=agents_screen.hyprland_paths())
+                program = agents.argv(kind, path, resume=row.session)
             self.tmux.kill(name)  # its last screen
             try:
                 self._start(row, program, path)
@@ -429,7 +451,7 @@ class Desk:
         kind = self._kind(agent)
         prompt = checked(prompt) if prompt.strip() else ""
         path = agents.login_path(self.shell)
-        program = agents.argv(kind, self.tmux.socket.parent, path, prompt, covered=agents_screen.hyprland_paths())
+        program = agents.argv(kind, path, prompt)
         with self._lock:
             self._look()
             owner = self._project(project)
@@ -508,6 +530,7 @@ class Desk:
             typed = self.states.half_typed(name, self.tmux.typed_outside(name))
             if typed and not sure:
                 raise DeskError("half_typed", "Something may have been typed in it since its last turn, so its line may not be empty. Your text would come after it.")
+            self.audit.log("compose_intent", terminal=name, chars=len(text), helped=helped)
             try:
                 self.tmux.paste(name, text)
             except DeskError:
@@ -517,7 +540,10 @@ class Desk:
             same = self.states.of(name) == before and self.tmux.takes_a_block(name) and (typed or not self.states.half_typed(name, self.tmux.typed_outside(name)))
             self.states.typed(name)  # until its next turn begins, the text may still stand there (before Enter: its hook is quick)
             sent = same and self.tmux.enter(name)
-            self.audit.log("compose_send", terminal=name, chars=len(text), helped=helped, sent=sent)
+            try:
+                self.audit.log("compose_send", terminal=name, chars=len(text), helped=helped, sent=sent)
+            except AuditError:
+                raise Late("io_error", "The prompt may already be sent. Check the terminal before retrying. The result could not be logged.") from None
         return {"type": "compose_sent", "terminal": name, "sent": sent, "why": "" if sent else "The text stands in its line, not sent: something changed there meanwhile. Look at it first."}
 
     def handoff_card(self, project: int, key: str) -> dict[str, Any]:
@@ -552,11 +578,11 @@ class Desk:
                             if row.kind == "agent" else "This folder is not in a git repository with a commit.")  # fmt: skip
         return (since,)
 
-    def workspace_close(self, window: int) -> None:
+    def workspace_close(self, window: int, capture: str) -> None:
         """A window on the agents' screen, at the owner's click. The log keeps its program, never its title."""
         if self.screen is None:
             raise DeskError("not_found", "That window is gone.")
-        self.audit.log("workspace_close", program=self.workspace.close(window))
+        self.audit.log("workspace_close", program=self.workspace.close(window, capture), outcome="requested")
 
     def changed(self) -> None:
         for watcher in list(self.watchers):

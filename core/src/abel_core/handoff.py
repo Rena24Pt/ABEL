@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from abel_core.agents import MAX_FIRST
+from abel_core.audit import AuditError
 from abel_core.compose import checked
 from abel_core.desk_store import DeskError, Terminal
 from abel_core.objectives import STARTING, Objective, Plan, is_leaf, waits_for
@@ -176,24 +177,33 @@ def hand(desk: Desk, project: int, key: str, revision: int, text: str, agent: st
                     raise DeskError("bad_message", "Only a branch of its own begins from another branch.")
             elif start not in [s["branch"] for s in _starts(desk, plan, o, folder)[0]]:
                 raise DeskError("bad_message", "A new branch begins only where the card offered.")
-        desk.plans.claim(project, revision, key, terminal or STARTING, row.branch if terminal else "")
+        claimed = desk.plans.claim(project, revision, key, terminal or STARTING, row.branch if terminal else "")
+    claim_id = claimed.stamp
     sent, why, tied = True, "", []
     try:
         if terminal:
-            answer = desk.compose_send(terminal, text, sure)
+            with desk._lock:
+                current = _find(desk.plans.get(project), key)
+                if current.claim_id != claim_id or current.status != "in-progress":
+                    raise DeskError("not_ready", "The assignment changed before it could be sent.")
+                answer = desk.compose_send(terminal, text, sure)
             sent, why = answer["sent"], answer["why"]
         else:
 
             def tie(row: Terminal) -> None:
-                desk.plans.tie(project, key, row.name, row.branch)
+                desk.plans.tie(project, key, row.name, row.branch, claim_id=claim_id)
                 tied.append(row.name)
 
             terminal = desk.agent_start(project, kind.key, place, text, title=f"{key} {o.title}", start=start, tie=tie).name
     except Late:
-        desk.audit.log("handoff", project=project, objective=key, terminal=tied[0] if tied else "", characters=len(text))
+        try:
+            desk.audit.log("handoff", project=project, objective=key, terminal=terminal or (tied[0] if tied else ""), characters=len(text))
+        except AuditError:
+            pass  # preserve the uncertain dispatch error
+        desk.changed()
         raise  # its row stays, and so does the tie: the next look says whether it runs
     except BaseException:
-        desk.plans.release(project, key, terminal or STARTING, *tied)
+        desk.plans.release(project, key, terminal or STARTING, *tied, claim_id=claim_id)
         desk.changed()
         raise
     desk.audit.log("handoff", project=project, objective=key, terminal=terminal, characters=len(text))

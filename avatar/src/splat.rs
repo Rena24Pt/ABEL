@@ -85,7 +85,7 @@ impl Picture {
             let columns = reach(x, (radius * radius - down * down).max(0.0).sqrt(), self.wide);
             let down = down as f32;
             let line = &mut self.pixels[(row * self.wide + columns.start) * 4..(row * self.wide + columns.end) * 4];
-            for (pixel, column) in line.chunks_exact_mut(4).zip(columns.clone()) {
+            for (pixel, column) in line.as_chunks_mut::<4>().0.iter_mut().zip(columns.clone()) {
                 let along = (column as f64 + 0.5 - x) as f32;
                 let Some(&part) = stamp.0.get(((along * along + down * down) * parts) as usize) else { continue };
                 for (one, more) in pixel.iter_mut().zip(light) {

@@ -12,6 +12,8 @@ be tested with stand-ins. The models are loaded when first needed and can be dro
 from __future__ import annotations
 
 import os
+import select
+import time
 import re
 import shutil
 import subprocess
@@ -230,7 +232,21 @@ class Microphone:
 
     def read(self) -> np.ndarray | None:
         """The next frame, or None when the microphone is gone."""
-        data = self._proc.stdout.read(FRAME * 2) if self._proc.stdout else b""
+        if self._proc.stdout is None:
+            return None
+        fd = self._proc.stdout.fileno()
+        poll = select.poll()
+        poll.register(fd, select.POLLIN)
+        end = time.monotonic() + 3
+        data = b""
+        while len(data) < FRAME * 2:
+            left = end - time.monotonic()
+            if left <= 0 or not poll.poll(int(left * 1000)):
+                return None
+            chunk = os.read(fd, FRAME * 2 - len(data))
+            if not chunk:
+                break
+            data += chunk
         if len(data) < FRAME * 2:
             return None
         return np.frombuffer(data, dtype=np.int16).astype(np.float32) / 32768.0
@@ -242,6 +258,7 @@ class Microphone:
                 self._proc.wait(timeout=2)
             except subprocess.TimeoutExpired:
                 self._proc.kill()
+                self._proc.wait(timeout=2)
         if self._proc.stdout:
             self._proc.stdout.close()
 
@@ -260,7 +277,13 @@ class Speaker:
         env = {"PATH": SAFE_PATH, **{k: os.environ[k] for k in ("XDG_RUNTIME_DIR", "PIPEWIRE_REMOTE") if k in os.environ}}
         self._proc = subprocess.Popen([binary, "--media-role", "Communication", "--volume", f"{self.volume:.2f}", str(path)], stdin=subprocess.DEVNULL,
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)  # fmt: skip
-        self._proc.wait()
+        proc = self._proc
+        try:
+            proc.wait(timeout=600)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=2)
+            raise OSError("Audio playback timed out.") from None
 
     def stop(self) -> None:
         proc = self._proc

@@ -105,9 +105,11 @@ class DeskStore:
                 for table in _TABLES:
                     db.execute(table)
                 have = {row[1] for row in db.execute("PRAGMA table_info(terminals)")}
-                for column in _AGENTS:
+                for column in (*_AGENTS, "launch"):
                     if column not in have:
                         db.execute(f"ALTER TABLE terminals ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+                if "claim_id" not in {row[1] for row in db.execute("PRAGMA table_info(objectives)")}:
+                    db.execute("ALTER TABLE objectives ADD COLUMN claim_id INTEGER NOT NULL DEFAULT 0")
                 if "wants" not in {row[1] for row in db.execute("PRAGMA table_info(plans)")}:
                     db.execute("ALTER TABLE plans ADD COLUMN wants TEXT NOT NULL DEFAULT ''")
                 with db:
@@ -204,6 +206,14 @@ class DeskStore:
                              (project, title, folder, _now(), agent, branch, since, repo))  # fmt: skip
             return self._terminal(db, f"t{row.lastrowid}")
 
+        return self._do(work)
+
+    def launch(self, name: str, token: str = "") -> str:
+        def work(db):
+            key = self._terminal(db, name).id
+            if token:
+                db.execute("UPDATE terminals SET launch = ? WHERE id = ?", (token, key))
+            return db.execute("SELECT launch FROM terminals WHERE id = ?", (key,)).fetchone()[0]
         return self._do(work)
 
     def in_session(self, name: str, session: str) -> None:

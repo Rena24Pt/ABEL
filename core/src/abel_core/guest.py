@@ -1,0 +1,206 @@
+"""Host-side supervisor for one interactive agent. Invoked with isolated Python (-I).
+
+Bubblewrap builds a fresh filesystem, PID and network namespace. The only desktop
+endpoint in it is the agents' Wayland display. No fallback to a host process.
+"""
+from __future__ import annotations
+
+from ipaddress import IPv4Network
+import json
+import os
+from pathlib import Path
+import re
+import select
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+
+
+# Keep guest paths independent of the host project's location under /home.
+GUEST_HOME = "/var/lib/abel-agent"
+# Reserve a virtual subnet in shared address space, away from common home LANs.
+# slirp4netns assigns its DNS proxy the fourth address of the supplied network.
+GUEST_NETWORK = IPv4Network("100.127.254.0/24")
+
+
+def _check_socket(path: Path) -> None:
+    if path.is_symlink() or not path.is_socket() or path.stat().st_uid != os.getuid():
+        raise ValueError("The private display is unavailable.")
+
+
+def mounts(program: Path, folder: Path, home: Path, display: Path, hook: Path, repo: str) -> list[str]:
+    """Only explicit host paths. Keep the worktree path valid for Git's absolute references."""
+    _check_socket(display)
+    if folder == Path("/") or not folder.is_dir() or home.is_symlink():
+        raise ValueError("Invalid project or agent home.")
+    args = ["--unshare-all", "--die-with-parent", "--new-session", "--cap-drop", "ALL",
+            "--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib",
+            "--symlink", "usr/lib", "/lib64", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
+            "--tmpfs", "/dev/shm", "--dir", "/run/guest", "--chmod", "0700", "/run/guest",
+            "--ro-bind", str(display), "/run/guest/wayland-0",
+            "--ro-bind", str(hook), "/run/guest/abel-notify.sock",
+            "--ro-bind", str(Path(__file__).with_name("guest_hook.py")), "/opt/abel/bin/abel",
+            "--bind", str(home), GUEST_HOME, "--bind", str(folder), str(folder), "--chdir", str(folder)]
+    for item in ("ssl", "ca-certificates", "fonts", "nsswitch.conf", "localtime", "ld.so.cache", "hosts", "os-release"):
+        source = Path("/etc") / item
+        if source.exists():
+            args += ["--ro-bind", str(source), str(source)]
+    if not program.is_relative_to("/usr"):
+        # A standalone executable, or the package directory of an npm installation.
+        base = next((p for p in program.parents if (p / "package.json").is_file() and p.parent.name.startswith("@")), program)
+        args += ["--ro-bind", str(base), str(base)]
+    if repo:
+        git = Path(repo) / ".git"
+        if not git.is_dir() or git.is_symlink():
+            raise ValueError("Cannot isolate this Git layout.")
+        args += ["--bind", str(git), str(git)]
+    return args
+
+
+def _relay(listener, notify, marker, launch):
+    """Only forward state. The supervisor supplies identity, never guest-provided fields."""
+    while True:
+        try:
+            conn, _ = listener.accept()
+        except OSError:
+            return
+        with conn:
+            try:
+                conn.settimeout(1)
+                with conn.makefile("rb") as stream:
+                    report = json.loads(stream.readline(2048))
+                event = {k: report[k] for k in ("event", "source", "id", "project")}
+                event.update(type="session", agent=marker)
+                if marker.startswith("t"):
+                    event.update(terminal=marker, launch=launch)
+                with socket.socket(socket.AF_UNIX) as host:
+                    host.settimeout(2)
+                    host.connect(str(notify))
+                    host.sendall(json.dumps(event).encode() + b"\n")
+                    conn.sendall(host.recv(1024))
+            except (OSError, ValueError, KeyError, TypeError, RecursionError):
+                continue
+
+
+def _stop(proc):
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=2)
+
+
+def _line(fd, *, info=False):
+    poll = select.poll()
+    poll.register(fd, select.POLLIN)
+    deadline = time.monotonic() + 6
+    data = b""
+    while len(data) < 4096 and time.monotonic() < deadline:
+        if not poll.poll(max(1, int((deadline - time.monotonic()) * 1000))):
+            break
+        chunk = os.read(fd, 4096)
+        data += chunk
+        if not chunk or not info or data.rstrip().endswith(b"}"):
+            return data
+    raise TimeoutError
+
+
+def run(kind, slirp, repo, program, *args):
+    if not re.fullmatch("[a-z][a-z0-9_-]{0,19}", kind):
+        raise ValueError("Invalid agent")
+    os.umask(0o077)
+    marker = os.environ["ABEL_AGENT"]
+    runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+    screen = runtime / "abel-agents"
+    display = Path(os.environ["WAYLAND_DISPLAY"])
+    if display.parent != screen or not re.fullmatch(r"wayland-[0-9]{1,3}", display.name):
+        raise ValueError("No isolated screen")
+    home = Path(os.environ["ABEL_GUEST_HOME"]) / kind
+    home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    folder = Path.cwd()
+    hook = runtime / "abel" / f"hook-{os.getpid()}"
+    executable = Path(program).resolve(strict=True)
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.bind(str(hook))
+        try:
+            listener.listen(4)
+            threading.Thread(target=_relay, args=(listener, runtime / "abel-notify.sock", marker,
+                             os.environ.get("ABEL_LAUNCH", "")), daemon=True).start()
+            options = mounts(executable, folder, home, display, hook, repo)
+            return _sandbox(options, slirp, marker, [str(executable), *args], display)
+        finally:
+            hook.unlink(missing_ok=True)
+
+
+def _sandbox(options, slirp, marker, command, display):
+    identity = display.stat()
+    env = {"HOME": GUEST_HOME, "USER": "agent", "LANG": "C.UTF-8", "TERM": "tmux-256color",
+           "PATH": "/opt/abel/bin:/usr/bin", "WAYLAND_DISPLAY": "wayland-0", "XDG_RUNTIME_DIR": "/run/guest",
+           "XDG_SESSION_TYPE": "wayland", "MOZ_ENABLE_WAYLAND": "1", "ABEL_AGENT": marker}
+    if marker.startswith("t"):
+        env["ABEL_TERMINAL"] = marker
+    dns = os.memfd_create("resolv")
+    os.write(dns, f"nameserver {GUEST_NETWORK[3]}\n".encode("ascii"))
+    os.lseek(dns, 0, 0)
+    passwd = os.memfd_create("passwd")
+    os.write(passwd, f"agent:x:{os.getuid()}:{os.getgid()}:Agent:{GUEST_HOME}:/bin/sh\n".encode())
+    os.lseek(passwd, 0, 0)
+    exit_read, lifetime = os.pipe()
+    info, publish = os.pipe()
+    block, release = os.pipe()
+    ready, signal_ready = os.pipe()
+    child = network = None
+    opened = {passwd, exit_read, lifetime, dns, info, publish, block, release, ready, signal_ready}
+    try:
+        # Keep the application behind a barrier until networking is in its own namespace.
+        child = subprocess.Popen(["/usr/bin/bwrap", *options, "--ro-bind-data", str(passwd), "/etc/passwd", "--ro-bind-data", str(dns), "/etc/resolv.conf",
+                                  "--info-fd", str(publish), "--block-fd", str(block), "--", *command],
+                                 pass_fds=(publish, block, dns, passwd), env=env)
+        os.close(publish)
+        opened.remove(publish)
+        pid = int(json.loads(_line(info, info=True))["child-pid"])
+        network = subprocess.Popen([slirp, "--configure", f"--cidr={GUEST_NETWORK}", "--disable-host-loopback", "--exit-fd", str(exit_read), "--ready-fd", str(signal_ready),
+                                    str(pid), "tap0"], pass_fds=(signal_ready, exit_read), env={"PATH": "/usr/bin"},
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+        os.close(signal_ready)
+        opened.remove(signal_ready)
+        if not _line(ready) or network.poll() is not None:
+            raise OSError("Private network unavailable")
+        os.write(release, b"1")
+        while child.poll() is None:
+            try:
+                return child.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                if identity is not None:
+                    try:
+                        same = os.path.samestat(identity, display.stat())
+                    except OSError:
+                        same = False
+                    if not same:
+                        print("ABEL lost this private display. Restart this agent to open new windows.", file=sys.stderr)
+                        identity = None
+                if network.poll() is not None:
+                    raise OSError("Private network stopped")
+        return child.returncode
+    finally:
+        if child is not None:
+            _stop(child)
+        if network is not None:
+            _stop(network)
+        for fd in opened:
+            os.close(fd)
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGHUP, lambda *_: sys.exit(1))
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+    try:
+        sys.exit(run(*sys.argv[1:]))
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        print(f"ABEL could not start or maintain the isolated agent ({type(error).__name__}).", file=sys.stderr)
+        sys.exit(1)

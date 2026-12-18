@@ -117,8 +117,15 @@ class TerminalClose(_Strict):
     sure: bool = False
 
 
+class WorkspaceStream(_Strict):
+    type: Literal["workspace_stream"]
+    control: bool
+    capture: str = Field(pattern=r"^[0-9a-f]{1,64}$")
+
+
 class WorkspaceClose(_Strict):
-    type: Literal["workspace_close"]
+    type: Literal["workspace_close", "workspace_focus"]
+    capture: str = Field(pattern=r"^[0-9a-f]{1,64}$")
     window: int = Field(ge=1, le=2**31)
 
 
@@ -235,7 +242,7 @@ _KINDS: dict[str, type[_Strict]] = {
     "terminal_stream": StreamOpen, "windows_get": WindowsGet, "window_go": WindowGo, "window_here": WindowGo,
     "plan_get": PlanGet, "plan_goal": PlanGoal, "plan_clear": PlanClear, "objective_save": ObjectiveSave, "objective_drop": ObjectiveDrop,
     "objective_status": ObjectiveStatus, "plan_draft": PlanDraft, "plan_draft_stop": PlanDraftStop, "plan_accept": PlanAccept,
-    "handoff_card": HandoffCard, "handoff_start": HandoffStart, "workspace_close": WorkspaceClose,
+    "handoff_card": HandoffCard, "handoff_start": HandoffStart, "workspace_focus": WorkspaceClose, "workspace_close": WorkspaceClose, "workspace_stream": WorkspaceStream,
 }  # fmt: skip
 
 
@@ -277,7 +284,7 @@ class DeskLine:
         asked: _Strict | None = first
         try:
             while True:
-                if asked is None or isinstance(asked, StreamOpen):
+                if asked is None or isinstance(asked, StreamOpen | WorkspaceStream):
                     self._send(error("bad_message", "That message is not valid."))
                 else:
                     self._answer(asked)
@@ -351,7 +358,10 @@ class DeskLine:
             elif isinstance(asked, TerminalClose):
                 getattr(self.desk, asked.type)(asked.terminal, asked.sure)  # one of the two the message may have
             elif isinstance(asked, WorkspaceClose):
-                self.desk.workspace_close(asked.window)
+                if asked.type == "workspace_focus":
+                    self.desk.workspace.focus(asked.window, asked.capture)
+                else:
+                    self.desk.workspace_close(asked.window, asked.capture)
             elif isinstance(asked, DeskDiff):
                 self._send(self.desk.desk_diff(asked.terminal, asked.path, asked.commit))
                 return

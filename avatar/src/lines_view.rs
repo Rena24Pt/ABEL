@@ -340,7 +340,7 @@ pub struct LinesView {
     last: Cell<Option<Instant>>,
     watch: RefCell<Option<(gtk::Window, glib::SignalHandlerId)>>,
     /// An objective was chosen here; true: with Enter, for its next step.
-    pub(crate) chosen: Box<dyn Fn(&str, bool)>,
+    pub(crate) chosen: Choice,
     me: Weak<LinesView>,
 }
 
@@ -957,11 +957,10 @@ fn name(cr: &cairo::Context, text: &str, (x, top): (f64, f64), width: f64, most:
     const LINE: f64 = 15.0;
     let measure = |line: &str| crate::sky::advance(&crate::sky::text_line(cr, line, must, 12.5));
     let lines = crate::sky::wrapped(text, width, measure);
-    if lines.len() > most || lines.iter().any(|line| measure(line) > width + 40.0) {
-        if !must {
+    if (lines.len() > most || lines.iter().any(|line| measure(line) > width + 40.0))
+        && !must {
             return; // whole or not at all
         }
-    }
     let lines: Vec<String> = lines.into_iter().take(most).collect();
     let wide = lines.iter().map(|line| measure(line)).fold(0.0, f64::max);
     let place = (x - wide / 2.0 - 3.0, top, x + wide / 2.0 + 3.0, top + lines.len() as f64 * LINE + 4.0);
@@ -1060,3 +1059,5 @@ mod tests {
         assert_eq!(next(&laid, Some(up), Key::Up), None);
     }
 }
+
+type Choice = Box<dyn Fn(&str, bool)>;
