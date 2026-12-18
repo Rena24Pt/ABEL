@@ -26,6 +26,36 @@ GUEST_HOME = "/var/lib/abel-agent"
 GUEST_NETWORK = IPv4Network("100.127.254.0/24")
 
 
+# The hooks that tell ABEL what an agent is doing, as the owner's own config has them, but calling the guest's command
+# (guest_hook.py): the private home starts empty. The relay adds which terminal they come from.
+_STATES = (("UserPromptSubmit", "working"), ("PostToolUse", "working"), ("PermissionRequest", "waiting"), ("Stop", "done"),
+           ("StopFailure", "error"), ("SessionEnd", "gone"))
+CLAUDE_HOOKS = json.dumps({"hooks": {event: [{"hooks": [{"type": "command", "command": f"/opt/abel/bin/abel session {state}", "timeout": 5, "async": True}]}]
+                                     for event, state in _STATES}})
+CODEX_HOOKS = json.dumps({"hooks": {event: [{"hooks": [{"type": "command", "command": f"/opt/abel/bin/abel session {state} --source codex", "timeout": 5}]}]
+                                    for event, state in _STATES if event != "StopFailure"}}, indent=2) + "\n"
+
+
+def codex_hooks(home: Path) -> None:
+    """Codex reads hooks only from its home's hooks.json (the owner trusts them once in its /hooks). The agent owns that
+    home, so nothing in it is followed: a link planted there must not make this write a file of the owner's."""
+    folder = home / ".codex"
+    try:
+        folder.mkdir(mode=0o700)
+    except FileExistsError:
+        pass
+    at = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fd = os.open("hooks.json", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600, dir_fd=at)
+        with os.fdopen(fd, "r+", encoding="utf-8") as file:
+            if file.read(len(CODEX_HOOKS) + 1) != CODEX_HOOKS:  # the same text keeps the owner's trust in it
+                file.seek(0)
+                file.truncate()
+                file.write(CODEX_HOOKS)
+    finally:
+        os.close(at)
+
+
 def _check_socket(path: Path) -> None:
     if path.is_symlink() or not path.is_socket() or path.stat().st_uid != os.getuid():
         raise ValueError("The private display is unavailable.")
@@ -122,6 +152,10 @@ def run(kind, slirp, repo, program, *args):
         raise ValueError("No isolated screen")
     home = Path(os.environ["ABEL_GUEST_HOME"]) / kind
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if kind == "codex":
+        codex_hooks(home)
+    elif kind == "claude":
+        args = ("--settings", CLAUDE_HOOKS, *args)
     folder = Path.cwd()
     hook = runtime / "abel" / f"hook-{os.getpid()}"
     executable = Path(program).resolve(strict=True)

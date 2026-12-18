@@ -572,3 +572,31 @@ def test_launch_identity_expires(desk, one):
     assert not desk.accepts_report(one.name, "")
     desk.store.launch(one.name, "1" * 32)
     assert not desk.accepts_report(one.name, token)
+
+
+def test_a_private_home_gets_the_hooks_that_report_state(tmp_path):
+    from abel_core import guest
+    for text, source in ((guest.CLAUDE_HOOKS, "claude-code"), (guest.CODEX_HOOKS, "codex")):
+        for event, groups in json.loads(text)["hooks"].items():
+            command = groups[0]["hooks"][0]["command"].split()
+            assert command[:2] == ["/opt/abel/bin/abel", "session"] and command[2] in ("working", "waiting", "done", "error", "gone"), event
+            assert (command[3:] or ["--source", "claude-code"]) == ["--source", source]
+    guest.codex_hooks(tmp_path)
+    written = tmp_path / ".codex" / "hooks.json"
+    assert written.read_text() == guest.CODEX_HOOKS and written.stat().st_mode & 0o777 == 0o600
+    written.write_text("{}")  # the agent changed it: put back
+    guest.codex_hooks(tmp_path)
+    assert written.read_text() == guest.CODEX_HOOKS
+
+
+@pytest.mark.parametrize("where", [".codex", ".codex/hooks.json"])
+def test_hooks_are_never_written_through_a_link_the_agent_planted(tmp_path, where):
+    from abel_core import guest
+    owners = tmp_path / "owners-file"
+    owners.write_text("mine")
+    home = tmp_path / "home"
+    (home / ".codex").mkdir(parents=True) if where != ".codex" else home.mkdir()
+    (home / where).symlink_to(owners if where.endswith(".json") else tmp_path)
+    with pytest.raises(OSError):
+        guest.codex_hooks(home)
+    assert owners.read_text() == "mine" and not (tmp_path / "hooks.json").exists()

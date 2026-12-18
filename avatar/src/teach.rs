@@ -870,7 +870,7 @@ fn says(into: &gtk::Box, ws: &Workspace, said: &str) {
     }
 }
 
-fn sidebar(ws: &Workspace, course: &Course, view: &View, tell: &Tell) -> gtk::Box {
+fn sidebar(course: &Course, view: &View, tell: &Tell) -> gtk::Box {
     let side = gtk::Box::new(gtk::Orientation::Vertical, 8);
     side.add_css_class("abel-teach-side");
     side.set_size_request(SIDEBAR, -1);
@@ -994,11 +994,9 @@ fn sidebar(ws: &Workspace, course: &Course, view: &View, tell: &Tell) -> gtk::Bo
         sessions.append(&list);
     }
     side.append(&sessions);
-    if ws.courses.len() > 1 {
-        let all = run("All courses", Kind::Quiet, Some("left"), "/course close".to_string(), tell);
-        all.set_halign(gtk::Align::Start);
-        side.append(&all);
-    }
+    let all = run("All courses", Kind::Quiet, Some("left"), "/course close".to_string(), tell);
+    all.set_halign(gtk::Align::Start);
+    side.append(&all);
     let new = plain_button("New course", Kind::Quiet, Some("plus"));
     new.set_halign(gtk::Align::Start);
     let again = tell.clone();
@@ -1762,7 +1760,7 @@ pub fn build(ws: &Workspace, view: &View, said: &str, tell: &Tell) -> gtk::Widge
         root.append(&all);
         return root.upcast();
     };
-    root.append(&sidebar(ws, course, view, tell));
+    root.append(&sidebar(course, view, tell));
     match &course.lesson {
         Some(lesson) => {
             let main = gtk::Box::new(gtk::Orientation::Vertical, 0);
