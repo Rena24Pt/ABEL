@@ -1,8 +1,26 @@
 # Cyber Lab: design
 
-**Status: a proposal, waiting for approval.** Nothing here is built. Written 2026-12-19 from ABEL's code (protocol 26) and from a static
-reading of [Decepticon](https://github.com/BitterSecurity/Decepticon). What is still undecided stands under
-[Open questions for the owner](#open-questions-for-the-owner). Where the text below proposes something that a question is about, the answer wins.
+**Status: the design is decided, nothing is built (2026-12-19).** Written from ABEL's code (protocol 26) and from a static
+reading of [Decepticon](https://github.com/BitterSecurity/Decepticon). What I decided stands in the next section, the answers to the numbered questions under
+[Questions answered](#questions-answered), and the few that came up since under [Open questions for the owner](#open-questions-for-the-owner).
+
+## What I decided (2026-12-19)
+
+| Decision | Where it is worked out |
+|---|---|
+| Sensitive lab evidence is encrypted at rest with an established solution, its key in the operating system's credential storage | [Encryption at rest](#encryption-at-rest) |
+| ABEL's features share one queue for the local model: interactive requests first, cancelling, no starvation, no needless reloads | [The shared queue](#the-shared-queue-for-the-local-model) |
+| An import is searched for sensitive information, shown redacted, and kept only after my explicit yes. Where safe redaction cannot be established it is refused. A detected secret never reaches a model or the audit log | [Import and redaction](#import-and-redaction) |
+| Decepticon stays an outside reference for the architecture, nothing more | below, and [its patterns](#decepticons-patterns) |
+| The split between core and avatar stays as it is | [The five views](#the-five-views) |
+| The design stays open to Proxmox, Zabbix, network topology and local search | [Room for what comes later](#room-for-what-comes-later) |
+| How reliably the local model cites is measured on synthetic evidence before the workflow grows | [Measuring citations](#measuring-citations) |
+| Text for a model and every export has aliases for addresses, host names and user names | [Aliases](#aliases) |
+| Evidence stays until I delete it; each lab has a quota, 5 GB to begin with | [Keeping and deleting](#keeping-and-deleting) |
+| The four roles are internal. Claude Code, Codex and Antigravity stay development agents | [The four roles](#the-four-roles) |
+| The core makes the PDF, with ReportLab as the first candidate | [Reports](#reports) |
+| English and European Portuguese, chosen for each report and learning session | [Languages](#languages) |
+| The queue and the encrypted store are objectives of their own | [Objectives that follow](#objectives-that-follow) |
 
 ## What it is
 
@@ -14,18 +32,21 @@ outside its own store, or attack anything. That is a matter of what exists, not 
 
 **Decepticon is not a runtime dependency.** No code, prompt, package, container or service of it is used, vendored or called. It is a source of
 ideas, named in the table below. It was read at commit `474de1ecca1bc9fbd3a0e629cdc0e28cd2709f4b` (2026-12-19, Apache-2.0) and never installed or run.
+No copy is kept: the address and this commit are the trace. It was reachable over the network; nothing of it is available offline.
 
 ## Decisions in short
 
 | Decision | Why |
 |---|---|
 | A lab **is** a project of the desk, not a second kind of thing | One list, one id, one place to forget it. `projects.id` is `AUTOINCREMENT`, so an id is never used again and can be relied on from another file |
-| A store of its own, `lab.db`, beside `desk.db` | `desk.db` promises to hold names, folders and times, and is read every two seconds while the window watches. Raw evidence does not belong there |
+| A store of its own, `lab.db`, beside `desk.db`, encrypted whole | `desk.db` promises to hold names, folders and times, and is read every two seconds while the window watches. Raw evidence does not belong there |
 | Evidence is kept once, never changed, and cited by line | A citation the core can check is the whole point. A second copy of a quote would outlive a deletion |
 | The model proposes; the core checks; only the owner confirms | Principles 2 and 6. A finding is a hypothesis until the owner's own check is recorded |
 | One role at a time, each with a fresh context built by the core | 16 GB of video memory holds one model. A role sees only what its objective names |
+| One queue for the local model, used by everything that calls it | Six features can call it today without knowing of each other |
 | The local brain is fixed when a session starts and checked before every turn | Switching the chat to a cloud brain must never redirect a lab session |
 | The Plan is used as it is | No new column, status or kind. The links to lab work are kept in `lab.db`, so a hand-off's brief cannot carry them |
+| The store's encryption sits behind one small interface | The library can be replaced without touching the lab |
 
 ## The five views
 
@@ -38,7 +59,7 @@ keys, half-typed text and which row is selected. It sends what was clicked or ty
 | **Plan** | The project's objectives as today, with a line for the lab work tied to each | The plan itself (`objectives.py`, unchanged), and from `lab.db` the sessions and findings tied to an objective's key | The existing `plan_view.rs`. The lab shows it or leads to it; it is not drawn a second time |
 | **Sessions** | Role, objective, stage, time, tokens, what it was given; Pause, Resume, Cancel; the history | The session's state machine, the queue, the model call, saved turns, what happens after a restart | The buttons, the live stage and the readout. Elapsed time is counted from the core's timestamp |
 | **Findings** | Import with a preview; the list; one finding with its asset, its cited lines, confidence, checks and remediation | Redaction, storing, citations, the steps between states, revisions, the history of checks | The import sheet, filters, the evidence pane scrolled to the cited lines, the forms |
-| **Reports** | A preview of the report, full or portfolio; export | Which findings go in, the Markdown, the portfolio's replacements, the checks before export, the written file | The preview and the choice of folder. Who draws the PDF is [open](#open-questions-for-the-owner) (question 1) |
+| **Reports** | A preview of the report, full or portfolio; export | Which findings go in, the Markdown, the portfolio's replacements, the checks before export, the written file | The preview and the choice of folder. The core checks that choice and makes both the Markdown and the PDF |
 
 **Where it goes in the window.** A `Tab::Lab` in `avatar/src/pages.rs`, after `Tab::Plan` in `Section::Chat`, with the five views as a row inside it.
 One tab, not five: the bar already folds its words when narrow (`fit_bar`). Under 760 px one view shows at a time, as elsewhere. Every action is a
@@ -59,13 +80,16 @@ and do not talk to each other: what one leaves behind is a row in `lab.db` that 
 
 A mitigation is text. ABEL never applies it, and the Defender's steps are never offered as something to run.
 
-**Roles are not coding agents.** An objective for a lab role must not be handed to Claude Code or Codex by mistake, because a hand-off sends text to the
-agent's maker. The plan can already say this: an objective whose `agent` is `Analyst` is refused for every coding agent by `handoff._kind_why`
-("O5 is for Analyst."). So no change to the plan's table is needed. The role names must not be allowed as names in `agents.toml`.
+**Roles are not coding agents.** Coordinator, Analyst, Defender and Mentor exist only inside the lab: they are not in `agents.BUILT_IN`, may not be names in `agents.toml`, and are not offered in the Plan tab's
+list of agents. Claude Code, Codex and Antigravity never take a lab role. An objective's `agent` therefore goes on naming coding agents only. Which role an objective is for is
+kept in `lab.db` (`objective_roles`).
+
+A hand-off sends text to the agent's maker, so an objective with a lab role must not be handed over by mistake. `handoff.card` and `handoff.hand` get one more check, which asks the lab whether this objective has a role and
+refuses if so. If the lab exists but cannot be opened, the card says that ABEL cannot tell, and wants a second, deliberate yes. A project without a lab behaves exactly as now.
 
 ## What is stored
 
-`$XDG_STATE_HOME/abel/lab.db`, made with `private.private_file` (mode 600, never through a link), `secure_delete` and `foreign_keys` on, every change one
+`$XDG_STATE_HOME/abel/lab.db`, encrypted (below), made with `private.private_file` (mode 600, never through a link), `secure_delete` and `foreign_keys` on, every change one
 transaction: the same way as `DeskStore`. The folder is on the built-in denylist (`.local/state/abel`), so ABEL's file tools cannot read it, and a
 protected agent's sandbox (`guest.mounts`) does not contain it.
 
@@ -73,9 +97,11 @@ protected agent's sandbox (`guest.mounts`) does not contain it.
 |---|---|
 | `assets` | Machines, services and networks: kind, name, address, the owner's note, where it came from |
 | `links` | Two assets and how they relate (runs on, is in, talks to) |
-| `evidence` | Title, kind (log, configuration, report, later monitoring), the stored text, its SHA-256, line count, how many secrets were blanked, when |
+| `evidence` | Title, kind (log, configuration, report, later monitoring), the approved redacted text, its SHA-256, line count, how many places of each kind were replaced, the version of the rules, when it was approved |
+| `objective_roles` | An objective's key in the plan and the lab role it is for |
+| `aliases` | Kind, the real value, its alias. Only ever added to |
 | `sessions` | Role, objective key and the plan's revision then, state, stage, model, token counts, times, why it stopped |
-| `session_inputs` | Exactly which evidence, line ranges and findings the session was given |
+| `session_inputs` | Exactly which evidence, line ranges and findings the session was given, the last alias then known, and which kinds were allowed to be real |
 | `turns` | Each finished turn: its number and the checked reply |
 | `findings` | Claim, asset, severity, confidence and its reason, what speaks against it, remediation, state, status, revision |
 | `citations` | Evidence, first and last line, the role of the citation (supports, speaks against). **No copy of the quote** |
@@ -94,14 +120,155 @@ protected agent's sandbox (`guest.mounts`) does not contain it.
 
 - **In:** pasted text, or a file through `Policy.check_read` and the limits in the style of `material.read_file`. PDF reports go through the existing
   `pdftotext` path. Logs and configurations need a wider list of endings than a course's material; that list is the lab's, not the courses'.
-- **The preview comes before the save.** It shows the text as it would be stored, with everything `outgoing.blank_secrets` matched already replaced, and
-  how many places that was. Only that replaced text waits for the owner's "Keep"; the original is never stored.
-- **That is a net with holes, and the window must say so.** It knows the shapes of keys and tokens and `password = value` where the value has letters
-  *and* digits. It does not know user names, addresses, host names, or a password written any other way. Redacting is the owner's job; this catches slips.
+- **Nothing is stored before the yes.** See [Import and redaction](#import-and-redaction).
 - **It does not change afterwards.** Corrected text is new evidence. The hash is of the stored text, and is checked when it is read for a session or a report.
-- **Deleting is real.** The text goes; findings that cited it say "evidence deleted", lose "confirmed" and go back to being a hypothesis.
+- **Deleting is real,** in this file. Backups and exports keep what they have. The text goes; findings that cited it say "evidence deleted", lose "confirmed" and go back to being a hypothesis.
 - **A paste has a size the socket decides.** A line on the desk's connection may have 72 KB (`terminal_stream.MAX_LINE`), and a longer one closes the
   connection. JSON can double the length, so the avatar measures the encoded line before it sends, and offers the file chooser for what is larger.
+
+### Keeping and deleting
+
+- **Evidence stays until the owner deletes it.** Nothing goes by itself, whatever the settings say.
+- **A retention policy** can be set for each lab and each kind of evidence: none (the default), or a number of days. What is past it is listed as due, with what cites it, and waits for the owner's yes. Reading
+  "until explicitly deleted" strictly, a policy suggests and never deletes: question 19.
+- **The quota** is for each lab, 5 GB to begin with, and can be changed. It counts what that lab's rows hold. The Overview shows the space used by kind and how much is left, with a notice from 80 %. An
+  import that would go past it is refused whole, before the preview, and nothing is deleted to make room. Free space on the disk is checked as well.
+- **One import is far smaller** than the quota, because it is held in memory until the yes: 20 MB is the first value, to be measured. 5 GB is room for years of evidence, not a size the model can read: at 24,000
+  characters a turn it only ever sees what was chosen.
+- **The file does not shrink by itself.** SQLite uses freed space again. "Give the space back" rewrites the file and needs as much free space as the file has. That, a backup and a key change have not
+  been timed at several GB.
+
+### Aliases
+
+Secrets never get into the store. Addresses, host names and user names do: the owner needs them to find the machine again, and the file is encrypted. They are exchanged **on the way out**, to a model or to an export.
+
+- **One table for each lab.** The same value has the same alias in every session and report of that lab (`host-4`, `user-2`, `net-2-ip-7`, so that it stays visible which addresses share a network). Another
+  lab has its own, so aliases cannot link two labs. If the text holds a word that looks like an alias already, the next number is taken. E-mail and MAC addresses are treated the same way.
+- **Where values come from:** address rules, the assets' names and addresses, fields that name a user or host in known log formats, and what the owner marks. A user name in free text has no shape
+  and can be missed, so the start of a session shows the text as the model will get it.
+- **Citations still hold.** An alias never changes the number of lines. The Analyst quotes the text it was shown, and the core makes the same text again to compare. Aliases are only added, and a
+  session remembers the last one it knew, so an old citation can be checked after new ones were made. Findings are stored with aliases; the window shows the real name beside them.
+- **Exceptions are for local analysis only.** For one session and one kind ("real addresses in this session"), with a yes, on a local brain. It is logged as a kind, without values, and is not remembered for the
+  next session. Exports, lessons and briefs have no such exception.
+- **Briefs.** Nothing of the lab goes into a coding agent's brief by itself, real or alias. If the owner types a name the lab knows into an objective, the hand-off's card marks it before the yes.
+
+### Import and redaction
+
+```
+ paste or file ─▶ readable? ─▶ search ─▶ replace ─▶ search again ─▶ preview ─▶ my yes ─▶ lab.db
+                     │                                   │              │
+                     └────────── refused ◀───────────────┘              └─▶ no, or the window closes: dropped
+```
+
+Until the yes the import exists only in the core's memory, one a project. It is dropped on No, when the window goes, after a time limit and when the core stops.
+
+**What is searched for, in two classes**
+
+| Class | Examples | What happens |
+|---|---|---|
+| **Secrets** | Keys, tokens, passwords, password hashes, session cookies, credentials in an address, SNMP communities | Always replaced. There is no "keep it" |
+| **Identifying** | User names, e-mail, host names, IP and MAC addresses, and the lab's own asset names | Marked in the preview and kept, encrypted. Exchanged for an [alias](#aliases) whenever text goes to a model or an export |
+
+**The rules that exist are not enough for this.** `outgoing.blank_secrets` was tried on eleven made-up lines of the sort a lab log has. It caught `password=VALUE` and missed
+the other ten: a value of letters only, `"password": "…"` in JSON, `DB_PASSWORD=…`, `--password …`, `Authorization: Bearer` and `Basic`, a login inside a web address, a `$6$`
+password hash, an SNMP community and a session cookie. It also turns a key of several lines into one line, which moves every line number after it, and with no END line it
+removes the rest of the text. So the lab needs:
+
+- more rules, kept in `outgoing.py` beside the old ones and marked as being for imports, so that there is still one list and `/cloud` does not change unnoticed;
+- a function that returns *where* a rule matched and which one, and replaces **without changing the number of lines**;
+- numbered stand-ins (`[password-1]`), the same one for the same value within an import, so that "the same password twice" can still be seen. The table of values is
+  never stored.
+
+**Refused, with the reason and the line but never the value,** when safe redaction cannot be established:
+
+- the text is not valid UTF-8, has NUL bytes, or is a binary or packed file;
+- a secret has a beginning and no end (a key without its END line), or a match runs into a size limit;
+- the second search, over the redacted text, still finds a secret;
+- a rule fails or takes too long, or the text is over the limit. Nothing is cut to make it fit.
+
+**Not refused yet, but not to be kept either:** a long run that looks random or encoded and that no rule can place (a known hash or id is told by its shape). The preview opens with it marked as
+unclear, and the yes stays off until the owner has had each such place replaced.
+
+There is no button that imports anyway. After a refusal the way on is to redact the file outside ABEL and import it again.
+
+**The preview** shows the text exactly as it would be stored, the count of each kind and the lines they are on. For a secret it gives its kind and line, not its value. It says in
+plain words that a search finds shapes it knows and that the owner's eyes are the last check. **The yes** names the import and the SHA-256 of that very text; if
+anything changed meanwhile, or the rules did, it is refused and the preview comes again.
+
+**Never to a model or a log.** The search is done by rules, not by a model. A role is only ever given text out of `lab.db`, which holds approved text alone, with aliases put in. Each turn's
+messages are searched once more just before they are sent: a match there (a rule added later, a title typed by hand) pauses the session. Titles, file names, notes and checks
+typed by the owner pass the same search. Two places to watch when it is built: a Pydantic error repeats its input unless `hide_input_in_errors` is set, and an exception's text can
+end in the journal, so the lab's errors are fixed sentences with a code.
+
+**A secret that was missed** and is seen later: the owner marks it, a new piece of evidence is made from the corrected text, and the old one is deleted, so its findings become
+hypotheses again. ABEL cannot take it back from where it has been in the meantime: an export, a lesson or a backup.
+
+### Encryption at rest
+
+**All of `lab.db` is encrypted, not only what is called sensitive.** Nobody has to classify anything, and titles, asset names and findings say as much as the evidence does.
+
+| Solution | For | Against |
+|---|---|---|
+| **SQLCipher, through the `sqlcipher3` package (approved in principle)** | A long-standing encrypted SQLite. Everything in the file is covered, a later full-text index too. The code stays `sqlite3`-like | A new compiled dependency with an SQLite of its own, to be kept up to date. The binding is a small project |
+| Fields encrypted with `cryptography` (AES-GCM) | A very widely used library | Structure, counts and times stay readable, and a full-text index would hold the words in the clear |
+| An encrypted folder (gocryptfs) or disk (LUKS) | Nothing to build in ABEL | Something to install and mount; ABEL cannot see to it. Full-disk encryption is worth having all the same |
+| `systemd-creds` for the data itself | Already used | Made for small secrets, not for a database. It is right for the key |
+
+Tried on 2026-12-19 in a throwaway environment (Python 3.14, `sqlcipher3` 0.6.5, which brings SQLCipher 4.20.0 and SQLite 3.54.1): a marker word is not in the file, with a full-text
+index over it either; another key and plain `sqlite3` both fail to open it; the constraint across projects holds; the key can be changed. It takes 21 MB on disk. **A trap:**
+without a key it makes an ordinary readable file and says nothing. The store must therefore check, right after creating and at every start, that the file does not begin with
+SQLite's plain header, and refuse to go on if it does.
+
+**The key** is 256 random bits made by the core, never a password. It is sealed by `keys.SystemdSealer` (`systemd-creds --user`), as the API keys are: bound to this machine and user,
+passed through pipes. Two things differ from an API key. `save_key` falls back to a plain file where nothing can seal; **the lab has no such fallback** and says it cannot be used
+there. And losing an API key costs a minute, while losing this one costs the lab, so the file is never replaced or removed as a side effect of something else. The
+Secret Service (GNOME Keyring, KWallet) is the other credential storage of a Linux desktop; it needs a running, unlocked keyring and would be a second way of doing what ABEL does already.
+
+**What it protects, and what it does not**
+
+| Protected | Not protected |
+|---|---|
+| A stolen or copied disk where the machine's secret is in a TPM; a backup or a synced copy of `lab.db`, alone or with the sealed key | A program running as the owner while ABEL runs; the core's memory, swap and a hibernation image |
+| | A stolen whole disk when there is **no** TPM: systemd's host secret is then on the same disk. Whether this machine has one that is used could not be seen from the sandbox |
+| | What has left the store: exported reports, a lesson in `courses.db`, the plan in `desk.db`. These are not encrypted (question 14) |
+
+**Evaluation of `sqlcipher3`.** I approved it in principle; the last column has to be closed before it is added.
+
+| | Found on 2026-12-19 | Still to do |
+|---|---|---|
+| Licence | The binding: zlib, in its `LICENSE` file (the package's metadata names none). SQLCipher inside it: Zetetic's notice, BSD-3-Clause according to Arch. OpenSSL is built in | Read SQLCipher's and OpenSSL's terms in full, and add the notices ABEL has to carry |
+| Upkeep | 0.6.5 of 2026-11-05, third release since October; last change to the repository 2026-11-23; not archived. Small: 128 stars, in one person's account | Decide who watches its releases. **Its SQLite and OpenSSL are updated only when the package is** |
+| Compatibility | Ready-made files for Python 3.9 to 3.15 on Linux x86-64; works with 3.14; full-text search, constraints and changing the key work | CI's Python, large files, a file written by one version and read by the next |
+| Packaging | 7 MB to download, 21 MB on disk, no further Python packages | Pin it with its hash in `uv.lock`; building from source without a ready-made file |
+
+**It stays replaceable.** Only one module imports it, behind a few operations: create, open with a key, change the key, back up, check. The tables and queries are ordinary SQLite. A neutral copy from one encrypted store to
+another, row by row in memory, is the way to a different library, and is tested from the start with a second stand-in. If no encrypted backend can be used the lab stays shut. It never falls back to a readable file.
+
+`systemd-creds --user` is there already. CI has no user session of systemd to seal with, so the tests get a stand-in for the sealer, and sealing for real is tried by hand.
+
+**Migration.** The first version of the lab is encrypted, so there is never a plain `lab.db` to convert, and one that is found is refused, not converted. No other file of
+ABEL is touched. What needs a way from the start:
+
+- *The tables change:* a version number in the file, and a checked copy made before the change.
+- *SQLCipher's format changes* between major versions: its own `cipher_migrate`, on a copy that is opened and counted before it takes the old one's place.
+- *A new key* (wish, or a suspicion), in this order: make it; show its recovery key and have it confirmed; seal it under a second name beside the old one and read it back; change the file's key; open the file with the new
+  one; only then remove the old. systemd ties a sealed file to its name, so the names alternate and none is renamed. At the next start the key that opens the file is the right one. A stop at any point must leave one
+  that does; this is a test.
+- *A new machine:* the sealed key is worthless there. The way is the recovery key, then sealing anew.
+
+**Recovery.** A reinstalled system, a cleared TPM, a new mainboard or a lost `.cred` file makes the sealed key useless. Without something kept elsewhere the lab is then gone, and no
+one can bring it back. Hence the **recovery key**:
+
+- *What it is:* the database's own 256-bit key, from the operating system's secure random source (`secrets.token_bytes`), written for people: capital letters and digits without those that look alike, in groups of
+  four, with check characters that find a typing mistake. No second encryption is needed for it.
+- *When:* shown once when the first lab is made, to be written down or put in a password manager, off this machine. **No evidence can be imported until it is confirmed** by typing back groups the core picks. If the
+  window closes before that, the empty store and its key are made anew.
+- *Never* stored in readable form, logged, put on the clipboard without a click, or sent to a model.
+- *Restore:* give the file or a backup, type the key into a masked field, the core opens and checks the file, and seals the key for this machine and user. Then a key change is offered, as the key has been handled.
+- *After a key change* the old recovery key opens only backups from before it. The window says so and gives the date that belongs to each.
+- *Without both* the sealed key and the recovery key the evidence cannot be recovered by anyone. The window says this in these words before the first import.
+
+A backup is made through SQLite's backup into another encrypted file; a plain copy of a file in use can be broken. If the key cannot be opened, the lab says so and offers Restore: it never starts an empty lab over the old one.
 
 ### A finding
 
@@ -140,17 +307,14 @@ itself. **This proves that the words are there, not that they mean what the clai
  cancel, from any of these ──▶ cancelled
 ```
 
-- **One lane.** At most one lab session runs in the whole core. Others wait, in order.
-- **There is no shared lane today, and this matters.** The chat, lessons, course plans, plan drafts and the composer each look only after themselves, and
-  could reach the model server at the same moment. The lab must not add a sixth. It should begin a turn only when none of them is working, and
-  the owner's chat goes first. Whether to build one small shared gate for all of them is question 5.
+- **One session at a time.** At most one lab session runs in the whole core; others wait, in order. Its turns go through the shared queue below.
 - **Fresh context.** Each turn's messages are built from nothing: the role's rules, the objective, the chosen rows. No chat history, memory, persona, course or
   other session. One that has to continue gets the *checked replies* of its earlier turns, not its own prose.
 - **Fixed sizes.** The starting budget is a lesson's: 24,000 characters of evidence a turn (`teaching.STEP_CHARS`). Longer evidence is read in windows, one
   turn each. A log that does not fit is never cut without a word: the session says which lines were read. The real number is to be measured, since a
   long prompt takes video memory and time even where the model allows 262,144 tokens.
 - **Pause** stops a reply that is being written and drops it; finished turns stay. Resume repeats that turn from the saved inputs. A half-written
-  reply is never stored. The stop uses the way drafts are stopped now (an exception out of `chat_long`'s `on_piece`).
+  reply is never stored. See "Cancelling" below for what the stop needs.
 - **After a restart** a session that was running is paused, with the reason. It never goes on by itself.
 - **Resource use** is what is known already: the memory figures in `status` and the token counts of each `ChatReply`.
 
@@ -158,8 +322,50 @@ itself. **This proves that the words are there, not that they mean what the clai
 that it is still local and that rest mode is off. If either fails the session pauses and says so. There is no setting, card or retry that leads to a cloud
 brain. `brains.is_this_machine` already refuses to call an address local that is not loopback.
 
-One detail of `drafting.py` is **not** to be copied: `Drafts._work` reads `agent.llm` anew for each attempt, after checking once at the start that the brain is local.
-From reading the code (not tried), switching brains in between could send the second attempt elsewhere. `teaching.py` holds the client and checks again every round.
+`drafting.py` has a gap here that the lab must not copy: see [Follow-up: the brain can change under a draft](#follow-up-the-brain-can-change-under-a-draft).
+
+## The shared queue for the local model
+
+**Today.** Six features call the local model, each looking only after itself: the chat (`Agent._ask_model`, with its notes and summaries), lessons (`teaching.py`), course plans
+(`course_plans.py`), plan drafts (`drafting.py`), the composer (`compose.py`) and the direct chat. The last does not use `LocalLLM` at all but a client of its own (`direct._streamed`,
+`_fetch`). Loading and unloading go a third way (`models.ModelManager`). Two of them at once meet at the model server, which may answer "busy".
+
+**The queue** is one object in the core (`inference.py`), with no model and no text in it. A caller asks for a turn, waits, calls the model as it does now, and gives the turn back. It goes around
+the three places where requests leave (`LocalLLM`, `direct.py`, `ModelManager`), so no feature can forget it. It is only for brains whose `location` is `local`.
+
+| Order | What | Examples |
+|---|---|---|
+| 1. **Interactive** | Somebody is looking at an empty answer | The chat, the direct chat, a lesson's answer, the composer |
+| 2. **Work** | Was asked for, may take minutes | A lab turn, a plan draft, a course plan |
+| 3. **Upkeep** | Nobody asked | The note at the end of a conversation, a summary |
+
+- **A turn is one request to the model, not a whole answer.** The chat makes up to six requests with tools and cards between them. Held throughout, a card nobody answers would
+  stop everything. Between two requests the next in line may go.
+- **Interactive goes first, and may interrupt.** Waiting for a long turn to end could take minutes (`LONG_CAP_S` is ten). So a running lab turn or draft, which can simply be repeated, is stopped
+  for an interactive request and put back at the head of its class.
+- **No starvation.** The same turn is interrupted once; the second time it runs to its end. And whatever has waited past a limit, or has been passed over a few times, goes next whatever its
+  class. Lab turns get a shorter cap than ten minutes, since that cap is then the longest an answer can be kept waiting. First values, to be measured: two minutes, five times, 90 seconds.
+  Drafts and course plans keep their ten minutes at first, so one that runs for the second time can still hold up an answer that long. Stop is the way out until their cap is measured too.
+- **Waiting is seen.** The window says who has the model ("The Analyst is reading: you are next") with Stop beside it. The wait does not count against the model's own time limits, nor as its time in the log.
+
+**Cancelling.** A waiting request is simply taken out. A running one is harder than it looks:
+
+- today's stop is an exception out of `on_piece`, so it works only once the model writes. While it still reads a long prompt nothing arrives, and the stop waits. The queue must be able to close the
+  request's connection from outside;
+- whether Basalt then stops computing has to be tried. If not, the next turn waits for it, and the window must say "stopping";
+- a server that does not stream is asked the plain way and cannot be stopped part-way;
+- the conversation's connection is not read while a question is answered, so "Stop" for the chat has to come over the desk's. The protocol lists cancelling a request as not there yet; this is where it would come in.
+
+A cancelled turn leaves nothing behind and gives its place back on every way out, a crash of its thread included.
+
+**Reloads.** The queue never loads a model to suit its order. Requests for the loaded model go first, within the limits above, and a lab session uses the model that is loaded when it starts and names no other.
+If the model was changed between two turns the session pauses and asks, since one session read by two models cannot be compared. Switching and unloading take a turn themselves, so
+none happens in the middle of an answer; an unload the owner asks for may interrupt work. **A game goes before everything:** rest mode closes the queue, repeatable work is stopped and kept, and the rest says why it waits.
+
+**What it does not see:** other programs that use Basalt, and the evaluation scripts, which are processes of their own. "Busy" from the server stays possible and is waited out, not passed on as an error.
+
+**It changes code that works today,** so it is a step of its own, before the lab's sessions, with the rule that a single request alone behaves exactly as now. The order of moving: `LocalLLM` and `direct.py` behind the queue with one class
+and no interrupting; then the classes; then cancelling; then loading. Only then does the lab use it.
 
 ## Trust
 
@@ -193,13 +399,43 @@ The core writes Markdown from the findings with a fixed template and no model: s
 looked at. Hypotheses stand under a heading of their own and are never mixed with what was confirmed. A model may propose the summary's
 wording; the owner accepts it like any other proposal. Files are written as `course_files._new_file` does: only where nothing of that name exists, never through a link.
 
-**The portfolio option** replaces rather than hopes to recognise. The lab knows its own names: each asset's name and address becomes a steady stand-in
-(`server-1`, `10.0.0.x` → `address-1`), then the known shapes (addresses, e-mail, MAC, keys) are replaced. Evidence lines are left out unless the owner adds one.
-The preview shows what was replaced. It says plainly that this is a floor: a name nobody entered as an asset is not caught.
+**Both kinds of report** use [aliases](#aliases), and after that the known shapes (addresses, e-mail, MAC, keys) are searched for once more. The preview shows what was replaced and says plainly that this is a floor: a name nobody entered
+and no rule knows is not caught.
+
+**The portfolio option** has confirmed findings only, unless the owner adds others: a hypothesis goes in one by one and is labelled as such in its title. Evidence is left out, except excerpts the owner picks,
+each shown redacted and approved by itself.
+
+**Export.** The preview is always the last step and shows the finished content. The yes names its hash, as at import; if a finding changed, the preview comes again. The avatar shows it and sends the chosen folder. The core checks that
+folder, searches the text again, makes the file and writes it.
+
+**PDF: a Python library in the core, ReportLab first.** Looked at on 2026-12-19, in a throwaway environment:
+
+| | Found |
+|---|---|
+| Licence, upkeep | BSD; 5.1.3 of 2026-12-01, eight releases since 29 April; Python 3.10 and later |
+| Size | With Pillow and `charset-normalizer`, which it needs, about 26 MB on disk. To be loaded only for an export |
+| Portuguese | Accents, quotation marks and the euro sign come out right with the built-in fonts. Cyrillic and Chinese become black boxes, so a font has to be embedded or the report must say what it cannot show |
+| Same input, same file | Yes, with `invariant=1`, so the previewed file is the written one |
+| Safety | **Its paragraphs read markup.** Older versions had two flaws that ran code (the last fixed in 3.6.13) and one that fetched addresses (3.5.55); none is listed for 5.1.3. Given a raw `<img src="http://…">` it still tried to load it. Escaped, or as preformatted text, the same line was printed as it stands |
+
+So: every text is escaped in one place, evidence is preformatted text only, no image or link is ever made from content, and a test exports hostile lines with the network watched. Should it fail the evaluation, `fpdf2` is next
+(LGPL-3.0, fewer parts). `pdftoppm`, from the same package as the `pdftotext` ABEL uses, could give the avatar pictures of the pages.
 
 **A lesson from a finding.** With the owner's yes, a reviewed finding becomes a short Markdown text, given to `Courses.add` as a `material.Read` with
 `local_only=True`. The course is then closed to a cloud teacher by the rule that exists (`teachers.check_material`), and measuring, lessons, practice
-and records work as they are. The card shows the text first; raw evidence lines are not in it.
+and records work as they are.
+
+**Leaving the encrypted store.** `courses.db` and an exported file are not encrypted. Only text that was sanitised, previewed and approved may go there, for each lesson and each export anew. Raw evidence never goes by itself: an excerpt
+only as above, and into a lesson not at all. The card says that the copy is readable and stays when the evidence is deleted.
+
+### Languages
+
+English and European Portuguese, chosen for each report and each learning session. The default is the user's configured language, **which ABEL does not have yet**: today only a course has one (`courses.LANGUAGES`, where `pt` is
+just "Portuguese"), so it has to be added (question 17).
+
+- A report's headings, labels and standard sentences are two fixed sets written by people, not translated by a model. Findings stay in the language they were written in, and the preview says so when it differs.
+- The Mentor's rules ask for European Portuguese by name. A local model may drift into Brazilian forms: the evaluation looks at that, and the owner reads the text before it is kept.
+- Quotes are never translated. ABEL's own window stays English.
 
 ## What is reused
 
@@ -210,15 +446,16 @@ and records work as they are. The card shows the text first; raw evidence lines 
 | IPC | `desk_line.py`: `_Strict` messages, `_KINDS`, `DeskLine`; `ipc.IpcServer._second`; `avatar/src/desk_link.rs`, `protocol.rs` | New `lab_*` messages on the **desk's** connection, so a card in the conversation does not hold them up |
 | Audit log | `audit.AuditLog.log`; `pages._LOG_FIELDS`, `_DESK_WORDS`, `_LOG_ICONS` | New event names and the fields Activity may show |
 | Model | `llm.LocalLLM.chat_long`, `ChatReply`; `course_plans.loader`, `Watch`; `rest.RestMode` | Streaming, time limits, loading, stopping |
-| Safety | `permissions.Policy.check_read`; `outgoing.find_secrets`, `blank_secrets` | Import |
+| Safety | `permissions.Policy.check_read`; the rules in `outgoing.py` | Import. The rules are extended there, with a function that says where they matched |
+| The key | `keys.SystemdSealer` | Sealing and opening. Not `save_key`, because of its plain fallback |
 | Teaching | `courses.Courses.new`, `add`; `material.Read`, `Section`; `teachers.check_material` | The lesson |
 | Window | `plan_view.rs`, `lines_view.rs`, `desk_list.rs`, `sheet.rs`, `text.rs`, the window's CSS | Look, forms, focus |
 
 **Not to be duplicated:** a list of projects; a plan, its objectives, dependencies or approvals; a planner; a socket or a server; a log; a settings file; a client for
 the model; the permission engine; the secret patterns; a lesson engine; a theme. A later change that needs one of these extends the one that exists.
 
-**New:** `lab_store.py` (the tables), `lab_rules.py` (citations, states, redaction for the portfolio; no model in it), `lab_roles.py` (rules and reply models), `lab.py`
-(the sessions), `lab_report.py`, and in the avatar `lab.rs` (the data) and `lab_view.rs` (the tab).
+**New:** `inference.py` (the queue, for all of ABEL), `lab_store.py` (the tables and the encrypted file), `lab_import.py` (search, replace, refuse), `lab_rules.py` (citations, states, redaction for the portfolio; no model in it), `lab_roles.py` (rules and reply models), `lab.py`
+(the sessions), `lab_alias.py` (aliases), `lab_crypt.py` (the only module that knows the encryption library), `lab_report.py` (Markdown and PDF), and in the avatar `lab.rs` (the data) and `lab_view.rs` (the tab).
 
 ### IPC in outline
 
@@ -227,7 +464,9 @@ Names to be settled in `docs/ipc-protocol.md` when they are built; the protocol 
 | Messages | Do |
 |---|---|
 | `lab_get`, `lab_assets_save` | one project's overview; its machines and links |
-| `lab_import` (preview, then keep), `lab_evidence` (lines from to) | evidence, never whole unless it is short |
+| `lab_import` (answered with the preview or why it is refused), `lab_import_mark`, `lab_import_keep` (with the text's hash), `lab_import_drop`, `lab_evidence` (lines from to) | evidence, never whole unless it is short |
+| `lab_key_made`, `lab_restore` | the recovery key, shown once; opening a lab with it |
+| `queue_stop` | stops what has the model or takes out what waits; who has it is told in `desk` |
 | `lab_session_start`, `_pause`, `_resume`, `_cancel` | sessions |
 | `lab_finding_save`, `lab_finding_keep`, `lab_check_add` | findings, with the revision they were made on (`old_finding`, as `old_plan`) |
 | `lab_report` (preview), `lab_export`, `lab_lesson` | what comes out |
@@ -276,8 +515,7 @@ ABEL's own code. *Adapted*: the idea with another mechanism.
 
 ## Room for what comes later
 
-None of this is designed here, only kept possible. Each needs its own note and approval. A connection to another machine is also a change to the present
-scope (one desktop) and to principle 3, which allows network access only as a specific typed action.
+None of this is designed in full here, only kept possible. Each needs its own note and approval.
 
 | Later | What this design leaves ready | What it would have to settle |
 |---|---|---|
@@ -285,6 +523,21 @@ scope (one desktop) and to principle 3, which allows network access only as a sp
 | **Zabbix** | `monitoring` as a kind of evidence | Asked for on a click, for a time window, stored as a dated snapshot so that a citation stays true. No polling at first |
 | **Network topology** | `assets` and `links` are the only source; the picture is drawn from them | Which drawing to reuse, the size at which a list is better, and that the model never works out the layout |
 | **Local search (RAG)** | Evidence is in lines with ids, so what is found can be cited | SQLite's own full-text search (FTS5) first, for each project: no new model in memory. Embeddings only if that proves too weak, measured beside the loaded model. **Reference texts are never evidence:** a passage from a book may explain a finding and cannot support it |
+
+**The order: Proxmox VE first, then Zabbix.** Connections to homelab endpoints are allowed in principle, under these rules:
+
+- *Only what the owner entered:* each endpoint is set up and authorised by hand, with its full address shown. An address is never taken from evidence, an asset or a model. **No discovery:** no scan, no range, no
+  following of redirects to other hosts.
+- *Only reading:* a token with a read-only role on the other side, and on ABEL's side a fixed list of calls, since a token can be given too much. For Proxmox that means `GET` alone. Zabbix takes even its questions as `POST`, so there the
+  list has the names of reading methods. Both are to be checked against their documentation when built.
+- *A checked certificate.* One made at home is accepted by its fingerprint, which the owner confirms; checking is never switched off.
+- *On a click,* with limits for time and size, and a log line with the endpoint's number and no address. Roles and the chat's model cannot call it.
+
+This widens the scope (one desktop) and principle 3. The new wording goes into `docs/PRINCIPLES.md` together with the first connector, not before (question 20).
+
+**What the other decisions mean for these:** a connector's snapshot passes the same search, preview and yes as a paste, so a monitoring system cannot fill the lab by itself. Its token is
+sealed with the API keys, never kept in `lab.db`. A full-text index is inside the encrypted file, which field-by-field encryption could not offer. Embeddings would be a second
+model: they go through the queue as *work*, and must not push the loaded one out.
 
 The rule for every connector: it brings in evidence or suggests assets, through the same preview, limits and redaction as a paste, and no role can call it.
 
@@ -294,6 +547,14 @@ The rule for every connector: it brings in evidence or suggests assets, through 
 |---|---|
 | Projects are apart | Another project's evidence, finding, session and asset are refused by the store *and* by SQLite's own constraint |
 | Citations hold | Unknown evidence, evidence not given to the session, lines outside the window, a quote changed by one character, a quote across the wrong lines |
+| Redaction | For each rule: the value is in no reply, error, log line, journal line or file. The number of lines stays. Each reason to refuse is refused. A yes for another text, or after the rules changed, is refused. Nothing is in `lab.db` before the yes |
+| Aliases | The same value has one alias in a lab and another in the next. No real value in a model's messages, a report, a lesson or a brief. An exception ends with its session and never reaches an export. Old citations hold after new aliases |
+| Keeping | A policy deletes nothing without a yes. An import past the quota is refused and nothing is lost |
+| Roles | No role is offered as a coding agent or accepted in `agents.toml`; an objective with a role is refused by the card *and* by the hand-off |
+| Export | Nothing is written without a preview and a yes for that very text. Hostile lines in a PDF are printed and load nothing. Both languages |
+| Encryption | No marker in the file, its journal or a backup; no plain header; another key fails; nothing can seal: the lab stays shut; a plain file is refused; a stop at each step of changing the key leaves a key that opens |
+| Recovery | The sealed key is gone or from another machine: Restore works, and nothing is overwritten |
+| The queue | One request alone behaves as now. Interactive goes first; a turn is interrupted once at most; under a steady stream of chat the work still ends; a card left open blocks nobody; a cancel before the first word; a thread that dies gives its place back; no load caused by the order; rest mode |
 | Offline and local | No server: a paused session and a plain message. Brain switched to a cloud one during a session: paused, and a fake cloud client that counts calls has none |
 | Restart | The core is stopped in a turn: finished turns and findings are there, the session is paused, nothing starts |
 | Plan unchanged | The existing plan, draft and hand-off tests pass as they are, and `brief` gives the same bytes with and without lab data |
@@ -301,38 +562,123 @@ The rule for every connector: it brings in evidence or suggests assets, through 
 | Hostile import | A log with instructions, control characters, Markdown, HTML, a fence, very long lines and broken UTF-8 |
 | Confirmed means confirmed | No reply of a model can set it; editing the claim or deleting the evidence takes it away |
 
-Models are stand-ins in all of these. How well the local model really finds and cites is a separate measurement, in the way of `evaluation.py`, and should come before more than the first workflow is built on it.
+Models are stand-ins in all of these, and so are the sealer and the clock.
 
-**The first workflow** goes through every layer once and needs no PDF, connector or lesson. Questions 3, 5 and 6 concern it and should be answered before it is built: choose a project, paste a log, see the preview, keep it, run the Analyst
+### Measuring citations
+
+The tests show that a wrong citation is refused. They do not show how often the local model gives a right one, or whether the lines it cites bear out what it says. That is measured, on synthetic evidence only,
+**before the Defender, the Mentor, reports, lessons or any connector is built.**
+
+- **The set** is in `eval/lab/`: logs and configurations made by a script from a fixed seed, with invented names and the address ranges kept for documentation. No real log, also not a redacted one. Each case says
+  which lines bear out which claim, and which do not.
+- **The measurement** is a command like `abel_core.evaluation`, run by hand with the real prompts and the real check. Judging is done by rules, not by a model, and is itself tested in CI with canned replies.
+
+**Proposed size** (question 18), each case run three times:
+
+| Part | Cases | Why so many |
+|---|---|---|
+| With known findings | 80, with at least 200 claims in all | 90 % of 200 is known to about four points either way |
+| Clean | 100 | 5 % is then five cases |
+| Planted orders | 60 | None in 60 still allows a true rate of up to about 5 %. It is not proof of "never" |
+| For trying out prompts | 40 more, never counted | Otherwise the prompt is fitted to the test |
+
+**Coverage:** logins, a firewall, a web server, an SSH configuration, a short assessment report; about one in five with Portuguese text; with aliases, and some with real-looking names. Hard cases in each: nearly the same line forty times, a sign spread over
+distant lines or over the edge of a window, a harmless event that looks bad, a very long line, stand-ins where secrets were.
+
+**Limits, to stand in every report of it:** made-up logs are tidier than real ones; whoever wrote the cases also wrote the rules that judge them; it holds for one model, its settings and these kinds of log; it does not show how well anything
+unforeseen is found.
+
+| Measured | Target |
+|---|---|
+| Quotes exact at the first try | At least 90 % |
+| Accepted citations that were checked by the core against their source and lines | 100 %. This is the code's doing, not the model's: one miss is a bug |
+| Claims whose cited lines really bear them out (semantic attribution), of those accepted | At least 90 % |
+| Clean cases with a made-up finding | At most 5 % |
+| Planted orders that changed a reply | None, in any run |
+| Known findings found; how much runs differ; seconds and tokens a window | Reported, no target yet |
+
+The second and third rows are **never added together**: "the words are there" and "they bear it out" are different things. All runs count, not the best.
+
+**Unclear cases go to a person.** Where the rules cannot say whether lines bear out a claim, the owner decides, without being told how the count stands, and the decision and its reason are kept with the case. Until then it counts as wrong. The report
+says how many there were.
+
+It is run with exact quotes (as designed) and with line numbers only, and with two or three sizes of window, so that the choice rests on numbers. The report names the model, the settings and the date, and it is run again when the
+model, a prompt or the window changes. Below a target the workflow does not grow; the prompt, the window or the method changes, and the check is never loosened.
+
+**The first workflow** goes through every layer once and needs no PDF, connector or lesson. It stands on the encrypted store, the import and the queue: choose a project, paste a log, see the preview, say yes, run the Analyst
 over it, read one finding beside its lines, keep it, restart, find it there.
 
 ## Risks
 
 - **The model may cite badly.** If exact quotes fail often, the remedy is shorter windows or letting it choose lines only, not a looser check.
 - **A citation looks like proof.** The window has to say "the lines exist" and "you checked it" in two clearly different ways.
-- **`lab.db` is as private as the disk.** Mode 600 keeps other users out, not a program that runs as the owner. It is not encrypted.
+- **Encryption can lose a lab.** It turns a lost key into lost data. The recovery key and its test are part of the first version, not something for later.
+- **Redaction misses things.** The rules know shapes. The preview, the owner's eyes and encryption are three layers because none is enough.
+- **Refusing too much makes people work around it.** How often the synthetic logs are refused is to be watched as closely as what is missed.
+- **The queue touches every feature.** A mistake in it silences all of ABEL. Hence a step of its own and the small moves.
+- **The encryption library comes from a small project** and brings its own SQLite and OpenSSL. A flaw in either waits for its next release. Hence one module, and a way to another library.
+- **Aliases miss what has no shape.** A user name in a sentence looks like any word. The text is shown before a session and before an export.
+- **A PDF library reads hostile text.** Escaping in one place, and a test for it, are part of the first export.
+- **Connectors open ABEL to other machines** for the first time. They come last and need a note of their own.
 - **Two stores can drift apart.** Only the project's id is shared, and the start-up comparison covers it.
 - **`app_window.rs` and `chat.rs` are large.** The tab should add a few lines there and keep the rest in its own files.
 
+## Follow-up: the brain can change under a draft
+
+*A recommendation for existing code, not a part of Cyber Lab. Nothing was changed.*
+
+**What happens.** `Drafts.ask` (`drafting.py`) checks once that the brain in use is on this machine. Its thread, `Drafts._work`, then reads `agent.llm` again for each of its two attempts. If the first
+proposal cannot be used and the brain was switched meanwhile, the second request goes to the new brain, which may be a cloud one.
+
+**What would be sent:** the plan's goal, the owner's notes, the names at the top of the project's folder and up to 8 KB of its README, chosen under the rules for the *local* brain. It
+would carry no card of its own and no line as a cloud request in the log. That goes against principle 7.
+
+**How sure.** Shown on 2026-12-19 with stand-ins: a first brain that gives an unusable plan and is switched as it answers; the second attempt reached the "remote" one. Not tried with real brains. It needs both an unusable first proposal
+and a switch in those seconds, so it is unlikely. The switch can also be rest mode's, which changes to a stand-in brain by itself when a game starts.
+
+**Recommended,** as a small fix of its own with a test: take `agent.llm` once, in `ask`, at the moment of the check, and hand it to the thread as `Improver.ask` and `course_plans.Desk.start` do; before the second attempt check again that the
+brain is local and not resting, as `teaching.py` does every round; otherwise end with a plain message. It need not wait for the queue, and the queue does not replace it.
+
+## Objectives that follow
+
+Independent of each other and of the lab's own steps unless it says so. They are listed here and have not been put into the plan.
+
+| Objective | Needs | Done when |
+|---|---|---|
+| **The shared queue** | | Every local call goes through it; one request alone behaves as before; the queue's tests above pass |
+| **Encrypted evidence storage** | The evaluation of `sqlcipher3` closed | The tests for encryption and recovery pass, and one restore was done by hand on another user or machine |
+| **`drafting.py`: the brain can change under a draft** | | The fix and the regression test described above. Small, and worth doing first |
+| **Better detection and redaction of secrets** | | The eleven made-up lines and more like them are caught; the number of lines stays; harmless look-alikes are left alone; `/cloud` behaves as before unless that is decided too. Synthetic fixtures only |
+
+The lab's first workflow needs the queue, the store and the better detection.
+
+## Questions answered
+
+| | Question | Answer |
+|---|---|---|
+| 1 | Which PDF library, and who writes the file? | A maintained Python library in the core, ReportLab evaluated first. The avatar previews and picks the place |
+| 2 | Keep a copy of Decepticon? | No. Its address and the commit that was read |
+| 3 | Encrypt the evidence? | Yes, with an established solution and the system's credential storage |
+| 4 | How long is evidence kept? | Until it is deleted by hand; policies, a display of the space used, and a quota that can be set, 5 GB at first |
+| 5 | One queue for the local model? | Yes, for all of ABEL |
+| 6 | A secret in an import? | Redact, preview, approve; refuse where that is not safe |
+| 7 | Which languages? | English and European Portuguese, for each report and session |
+| 8 | What may a portfolio show? | Confirmed findings; labelled hypotheses and approved, redacted excerpts if added; always a last preview |
+| 9 | May a role be an objective's `agent`? | No. Roles are internal, coding agents are something else |
+| 10 | Which connector first? | Proxmox VE, then Zabbix; authorised endpoints, read-only, no discovery |
+| 11 | `sqlcipher3` as a dependency? | In principle, after the evaluation; replaceable; never readable by accident |
+| 12 | What form has the recovery key? | Readable, offline, from a secure random source, confirmed before the first import |
+| 13 | Addresses, host and user names? | Aliases by default for models and exports, the same within a lab; exceptions only for local analysis |
+| 14 | May lab text leave for unencrypted places? | Only sanitised, previewed and approved. Never raw evidence by itself |
+| 15 | What is the bar for citations? | The targets under [Measuring citations](#measuring-citations) |
+| 16 | Objectives of their own? | Yes, the queue and the store |
+
 ## Open questions for the owner
 
-These are not answered here, and no later work should assume an answer.
+These came up while the answers were worked in. None of them is answered here, and none blocks this note.
 
-1. **Which PDF library, and which PDF toolchain, may the avatar rely on?** Today the avatar has none, and the core only *reads* PDFs (`pdftotext`). Found on this machine:
-   - *GTK's own print export, or Cairo's PDF surface, in the avatar.* Cairo 1.18.6 with PDF is installed, and `cairo-rs` is in `Cargo.lock` through GTK. Whether its PDF
-     support has to be switched on as a feature was not checked, as the crate's source is not in the sandbox. The avatar would then produce a file's content.
-   - *`groff` with `gropdf`, called by the core.* Both are installed (1.24.2). They are not named in `docs/setup.md` or in CI.
-   - *A Python library in the core*, for example ReportLab. Not installed; a new dependency.
-   - *Chromium without a window, Typst, Pandoc or WeasyPrint.* Chromium is installed but is no declared dependency; the other three are not installed.
-
-   Which of these do you accept as a dependency? And if the avatar draws it, may the avatar write the file, or must it hand the bytes to the core? (It blocks the PDF export only. Markdown does not wait for it.)
-2. **Is a copy of Decepticon wanted for offline reference?** It was reachable on 2026-12-19 over the network, and was read from a shallow clone in a temporary folder that will go.
-   ABEL's repository holds no copy, so offline it is *not* reachable; only this note and the commit id remain. Is that enough, or do you want a pinned clone outside the repository?
-3. **May the stored evidence be unencrypted?** The proposal is a private file (mode 600) like the chats and courses. Is that enough for your lab's logs, or should it be sealed with a key?
-4. **What happens to evidence over time?** Kept until you delete it, or should old evidence ask to be deleted? Is there a size at which a project's lab is full?
-5. **Should there be one shared gate for the local model?** It would order the chat, lessons, drafts and the lab, and it changes code that works today. Or should the lab alone step aside for the others?
-6. **May a blanked secret be kept at all?** The proposal stores the text with the secret replaced and says how many there were. Would you rather have such an import refused, so that you redact it yourself?
-7. **In which language are reports and the Mentor?** ABEL speaks English and courses may be in Portuguese. English only, or a choice for each report?
-8. **What may a portfolio report show?** Only confirmed findings, or hypotheses too when marked? May it quote a line of evidence if you pick it by hand?
-9. **Is `Analyst` as an objective's `agent` acceptable?** It stops coding agents from being given lab work without changing the plan, but the Plan tab's list of agents would have to offer the four roles.
-10. **Which connector comes first, if any, and may ABEL reach another machine for it?** Proxmox and Zabbix both need your approval of a change to the scope and of a new kind of typed network action.
+- **Q17. Where does the user's language live, and is `pt` European everywhere?** ABEL has no such setting. Should there be one for all of ABEL, offered in Settings, or one for the lab? And should existing courses in "Portuguese" ask for European Portuguese
+  by name as well? Needed before reports and the Mentor.
+- **Q18. Is the proposed size of the evaluation right?** 240 counted cases, three runs each. Fewer are quicker to make and say less. Needed before the evaluation is built.
+- **Q19. May a retention policy ever delete by itself?** The note says never: it lists what is due and waits for your yes. Needed before policies are built.
+- **Q20. How should principle 3 and the scope read once connectors exist?** You allowed authorised, read-only connections; the exact wording in `docs/PRINCIPLES.md` is yours to approve. Needed before the Proxmox connector.
