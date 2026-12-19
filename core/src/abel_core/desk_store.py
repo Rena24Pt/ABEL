@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import re
 import sqlite3
+import tempfile
 from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
@@ -102,21 +103,91 @@ class DeskStore:
             with closing(sqlite3.connect(self.path, timeout=5)) as db:
                 db.execute("PRAGMA secure_delete = ON")
                 db.execute("PRAGMA foreign_keys = ON")
-                for table in _TABLES:
-                    db.execute(table)
-                have = {row[1] for row in db.execute("PRAGMA table_info(terminals)")}
-                for column in (*_AGENTS, "launch"):
-                    if column not in have:
-                        db.execute(f"ALTER TABLE terminals ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
-                if "claim_id" not in {row[1] for row in db.execute("PRAGMA table_info(objectives)")}:
-                    db.execute("ALTER TABLE objectives ADD COLUMN claim_id INTEGER NOT NULL DEFAULT 0")
-                if "wants" not in {row[1] for row in db.execute("PRAGMA table_info(plans)")}:
-                    db.execute("ALTER TABLE plans ADD COLUMN wants TEXT NOT NULL DEFAULT ''")
                 with db:
                     db.execute("BEGIN IMMEDIATE")
+                    version = db.execute("PRAGMA user_version").fetchone()[0]
+                    if version == 0:
+                        self._upgrade(db)
+                    elif version != 1:
+                        raise DeskError("io_error", "This desk needs a newer ABEL.")
                     return work(db)
         except (OSError, sqlite3.Error):
             raise DeskError("io_error", "The file of projects could not be read or written.") from None
+
+    def _upgrade(self, db: sqlite3.Connection) -> None:
+        # The writer reservation excludes changes while a second connection backs up the committed file.
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table'").fetchone():
+            fd, path = tempfile.mkstemp(prefix=self.path.name + ".before-plans-", suffix=".bak", dir=self.path.parent)
+            os.close(fd)
+            with closing(sqlite3.connect(self.path)) as source, closing(sqlite3.connect(path)) as backup:
+                source.backup(backup)
+                if backup.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+                    raise sqlite3.DatabaseError("Invalid desk backup")
+        # Bring pre-hand-off desks to the last unversioned schema first.
+        for table in _TABLES:
+            db.execute(table)
+        have = {row[1] for row in db.execute("PRAGMA table_info(terminals)")}
+        for column in (*_AGENTS, "launch"):
+            if column not in have:
+                db.execute(f"ALTER TABLE terminals ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+        if "claim_id" not in {row[1] for row in db.execute("PRAGMA table_info(objectives)")}:
+            db.execute("ALTER TABLE objectives ADD COLUMN claim_id INTEGER NOT NULL DEFAULT 0")
+        if "wants" not in {row[1] for row in db.execute("PRAGMA table_info(plans)")}:
+            db.execute("ALTER TABLE plans ADD COLUMN wants TEXT NOT NULL DEFAULT ''")
+
+        db.execute("ALTER TABLE plans RENAME TO old_plans")
+        db.execute("ALTER TABLE objectives RENAME TO old_objectives")
+        db.execute("""CREATE TABLE plans (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, project INTEGER NOT NULL REFERENCES projects(id),
+            name TEXT NOT NULL COLLATE NOCASE, state TEXT NOT NULL DEFAULT 'active'
+                CHECK(state IN ('active','paused','completed','archived')),
+            selected INTEGER NOT NULL DEFAULT 0 CHECK(selected IN (0,1)),
+            created TEXT NOT NULL, modified TEXT NOT NULL,
+            goal TEXT NOT NULL DEFAULT '', wants TEXT NOT NULL DEFAULT '', revision INTEGER NOT NULL DEFAULT 0,
+            next INTEGER NOT NULL DEFAULT 1, stamp INTEGER NOT NULL DEFAULT 0,
+            UNIQUE(project,id), UNIQUE(project,name))""")
+        db.execute("CREATE UNIQUE INDEX selection ON plans(project) WHERE selected=1")
+        db.execute("""CREATE TABLE objectives (
+            project INTEGER NOT NULL, plan INTEGER NOT NULL, key TEXT NOT NULL, place INTEGER NOT NULL,
+            parent TEXT NOT NULL, title TEXT NOT NULL, goal TEXT NOT NULL, done_when TEXT NOT NULL,
+            needs TEXT NOT NULL, kind TEXT NOT NULL, agent TEXT NOT NULL, status TEXT NOT NULL,
+            note TEXT NOT NULL, terminal TEXT NOT NULL, branch TEXT NOT NULL, handed INTEGER NOT NULL,
+            changed INTEGER NOT NULL, claim_id INTEGER NOT NULL, PRIMARY KEY(plan,key),
+            FOREIGN KEY(project,plan) REFERENCES plans(project,id) ON DELETE CASCADE)""")
+        # Materialise local references so even forward links must resolve by commit.
+        db.execute("""CREATE TABLE objective_links (
+            plan INTEGER NOT NULL, source TEXT NOT NULL, target TEXT NOT NULL,
+            FOREIGN KEY(plan,source) REFERENCES objectives(plan,key) ON DELETE CASCADE,
+            FOREIGN KEY(plan,target) REFERENCES objectives(plan,key) DEFERRABLE INITIALLY DEFERRED)""")
+        for event in ("INSERT", "UPDATE"):
+            db.execute(f"""CREATE TRIGGER links_{event} AFTER {event} ON objectives BEGIN
+                DELETE FROM objective_links WHERE plan=new.plan AND source=new.key;
+                INSERT INTO objective_links SELECT new.plan,new.key,value FROM json_each(new.needs)
+                    UNION SELECT new.plan,new.key,new.parent WHERE new.parent!='';
+                END""")
+        # Keep a conversation bound even after its objective is reopened or dropped.
+        db.execute("ALTER TABLE terminals ADD COLUMN plan INTEGER")
+        db.execute("""CREATE TABLE progress (
+            plan INTEGER NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+            stamp INTEGER NOT NULL, key TEXT NOT NULL, status TEXT NOT NULL, note TEXT NOT NULL,
+            terminal TEXT NOT NULL, branch TEXT NOT NULL, recorded TEXT NOT NULL, PRIMARY KEY(plan,stamp,key))""")
+        now = _now()
+        db.execute("""INSERT INTO plans(id,project,name,selected,created,modified,goal,wants,revision,next,stamp)
+            SELECT p.id,p.id,'Main',1,?,?,coalesce(o.goal,''),coalesce(o.wants,''),coalesce(o.revision,0),
+                   coalesce(o.next,1),coalesce(o.stamp,0) FROM projects p LEFT JOIN old_plans o ON o.project=p.id""", (now, now))
+        columns = "project,key,place,parent,title,goal,done_when,needs,kind,agent,status,note,terminal,branch,handed,changed,claim_id"
+        db.execute(f"INSERT INTO objectives(plan,{columns}) SELECT project,{columns} FROM old_objectives")
+        db.execute("""UPDATE terminals SET plan=(SELECT plan FROM objectives WHERE terminal='t'||terminals.id LIMIT 1)
+                      WHERE kind='agent'""")
+        db.execute("""INSERT INTO progress SELECT plan,stamp,key,status,note,terminal,branch,?
+                      FROM objectives JOIN plans ON plans.id=objectives.plan WHERE status!='pending'""", (now,))
+        if db.execute("SELECT project FROM old_plans EXCEPT SELECT project FROM plans").fetchone():
+            raise sqlite3.IntegrityError("Missing project")
+        if db.execute("PRAGMA foreign_key_check").fetchone():
+            raise sqlite3.IntegrityError("Broken desk references")
+        db.execute("DROP TABLE old_objectives")
+        db.execute("DROP TABLE old_plans")
+        db.execute("PRAGMA user_version=1")
 
     # --- projects -----------------------------------------------------------------------------
 
@@ -135,7 +206,10 @@ class DeskStore:
                 raise DeskError("exists", "That folder is a project already.")
             if db.execute("SELECT count(*) FROM projects").fetchone()[0] >= MAX_PROJECTS:
                 raise DeskError("full", f"There are {MAX_PROJECTS} projects already: forget one first.")
-            return Project(db.execute("INSERT INTO projects (name, folder) VALUES (?, ?)", (name, folder)).lastrowid, name, folder)
+            project = db.execute("INSERT INTO projects (name, folder) VALUES (?, ?)", (name, folder)).lastrowid
+            now = _now()
+            db.execute("INSERT INTO plans(project,name,selected,created,modified) VALUES (?,'Main',1,?,?)", (project, now, now))
+            return Project(project, name, folder)
 
         return self._do(work)
 
@@ -236,6 +310,8 @@ class DeskStore:
 
         def work(db: sqlite3.Connection) -> Terminal:
             self._project(db, project)
+            if db.execute("SELECT plan FROM terminals WHERE id=?", (self._terminal(db, name).id,)).fetchone()[0] is not None:
+                raise DeskError("not_ready", "That agent belongs to a plan in its project.")
             db.execute("UPDATE terminals SET project = ? WHERE id = ?", (project, self._terminal(db, name).id))
             return self._terminal(db, name)
 

@@ -15,7 +15,7 @@ import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
-from abel_core.desk_store import DeskError, DeskStore, _line
+from abel_core.desk_store import DeskError, DeskStore, _line, _now
 
 KINDS = ("build", "fix", "review", "research", "write")
 STATUSES = ("pending", "in-progress", "done", "blocked", "cancelled")
@@ -61,7 +61,12 @@ class Plan:
     revision: int
     objectives: tuple[Objective, ...]
     stamp: int
-    wants: str = ""  # what the owner wants for the whole project: for ABEL's draft and every brief
+    wants: str = ""
+    id: int = 0
+    name: str = "Main"
+    state: str = "active"
+    created: str = ""
+    modified: str = ""
 
 
 def _bad(message: str) -> DeskError:
@@ -190,23 +195,28 @@ _COLUMNS = "key, parent, title, goal, done_when, needs, kind, agent, status, not
 
 
 class Objectives:
-    def __init__(self, store: DeskStore) -> None:
+    def __init__(self, store: DeskStore, plan_id: int | None = None, stamp: int | None = None) -> None:
         self.store = store
+        self.plan_id = plan_id
+        self.stamp = stamp
 
-    # --- reading ------------------------------------------------------------------------------
+    def at(self, plan_id: int, stamp: int | None = None) -> Objectives:
+        return Objectives(self.store, plan_id, stamp)
 
-    @staticmethod
-    def _read(db: sqlite3.Connection, project: int) -> Plan:
-        DeskStore._project(db, project)
-        row = db.execute("SELECT goal, revision, stamp, wants FROM plans WHERE project = ?", (project,)).fetchone()
-        goal, revision, stamp, wants = row or ("", 0, 0, "")
+    def _read(self, db: sqlite3.Connection, project: int) -> Plan:
+        row = db.execute("""SELECT goal,revision,stamp,wants,id,name,state,created,modified FROM plans
+                            WHERE project=? AND (id=? OR (? IS NULL AND selected=1))""",
+                         (project, self.plan_id, self.plan_id)).fetchone()
+        if row is None:
+            raise DeskError("not_found", "There is no such plan in this project.")
+        goal, revision, stamp, wants, plan_id, name, state, created, modified = row
         objectives = [
             Objective(key, title, goal_, tuple(json.loads(done_when)), tuple(json.loads(needs)), parent, kind, agent, status, note, terminal, branch, handed, claim_id, changed)
             for key, parent, title, goal_, done_when, needs, kind, agent, status, note, terminal, branch, handed, claim_id, changed in db.execute(
-                f"SELECT {_COLUMNS} FROM objectives WHERE project = ? ORDER BY place", (project,)
+                f"SELECT {_COLUMNS} FROM objectives WHERE plan = ? ORDER BY place", (plan_id,)
             )
         ]
-        return Plan(project, goal, revision, _worked_out(objectives), stamp, wants)
+        return Plan(project, goal, revision, _worked_out(objectives), stamp, wants, plan_id, name, state, created, modified)
 
     def get(self, project: int) -> Plan:
         """A project without one: goal "", revision 0."""
@@ -217,7 +227,7 @@ class Objectives:
 
         def work(db: sqlite3.Connection) -> dict[int, tuple[int, int, int]]:
             out = {}
-            for (project,) in db.execute("SELECT DISTINCT project FROM objectives").fetchall():
+            for (project,) in db.execute("SELECT DISTINCT project FROM objectives WHERE plan IN (SELECT id FROM plans WHERE selected=1)").fetchall():
                 plan = self._read(db, project)
                 leaves = [o for o in plan.objectives if is_leaf(plan, o.key) and o.status != "cancelled"]
                 out[project] = (plan.stamp, sum(o.status == "done" for o in leaves), len(leaves))
@@ -231,20 +241,24 @@ class Objectives:
 
     # --- writing ------------------------------------------------------------------------------
 
-    def _write(self, project: int, revision: int | None, change, content: bool = True) -> Plan:
+    def _write(self, project: int, revision: int | None, change, content: bool = True, finishing: bool = False) -> Plan:
         """Read, check and write in one transaction. ``change(db, plan)`` writes the rows; the plan's row follows."""
 
         def work(db: sqlite3.Connection) -> Plan:
-            if db.execute("SELECT 1 FROM projects WHERE id = ?", (project,)).fetchone() is None:
-                raise DeskError("not_found", "There is no such project.")
             plan = self._read(db, project)
-            if revision is not None and revision != plan.revision:
+            if (revision is not None and revision != plan.revision) or (self.stamp is not None and self.stamp != plan.stamp):
                 raise DeskError("old_plan", _OLD)
-            if db.execute("SELECT 1 FROM plans WHERE project = ?", (project,)).fetchone() is None:
-                db.execute("INSERT INTO plans (project, goal, revision, next, stamp) VALUES (?, '', 0, 1, 0)", (project,))
+            if plan.state != "active" and not finishing:
+                raise DeskError("not_ready", "Resume this plan first.")
             change(db, plan)
-            db.execute("UPDATE plans SET stamp = stamp + 1, revision = revision + ? WHERE project = ?", (int(content), project))
+            db.execute("UPDATE plans SET stamp=stamp+1, revision=revision+?, modified=? WHERE id=?", (int(content), _now(), plan.id))
             after = self._read(db, project)
+            if not content:
+                before = {o.key: o for o in plan.objectives}
+                for o in after.objectives:
+                    if o != before[o.key] and is_leaf(after, o.key):
+                        db.execute("INSERT INTO progress VALUES (?,?,?,?,?,?,?,?)",
+                                   (after.id, after.stamp, o.key, o.status, o.note, o.terminal, o.branch, after.modified))
             if after.objectives:
                 check(after.objectives)
             return after
@@ -252,16 +266,22 @@ class Objectives:
         return self.store._do(work)
 
     @staticmethod
-    def _put(db: sqlite3.Connection, project: int, place: int, o: Objective) -> None:
+    def _put(db: sqlite3.Connection, plan: Plan, place: int, o: Objective) -> None:
+        if o.terminal and o.terminal != STARTING and o.status == "in-progress":
+            row = db.execute("SELECT project,plan FROM terminals WHERE 't'||id=?", (o.terminal,)).fetchone()
+            if row:
+                if row[0] != plan.project or row[1] not in (None, plan.id):
+                    raise DeskError("not_ready", "That agent belongs to another plan.")
+                db.execute("UPDATE terminals SET plan=? WHERE 't'||id=?", (plan.id, o.terminal))
         db.execute(
-            f"INSERT OR REPLACE INTO objectives (project, place, {_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (project, place, o.key, o.parent, o.title.strip(), o.goal.strip(), json.dumps(list(o.done_when)), json.dumps(list(o.needs)), o.kind, o.agent, o.status, o.note, o.terminal, o.branch, o.handed, o.claim_id, o.changed),
+            f"INSERT OR REPLACE INTO objectives (project, plan, place, {_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (plan.project, plan.id, place, o.key, o.parent, o.title.strip(), o.goal.strip(), json.dumps(list(o.done_when)), json.dumps(list(o.needs)), o.kind, o.agent, o.status, o.note, o.terminal, o.branch, o.handed, o.claim_id, o.changed),
         )
 
     @staticmethod
-    def _numbers(db: sqlite3.Connection, project: int, many: int) -> list[str]:
-        first = db.execute("SELECT next FROM plans WHERE project = ?", (project,)).fetchone()[0]
-        db.execute("UPDATE plans SET next = ? WHERE project = ?", (first + many, project))
+    def _numbers(db: sqlite3.Connection, plan_id: int, many: int) -> list[str]:
+        first = db.execute("SELECT next FROM plans WHERE id = ?", (plan_id,)).fetchone()[0]
+        db.execute("UPDATE plans SET next = ? WHERE id = ?", (first + many, plan_id))
         return [f"O{n}" for n in range(first, first + many)]
 
     def accept(self, project: int, revision: int, goal: str, objectives: Sequence[Objective], wants: str | None = None) -> Plan:
@@ -273,17 +293,17 @@ class Objectives:
         def change(db: sqlite3.Connection, plan: Plan) -> None:
             if plan.objectives:
                 raise _bad("This project has a plan already: change it by hand, or throw it away first.")
-            new = dict(zip((o.key for o in objectives), self._numbers(db, project, len(objectives)), strict=True))
-            db.execute("UPDATE plans SET goal = ?, wants = COALESCE(?, wants) WHERE project = ?", (goal, wants, project))
+            new = dict(zip((o.key for o in objectives), self._numbers(db, plan.id, len(objectives)), strict=True))
+            db.execute("UPDATE plans SET goal = ?, wants = COALESCE(?, wants) WHERE id = ?", (goal, wants, plan.id))
             for place, o in enumerate(objectives):
                 fresh = Objective(new[o.key], o.title, o.goal, tuple(o.done_when), tuple(new[n] for n in o.needs), new.get(o.parent, ""), o.kind, o.agent, changed=plan.revision + 1)
-                self._put(db, project, place, fresh)
+                self._put(db, plan, place, fresh)
 
         return self._write(project, revision, change)
 
     def goal(self, project: int, revision: int, goal: str, wants: str = "") -> Plan:
         goal, wants = _goal(goal), _wants(wants)
-        return self._write(project, revision, lambda db, plan: db.execute("UPDATE plans SET goal = ?, wants = ? WHERE project = ?", (goal, wants, project)))
+        return self._write(project, revision, lambda db, plan: db.execute("UPDATE plans SET goal = ?, wants = ? WHERE id = ?", (goal, wants, plan.id)))
 
     def save(self, project: int, revision: int, objective: Objective) -> Plan:
         """An objective changed or (key "") added. Status, terminal, branch and handed stay what the table says."""
@@ -293,10 +313,10 @@ class Objectives:
             if objective.key == "":
                 if len(stored) >= MAX_OBJECTIVES:
                     raise _bad(f"A plan has at most {MAX_OBJECTIVES} objectives.")
-                key, was = self._numbers(db, project, 1)[0], Objective("", "", "", ())
-                place = db.execute("SELECT COALESCE(MAX(place) + 1, 0) FROM objectives WHERE project = ?", (project,)).fetchone()[0]  # last, after a drop too
+                key, was = self._numbers(db, plan.id, 1)[0], Objective("", "", "", ())
+                place = db.execute("SELECT COALESCE(MAX(place) + 1, 0) FROM objectives WHERE plan = ?", (plan.id,)).fetchone()[0]  # last, after a drop too
             elif objective.key in stored:
-                key, was, place = objective.key, self._row(db, project, objective.key), self._place(db, project, objective.key)
+                key, was, place = objective.key, self._row(db, plan.id, objective.key), self._place(db, plan.id, objective.key)
             else:
                 raise DeskError("not_found", "There is no such objective in this plan.")
             whole = stored.get(objective.parent)
@@ -305,14 +325,14 @@ class Objectives:
             if key in stored and not is_leaf(plan, key) and objective.parent:
                 raise _bad(f"{key} has parts: it cannot be a part itself.")
             new = replace(objective, key=key, status=was.status if was.key else "pending", note=was.note, terminal=was.terminal, branch=was.branch, handed=was.handed, claim_id=was.claim_id, changed=plan.revision + 1)
-            self._put(db, project, place, new)
+            self._put(db, plan, place, new)
 
         return self._write(project, revision, change)
 
     @staticmethod
-    def _row(db: sqlite3.Connection, project: int, key: str) -> Objective:
+    def _row(db: sqlite3.Connection, plan_id: int, key: str) -> Objective:
         """An objective as it is kept (one with parts: "pending")."""
-        row = db.execute(f"SELECT {_COLUMNS} FROM objectives WHERE project = ? AND key = ?", (project, key)).fetchone()
+        row = db.execute(f"SELECT {_COLUMNS} FROM objectives WHERE plan = ? AND key = ?", (plan_id, key)).fetchone()
         if row is None:
             raise DeskError("not_found", "There is no such objective in this plan.")
         key, parent, title, goal, done_when, needs, kind, agent, status, note, terminal, branch, handed, claim_id, changed = row
@@ -320,15 +340,15 @@ class Objectives:
 
     def drop(self, project: int, revision: int, key: str) -> Plan:
         def change(db: sqlite3.Connection, plan: Plan) -> None:
-            o = self._row(db, project, key)
+            o = self._row(db, plan.id, key)
             if o.status == "in-progress":
                 raise _bad(f"{key} is in progress: take it back or finish it first.")
             if not is_leaf(plan, key):
                 raise _bad(f"{key} has parts: drop them first.")
-            db.execute("DELETE FROM objectives WHERE project = ? AND key = ?", (project, key))
+            db.execute("DELETE FROM objectives WHERE plan = ? AND key = ?", (plan.id, key))
             for other in plan.objectives:
                 if key in other.needs:
-                    db.execute("UPDATE objectives SET needs = ? WHERE project = ? AND key = ?", (json.dumps([n for n in other.needs if n != key]), project, other.key))
+                    db.execute("UPDATE objectives SET needs = ? WHERE plan = ? AND key = ?", (json.dumps([n for n in other.needs if n != key]), plan.id, other.key))
 
         return self._write(project, revision, change)
 
@@ -336,8 +356,8 @@ class Objectives:
         def change(db: sqlite3.Connection, plan: Plan) -> None:
             if any(o.status == "in-progress" for o in plan.objectives if is_leaf(plan, o.key)):
                 raise _bad("Something in this plan is in progress: take it back or finish it first.")
-            db.execute("DELETE FROM objectives WHERE project = ?", (project,))
-            db.execute("UPDATE plans SET goal = '', wants = '' WHERE project = ?", (project,))
+            db.execute("DELETE FROM objectives WHERE plan = ?", (plan.id,))
+            db.execute("UPDATE plans SET goal = '', wants = '' WHERE id = ?", (plan.id,))
 
         return self._write(project, revision, change)
 
@@ -350,31 +370,33 @@ class Objectives:
             raise DeskError("bad_status", "Say why it is blocked or cancelled.")
 
         def change(db: sqlite3.Connection, plan: Plan) -> None:
-            o = self._row(db, project, key)
+            o = self._row(db, plan.id, key)
             if not is_leaf(plan, key):
                 raise DeskError("bad_status", f"{key} has parts: its status follows theirs.")
+            if plan.state != "active" and (plan.state != "paused" or o.status != "in-progress"):
+                raise DeskError("not_ready", "Resume this plan first.")
             if status not in _STEPS[o.status]:
                 raise DeskError("bad_status", f"{key} cannot go from {o.status} to {status}.")
             kept = o if status != "pending" else replace(o, terminal="", branch="", claim_id=0, handed=0)
-            self._put(db, project, self._place(db, project, key), replace(kept, status=status, note=note if status in ("blocked", "cancelled") else ""))
+            self._put(db, plan, self._place(db, plan.id, key), replace(kept, status=status, note=note if status in ("blocked", "cancelled", "done") else ""))
 
-        return self._write(project, None, change, content=False)
+        return self._write(project, None, change, content=False, finishing=True)
 
     @staticmethod
-    def _place(db: sqlite3.Connection, project: int, key: str) -> int:
-        return db.execute("SELECT place FROM objectives WHERE project = ? AND key = ?", (project, key)).fetchone()[0]
+    def _place(db: sqlite3.Connection, plan_id: int, key: str) -> int:
+        return db.execute("SELECT place FROM objectives WHERE plan = ? AND key = ?", (plan_id, key)).fetchone()[0]
 
     def claim(self, project: int, revision: int, key: str, terminal: str = STARTING, branch: str = "") -> Plan:
         """Pending to in progress for a hand-off, at the revision the owner saw. A second claim is refused. ``terminal``: a
         running agent's, or STARTING while a new one is on its way (it reads "nobody on it", and can be taken back)."""
 
         def change(db: sqlite3.Connection, plan: Plan) -> None:
-            o = self._row(db, project, key)
+            o = self._row(db, plan.id, key)
             if not is_leaf(plan, key):
                 raise DeskError("not_ready", f"{key} has parts: hand one of them over.")
             if o.status != "pending":
                 raise DeskError("not_ready", f"{key} is not waiting any more: it is {o.status}.")
-            self._put(db, project, self._place(db, project, key), replace(o, status="in-progress", note="", terminal=terminal, branch=branch, handed=plan.revision, claim_id=plan.stamp + 1))
+            self._put(db, plan, self._place(db, plan.id, key), replace(o, status="in-progress", note="", terminal=terminal, branch=branch, handed=plan.revision, claim_id=plan.stamp + 1))
 
         return self._write(project, revision, change, content=False)
 
@@ -382,20 +404,97 @@ class Objectives:
         """The new agent of a claim is there. Refused when the claim was taken back meanwhile: then it must not start."""
 
         def change(db: sqlite3.Connection, plan: Plan) -> None:
-            o = self._row(db, project, key)
+            o = self._row(db, plan.id, key)
             if o.claim_id != claim_id or (o.status, o.terminal) != ("in-progress", STARTING):
                 raise DeskError("not_ready", f"{key} was taken back while its agent started.")
-            self._put(db, project, self._place(db, project, key), replace(o, terminal=terminal, branch=branch))
+            self._put(db, plan, self._place(db, plan.id, key), replace(o, terminal=terminal, branch=branch))
 
-        self._write(project, None, change, content=False)
+        self._write(project, None, change, content=False, finishing=True)
 
     def release(self, project: int, key: str, *terminals: str, claim_id: int) -> None:
         """Undo a claim whose agent never started: pending, and nobody on it. Only a claim of these terminals (STARTING when
         none is named): one made since by another hand-off stays."""
 
         def change(db: sqlite3.Connection, plan: Plan) -> None:
-            o = self._row(db, project, key)
+            o = self._row(db, plan.id, key)
             if o.claim_id == claim_id and o.status == "in-progress" and o.terminal in (terminals or (STARTING,)):
-                self._put(db, project, self._place(db, project, key), replace(o, status="pending", terminal="", branch="", claim_id=0, handed=0))
+                self._put(db, plan, self._place(db, plan.id, key), replace(o, status="pending", terminal="", branch="", claim_id=0, handed=0))
 
-        self._write(project, None, change, content=False)
+        self._write(project, None, change, content=False, finishing=True)
+
+    def selected(self) -> dict[int, int]:
+        return self.store._do(lambda db: dict(db.execute("SELECT project,id FROM plans WHERE selected=1")))
+
+    def bindings(self) -> dict[str, int]:
+        return self.store._do(lambda db: dict(db.execute("SELECT 't'||id,plan FROM terminals WHERE plan IS NOT NULL")))
+
+    def summaries(self, project: int) -> list[dict]:
+        def work(db):
+            rows = db.execute("""SELECT id,name,state,created,modified,revision,stamp,
+                (SELECT count(*) FROM terminals WHERE plan=p.id AND ended IS NULL),
+                (SELECT count(*) FROM objectives o WHERE o.plan=p.id AND status='done'),
+                (SELECT count(*) FROM objectives o WHERE o.plan=p.id AND status!='cancelled'
+                    AND NOT EXISTS (SELECT 1 FROM objectives c WHERE c.plan=p.id AND c.parent=o.key))
+                FROM plans p WHERE project=? ORDER BY name""", (project,))
+            return [dict(id=i, name=n, state=s, created=c, modified=m, revision=r, stamp=t, running=a, done=d, of=f)
+                    for i, n, s, c, m, r, t, a, d, f in rows]
+        return self.store._do(work)
+
+    def manage(self, project: int, revision: int, action: str, name: str = "", target: int = 0, confirm: bool = False) -> Plan:
+        """Compare and change the selected plan, including when switching to another one."""
+        def work(db):
+            plan = Objectives(self.store)._read(db, project)
+            if (self.plan_id, revision, self.stamp) != (plan.id, plan.revision, plan.stamp):
+                raise DeskError("old_plan", _OLD)
+            now = _now()
+            chosen = plan.id
+            if action in ("create", "duplicate", "rename"):
+                title = _line(name, 60, "A plan name")
+                if not title:
+                    raise _bad("Give the plan a name.")
+                for other, existing in db.execute("SELECT id,name FROM plans WHERE project=?", (project,)):
+                    if title.casefold() == existing.casefold() and (action != "rename" or other != plan.id):
+                        raise DeskError("exists", "That plan name is already in use.")
+            if action in ("archive", "delete") and confirm is not True:
+                raise _bad("Confirm this action first.")
+            if action in ("create", "duplicate"):
+                chosen = db.execute("INSERT INTO plans(project,name,created,modified) VALUES (?,?,?,?)", (project, title, now, now)).lastrowid
+                if action == "duplicate":
+                    db.execute("UPDATE plans SET goal=?,wants=?,revision=1,next=(SELECT next FROM plans WHERE id=?) WHERE id=?",
+                               (plan.goal, plan.wants, plan.id, chosen))
+                    db.execute("""INSERT INTO objectives(project,plan,key,place,parent,title,goal,done_when,needs,kind,
+                                  agent,status,note,terminal,branch,handed,changed,claim_id)
+                                  SELECT project,?,key,place,parent,title,goal,done_when,needs,kind,
+                                  '','pending','','','',0,1,0 FROM objectives WHERE plan=?""", (chosen, plan.id))
+            elif action == "select":
+                chosen = self.at(target)._read(db, project).id
+            elif action == "delete":
+                if any(o.status == "in-progress" for o in plan.objectives) or db.execute(
+                    "SELECT 1 FROM terminals WHERE plan=? AND ended IS NULL", (plan.id,)
+                ).fetchone():
+                    raise DeskError("still_running", "Finish the work and close this plan’s agents first.")
+                db.execute("DELETE FROM plans WHERE id=?", (plan.id,))
+                other = db.execute("SELECT id FROM plans WHERE project=? ORDER BY state='archived',id", (project,)).fetchone()
+                chosen = other[0] if other else db.execute(
+                    "INSERT INTO plans(project,name,created,modified) VALUES (?,'Main',?,?)", (project, now, now)).lastrowid
+            else:
+                if action == "rename":
+                    db.execute("UPDATE plans SET name=? WHERE id=?", (title, plan.id))
+                else:
+                    transitions = {("active", "pause"): "paused", ("paused", "resume"): "active",
+                                   ("active", "complete"): "completed", ("completed", "resume"): "active",
+                                   ("archived", "restore"): "active"}
+                    state = "archived" if action == "archive" and plan.state != "archived" else transitions.get((plan.state, action))
+                    if not state:
+                        raise _bad("That change is not available in this state.")
+                    if state == "archived" and any(o.status == "in-progress" for o in plan.objectives):
+                        raise DeskError("still_running", "Finish or take back the work before archiving.")
+                    if state == "completed" and (not plan.objectives or any(o.status not in ("done", "cancelled") for o in plan.objectives)):
+                        raise _bad("Finish or cancel the remaining objectives first.")
+                    db.execute("UPDATE plans SET state=? WHERE id=?", (state, plan.id))
+                db.execute("UPDATE plans SET revision=revision+1,stamp=stamp+1,modified=? WHERE id=?", (now, plan.id))
+            if chosen != plan.id:
+                db.execute("UPDATE plans SET selected=0 WHERE project=?", (project,))
+                db.execute("UPDATE plans SET selected=1 WHERE id=?", (chosen,))
+            return self.at(chosen)._read(db, project)
+        return self.store._do(work)
