@@ -204,3 +204,69 @@ def test_a_discarded_proposal_leaves_no_plan_behind(desk, lab):
     assert desk.view()["projects"][0]["plan"] is not None
     desk.plan_draft_stop(lab)
     assert desk.view()["projects"][0]["plan"] is None
+
+
+def test_switch_during_invalid_proposal_never_sends_retry_to_cloud(desk, lab, tmp_path):
+    agent = desk.host()
+    desk.host = lambda: agent
+    cloud = Brain(proposal(one("cloud")))
+    (tmp_path / "lab" / "README.md").write_text("synthetic README")
+    desk.brain.answers = [proposal(one("a", ["a"]))]
+    desk.brain.let.clear()
+    desk.plan_draft(lab, "synthetic goal", "synthetic notes")
+    wait_for(lambda: desk.brain.asked)
+    agent.off_machine, agent.llm = True, cloud
+    desk.brain.let.set()
+    came = ready(desk, lab)
+    assert not cloud.asked
+    assert not came["objectives"] and "local" in came["problem"]
+
+
+@pytest.mark.parametrize("change", ["rest", "missing", "reload", "config", "another_local"])
+def test_draft_stops_when_original_model_becomes_ineligible(desk, lab, change):
+    agent = desk.host()
+    desk.host = lambda: agent
+    replacement = Brain(proposal(one("replacement")))
+    desk.brain.config = SimpleNamespace(base_url="http://localhost/v1", model="first")
+    desk.brain.answers = [proposal(one("a", ["a"])), proposal(one("b"))]
+    desk.brain.let.clear()
+    desk.plan_draft(lab, "synthetic goal", "")
+    wait_for(lambda: desk.brain.asked)
+    if change == "rest":
+        agent.rest = SimpleNamespace(active=True)
+    elif change == "missing":
+        agent.llm = None
+    elif change == "reload":
+        agent._retired = True
+    elif change == "config":
+        desk.brain.config.base_url = "https://provider.invalid/v1"
+    else:
+        agent.llm = replacement
+    desk.brain.let.set()
+    came = ready(desk, lab)
+    assert ("rest" if change == "rest" else "local") in came["problem"]
+    assert not came["objectives"] and not replacement.asked and len(desk.brain.asked) == 1
+
+
+def test_switch_before_worker_starts(desk, lab, monkeypatch):
+    agent = desk.host()
+    desk.host = lambda: agent
+    cloud = Brain(proposal(one("cloud")))
+    original = drafting._asked
+
+    def switch(*args):
+        agent.llm = cloud
+        return original(*args)
+
+    monkeypatch.setattr(drafting, "_asked", switch)
+    desk.plan_draft(lab, "synthetic goal", "")
+    assert "local" in ready(desk, lab)["problem"]
+    assert not cloud.asked and not desk.brain.asked
+
+
+def test_remote_profile_is_refused_even_if_switch_flag_is_stale(desk, lab):
+    agent = desk.host()
+    desk.host = lambda: agent
+    agent.brain = SimpleNamespace(location="remote")
+    refused("not_ready", desk.plan_draft, lab, "synthetic goal", "")
+    assert not desk.brain.asked

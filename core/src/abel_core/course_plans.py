@@ -17,6 +17,8 @@ from typing import Any, Callable
 
 from abel_core import courses as store
 from abel_core.courses import Course, CourseError, Courses, Place, Step
+from abel_core.llm import LLMUnavailableError
+from abel_core.local_request import LocalRequest
 
 RULES = (
     "You are ABEL, planning a course for your Creator. Propose the plan with the course_plan tool, and say nothing else.\n"
@@ -222,10 +224,17 @@ def _server_problem(exc: Exception) -> str:
     return str(exc)[:200] if isinstance(exc, LLMError) else "The model could not be asked for the plan."
 
 
-def loader(agent: Any) -> Callable[[], None] | None:
+def local_request(agent: Any) -> LocalRequest:
+    try:
+        return LocalRequest.capture(agent)
+    except LLMUnavailableError as exc:
+        raise CourseError("not_ready", str(exc)) from None
+
+
+def loader(agent: Any, request: LocalRequest | None = None) -> Callable[[], None] | None:
     """What brings the local model into memory before a plan, or None when it is there already (or
     this server loads by itself and cannot be asked to)."""
-    llm, models = getattr(agent, "llm", None), getattr(agent, "models", None)
+    llm, models = (request.client if request else getattr(agent, "llm", None)), getattr(agent, "models", None)
     try:
         if llm is None or models is None or not getattr(models, "can_load", False) or llm.is_loaded():
             return None
@@ -233,10 +242,13 @@ def loader(agent: Any) -> Callable[[], None] | None:
         return None
 
     def load() -> None:
-        from abel_core.llm import LLMUnavailableError  # noqa: PLC0415
-
         try:
-            models.switch(llm._model())  # the model a question would bring back: this brain's own, else the last one
+            if request:
+                request.check()
+            model = llm._model()
+            if request:
+                request.check_model(model)
+            models.switch(model)  # the model a question would bring back: this brain's own, else the last one
         except LLMUnavailableError:
             raise
         except Exception as exc:

@@ -939,3 +939,18 @@ def test_the_longest_step_key_can_be_chosen(store: Courses, policy: Policy) -> N
     course_commands.run(agent, f"/course lesson {unit}.{step}", out)
     teaching.for_desk(agent._courses).wait()
     assert "The lesson is starting" in out.getvalue()
+
+
+def test_lesson_stops_if_the_local_client_changes(store, policy):
+    cloud = Scripted()
+
+    class Switching(Scripted):
+        def chat_long(self, *args, **kwargs):
+            agent.llm = cloud
+            return super().chat_long(*args, **kwargs)
+
+    model = Switching()
+    teacher, agent, _ = teacher_of(store, policy, model)
+    teacher.start(agent, course_of(store), "lesson")
+    teacher.wait()
+    assert "local" in teacher.failed[1] and not cloud.asked

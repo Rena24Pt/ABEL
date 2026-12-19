@@ -537,8 +537,8 @@ class Teacher:
 
         course = self.courses.get(self.courses.session(number).course)
         away = teachers.brain_for(agent, course, "teach")
-        load = None if away is not None else course_plans.loader(agent)
-        llm = agent.llm if away is None else teachers.Away(agent, self.courses, course.id, away, "teach")
+        llm = course_plans.local_request(agent) if away is None else teachers.Away(agent, self.courses, course.id, away, "teach")
+        load = None if away is not None else course_plans.loader(agent, llm)
         address = getattr(agent.policy, "address", None) or "Creator"
         with self._lock:
             self._run += 1

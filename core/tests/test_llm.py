@@ -289,3 +289,38 @@ def test_the_limits_of_long_work_can_be_set_and_nonsense_is_ignored(monkeypatch)
     monkeypatch.setenv("ABEL_LLM_SILENCE_S", "soon")
     monkeypatch.setenv("ABEL_LLM_LONG_CAP_S", "0")
     assert llm_module.long_limits() == (120.0, 600.0)
+
+
+def test_auto_selected_model_cannot_change_on_retry(fake_server, monkeypatch):
+    from types import SimpleNamespace
+    from abel_core.local_request import LocalRequest
+
+    local = _llm(fake_server, require_loaded=True)
+    request = LocalRequest.capture(SimpleNamespace(llm=local))
+    messages = [{"role": "user", "content": "synthetic"}]
+    request.chat(messages)
+    first = fake_server.last_request
+    monkeypatch.setattr(_FakeLMStudio, "models", ["replacement"])
+    with pytest.raises(LLMUnavailableError, match="original local model"):
+        request.chat(messages)
+    assert fake_server.last_request is first
+
+
+def test_stream_fallback_rechecks_before_sending(streaming, monkeypatch):
+    from types import SimpleNamespace
+    from abel_core.local_request import LocalRequest
+
+    agent = SimpleNamespace(llm=_long(streaming), rest=SimpleNamespace(active=False))
+    posts = []
+    original = _Streaming.do_POST
+
+    def refuse(handler):
+        posts.append(handler.path)
+        agent.rest.active = True
+        original(handler)
+
+    monkeypatch.setattr(_Streaming, "refuses_streams", True)
+    monkeypatch.setattr(_Streaming, "do_POST", refuse)
+    with pytest.raises(LLMUnavailableError, match="resting"):
+        LocalRequest.capture(agent).chat_long([{"role": "user", "content": "synthetic"}])
+    assert len(posts) == 1

@@ -9,7 +9,8 @@ from collections.abc import Callable
 from typing import Any
 
 from abel_core.desk_store import DeskError
-from abel_core.llm import LLMError
+from abel_core.llm import LLMError, LLMUnavailableError
+from abel_core.local_request import LocalRequest
 
 MAX_TEXT = 8000
 _NOT_TYPING = re.compile(rb"(?:\x1b\[<[0-9;]+[Mm]|\x1b\[[IO])*")  # the mouse, and the window getting or losing the focus
@@ -65,19 +66,19 @@ class Improver:
         text = cleaned(text)
         if not text or len(text) > MAX_TEXT:
             checked(text)  # says which
-        agent = self._host()
-        if agent is None or getattr(agent, "off_machine", False):
-            raise DeskError("not_ready", "Only the brain on this machine helps with a prompt: switch to it first.")
-        if getattr(getattr(agent, "rest", None), "active", False):
-            raise DeskError("not_ready", "I am resting, and this needs the local model: end the rest first.")
+        stop = threading.Event()
+        try:
+            request = LocalRequest.capture(self._host(), stop.is_set)
+        except LLMUnavailableError as exc:
+            raise DeskError("not_ready", str(exc)) from None
         self.stop()
-        stop = self._stop = threading.Event()
-        threading.Thread(target=self._work, args=(agent.llm, stop, number, text, project, tell), daemon=True).start()
+        self._stop = stop
+        threading.Thread(target=self._work, args=(request, stop, number, text, project, tell), daemon=True).start()
 
     def stop(self) -> None:
         self._stop.set()
 
-    def _work(self, llm: Any, stop: threading.Event, number: int, text: str, project: str, tell: Callable[[dict[str, Any]], None]) -> None:
+    def _work(self, llm: LocalRequest, stop: threading.Event, number: int, text: str, project: str, tell: Callable[[dict[str, Any]], None]) -> None:
         def alive(_size: int) -> None:
             if stop.is_set():
                 raise _Stopped

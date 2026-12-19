@@ -257,7 +257,8 @@ def create(agent: Any, title: str, goal: str, language: str, paths: list[str], p
         desk.problem = "The course is made. Its plan waits: a plan needs the local brain, awake."
         return
     try:
-        desk.start(agent.llm, desk.courses.get(course.id), load=course_plans.loader(agent))
+        request = course_plans.local_request(agent)
+        desk.start(request, desk.courses.get(course.id), load=course_plans.loader(agent, request))
     except CourseError as exc:
         desk.problem = str(exc)
 

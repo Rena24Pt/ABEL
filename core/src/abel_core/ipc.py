@@ -1615,7 +1615,7 @@ class IpcServer:
             link.send({"type": "direct_piece", "kind": kind, "text": sanitize(words)})
 
         try:
-            reply = chat.ask(text, piece)
+            reply = chat.ask(text, piece, rest=self.agent.rest)
         except Exception:
             reply = direct.Reply(error="server_error")
         with contextlib.suppress(Exception):
@@ -1847,6 +1847,7 @@ class IpcServer:
         new._apart, new._noted, new._summary_tried, new.chat_stopped = old._apart, old._noted, old._summary_tried, old.chat_stopped
         if new.chats is None:
             new.chats = old.chats
+        old._retired = True  # revoke outstanding local work before publishing the replacement
         self.agent = new
         if not carried:
             self._before_rest = None  # the stand-in, or a folder's brain, is gone with the old settings

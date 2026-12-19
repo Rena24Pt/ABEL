@@ -496,3 +496,15 @@ def test_a_new_default_brain_or_stand_in_is_taken_not_the_old_one() -> None:
     old = SimpleNamespace(brain=brains["far"], session=_Session(brains, default="qwen", rest="far"))
     new = SimpleNamespace(brain=brains["qwen"], session=_Session(brains, default="qwen", rest="near"))
     assert _carry_brain(old, new) is True and new.brain.name == "near"
+
+
+def test_settings_rebuild_revokes_pending_local_work(world):
+    from abel_core.llm import LLMUnavailableError
+    from abel_core.local_request import LocalRequest
+
+    w = world()
+    pending = LocalRequest.capture(w.server.agent)
+    assert w.set("dont_ask.open_app", False)[-1]["ok"]
+    with pytest.raises(LLMUnavailableError, match="local"):
+        pending.chat([{"role": "user", "content": "synthetic"}])
+    assert not w.llm.calls

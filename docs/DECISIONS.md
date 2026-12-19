@@ -1012,3 +1012,11 @@ My commit identity and global git hooks go into the sandbox read-only, in a git 
 Claude Code and Codex are told by a session-start hook when they are on a branch of their own, what that means, and that merging is mine.
 
 Antigravity takes hand-offs too, since I had it tried in the real sandbox. It is told the same at the start. It runs commands in a second sandbox of its own that hides `/opt`, so the git config and hooks now stand under `/etc/abel/git`: before, my hooks would not have run on its commits. Versions before 1.5.32 begin a first prompt without the project, so ABEL refuses to give them one and says to update. It has no hook for a question, so it reads "working" while it waits for my OK; I prefer that to a guess from how long a tool takes.
+
+## 2026-12-19 · A local request keeps its brain (O18)
+
+I chose to stop pending local work on a brain change or settings rebuild. A switch takes effect for
+new requests. It grants no permission to forward a draft, lesson or chat turn already in progress.
+The core keeps the original client and checks eligibility even on a retry without streaming. This
+works independently of the planned inference queue. See the [security model](security-model.md#local-requests-during-a-model-switch)
+and the [synthetic regression](../core/tests/test_drafting.py).
