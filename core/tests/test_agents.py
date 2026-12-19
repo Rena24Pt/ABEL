@@ -735,3 +735,95 @@ ls /etc/abel/git; git config --get credential.helper; echo changed > /etc/abel/g
     assert f"a branch of your own, {branch}," in agy["injectSteps"][0]["systemMessage"]["systemMessage"]
     assert f"a branch of your own, {branch}," in said and 'committed\nby O "W" Ner <o@example.com>\nstopped\n' in said, said
     assert "read-only" in said and "private-strings" not in said and "secret-helper" not in said, said
+
+
+# --- the checkouts and plans the list is grouped by -------------------------------------------------
+
+
+def lists(desk):
+    project = desk.view()["projects"][0]
+    return project["trees"], project["plans"], {one["id"]: one for one in project["terminals"]}
+
+
+def test_the_view_says_where_each_terminal_is(desk, lab, log, home):
+    agent, shell = desk.agent_start(lab, "claude", "worktree", title="names"), desk.terminal_new(lab)
+    beside = desk.terminal_new(lab, beside=agent.name)
+    trees, plans, told = lists(desk)
+    assert [(one["id"], one["branch"], one["main"], one["linked"], one["there"]) for one in trees] == [
+        (str(home / "lab"), "main", True, False, True), (agent.folder, "abel/names", False, True, True)]  # fmt: skip
+    assert (told[agent.name]["tree"], told[beside.name]["tree"], told[shell.name]["tree"]) == (agent.folder, agent.folder, str(home / "lab"))
+    assert [(one["name"], one["state"], one["done"], one["of"], one["running"]) for one in plans] == [("Main", "active", 0, 0, 0)]
+
+
+def test_the_list_starts_no_git(desk, lab, log, monkeypatch):
+    desk.agent_start(lab, "claude", "worktree")
+    desk.terminal_new(lab)
+    from abel_core import worktrees
+
+    monkeypatch.setattr(worktrees, "_git", lambda *a, **k: pytest.fail("git was started for the list"))
+    assert len(desk.view()["projects"][0]["trees"]) == 2
+
+
+def test_an_objective_names_its_folder_also_when_done(desk, lab, log):
+    from abel_core.objectives import Objective
+
+    one = desk.plans.accept(lab, 0, "First", [Objective("O1", "Find names", "g", ("ok",))])
+    first = desk.handoff(lab, "O1", one.revision, "go", "claude")["terminal"]
+    two = desk.plans.at(one.id, desk.plans.get(lab).stamp).manage(lab, one.revision, "create", "Second")
+    two = desk.plans.accept(lab, two.revision, "Second", [Objective("O1", "Draw them", "g", ("ok",))])
+    second = desk.handoff(lab, "O1", two.revision, "go", "claude")["terminal"]
+    _, plans, told = lists(desk)
+    assert [(told[name]["plan_id"], told[name]["objective"], told[name]["task"]["title"]) for name in (first, second)] == [
+        (one.id, "O1", "Find names"), (two.id, "O1", "Draw them")]  # fmt: skip
+    assert [(plan["name"], plan["of"], plan["running"]) for plan in plans] == [("Main", 1, 1), ("Second", 1, 1)]
+    desk.objective_status(lab, "O1", "done")  # the selected plan's
+    _, plans, told = lists(desk)
+    assert (told[second]["objective"], told[second]["task"]) == ("", {"key": "O1", "title": "Draw them", "status": "done"})
+    assert told[first]["objective"] == "O1" and [plan["done"] for plan in plans] == [0, 1]
+
+
+def test_another_agent_in_the_same_worktree(desk, lab, log, home):
+    first = desk.agent_start(lab, "claude", "worktree", title="names")
+    started(log)
+    shell = desk.terminal_new(lab, beside=first.name)
+    assert "works in that folder" in desk.agent_card(lab, shell.name)["taken"]
+    refused("busy_folder", desk.agent_start, lab, "codex", "beside", beside=first.name)
+    end(desk, first.name)
+    card = desk.agent_card(lab, shell.name)
+    assert (card["taken"], card["branch"], card["beside"]) == ("", "abel/names", shell.name)
+    second = desk.agent_start(lab, "codex", "beside", beside=shell.name)
+    assert started(log, 2)["cwd"] == first.folder
+    assert (second.folder, second.branch, second.repo) == (first.folder, "abel/names", first.repo) and second.since
+    refused("busy_folder", desk.terminal_again, first.name)  # it would be the second one in there
+    refused("still_running", desk.worktree_remove, first.name)
+    desk.terminal_close(first.name)  # no question: the folder is still shown by the others
+    end(desk, second.name)
+    assert shell.title in refused("still_running", desk.worktree_remove, second.name)
+
+
+def test_beside_is_only_a_terminal_of_this_project_in_an_agents_folder(desk, lab, log, home):
+    (home / "web").mkdir()
+    web, shell = desk.project_new(str(home / "web")).id, desk.terminal_new(lab)
+    refused("bad_message", desk.terminal_new, web, beside=shell.name)
+    refused("not_found", desk.terminal_new, lab, beside="t99")
+    for work in (desk.agent_card, lambda *a: desk.agent_start(lab, "claude", "beside", beside=a[1])):
+        refused("bad_message", work, lab, shell.name)  # the project's own folder has the ordinary card
+    refused("not_found", desk.agent_start, lab, "claude", "beside")
+    row = desk.agent_start(lab, "claude", "worktree")
+    started(log)
+    end(desk, row.name)
+    shutil.move(row.folder, row.folder + "-moved")
+    refused("bad_folder", desk.terminal_new, lab, beside=row.name)
+    refused("bad_folder", desk.agent_start, lab, "codex", "beside", beside=row.name)
+    assert lists(desk)[0][1] | {"branch": ""} == {"id": row.folder, "branch": "", "commit": "", "git": False, "linked": False, "there": False, "main": False}
+
+
+def test_a_line_names_a_terminal_and_never_a_folder(desk, lab):
+    from abel_core import desk_line
+
+    def read(**more):
+        return desk_line.parse(json.dumps({"type": "terminal_new", "project": lab, "kind": "shell", **more}).encode())
+
+    assert read(beside="t7").beside == "t7" and read().beside == ""
+    for bad in ({"beside": "/etc"}, {"beside": "t0"}, {"beside": "t7\n"}, {"folder": "/etc"}):
+        assert read(**bad) is None, bad

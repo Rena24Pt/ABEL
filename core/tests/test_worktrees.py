@@ -440,3 +440,53 @@ def test_rules_are_not_copied_where_they_could_be_committed_nor_through_a_link(t
     git(repo, "commit", "-q", "-m", "before it was ignored")
     git(repo, "checkout", "-q", "-f", "main")
     assert not Path(trees.make(str(repo), "p", "b", "old")[0], "AGENTS.md").exists()
+
+
+# --- which checkout a folder is in ------------------------------------------------------------------
+
+
+def test_a_folder_says_its_checkout_without_git(trees, repo, tmp_path, monkeypatch):
+    (repo / "src").mkdir()
+    made, branch, _ = trees.make(str(repo), "Lab", "dark mode")
+    (tmp_path / "plain").mkdir()
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("git was started"))
+    own, inner, tree, plain = (trees.place(str(one)) for one in (repo, repo / "src", made, tmp_path / "plain"))
+    assert (own.id, own.branch, own.linked, own.git, own.there) == (str(repo), "main", False, True, True) and inner == own
+    assert (tree.id, tree.branch, tree.linked) == (made, branch, True)
+    assert (plain.id, plain.branch, plain.git, plain.there) == (str(tmp_path / "plain"), "", False, True)
+
+
+def test_a_checkout_keeps_its_identity(trees, repo):
+    """The branch may be another one, or none; the folder may be gone."""
+    made, _, since = trees.make(str(repo), "Lab", "names")
+    git(made, "switch", "-q", "-c", "feature/other")
+    assert (trees.place(made).id, trees.place(made).branch) == (made, "feature/other")
+    git(made, "switch", "-q", "--detach")
+    assert (trees.place(made).branch, trees.place(made).commit) == ("", since[:8])
+    git(repo, "worktree", "remove", made)
+    for folder in (made, made + "/inside"):
+        gone = trees.place(folder)
+        assert (gone.id, gone.there, gone.git) == (made, False, False)
+    assert trees.place(str(repo / "gone")).id == str(repo / "gone")
+
+
+@pytest.mark.parametrize("mark", ["", "gitdir: ", "gitdir: /nowhere", "gitdir: a\0b", "gitdir: ../repo", "not git's"])
+def test_odd_files_of_git_are_no_checkout(trees, repo, tmp_path, mark):
+    """An agent can write them: the list must not stop, and must not say what stands in another file."""
+    odd = tmp_path / "odd"
+    odd.mkdir()
+    (odd / ".git").write_text(mark)
+    assert not trees.place(str(odd)).git
+
+
+def test_an_odd_head_says_nothing(trees, repo, tmp_path):
+    head = repo / ".git" / "HEAD"
+    for text in ("root:x:0:0", "ref: refs/tags/v1", "a" * 5000):
+        head.write_text(text)
+        assert (trees.place(str(repo)).branch, trees.place(str(repo)).commit) == ("", "")
+    head.unlink()
+    head.mkdir()
+    assert not trees.place(str(repo)).git
+    head.rmdir()
+    os.mkfifo(head)  # would wait for ever when it is opened to be read
+    assert not trees.place(str(repo)).git

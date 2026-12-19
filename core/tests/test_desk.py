@@ -72,7 +72,7 @@ def test_the_view(desk, lab, tmp_path):
     assert (view["type"], view["away"], view["found"]) == ("desk", False, [])
     assert {k: view["projects"][0][k] for k in ("id", "name", "folder", "there")} == {"id": lab, "name": "lab", "folder": str(tmp_path / "lab"), "there": True}
     row = rows(desk)[name]
-    assert set(row) == {"id", "kind", "title", "folder", "command", "state", "program", "started", "ended", "code", "objective", "plan_id"}
+    assert set(row) == {"id", "kind", "title", "folder", "command", "state", "program", "started", "ended", "code", "objective", "plan_id", "task", "tree"}
     assert (row["kind"], row["title"], row["program"], row["ended"], row["code"]) == ("shell", "shell 1", "sh", None, None)
 
 

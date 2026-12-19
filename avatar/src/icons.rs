@@ -6,7 +6,7 @@ use gtk::prelude::*;
 use gtk4 as gtk;
 
 /// Name and path, as an SVG has it.
-const PATHS: [(&str, &str); 62] = [
+const PATHS: [(&str, &str); 65] = [
     ("term", "M4 5h16v14H4z M7.5 9.5l3 2.5-3 2.5 M12.5 15h4"),
     ("teach", "M3 8l9-4 9 4-9 4z M7 10v5c3 2.5 7 2.5 10 0v-5 M21 8v5"),
     ("library", "M5 4v16 M9 4v16 M13 4l5 15.5"),
@@ -46,6 +46,10 @@ const PATHS: [(&str, &str); 62] = [
     ("memory", "M6 4h12v16l-6-4-6 4z"),
     ("app", "M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z"),
     ("brain", "M8 8h8v8H8z M12 3v5 M12 16v5 M3 12h5 M16 12h5"),
+    // The coding agents, each with a sign of ABEL's own (none is its maker's).
+    ("a-claude", "M12 4v5 M12 15v5 M5.1 8l4.3 2.5 M14.6 13.5l4.3 2.5 M5.1 16l4.3-2.5 M14.6 10.5l4.3-2.5"),
+    ("a-codex", "M9 7l-5 5 5 5 M15 7l5 5-5 5 M13.4 6l-2.8 12"),
+    ("a-agy", "M3.5 18c2-15 15-15 17 0 M8.5 18c1-7 6-7 7 0"),
     ("clock", "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18 M12 7v5l3.5 2"),
     ("git", "M7 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4 M7 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4 M17 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4 M7 8v8 M17 10c0 3-4 3-10 5"),
     ("link", "M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1 M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1"),

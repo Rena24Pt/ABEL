@@ -359,6 +359,7 @@ B took two things from the others: her large figure where there is nothing else 
 - **The list (left, 248 px).** She with her state in words; under her what she has to say ("Codex in packet-lab needs your OK": Show it, Later); then the projects.
   A project folds, and shows how many of its terminals need the owner even when folded. A row has a name, what runs, and for an agent its state in a word and a shape,
   never in colour alone. At the bottom: a new project, and **Pages** (Teach, Library, Models, Settings, Log), which open in the middle as they are today.
+  Since 2026-12-19 the list can be grouped: see [The list, grouped](#the-list-grouped).
 - **The workspace (middle).** Four tabs: **Terminals**, **Plan**, **Activity** (what ABEL did: the tool, what it read or changed), **Files** (read by ABEL, changed by an agent, with the
   line counts git gives). The list stays on every tab.
 - **The chat (right, 340 px).** The same conversation as the small box. It folds away. The steps of an answer stay folded under it.
@@ -368,6 +369,27 @@ B took two things from the others: her large figure where there is nothing else 
   button: Hand over, Show terminal, Mark done, Open again.
 
 **A notice never moves the terminal.** A strip above it would change its size, and with it redraw every program in it, so notices stand in the list.
+
+### The list, grouped
+
+The button over the list says how it is grouped. The choice, what is folded and the list's width (240 to 460 px, by its edge) are remembered.
+
+| Grouping | Under a project |
+|---|---|
+| Projects | its terminals, as before |
+| Worktrees (at first) | each checkout, then the terminals in it |
+| Plans | each plan, then its checkouts, then the terminals; what is in no plan comes last |
+
+- **Groups are only pictures.** Nothing is moved on the disk, and folding one or changing the grouping sends nothing to the core.
+- **No step without a use.** With one checkout, or one plan and nothing beside it, the terminals stand one step higher.
+- **A checkout is its folder**, not its branch. Its line has the objective's number and title, else the branch (without `abel/`), else "detached at" and the
+  commit. The project's own is "Project folder", with whatever branch is out. The tooltip has the whole branch and path.
+- **Nothing jumps.** Rows keep the order in which they were made, whatever their state. What has ended goes to one folded line, "3 ended", or is hidden.
+- **What needs the owner shows through.** A folded group has the counts of what is in it, in a shape and a number. "1 needs you" over the list opens the one that has asked longest, and its groups with it.
+- **Finding:** the magnifier, or `/` in the list. Enter opens the first match. Arrows go through the rows and fold them.
+- The sizes of the changes (±3) stand on a checkout only after the Files tab has asked for them: the list never starts git.
+
+A second agent may start in a worktree whose agent has ended, never beside one that works there.
 
 ### States
 

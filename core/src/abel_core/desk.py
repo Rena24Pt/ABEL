@@ -166,19 +166,26 @@ class Desk:
             kinds = {}
         known = {row.name for row in rows}
         try:
-            stamps, working = self.plans.stamps(), self.plans.working()
-            bindings = self.plans.bindings()
+            stamps, tasks = self.plans.stamps(), self.plans.tasks()
+            bindings, plans = self.plans.bindings(), self.plans.lines()
         except DeskError:
-            stamps, working, bindings = {}, {}, {}
+            stamps, tasks, bindings, plans = {}, {}, {}, {}
+        places = {folder: self.trees.place(folder) for folder in {one.folder for one in (*rows, *projects)}}
+
+        def trees(project: Project) -> list[dict[str, Any]]:
+            """The checkouts its terminals are in, its own first: no other folder of the repository is looked for."""
+            own = places[project.folder]
+            found = {one.id: one for one in (own, *(places[row.folder] for row in rows if row.project == project.id))}
+            return [{**asdict(one), "main": one.id == own.id} for one in found.values()]
 
         def told(row: Terminal) -> dict[str, Any]:
-            pane = seen.get(row.name)
+            pane, task = seen.get(row.name), tasks.get(row.name)
             more = {}
             if row.kind == "agent":
                 kind = kinds.get(row.agent)
-                more = {"agent": row.agent, "branch": row.branch, "on": row.branch or ("" if row.ended else self.trees.branch(row.folder)), "since": int(self.states.of(row.name)[1]), "reports": bool(kind and kind.source)}
+                more = {"agent": row.agent, "branch": row.branch, "on": row.branch or ("" if row.ended else places[row.folder].branch), "since": int(self.states.of(row.name)[1]), "reports": bool(kind and kind.source)}
             return {"id": row.name, "kind": row.kind, "title": row.title, "folder": row.folder, "command": row.command, "state": self._state(row, pane),
-                    "program": self._program(row, pane) if pane and row.ended is None else "", "started": row.started, "ended": row.ended, "code": row.code, "objective": working.get(row.name, ""), "plan_id": bindings.get(row.name, 0), **more}  # fmt: skip
+                    "program": self._program(row, pane) if pane and row.ended is None else "", "started": row.started, "ended": row.ended, "code": row.code, "objective": task["key"] if task and task["status"] == "in-progress" else "", "plan_id": bindings.get(row.name, 0), "task": task, "tree": places[row.folder].id, **more}  # fmt: skip
 
         more = {}
         if self.screen is not None:
@@ -188,7 +195,7 @@ class Desk:
         return {
             "type": "desk", "away": panes is None, **more,
             "projects": [{"id": project.id, "name": project.name, "folder": project.folder, "there": os.path.isdir(project.folder),
-                          "plan": self._plan_line(project.id, stamps),
+                          "plan": self._plan_line(project.id, stamps), "plans": plans.get(project.id, []), "trees": trees(project),
                           "terminals": [told(row) for row in rows if row.project == project.id]} for project in projects],
             "found": [{"id": pane.name, "program": pane.program} for pane in seen.values() if pane.name not in known],
         }  # fmt: skip
@@ -327,10 +334,12 @@ class Desk:
                 self.states.silent(row.name)
         self.tmux.start(row.name, row.folder, program or shell, path=path, env=env)
 
-    def terminal_new(self, project: int, title: str = "", command: str = "", folder: str | None = None) -> Terminal:
-        """``folder``: the project's own when none is given."""
+    def terminal_new(self, project: int, title: str = "", command: str = "", folder: str | None = None, beside: str = "") -> Terminal:
+        """``folder``: the project's own when none is given. ``beside``: a terminal of this project, whose folder it gets."""
         with self._lock:
             self._look()  # those that ended make room
+            if beside:
+                folder = self._beside(project, beside).folder
             own = next((one.folder for one in self.store.projects() if one.id == project), None)
             if own is None:
                 raise DeskError("not_found", "There is no such project.")
@@ -366,7 +375,9 @@ class Desk:
             if row.kind == "agent":
                 kind = self._kind(row.agent)
                 self._may_use(self._project(row.project).folder, kind)
-                if not row.branch:
+                if row.branch:
+                    self._free(row)
+                else:
                     self._alone_in(row.folder)
                 path = agents.login_path(self.shell)
                 program = agents.argv(kind, path, resume=row.session)
@@ -387,7 +398,7 @@ class Desk:
             pane = panes.get(name)
             if not sure and self._state(row, pane) not in ("prompt", "ended"):
                 raise DeskError("still_running", f"{self._program(row, pane)} still runs in it.")
-            if not sure and row.branch and os.path.isdir(row.folder):
+            if not sure and row.branch and os.path.isdir(row.folder) and not self._others_in(row):
                 raise DeskError("keeps_folder", f"Its folder and its branch {row.branch} stay, but nothing here will show them any more. “Remove its folder” in its menu takes the folder away as well.")
             self.tmux.kill(name)
             self.store.drop(name)
@@ -441,10 +452,37 @@ class Desk:
             if row.kind == "agent" and row.ended is None and (mine.is_relative_to(row.folder) or Path(row.folder).is_relative_to(mine)):
                 raise DeskError("busy_folder", f"{row.title} works in that folder already. Give this one a branch of its own.")
 
-    def agent_card(self, project: int) -> dict[str, Any]:
-        """What the card for a new agent shows: which there are, and what a branch of its own would and would not have."""
+    def _beside(self, project: int, name: str) -> Terminal:
+        row = self.store.terminal(name)
+        if row.project != project:
+            raise DeskError("bad_message", "That terminal is in another project.")
+        return row
+
+    def _others_in(self, row: Terminal) -> list[Terminal]:
+        """The other terminals in the same checkout."""
+        at = self.trees.place(row.folder).id
+        return [one for one in self.store.terminals() if one.name != row.name and self.trees.place(one.folder).id == at]
+
+    def _free(self, row: Terminal) -> None:
+        """Two agents in one worktree would undo each other's work, as they would in the project's folder."""
+        for one in (row, *self._others_in(row)):
+            if one.kind == "agent" and one.ended is None:
+                raise DeskError("busy_folder", f"{one.title} works in that folder already.")
+
+    def _worktree(self, project: int, beside: str) -> Terminal:
+        """The agent that the folder was made for which this terminal is in: its branch and repository hold for the next one too."""
+        row = self._beside(project, beside)
+        made = next((one for one in (row, *self._others_in(row)) if one.kind == "agent" and one.branch and one.project == project), None)
+        if made is None:
+            raise DeskError("bad_message", "That is not a folder made for an agent.")
+        return made
+
+    def agent_card(self, project: int, beside: str = "") -> dict[str, Any]:
+        """What the card for a new agent shows: which there are, and what a branch of its own would and would not have.
+        ``beside``: a terminal in an agent's worktree, for another agent there; then that folder is the only place."""
         with self._lock:
             self._look()  # those that ended make room
+        made = self._worktree(project, beside) if beside else None
         folder = usable(self._project(project).folder)
         path = agents.login_path(self.shell)
         offered = []
@@ -458,18 +496,23 @@ class Desk:
             offered.append({"key": kind.key, "name": kind.name, "prompt": kind.prompt is not None, "why": why})
         ground = self.trees.ground(folder)
         try:
-            self._alone_in(folder)
+            if made:
+                usable(made.folder)
+                self._free(made)
+            else:
+                self._alone_in(folder)
             taken = ""
         except DeskError as exc:
             taken = str(exc)
         running = sum(row.kind == "agent" and row.ended is None for row in self.store.terminals())
         return {"type": "agent_card", "project": project, "folder": folder, "agents": offered, "own_branch": bool(ground.commit), "repository": ground.repo is not None,
                 "from": ground.branch or ground.commit[:8], "missing": list(ground.missing), "unsaved": ground.unsaved, "submodules": ground.submodules, "taken": taken,
-                "room": max(0, MAX_AGENTS - running), "under": ground.under}  # fmt: skip
+                "room": max(0, MAX_AGENTS - running), "under": ground.under, **({"beside": beside, "branch": made.branch} if made else {})}  # fmt: skip
 
     def agent_start(self, project: int, agent: str, place: str, prompt: str = "", *, title: str = "", start: str = "",
-                    tie: Callable[[Terminal], None] | None = None) -> Terminal:  # fmt: skip
-        """The owner's button on that card. ``place``: "worktree" (a branch and folder of its own) or "folder" (the project's).
+                    tie: Callable[[Terminal], None] | None = None, beside: str = "") -> Terminal:  # fmt: skip
+        """The owner's button on that card. ``place``: "worktree" (a branch and folder of its own), "folder" (the project's) or
+        "beside" (the worktree that the terminal ``beside`` is in, whose last agent has ended).
         ``title``: what it is for, which names the branch only. A hand-off also gives ``start`` (the branch it begins from) and ``tie``, called
         once the row exists and before the program starts."""
         kind = self._kind(agent)
@@ -483,6 +526,11 @@ class Desk:
             self.store.room("agent")
             self._may_use(folder, kind)
             named = self.store.free_title(project, kind.name)
+            if place == "beside":
+                made = self._worktree(project, beside)
+                self._free(made)
+                there = usable(made.folder)
+                return self._begin(project, kind, named, there, program, path, made.branch, self.trees.commit(there), made.repo, tie=tie)
             if place == "folder":
                 self._alone_in(folder)
                 return self._begin(project, kind, named, folder, program, path, since=self.trees.commit(folder), tie=tie)
@@ -645,8 +693,9 @@ class Desk:
             row = self.store.terminal(name)
             if row.kind != "agent" or not row.branch:
                 raise DeskError("bad_message", "That terminal has no folder of its own.")
-            if row.ended is None:
-                raise DeskError("still_running", f"{row.title} still runs in it.")
+            running = next((one for one in (row, *self._others_in(row)) if one.ended is None), None)
+            if running is not None:
+                raise DeskError("still_running", f"{running.title} still runs in it.")
             if not sure:
                 self.trees.check(row.folder)
                 gone = self.trees.ignored(row.folder)

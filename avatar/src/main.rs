@@ -35,6 +35,7 @@ mod icons;
 mod listen;
 mod menu;
 mod meter;
+mod navigator;
 mod orb;
 mod overlay;
 mod page_view;

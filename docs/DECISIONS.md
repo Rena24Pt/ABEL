@@ -1036,3 +1036,18 @@ plan is in a single menu for the plan that is open, because the core only change
 line of the list would have had to switch plans first. Checks are shown as plain points, since no state is kept for
 them and a box would claim there is. A name on the map stands under or over its station, wherever fewer lines run
 through it, and where there is no room the number stays. The core, the protocol and the database are as they were.
+
+## 2026-12-19 · The list of projects, grouped
+
+I let the list group terminals by worktree (the default) or by plan, and kept the flat one. The core says which checkout each terminal
+is in and which objective it was given; the window alone decides how that is drawn, so a fold or a change of grouping cannot touch an agent.
+
+A checkout is known by its top folder. A branch can change under it, and a detached one has none. The core reads git's `HEAD` files itself:
+it looks every two seconds, and a git process for each folder each time was too much. Agents can write those files, so only what reads
+as a branch or a commit is taken from them. Because no git runs for the list, the number of changed files stands there only after Files has asked.
+I left out worktrees that have no terminal: finding them would mean listing every repository's.
+
+A new agent may go into a worktree whose agent has ended, which had no way before. Two at once stay refused, as in the project's folder.
+A worktree can now hold several terminals, so it is removed only when none of them runs.
+
+The database is as it was. The protocol is 28, so the core and the window have to be updated together.

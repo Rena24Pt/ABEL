@@ -47,6 +47,13 @@ pub fn listed(project: &Project) -> Vec<&Terminal> {
     found
 }
 
+/// The terminal under which the page shows what changed where this one is.
+pub fn page_of(project: &Project, id: &str) -> Option<String> {
+    let found = listed(project);
+    let folder = &project.terminals.iter().find(|one| one.id == id)?.folder;
+    found.iter().find(|one| one.id == id).or_else(|| found.iter().rev().find(|one| one.folder == *folder)).map(|one| one.id.clone())
+}
+
 /// The project whose agents are listed: the one of the terminal that is shown, if it has any, else the first that has.
 pub fn project<'a>(desk: &'a Desk, shown: Option<&str>) -> Option<&'a Project> {
     let has = |project: &&Project| !listed(project).is_empty();
@@ -143,6 +150,8 @@ pub struct Files {
     pub root: gtk::ScrolledWindow,
     inside: gtk::Box,
     chosen: RefCell<Option<String>>,
+    /// Asked for from the list, until the page is left: it may be of another project than the terminal that is shown.
+    pinned: RefCell<Option<String>>,
     told: RefCell<Told>,
     agents: RefCell<Vec<(String, String, bool)>>,
     /// The file that is open: its commit (as in Act::Diff), its path, its lines.
@@ -162,11 +171,24 @@ impl Files {
         root.set_vexpand(true);
         root.set_visible(false);
         root.set_child(Some(&inside));
-        Rc::new_cyclic(|me| Files { root, inside, chosen: RefCell::default(), told: RefCell::new(Told::Nothing), agents: RefCell::default(), open: RefCell::default(), folded: RefCell::default(), act: Box::new(act), me: me.clone() })
+        Rc::new_cyclic(|me| Files { root, inside, chosen: RefCell::default(), pinned: RefCell::default(), told: RefCell::new(Told::Nothing), agents: RefCell::default(), open: RefCell::default(), folded: RefCell::default(), act: Box::new(act), me: me.clone() })
+    }
+
+    /// The page is to open on this one.
+    pub fn pin(&self, id: &str) {
+        self.pinned.replace(Some(id.to_string()));
+        self.chosen.take();
+    }
+
+    /// The page was left.
+    pub fn unpin(&self) {
+        self.pinned.take();
     }
 
     /// The page is on the screen: these are the agents, and what is asked about is looked at.
     pub fn show(&self, desk: &Desk, shown: Option<&str>) {
+        let pinned = self.pinned.borrow().clone().filter(|id| desk.terminal(id).is_some());
+        let shown = pinned.as_deref().or(shown);
         let found: Vec<&Terminal> = project(desk, shown).map(listed).unwrap_or_default();
         let agents: Vec<(String, String, bool)> = found.iter().map(|one| (one.id.clone(), one.title.clone(), one.agent.is_empty())).collect();
         let was = self.chosen.borrow().clone();
@@ -187,7 +209,7 @@ impl Files {
 
     /// The page comes up: what was read before may be old. `prefer`: the terminal it was left from.
     pub fn opened(&self, prefer: Option<String>) {
-        let known = prefer.filter(|id| self.agents.borrow().iter().any(|(one, ..)| one == id)).or_else(|| self.chosen.borrow().clone());
+        let known = self.pinned.borrow().clone().or(prefer).filter(|id| self.agents.borrow().iter().any(|(one, ..)| one == id)).or_else(|| self.chosen.borrow().clone());
         if let Some(id) = known {
             self.look(&id);
         }

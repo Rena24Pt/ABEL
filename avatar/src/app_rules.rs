@@ -45,8 +45,11 @@ pub fn key(app: App) -> Key {
     }
 }
 
-/// The list's width, and the conversation's beside the rest.
-pub const LIST: i32 = 264;
+/// The list's width until it is dragged, and what it can be dragged to.
+pub const LIST: i32 = 288;
+pub const LIST_LEAST: i32 = 240;
+pub const LIST_MOST: i32 = 460;
+/// The conversation's beside the rest.
 pub const CHAT: i32 = 340;
 /// Under this only one thing is shown at a time; up to `ROOMY` the conversation is folded until asked for.
 pub const NARROW: i32 = 760;
@@ -78,16 +81,21 @@ pub struct Layout {
     pub split: bool,
 }
 
-/// What is shown at this width; `pane` is what a terminal of 80 columns needs.
-pub fn layout(width: i32, pane: i32, wish: Wish) -> Layout {
+/// The list as wide as it was dragged, as far as a window this wide has the room for it.
+pub fn list_width(wanted: i32, width: i32) -> i32 {
+    wanted.clamp(LIST_LEAST, LIST_MOST).min((width - 480).max(LIST_LEAST))
+}
+
+/// What is shown at this width; `pane` is what a terminal of 80 columns needs, `list` how wide the list is.
+pub fn layout(width: i32, pane: i32, list: i32, wish: Wish) -> Layout {
     if width < NARROW {
         // One thing at a time. A question does not take the place of a terminal that is typed in: the bar says it.
-        let list = wish.list;
-        let chat = !list && !wish.teach && wish.chat == Some(true);
-        return Layout { list, middle: !list && !chat, chat, chooser: true, split: false };
+        let shown = wish.list;
+        let chat = !shown && !wish.teach && wish.chat == Some(true);
+        return Layout { list: shown, middle: !shown && !chat, chat, chooser: true, split: false };
     }
-    let split = wish.split && !wish.teach && width - LIST >= 2 * pane;
-    let room = !split || (width >= WIDE && width - LIST - CHAT >= 2 * pane);
+    let split = wish.split && !wish.teach && width - list >= 2 * pane;
+    let room = !split || (width >= WIDE && width - list - CHAT >= 2 * pane);
     let chat = wish.asking || (!wish.teach && room && wish.chat.unwrap_or(width >= ROOMY));
     Layout { list: true, middle: true, chat, chooser: false, split }
 }
@@ -171,7 +179,7 @@ mod tests {
     }
 
     fn shown(width: i32, wish: Wish) -> String {
-        let it = layout(width, PANE, wish);
+        let it = layout(width, PANE, LIST, wish);
         [(it.list, "list"), (it.middle, "middle"), (it.chat, "chat"), (it.chooser, "chooser"), (it.split, "split")].iter().filter(|part| part.0).map(|part| part.1).collect::<Vec<_>>().join(" ")
     }
 
@@ -196,6 +204,13 @@ mod tests {
         for (width, wanted) in [(759, "middle chooser"), (1181, "list middle chat"), (1499, "list middle chat"), (LIST + 2 * PANE, "list middle split"), (1900, "list middle split"), (LIST + CHAT + 2 * PANE, "list middle chat split")] {
             assert_eq!(shown(width, split), wanted, "{width}");
         }
+    }
+
+    #[test]
+    fn the_list_is_as_wide_as_it_was_dragged_where_there_is_room() {
+        assert_eq!([(288, 1440), (900, 1440), (10, 1440), (460, 900), (460, 760), (460, 0)].map(|(wanted, width)| list_width(wanted, width)), [288, 460, 240, 420, 280, 240]);
+        let split = Wish { split: true, ..Wish::default() };
+        assert!(layout(300 + 2 * PANE, PANE, 300, split).split && !layout(300 + 2 * PANE, PANE, 301, split).split);
     }
 
     #[test]

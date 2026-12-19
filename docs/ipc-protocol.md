@@ -1,6 +1,6 @@
 # IPC protocol: avatar ↔ core
 
-Version 27. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
+Version 28. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
 user typed or clicked. They talk over a Unix socket.
 
 - **Socket:** `$XDG_RUNTIME_DIR/abel/abel.sock`, in a folder of its own (mode 700, hidden from the coding agents ABEL starts), created by the core with mode 600. Start the core with
@@ -536,7 +536,7 @@ an `error` (`code`, `message`, and the `terminal` or `project` it is about).
 | `desk_watch` | `on` | while on, the desk is looked at every two seconds and sent when it changed |
 | `project_new` | `folder`, `name` (may be empty: the folder's own) | |
 | `project_forget` | `project` | off the list, once its terminals have ended; no file is touched |
-| `terminal_new` | `project`, `kind` (`shell`), `title`, `command` (the last two may be empty) | the answer has `new`, its id |
+| `terminal_new` | `project`, `kind` (`shell`), `title`, `command` (the last two may be empty), `beside` (optional, since version 28: a terminal of that project) | in the project's folder, or in that terminal's. The answer has `new`, its id |
 | `terminal_again` | `terminal` | one that has ended starts as it was |
 | `terminal_rename` | `terminal`, `title` | |
 | `terminal_move` | `terminal`, `project` | to another project's list; it stays in the folder it runs in |
@@ -555,6 +555,22 @@ an `error` (`code`, `message`, and the `terminal` or `project` it is about).
 
 `state` is `prompt` (the shell itself is in front), `running` or `ended`. `away`: tmux did not answer, so the states are as they were last seen.
 `there`: whether the project's folder still exists. `found`: terminals that run but are not on the list; they are only shown.
+
+**Where they are (since version 28).** Each project also carries `trees` and `plans`, and each terminal `tree` and `task`:
+
+```json
+{"trees": [{"id": "/srv/lab", "branch": "main", "commit": "", "git": true, "linked": false, "there": true, "main": true},
+           {"id": "/state/worktrees/lab-o2", "branch": "abel/o2-names", "commit": "", "git": true, "linked": true, "there": true, "main": false}],
+ "plans": [{"id": 4, "name": "Capture", "state": "active", "done": 1, "of": 3, "running": 1}],
+ "terminals": [{"id": "t8", "tree": "/state/worktrees/lab-o2", "task": {"key": "O2", "title": "Find names", "status": "in-progress"}}]}
+```
+
+`trees`: the project's own checkout first (`main`), then each one a terminal of it is in. A worktree with no terminal is not looked
+for. `id` is the checkout's top folder and stays when the branch changes. `commit`: the first characters, only when no branch is checked
+out. `git`: false for a folder in no repository. `linked`: a git worktree. `there`: false when the folder is gone; a terminal in it keeps its `tree`.
+They are read from git's own small files at each look, and no git is started (except where a repository keeps its refs in a table).
+`plans`: every plan of the project, archived ones too, counted as in `oplan`. `task`: the objective the terminal was given last,
+also once that is done; null for none. With `plan_id` it is the whole address: two plans may each have an O1.
 
 **The agents' screen (since version 24).** Agents draw their windows on a screen of their own that no monitor shows (a
 sway with no output of its own). When the core has one, `desk` carries `workspace`:
@@ -593,9 +609,9 @@ is. It works where `here` is true; else `bad_folder`. Only the compositor's list
 
 | Message | Fields | Does |
 |---|---|---|
-| `agent_card` | `project` | what can be started there: answered with `agent_card` |
-| `agent_start` | `project`, `agent`, `place` (`worktree` or `folder`), `prompt` (may be empty), `title` (optional: what it is for) | starts one, on a branch named after `title`, else after the agent; the answer is `desk` with `new`, its id |
-| `worktree_remove` | `terminal`, `sure` (false) | removes the folder of an agent that has ended, and its row; the branch stays. Never forced: `unsaved` when there is work in it. Without `sure`: `not_sure`, whose message says what stays and which ignored files go |
+| `agent_card` | `project`, `beside` (optional, since version 28: a terminal in an agent's worktree) | what can be started there, or in that worktree: answered with `agent_card` |
+| `agent_start` | `project`, `agent`, `place` (`worktree`, `folder` or, since version 28, `beside`), `prompt` (may be empty), `title` (optional: what it is for), `beside` (a terminal, for that place) | starts one, on a branch named after `title`, else after the agent. `beside`: in the worktree that terminal is in, on its branch, made for an agent that has ended; `busy_folder` while one works there. The answer is `desk` with `new`, its id |
+| `worktree_remove` | `terminal`, `sure` (false) | removes the folder of an agent that has ended, and its row; the branch stays. Never forced: `unsaved` when there is work in it, and `still_running` while any terminal runs in that worktree. Without `sure`: `not_sure`, whose message says what stays and which ignored files go |
 | `desk_files` | `terminal` | answered with `desk_files`: for an agent, what differs from the commit it began at; for a shell, what is not committed in its folder (`branch` is then "") |
 | `desk_diff` | `terminal`, `path`, `commit` (optional) | (since version 23) one file of that list, its lines as they changed: answered with `desk_diff`. `commit`: one of `commits`' (its own change), "" (what is not committed yet), or left out (all since it began). `unknown` for a path the list does not hold, `private` for a file the denylist names (never shown), `not_text` |
 | `terminal_image` | `terminal`, `index`, `last`, `data` | one part of a picture pasted into an agent, encoded and checked as under "Images"; part 0 drops one that never ended. Answered with its last part: the picture is a file in `pasted` in that agent's home, and its path stands in the agent's line, without Enter. `bad_message` for a shell, `not_ready` when the agent takes no paste just now |
@@ -613,7 +629,7 @@ is. It works where `here` is true; else `bad_folder`. Only the compositor's list
 {"type": "compose_sent", "terminal": "t7", "sent": true, "why": ""}
 ```
 
-`agents[].why` says why one cannot be started. `taken`: why the real folder cannot be used now. `missing`: instruction files git ignores, which a worktree will not
+With `beside`, `agent_card` also has `beside` and `branch` (that worktree's), and `taken` is about that worktree. `agents[].why` says why one cannot be started. `taken`: why the real folder cannot be used now. `missing`: instruction files git ignores, which a worktree will not
 have (`AGENTS.md` and `CLAUDE.md` are copied into it, and are named only when they are links). `unsaved`: changes that are not committed, which it will not have either (-1: git was too slow to count them). `submodules`: how many the
 commit it starts from has; their folders are empty in a worktree until they are updated there. `files` holds at most 300, `count` is the true number; `added` and `removed` are null for what is not text; a new file has its lines in `added` (since version 23). `commits` (since version 23): the same, one commit at a time,
 each `{"commit", "subject", "files", "count"}`, newest first, at most 30; what is not committed yet comes first with `commit` "", only when there is some. `desk_diff`'s
@@ -625,7 +641,7 @@ hooks tell anything). Its `state` is `starting`, `working`, `waiting`, `done`, `
 
 `compose_send` is refused with `not_ready` unless the state is `done`, and with `half_typed` when the owner typed in the terminal since the agent's last turn (or may have: the core was restarted), until it is sent with `sure` true.
 `sent` false: the text is in the line, Enter was not pressed, and `why` says what came between. A text has at most 8,000 characters, and does not begin
-with `!`, `/`, `#` or `-`. `terminal_close` of an ended agent with a branch of its own answers `keeps_folder` until it is sent with `sure` true.
+with `!`, `/`, `#` or `-`. `terminal_close` of an ended agent with a branch of its own answers `keeps_folder` until it is sent with `sure` true, unless another terminal of the list is in that worktree.
 More codes: `no_agent`, `bad_agents`, `denied`, `busy_folder`, `no_commit`, `unsaved`, `git`.
 
 A `notice` about one of these terminals carries `terminal`, so that the window can show it.

@@ -30,13 +30,15 @@ pub const FIRST: usize = 12_000;
 
 /// What is chosen when the card opens: the first agent that can be started, and a branch of its own where there can be one.
 pub fn first(card: &Card) -> (usize, bool) {
-    (card.agents.iter().position(|agent| agent.why.is_empty()).unwrap_or(0), card.own_branch)
+    (card.agents.iter().position(|agent| agent.why.is_empty()).unwrap_or(0), card.own_branch && card.beside.is_empty())
 }
 
 /// What the owner should know about this place.
 pub fn notes(card: &Card, own_branch: bool) -> Vec<String> {
     let mut notes = Vec::new();
-    if own_branch {
+    if !card.beside.is_empty() {
+        notes.push(format!("It goes on in that folder, on {}, with all that the one before it left there.", card.branch));
+    } else if own_branch {
         notes.push(format!("It starts from the last commit of {}, in a folder beside your project.", card.from));
         match card.unsaved {
             0 => {}
@@ -225,7 +227,13 @@ impl AgentCard {
         let inside = gtk::Box::new(gtk::Orientation::Vertical, 10);
         inside.append(&group(&agents));
         inside.append(&sheet::label("Where", "abel-sheet-name"));
-        inside.append(&group(&places));
+        if card.beside.is_empty() {
+            inside.append(&group(&places));
+        } else {
+            let only = [choice(&card.branch, "The worktree you chose", true)];
+            choose(&only, 0);
+            inside.append(&only[0]);
+        }
         inside.append(&naming);
         inside.append(&notes);
         inside.append(&writing_place);
@@ -335,7 +343,16 @@ mod tests {
     pub(super) fn card() -> Card {
         let offered = |key: &str, prompt, why: &str| Offered { key: key.into(), name: key.to_uppercase(), prompt, why: why.into() };
         Card { project: 1, agents: vec![offered("gone", true, "not installed"), offered("codex", true, ""), offered("mute", false, "")], own_branch: true, repository: true,
-               from: "main".into(), missing: vec!["AGENTS.md".into()], unsaved: 3, submodules: 0, taken: String::new(), room: 3, under: "abel/".into() }
+               from: "main".into(), missing: vec!["AGENTS.md".into()], unsaved: 3, submodules: 0, taken: String::new(), room: 3, under: "abel/".into(), ..Default::default() }
+    }
+
+    #[test]
+    fn in_a_worktree_there_is_one_place() {
+        let mut card = Card { beside: "t7".into(), branch: "abel/names".into(), ..card() };
+        assert_eq!(first(&card), (1, false));
+        assert!(notes(&card, false)[0].contains("on abel/names"));
+        card.taken = "Codex 1 works in that folder already.".into();
+        assert_eq!(why_not(&card, 1, false, ""), card.taken);
     }
 
     /// The same cases as test_worktrees.py: the card must not promise a name that the core does not make.

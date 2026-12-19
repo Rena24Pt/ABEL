@@ -1,10 +1,8 @@
-//! The owner's projects and their terminals as the window knows them: what the core says, the rows the
-//! list shows, what a click asks for. No window code in it, so all of it is unit tested. The messages
+//! The owner's projects and their terminals as the window knows them: what the core says, what a click asks
+//! for (the list's rows are in navigator.rs). No window code in it, so all of it is unit tested. The messages
 //! are in docs/ipc-protocol.md, "The desk".
 
-use std::collections::HashSet;
-
-use crate::plan::Scope;
+use crate::plan::{Mark, Scope, Summary};
 use crate::protocol::{IMAGE_PART_BYTES, MAX_IMAGE_BYTES};
 use serde::Deserialize;
 
@@ -36,10 +34,10 @@ impl State {
             State::Running => "running",
             State::Ended => "ended",
             State::Starting => "starting",
-            State::Working => "working",
-            State::Waiting => "needs you",
+            State::Working => Mark::Working.word(), // the plan's own words, wherever it says the same
+            State::Waiting => Mark::Needs.word(),
             State::Done => "your turn",
-            State::Failed => "failed",
+            State::Failed => Mark::Failed.word(),
             State::Unknown => "not known",
         }
     }
@@ -82,6 +80,34 @@ pub struct Terminal {
     /// The objective of the plan it is on.
     pub objective: String,
     pub plan_id: i64,
+    /// The objective it is on, else the last one it was on.
+    pub task: Option<Task>,
+    /// Which of its project's `trees` its folder is in.
+    pub tree: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct Task {
+    pub key: String,
+    pub title: String,
+    pub status: String,
+}
+
+/// A checkout that a project's terminals are in: the project's own folder, or a worktree beside it.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct Tree {
+    /// Its folder. The branch in it may change.
+    pub id: String,
+    pub branch: String,
+    /// The commit's first characters, where no branch is checked out.
+    pub commit: String,
+    pub git: bool,
+    pub linked: bool,
+    pub there: bool,
+    /// The project's own folder is in it.
+    pub main: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
@@ -94,6 +120,9 @@ pub struct Project {
     pub terminals: Vec<Terminal>,
     /// None: it has no plan.
     pub plan: Option<PlanLine>,
+    /// Its plans in the order they were made.
+    pub plans: Vec<Summary>,
+    pub trees: Vec<Tree>,
 }
 
 /// What the list knows of a project's plan: when it changed, and how far it is.
@@ -236,6 +265,9 @@ pub struct Card {
     pub room: i64,
     /// What a new branch's name begins with.
     pub under: String,
+    /// A terminal in an agent's worktree: the new agent goes on there, on `branch`.
+    pub beside: String,
+    pub branch: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
@@ -287,7 +319,8 @@ pub enum Ask {
     Watch(bool),
     ProjectNew(String),
     ProjectForget(i64),
-    New { project: i64, title: String, command: String },
+    /// `beside`: a terminal whose folder it gets; empty: the project's.
+    New { project: i64, title: String, command: String, beside: String },
     Again(String),
     Rename(String, String),
     Move(String, i64),
@@ -297,10 +330,10 @@ pub enum Ask {
     Folder(String),
     Outside(String),
     Close { terminal: String, sure: bool },
-    /// What can be started in this project?
-    AgentCard(i64),
+    /// What can be started in this project? With a terminal: in the worktree that one is in.
+    AgentCard(i64, String),
     /// `title`: what it is for, which names its branch.
-    AgentStart { project: i64, agent: String, own_branch: bool, prompt: String, title: String },
+    AgentStart { project: i64, agent: String, own_branch: bool, prompt: String, title: String, beside: String },
     WorktreeRemove { terminal: String, sure: bool },
     Files(String),
     /// One file of what Files listed: the terminal, the path, and its commit (None: all; "": not committed yet).
@@ -348,7 +381,7 @@ pub fn line(ask: &Ask) -> String {
         Ask::Watch(on) => json!({ "type": "desk_watch", "on": on }),
         Ask::ProjectNew(folder) => json!({ "type": "project_new", "folder": folder, "name": "" }),
         Ask::ProjectForget(project) => json!({ "type": "project_forget", "project": project }),
-        Ask::New { project, title, command } => json!({ "type": "terminal_new", "project": project, "kind": "shell", "title": title, "command": command }),
+        Ask::New { project, title, command, beside } => json!({ "type": "terminal_new", "project": project, "kind": "shell", "title": title, "command": command, "beside": beside }),
         Ask::Again(terminal) => json!({ "type": "terminal_again", "terminal": terminal }),
         Ask::Rename(terminal, title) => json!({ "type": "terminal_rename", "terminal": terminal, "title": title }),
         Ask::Move(terminal, project) => json!({ "type": "terminal_move", "terminal": terminal, "project": project }),
@@ -356,8 +389,9 @@ pub fn line(ask: &Ask) -> String {
         Ask::Folder(terminal) => json!({ "type": "terminal_folder", "terminal": terminal }),
         Ask::Outside(terminal) => json!({ "type": "terminal_outside", "terminal": terminal }),
         Ask::Close { terminal, sure } => json!({ "type": "terminal_close", "terminal": terminal, "sure": sure }),
-        Ask::AgentCard(project) => json!({ "type": "agent_card", "project": project }),
-        Ask::AgentStart { project, agent, own_branch, prompt, title } => json!({ "type": "agent_start", "project": project, "agent": agent, "place": if *own_branch { "worktree" } else { "folder" }, "prompt": prompt, "title": title }),
+        Ask::AgentCard(project, beside) => json!({ "type": "agent_card", "project": project, "beside": beside }),
+        Ask::AgentStart { project, agent, own_branch, prompt, title, beside } => json!({ "type": "agent_start", "project": project, "agent": agent, "prompt": prompt, "title": title, "beside": beside,
+             "place": match (own_branch, beside.is_empty()) { (true, _) => "worktree", (_, true) => "folder", _ => "beside" } }),
         Ask::WorktreeRemove { terminal, sure } => json!({ "type": "worktree_remove", "terminal": terminal, "sure": sure }),
         Ask::Files(terminal) => json!({ "type": "desk_files", "terminal": terminal }),
         Ask::Diff(terminal, path, None) => json!({ "type": "desk_diff", "terminal": terminal, "path": path }),
@@ -388,26 +422,18 @@ pub fn line(ask: &Ask) -> String {
     .to_string()
 }
 
-/// One line of the list.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Row {
-    /// `says` stands at its right: how many run while it is folded, or that its folder is gone.
-    /// `done`: nothing of it runs, so it may be taken off the list. `needs`: how many agents ask the owner something.
-    Project { id: i64, name: String, folder: String, folded: bool, there: bool, says: String, done: bool, needs: usize },
-    Shell { id: String, title: String, says: String, state: State, agent: bool, branch: String, on: String },
-    OtherHead { folded: bool, count: usize },
-    Other { id: String, name: String, says: String, here: bool },
-}
-
-/// The folded mark of the group "In other windows", beside the projects' own numbers.
-pub const OTHERS: i64 = -1;
-
 impl Terminal {
+    /// Its agent is done with an objective, and the owner has not looked yet.
+    pub fn to_check(&self) -> bool {
+        self.state == State::Done && !self.objective.is_empty()
+    }
+
     /// What it does right now, in a word or two.
     pub fn says(&self) -> String {
         match (self.state, self.code) {
             (State::Running, _) if self.agent.is_empty() && !self.program.trim().is_empty() => self.program.trim().to_string(),
             (State::Ended, Some(code)) if code != 0 => format!("ended, code {code}"),
+            _ if self.to_check() => Mark::Check.word().to_string(),
             (state, _) => state.word().to_string(),
         }
     }
@@ -428,43 +454,6 @@ impl Desk {
     pub fn project_of(&self, terminal: &str) -> Option<&Project> {
         self.projects.iter().find(|project| project.terminals.iter().any(|one| one.id == terminal))
     }
-}
-
-pub fn rows(desk: &Desk, others: &[Other], folded: &HashSet<i64>) -> Vec<Row> {
-    let mut rows = Vec::new();
-    for project in &desk.projects {
-        let closed = folded.contains(&project.id);
-        let running = project.terminals.iter().filter(|terminal| terminal.state != State::Ended).count();
-        let says = match () {
-            () if !project.there => "folder gone".to_string(),
-            () if closed && running > 0 => running.to_string(),
-            () => String::new(),
-        };
-        let needs = project.terminals.iter().filter(|terminal| terminal.state == State::Waiting).count();
-        // Objectives whose agent is done: the owner's check waits. Counted, never in amber.
-        let checks = project.terminals.iter().filter(|terminal| !terminal.objective.is_empty() && terminal.state == State::Done).count();
-        let says = match (says.is_empty(), checks) {
-            (_, 0) => says,
-            (true, _) => format!("{checks} to check"),
-            (false, _) => format!("{says} · {checks} to check"),
-        };
-        rows.push(Row::Project { id: project.id, name: project.name.clone(), folder: project.folder.clone(), folded: closed, there: project.there, says, done: running == 0, needs });
-        if !closed {
-            rows.extend(project.terminals.iter().map(|terminal| Row::Shell { id: terminal.id.clone(), title: terminal.title.clone(),
-                says: if terminal.objective.is_empty() { terminal.says() } else { format!("{}{} · {}", if terminal.plan_id > 0 { format!("P{} · ", terminal.plan_id) } else { String::new() }, terminal.objective, terminal.says()) }, state: terminal.state, agent: !terminal.agent.is_empty(), branch: terminal.branch.clone(), on: terminal.on.clone() }));
-        }
-    }
-    if !others.is_empty() {
-        let closed = folded.contains(&OTHERS);
-        rows.push(Row::OtherHead { folded: closed, count: others.len() });
-        if !closed {
-            rows.extend(others.iter().map(|other| {
-                let place = if other.workspace.is_empty() { String::new() } else { format!(" · workspace {}", other.workspace) };
-                Row::Other { id: other.id.clone(), name: other.name.clone(), says: format!("{}{place}", other.program), here: other.here }
-            }));
-        }
-    }
-    rows
 }
 
 /// At most this many characters are sent to an agent at once (compose.py decides; this only says it earlier).
@@ -515,6 +504,8 @@ pub fn close_question(program: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use super::*;
 
     fn terminal(id: &str, state: State) -> Terminal {
@@ -523,7 +514,7 @@ mod tests {
 
     fn desk() -> Desk {
         Desk { away: false, new: None, workspace: Default::default(), projects: vec![
-            Project { id: 1, name: "lab".into(), folder: "/srv/lab".into(), there: true, terminals: vec![terminal("t1", State::Prompt), terminal("t2", State::Running), terminal("t3", State::Ended)], plan: None },
+            Project { id: 1, name: "lab".into(), folder: "/srv/lab".into(), there: true, terminals: vec![terminal("t1", State::Prompt), terminal("t2", State::Running), terminal("t3", State::Ended)], ..Default::default() },
             Project { id: 2, name: "gone".into(), there: false, ..Default::default() },
             Project { id: 3, name: "web".into(), there: true, terminals: vec![terminal("t9", State::Ended)], ..Default::default() }] }
     }
@@ -594,7 +585,7 @@ mod tests {
         for (ask, wanted) in [
             (Ask::Watch(true), r#"{"type":"desk_watch","on":true}"#),
             (Ask::ProjectNew("/srv/a \"b\"".into()), r#"{"type":"project_new","folder":"/srv/a \"b\"","name":""}"#), (Ask::ProjectForget(2), r#"{"type":"project_forget","project":2}"#),
-            (Ask::New { project: 1, title: "box".into(), command: "ssh pve".into() }, r#"{"type":"terminal_new","project":1,"kind":"shell","title":"box","command":"ssh pve"}"#),
+            (Ask::New { project: 1, title: "box".into(), command: "ssh pve".into(), beside: String::new() }, r#"{"type":"terminal_new","project":1,"kind":"shell","title":"box","command":"ssh pve","beside":""}"#),
             (Ask::Again(t()), r#"{"type":"terminal_again","terminal":"t7"}"#), (Ask::Rename(t(), "x".into()), r#"{"type":"terminal_rename","terminal":"t7","title":"x"}"#),
             (Ask::Outside(t()), r#"{"type":"terminal_outside","terminal":"t7"}"#), (Ask::Close { terminal: t(), sure: true }, r#"{"type":"terminal_close","terminal":"t7","sure":true}"#),
             (Ask::Move(t(), 2), r#"{"type":"terminal_move","terminal":"t7","project":2}"#), (Ask::Like(t()), r#"{"type":"terminal_like","terminal":"t7"}"#),
@@ -604,8 +595,9 @@ mod tests {
             (Ask::Send { terminal: t(), text: "a".into(), sure: false, helped: true }, r#"{"type":"compose_send","terminal":"t7","text":"a","sure":false,"helped":true}"#),
             (Ask::Improve { terminal: t(), number: 4, text: "a".into() }, r#"{"type":"compose_improve","terminal":"t7","n":4,"text":"a"}"#),
             (Ask::Image { terminal: t(), index: 1, last: true, data: "aGk=".into() }, r#"{"type":"terminal_image","terminal":"t7","index":1,"last":true,"data":"aGk="}"#),
-            (Ask::AgentCard(2), r#"{"type":"agent_card","project":2}"#), (Ask::WorktreeRemove { terminal: t(), sure: false }, r#"{"type":"worktree_remove","terminal":"t7","sure":false}"#),
-            (Ask::AgentStart { project: 2, agent: "codex".into(), own_branch: true, prompt: "a\nb".into(), title: "dark mode".into() }, r#"{"type":"agent_start","project":2,"agent":"codex","place":"worktree","prompt":"a\nb","title":"dark mode"}"#),
+            (Ask::AgentCard(2, t()), r#"{"type":"agent_card","project":2,"beside":"t7"}"#), (Ask::WorktreeRemove { terminal: t(), sure: false }, r#"{"type":"worktree_remove","terminal":"t7","sure":false}"#),
+            (Ask::AgentStart { project: 2, agent: "codex".into(), own_branch: true, prompt: "a\nb".into(), title: "dark mode".into(), beside: String::new() }, r#"{"type":"agent_start","project":2,"agent":"codex","place":"worktree","prompt":"a\nb","title":"dark mode","beside":""}"#),
+            (Ask::AgentStart { project: 2, agent: "codex".into(), own_branch: false, prompt: String::new(), title: String::new(), beside: t() }, r#"{"type":"agent_start","project":2,"agent":"codex","place":"beside","prompt":"","title":"","beside":"t7"}"#),
             (Ask::WindowsGet, r#"{"type":"windows_get"}"#), (Ask::WindowGo("0x1".into()), r#"{"type":"window_go","window":"0x1"}"#),
             (Ask::WindowHere("0x1".into()), r#"{"type":"window_here","window":"0x1"}"#), (Ask::WorkspaceClose(9, "abcd".into()), r#"{"type":"workspace_close","window":9,"capture":"abcd"}"#),
             (Ask::PlanGet(1), r#"{"type":"plan_get","project":1}"#), (Ask::PlanClear { scope: Scope { project: 1, plan_id: 9, revision: 4, stamp: 6 } }, r#"{"type":"plan_clear","confirm":true,"project":1,"plan_id":9,"revision":4,"stamp":6}"#),
@@ -624,21 +616,6 @@ mod tests {
             assert_eq!(same(&line(&ask)), same(wanted));
             assert!(!line(&ask).contains('\n'));
         }
-    }
-
-    #[test]
-    fn rows_are_folded_and_counted() {
-        let others = [Other { id: "0x1".into(), name: "notes".into(), program: "vim".into(), workspace: "3".into(), here: true }];
-        let open = rows(&desk(), &others, &HashSet::new());
-        assert_eq!(open.len(), 9);
-        assert!(matches!(&open[1], Row::Shell { says, .. } if says == "at the prompt") && matches!(&open[2], Row::Shell { says, .. } if says == "htop"));
-        assert!(matches!(&open[8], Row::Other { says, here: true, .. } if says == "vim · workspace 3"));
-        let folded = rows(&desk(), &others, &HashSet::from([1, 3, OTHERS]));
-        assert_eq!(folded.len(), 4);
-        assert!(matches!(&folded[0], Row::Project { says, folded: true, .. } if says == "2")); // what runs, also while folded
-        assert!(matches!(&folded[2], Row::Project { says, .. } if says.is_empty())); // nothing runs there
-        assert!(matches!(&folded[3], Row::OtherHead { folded: true, count: 1 }));
-        assert_eq!(rows(&Desk::default(), &[], &HashSet::new()), []);
     }
 
     #[test]
@@ -666,26 +643,22 @@ mod tests {
     }
 
     #[test]
-    fn a_folded_project_counts_its_questions() {
-        let desk = Desk { projects: vec![Project { id: 1, there: true, terminals: vec![asking("t1", 1), asking("t2", 2), terminal("t3", State::Done)], ..Default::default() }], ..Default::default() };
-        for folded in [HashSet::new(), HashSet::from([1])] {
-            assert!(matches!(&rows(&desk, &[], &folded)[0], Row::Project { needs: 2, done: false, .. }));
-        }
+    fn an_agent_is_said_in_the_plans_words() {
+        let on = |state, objective: &str| Terminal { objective: objective.into(), agent: "codex".into(), ..terminal("t1", state) }.says();
+        assert_eq!((on(State::Done, "O3"), on(State::Done, "")), ("ready for your check".to_string(), "your turn".to_string()));
+        assert_eq!((on(State::Working, "O3"), on(State::Waiting, ""), on(State::Failed, "")), ("at work".to_string(), "needs you".to_string(), "stopped with an error".to_string()));
     }
 
     #[test]
-    fn a_terminal_names_its_objective_and_a_project_counts_its_checks() {
-        let on = |id: &str, state, objective: &str| Terminal { objective: objective.into(), agent: "codex".into(), ..terminal(id, state) };
-        let desk = Desk { projects: vec![Project { id: 1, there: true, terminals: vec![on("t1", State::Done, "O3"), on("t2", State::Done, ""), on("t3", State::Working, "O4")], ..Default::default() }], ..Default::default() };
-        let all = rows(&desk, &[], &HashSet::new());
-        assert!(matches!(&all[0], Row::Project { says, needs: 0, .. } if says == "1 to check"));
-        assert!(matches!(&all[1], Row::Shell { says, .. } if says == "O3 · your turn") && matches!(&all[3], Row::Shell { says, .. } if says == "O4 · working"));
-        assert!(matches!(&rows(&desk, &[], &HashSet::from([1]))[0], Row::Project { says, .. } if says == "3 · 1 to check"));
-    }
-
-    #[test]
-    fn a_folder_that_is_gone_is_said() {
-        assert!(matches!(&rows(&desk(), &[], &HashSet::new())[4], Row::Project { says, there: false, done: true, .. } if says == "folder gone"));
+    fn the_folders_and_plans_of_a_project_are_read() {
+        let found = parse(r#"{"type":"desk","projects":[{"id":1,"trees":[{"id":"/srv/lab","branch":"","commit":"0a1b2c3d","git":true,"linked":false,"there":true,"main":true}],
+            "plans":[{"id":4,"name":"Main","state":"active","done":1,"of":3,"running":2}],"terminals":[{"id":"t7","tree":"/srv/lab","task":{"key":"O1","title":"Read","status":"done"}},{"id":"t8","task":null}]}]}"#);
+        let Some(Message::Desk(desk)) = found else { panic!("{found:?}") };
+        let project = &desk.projects[0];
+        assert!(project.trees[0].main && project.trees[0].commit == "0a1b2c3d" && project.plans[0].running == 2);
+        assert_eq!((project.terminals[0].task.as_ref().map(|task| task.title.as_str()), &project.terminals[1].task), (Some("Read"), &None));
+        let card = parse(r#"{"type":"agent_card","project":1,"agents":[],"beside":"t7","branch":"abel/x"}"#);
+        assert!(matches!(card, Some(Message::AgentCard(Card { beside, branch, .. })) if beside == "t7" && branch == "abel/x"));
     }
 
     #[test]
@@ -694,12 +667,6 @@ mod tests {
         assert_eq!((one("t1"), one("t3"), one("t9"), one("t77")), (Some("t2".into()), Some("t2".into()), Some("t1".into()), Some("t1".into())));
         let alone = Desk { projects: vec![Project { id: 3, terminals: vec![terminal("t9", State::Ended)], ..Default::default() }], ..Default::default() };
         assert_eq!((after_close(&alone, "t9"), after_close(&Desk::default(), "t1")), (None, None));
-    }
-
-    #[test]
-    fn only_a_project_where_nothing_runs_is_forgotten() {
-        let done: Vec<(i64, bool)> = rows(&desk(), &[], &HashSet::new()).into_iter().filter_map(|row| match row { Row::Project { id, done, .. } => Some((id, done)), _ => None }).collect();
-        assert_eq!(done, [(1, false), (2, true), (3, true)]);
     }
 
     #[test]

@@ -83,6 +83,11 @@ pub struct Summary {
 }
 
 impl Summary {
+    /// Work can go on in it.
+    pub fn living(&self) -> bool {
+        matches!(self.state.as_str(), "active" | "paused")
+    }
+
     pub fn caption(&self) -> String {
         format!("{} · {}", self.name, self.details())
     }
