@@ -500,7 +500,7 @@ def test_an_old_file_gets_the_new_columns(tmp_path):
 
 def test_without_a_file_there_are_three(tmp_path):
     kinds = agents.load(tmp_path / "agents.toml")
-    assert list(kinds) == ["claude", "codex", "agy"] and (kinds["agy"].prompt, kinds["agy"].source) == (None, None)
+    assert list(kinds) == ["claude", "codex", "agy"] and (kinds["agy"].prompt, kinds["agy"].source) == (("--prompt-interactive",), "antigravity")
 
 
 def test_the_file_changes_one_and_adds_another(tmp_path):
@@ -599,6 +599,66 @@ def test_a_private_home_gets_the_hooks_that_report_state(tmp_path):
     assert written.read_text() == guest.CODEX_HOOKS
 
 
+def test_antigravity_gets_its_hooks_beside_the_owners(tmp_path):
+    from abel_core import guest
+    guest.agy_hooks(tmp_path)
+    written = tmp_path / ".gemini" / "config" / "hooks.json"
+    assert json.loads(written.read_text()) == {"abel": guest.AGY_HOOKS} and written.stat().st_mode & 0o777 == 0o600
+    written.write_text(json.dumps({"mine": {"Stop": []}, "abel": {"enabled": False}}))
+    guest.agy_hooks(tmp_path)
+    assert json.loads(written.read_text()) == {"mine": {"Stop": []}, "abel": guest.AGY_HOOKS}
+    for broken in ("[1]", "{", "[" * 100_000):
+        written.write_text(broken)
+        guest.agy_hooks(tmp_path)
+        assert json.loads(written.read_text()) == {"abel": guest.AGY_HOOKS}
+
+
+@pytest.mark.parametrize("version, refused_", [("1.5.31", True), ("1.4.99", True), ("1.5.32", False), ("2.0.0", False), ("no idea", False)])
+def test_an_antigravity_that_loses_a_first_prompt_is_not_given_one(tmp_path, version, refused_):
+    program = tmp_path / "agy"
+    program.write_text(f"#!/bin/sh\necho {version}\n")
+    program.chmod(0o755)
+    kind = agents.BUILT_IN["agy"]
+    assert agents.argv(kind, str(tmp_path)) == [str(program)]  # without a prompt it is fine
+    if refused_:
+        assert "agy update" in refused("no_agent", agents.argv, kind, str(tmp_path), "hello")
+    else:
+        assert agents.argv(kind, str(tmp_path), "hello") == [str(program), "--prompt-interactive", "hello"]
+
+
+@pytest.mark.parametrize("payload, told", [
+    ({"conversationId": "a-1", "rootConversationId": "a-1", "cwd": "/srv/lab", "terminationReason": "NO_TOOL_CALL"}, ("done", "a-1", "lab")),
+    ({"conversationId": "a-1", "rootConversationId": "a-1", "cwd": "/srv/lab", "terminationReason": "ERROR"}, ("error", "a-1", "lab")),
+    ({"conversationId": "b-2", "rootConversationId": "a-1", "cwd": "/srv/lab"}, None),  # a helper it started: the agent itself goes on
+    (["no object"], None),
+])  # fmt: skip
+def test_what_antigravity_reports(tmp_path, payload, told):
+    import socket
+    import sys
+
+    from abel_core import guest
+    script = Path(guest.__file__).with_name("guest_hook.py").read_text().replace("/run/guest/abel-notify.sock", str(tmp_path / "s"))
+    (tmp_path / "hook.py").write_text(script)
+    with socket.socket(socket.AF_UNIX) as heard:
+        heard.bind(str(tmp_path / "s"))
+        heard.listen()
+        heard.settimeout(0.2)
+        done = subprocess.Popen([sys.executable, "-I", str(tmp_path / "hook.py"), "session", "done", "--source", "antigravity"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        done.stdin.write(json.dumps(payload).encode())
+        done.stdin.close()
+        heard.settimeout(5 if told else 1)
+        try:
+            line, _ = heard.accept()
+        except TimeoutError:
+            assert told is None
+        else:
+            with line, line.makefile("rb") as stream:
+                event = json.loads(stream.readline())
+                line.sendall(b"{}\n")
+            assert (event["event"], event["id"], event["project"]) == told and event["source"] == "antigravity"
+        assert json.loads(done.stdout.read()) == {} and done.wait(5) == 0  # it must print JSON
+
+
 @pytest.mark.parametrize("where", [".codex", ".codex/hooks.json"])
 def test_hooks_are_never_written_through_a_link_the_agent_planted(tmp_path, where):
     from abel_core import guest
@@ -664,11 +724,14 @@ def test_the_owners_hooks_and_name_hold_in_the_sandbox_and_it_knows_its_branch(t
     (tmp_path / "socket").touch()
     script = """exec > "$HOME/out" 2>&1
 /opt/abel/bin/abel context < /dev/null
+here=$PWD; cd /; echo "{\\"cwd\\": \\"$here\\"}" | /opt/abel/bin/abel context --source antigravity; cd "$here"
 echo fine > b; git add b; git commit -qm one && echo committed; git log -1 --format='by %an <%ae>'
 echo forbidden > c; git add c; git commit -qm two || echo stopped
-ls /opt/abel/git; git config --get credential.helper; echo changed > /opt/abel/git/scan || echo read-only"""
+ls /etc/abel/git; git config --get credential.helper; echo changed > /etc/abel/git/scan || echo read-only"""
     options = guest.mounts(Path("/usr/bin/sh"), Path(folder), agent_home, tmp_path / "socket", tmp_path / "socket", str(lab))
     guest._sandbox(options, str(slirp), "t1", ["/usr/bin/sh", "-c", script], tmp_path)
     said = out.read_text()
+    agy = json.loads(next(line for line in said.splitlines() if line.startswith("{")))  # in the shape its docs give
+    assert f"a branch of your own, {branch}," in agy["injectSteps"][0]["systemMessage"]["systemMessage"]
     assert f"a branch of your own, {branch}," in said and 'committed\nby O "W" Ner <o@example.com>\nstopped\n' in said, said
     assert "read-only" in said and "private-strings" not in said and "secret-helper" not in said, said

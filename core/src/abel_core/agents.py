@@ -45,7 +45,7 @@ BUILT_IN = {
     for kind in (
         AgentKind("claude", "Claude Code", "claude", "claude-code", (), ("--resume",)),
         AgentKind("codex", "Codex", "codex", "codex", (), ("resume",)),
-        AgentKind("agy", "Antigravity", "agy"),  # how it takes a prompt, and what its hooks report, is not known yet
+        AgentKind("agy", "Antigravity", "agy", "antigravity", ("--prompt-interactive",), ("--conversation",)),  # no hook of its says that it asks something
     )
 }
 
@@ -202,6 +202,17 @@ def found_at(kind: AgentKind, path: str) -> str | None:
     return shutil.which(kind.program, path=path)
 
 
+def _loses_a_prompt(program: str) -> str:
+    """The version of an Antigravity before 1.5.32, else "". Those begin a first prompt before the owner trusts the folder, in a
+    conversation that has no project (its changelog, and tried on 1.5.31); every branch of its own is a new folder."""
+    try:
+        done = subprocess.run([program, "--version"], cwd="/", stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    found = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", done.stdout.strip())
+    return found[0] if found and tuple(map(int, found.groups())) < (1, 5, 32) else ""
+
+
 def argv(kind: AgentKind, path: str, prompt: str = "", resume: str = "") -> list[str]:
     """The inner command, only for use by protected()."""
     program, bwrap = found_at(kind, path), shutil.which("bwrap")
@@ -217,6 +228,8 @@ def argv(kind: AgentKind, path: str, prompt: str = "", resume: str = "") -> list
             raise DeskError("bad_text", f"{kind.name} takes no first prompt from here: type it in its terminal.")
         if len(prompt.encode()) > MAX_FIRST:
             raise DeskError("bad_text", "That is too long to start with. Start the agent, then send it the text.")
+        if kind.source == "antigravity" and (old := _loses_a_prompt(program)):
+            raise DeskError("no_agent", f"Antigravity {old} loses a first prompt in a folder it does not know yet. Run `agy update` in a terminal (1.5.32 or newer), then try again.")
         more = [*kind.prompt, prompt]
     return [program, *more]
 

@@ -944,7 +944,7 @@ Protocol 20 ([plan](plans/2026-12-16-agents.md)). Built with a stand-in program;
 - **One objective in progress for each terminal.** "Changed since it was handed over" is kept for each objective, not read off the plan's revision, or one edit would mark them all.
 - **An objective that builds on work that is done but not merged** may begin its branch from that work; with more than one such branch the card says what will be missing.
 - **The core stopping between the yes and the start** leaves the objective "in progress, nobody on it", with "Take it back": until the new agent is tied its terminal is `starting`, never one of the owner's. A claim taken back meanwhile is not tied, and its agent does not start (found by the review).
-- **Which agent gets which kind of work** is `kinds` in `agents.toml`; an agent without a first prompt (Antigravity) is listed on the card, greyed, with the reason.
+- **Which agent gets which kind of work** is `kinds` in `agents.toml`; an agent without a first prompt is listed on the card, greyed, with the reason.
 - **The Plan tab is a list with the chosen objective beside it,** for now. The design needs that list anyway, for narrow windows, long plans and the keyboard; the lines of light come next.
 - **After a hand-off the desk names its terminal as new,** as after a start: the core's answer comes before the desk that has the new terminal in it.
 - **Cost:** a plan of 40 objectives adds 0.3 ms to each look at the desk (one every two seconds while the window watches); drawing the tab again for a desk that changed takes 2.7 ms in a
@@ -1010,3 +1010,5 @@ A branch of its own gets copies of `AGENTS.md` and `CLAUDE.md` when git ignores 
 My commit identity and global git hooks go into the sandbox read-only, in a git config made for it. The rest of my git config stays out, since it could hold credentials, and so does the list of private strings my scanner reads: an agent could send it to its maker. My own push runs the full check. The hooks catch mistakes; they do not stop an agent that means to get around them, which can also change the repository's Git metadata.
 
 Claude Code and Codex are told by a session-start hook when they are on a branch of their own, what that means, and that merging is mine.
+
+Antigravity takes hand-offs too, since I had it tried in the real sandbox. It is told the same at the start. It runs commands in a second sandbox of its own that hides `/opt`, so the git config and hooks now stand under `/etc/abel/git`: before, my hooks would not have run on its commits. Versions before 1.5.32 begin a first prompt without the project, so ABEL refuses to give them one and says to update. It has no hook for a question, so it reads "working" while it waits for my OK; I prefer that to a guess from how long a tool takes.

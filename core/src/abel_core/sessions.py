@@ -21,7 +21,7 @@ import re
 from dataclasses import dataclass
 
 STATES = ("working", "waiting", "done", "error", "gone")
-SOURCES = {"claude-code": "Claude Code", "codex": "Codex"}
+SOURCES = {"claude-code": "Claude Code", "codex": "Codex", "antigravity": "Antigravity"}
 WORTH_TELLING_S = 45.0  # "done" is announced only after at least this much work
 FORGET_AFTER_S = 2 * 60 * 60.0  # a session not heard from for this long is dropped
 MAX_SESSIONS = 20

@@ -38,26 +38,51 @@ CLAUDE_HOOKS = json.dumps({"hooks": _TOLD | {event: [{"hooks": [{"type": "comman
 CODEX_HOOKS = json.dumps({"hooks": _TOLD | {event: [{"hooks": [{"type": "command", "command": f"/opt/abel/bin/abel session {state} --source codex",
                                                                  "timeout": 3 if event == "SessionEnd" else 5}]}]  # Codex allows 3 s there
                                     for event, state in _STATES if event != "StopFailure"}}, indent=2) + "\n"
+# Antigravity (its own docs/hooks.md): no hook says that it asks for an OK, and each must print JSON (guest_hook.py does).
+AGY_HOOKS = {event: [{"type": "command", "command": f"/opt/abel/bin/abel {what} --source antigravity", "timeout": 5}]
+             for event, what in (("SessionStart", "context"), ("PreInvocation", "session working"), ("Stop", "session done"))}
+
+
+def _write_hooks(home: Path, folders: tuple[str, ...], text) -> None:
+    """Writes hooks.json there, with what ``text`` makes of the old one. The agent owns that home, so nothing in it is
+    followed: a link planted there must not make this write a file of the owner's."""
+    at = os.open(home, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        for name in folders:
+            try:
+                os.mkdir(name, 0o700, dir_fd=at)
+            except FileExistsError:
+                pass
+            inner = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=at)
+            os.close(at)
+            at = inner
+        fd = os.open("hooks.json", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600, dir_fd=at)
+        with os.fdopen(fd, "r+", encoding="utf-8", errors="replace") as file:
+            old = file.read(1_000_000)
+            new = text(old)
+            if old != new:  # the same text keeps the owner's trust in it
+                file.seek(0)
+                file.truncate()
+                file.write(new)
+    finally:
+        os.close(at)
 
 
 def codex_hooks(home: Path) -> None:
-    """Codex reads hooks only from its home's hooks.json (the owner trusts them once in its /hooks). The agent owns that
-    home, so nothing in it is followed: a link planted there must not make this write a file of the owner's."""
-    folder = home / ".codex"
-    try:
-        folder.mkdir(mode=0o700)
-    except FileExistsError:
-        pass
-    at = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        fd = os.open("hooks.json", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600, dir_fd=at)
-        with os.fdopen(fd, "r+", encoding="utf-8") as file:
-            if file.read(len(CODEX_HOOKS) + 1) != CODEX_HOOKS:  # the same text keeps the owner's trust in it
-                file.seek(0)
-                file.truncate()
-                file.write(CODEX_HOOKS)
-    finally:
-        os.close(at)
+    """Codex reads hooks only from its home's hooks.json (the owner trusts them once in its /hooks)."""
+    _write_hooks(home, (".codex",), lambda _: CODEX_HOOKS)
+
+
+def agy_hooks(home: Path) -> None:
+    """Antigravity's file holds hooks by name: ours is "abel", and those the owner added in its /hooks stay."""
+    def text(old: str) -> str:
+        try:
+            hooks = json.loads(old or "{}")
+        except (ValueError, RecursionError):
+            hooks = {}
+        return json.dumps((hooks if isinstance(hooks, dict) else {}) | {"abel": AGY_HOOKS}, indent=2) + "\n"
+
+    _write_hooks(home, (".gemini", "config"), text)
 
 
 def no_daemon(args: tuple[str, ...]) -> tuple[str, ...]:
@@ -116,14 +141,14 @@ def git_setup() -> tuple[list[str], str]:
             lines += ["[user]", f"\t{key} = " + '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"']
     hooks = Path(_global_git("core.hooksPath") or "-")
     if hooks.is_absolute() and hooks.is_dir():
-        lines += ["[core]", "\thooksPath = /opt/abel/git/hooks"]
-        args += ["--ro-bind", str(hooks), "/opt/abel/git/hooks"]
+        lines += ["[core]", "\thooksPath = /etc/abel/git/hooks"]
+        args += ["--ro-bind", str(hooks), "/etc/abel/git/hooks"]
         # shortcut: of what hooks need outside their folder, only programs beside it, called as ../NAME; a setting when others are needed
         texts = [one.read_text(errors="replace") for one in hooks.iterdir() if one.is_file()]
         for name in sorted({name for text in texts for name in re.findall(r"/\.\./([A-Za-z0-9_][\w.-]*)", text)}):
             beside = hooks.parent / name
             if beside.is_file() and not beside.is_symlink() and os.access(beside, os.X_OK):
-                args += ["--ro-bind", str(beside), f"/opt/abel/git/{name}"]
+                args += ["--ro-bind", str(beside), f"/etc/abel/git/{name}"]
     return args, "\n".join(lines) + "\n" if lines else ""
 
 
@@ -194,6 +219,8 @@ def run(kind, slirp, repo, program, *args):
         args = no_daemon(args)
     elif kind == "claude":
         args = ("--settings", CLAUDE_HOOKS, *args)
+    elif kind == "agy":
+        agy_hooks(home)
     folder = Path.cwd()
     hook = runtime / "abel" / f"hook-{os.getpid()}"
     executable = Path(program).resolve(strict=True)
@@ -227,8 +254,8 @@ def _sandbox(options, slirp, marker, command, display):
     os.write(gitconfig, config.encode())
     os.lseek(gitconfig, 0, 0)
     if config:
-        env["GIT_CONFIG_GLOBAL"] = "/opt/abel/git/config"
-        options = [*options, *shared, "--ro-bind-data", str(gitconfig), "/opt/abel/git/config"]
+        env["GIT_CONFIG_GLOBAL"] = "/etc/abel/git/config"  # under /etc: Antigravity runs commands in a sandbox of its own, which hides /opt
+        options = [*options, *shared, "--ro-bind-data", str(gitconfig), "/etc/abel/git/config"]
     exit_read, lifetime = os.pipe()
     info, publish = os.pipe()
     block, release = os.pipe()

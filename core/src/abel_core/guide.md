@@ -864,7 +864,7 @@ own browser or on another device, since a browser sign-in opens in the agents' d
 - **Start one:** the **+** beside a project, "Start an agent". The card asks which one and where:
   - **A branch of its own:** a second folder of the repository (a git worktree) under `~/.local/state/abel/worktrees`, on a new branch. **What is it for?** names it: "dark mode" makes `abel/dark-mode`; left empty it is `abel/codex`, then `abel/codex-2` (`abel-...` where a branch is called `abel` already). Your folder stays as it is. It
     starts from your last commit, without changes you have not committed and without files git ignores; the card names both. `AGENTS.md` and `CLAUDE.md` are
-    copied into it when git ignores them (and so can reach the agent's maker); `.env` and `.claude` never are. Claude Code and Codex are told, as
+    copied into it when git ignores them (and so can reach the agent's maker); `.env` and `.claude` never are. All three are told, as
     a session starts, that they are on a branch of their own and that merging is yours.
   - **The project's folder:** the agent works in your real files. One at a time.
   - A first prompt, if you like. The agent may ask first whether it can trust the folder: answer that in its terminal.
@@ -878,6 +878,8 @@ own browser or on another device, since a browser sign-in opens in the agents' d
 - **When it has ended:** "Open again" goes on with its last conversation if it can. "Remove its folder" in the menu takes the folder of its branch away; the
   branch stays, for you to merge or delete. With work in it that is not committed she refuses; files that git ignores there are named first, because they go too. "Close" only
   takes it off the list: its folder stays, and she says where.
+- **Antigravity** tells her when it works and when it is done, not when it asks you something: it has no hook for that, so it reads "working" while it
+  waits for your OK. Look at its terminal when it stays there for long. A first prompt, and so a hand-off to a new one, needs version 1.5.32 or newer (`agy update`).
 - **What it may do is up to its own permission questions.** It runs as you, with your files and your network; ABEL only hides her own sockets from it, so that it does not type into
   another terminal or answer a card by accident. Because of how that is done, `sudo` does not work in an agent's terminal. A project in a folder you keep
   local (see PRIVACY) cannot be given to one, unless that brain's profile opens the folder.

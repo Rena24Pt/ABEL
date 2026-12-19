@@ -170,8 +170,8 @@ terminal. A session without it is one the owner started elsewhere; it is mirrore
 | `error` | failed | in progress, failed |
 | `gone`, or the pane is dead | ended | in progress, nobody on it |
 
-Claude Code and Codex have these hooks here already. Antigravity is not a known source yet: until it is known what
-its hooks can report, its terminal shows only running and ended, and ABEL cannot send to it after the first prompt.
+Claude Code and Codex have these hooks here already. Antigravity (since 2026-12-19) reports working, done and error, from hooks of its
+own kind (`PreInvocation`, `Stop`) in its private home; it has none for a question, so while it asks for an OK it still reads "working".
 
 ### What ABEL reads
 
@@ -426,7 +426,8 @@ program costs is in `DECISIONS.md`. Measured with cairo alone on my machine; wha
 
 These need a real agent, which an AI agent working on this does not start (2026-12-15): that each one takes a first prompt as an argument in a
 folder it has not seen (it may ask first whether the folder is trusted); that a pasted block and Enter are taken as one prompt; what
-Antigravity's hooks report; what each needs in memory.
+each needs in memory. Antigravity was tried on 2026-12-19 (1.5.31, in the real sandbox, a throwaway repository): all of it holds, but before
+1.5.32 a first prompt in a folder it does not trust yet runs in a conversation without the project, so ABEL asks for a newer one.
 
 Also to be measured or tried when it is built: VTE fed by the core instead of a process, with full-screen programs, selection and scrolling; her whole cost on the screen; whether the cloud still reads as her at 36 px;
 and the reserved keys against the programs I use.
