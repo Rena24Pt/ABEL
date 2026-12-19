@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
+import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
@@ -15,7 +16,7 @@ from abel_core.agent import Agent, build_registry
 from abel_core.audit import AuditLog
 from abel_core.commands import run_text_command
 from abel_core.ipc import IpcServer
-from abel_core.llm import SAMPLING, LLMConfig, LocalLLM, sampling
+from abel_core.llm import SAMPLING, LLMConfig, LLMError, LocalLLM, sampling
 from abel_core.permissions import Policy
 
 from fakes import FakeLLM
@@ -30,6 +31,7 @@ class _Server:
         self.models: Any = {"data": [{"id": "inkling-2-mini", "status": {"value": "loaded"}}]}
         self.answer: Any = {"choices": [{"message": {"content": "Hello there."}}], "usage": {"prompt_tokens": 9, "completion_tokens": 3}}
         self.status = 200
+        self.redirect: tuple[int, str] | None = None
         self.basalt = False  # no /config; a /props that names the engine
         self.refuse_over: int | None = None  # refuse (400) a conversation of more messages than this: a full context
         self.events: list[dict[str, Any]] | None = None  # answer a streamed request with these, as server-sent events
@@ -66,6 +68,12 @@ class _Server:
             def do_POST(self) -> None:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
                 outer.seen.append(("POST", self.path, body, dict(self.headers)))
+                if outer.redirect:
+                    status, destination = outer.redirect
+                    self.send_response(status)
+                    self.send_header("Location", destination)
+                    self.end_headers()
+                    return
                 if self.path == "/config" and outer.basalt:
                     return self._send(404, {})
                 if self.path == "/config" and outer.status == 200:
@@ -654,3 +662,49 @@ def test_direct_retry_stops_when_rest_begins(server, tmp_path, monkeypatch):
     monkeypatch.setattr(direct, "_fetch", refuse)
     reply = talk.ask("synthetic", rest=rest)
     assert "resting" in reply.said() and len(sent) == 1
+
+
+@pytest.fixture
+def other_server():
+    other = _Server()
+    try:
+        yield other
+    finally:
+        other.http.shutdown()
+        other.http.server_close()
+
+
+@pytest.mark.parametrize("status", [302, 307])
+def test_local_clients_reject_redirects(server, other_server, tmp_path, status):
+    server.redirect = (status, other_server.url + "/chat/completions")
+    llm = LocalLLM(LLMConfig(base_url=server.url, timeout_s=5))
+    with pytest.raises(LLMError, match=str(status)):
+        llm.chat([{"role": "user", "content": "synthetic"}])
+    talk = chat(server, tmp_path)
+    assert talk.ask("synthetic").error == "server_error"
+    assert talk.ask("synthetic", lambda *_: None).error == "server_error"
+    assert len(server.posts("/v1/chat/completions")) == 3
+    assert other_server.seen == []
+
+
+def test_local_clients_ignore_environment_proxies(server, other_server, tmp_path, monkeypatch):
+    proxy = other_server.url.removesuffix("/v1")
+    for name in ("HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+        monkeypatch.setenv(name, proxy)
+    for name in ("NO_PROXY", "no_proxy", "REQUEST_METHOD"):
+        monkeypatch.delenv(name, raising=False)
+
+    # Control: a default opener really does route this loopback address through the proxy.
+    url = server.url + "/chat/completions"
+    with urllib.request.build_opener().open(url, data=b"{}", timeout=5) as response:
+        assert response.status == 200
+    assert other_server.posts(url) == [{}]
+    other_server.seen.clear()
+
+    llm = LocalLLM(LLMConfig(base_url=server.url, timeout_s=5))
+    assert llm.chat([{"role": "user", "content": "synthetic"}]).content == "Hello there."
+    talk = chat(server, tmp_path)
+    assert talk.ask("synthetic").error is None
+    assert talk.ask("synthetic", lambda *_: None).error is None
+    assert len(server.posts("/v1/chat/completions")) == 3
+    assert other_server.seen == []

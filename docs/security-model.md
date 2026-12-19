@@ -51,7 +51,10 @@ try to give it instructions. So the design limits what it *can* do instead of tr
 A local plan draft may contain the project goal, notes, file names and up to 8 KB of README text.
 Changing brains does not authorise sharing any of it. The same rule covers prompt improvement,
 local course planning and teaching, and the model calls in a local chat turn, including its summary.
-Conversation notes also require a local brain.
+Conversation notes also require a local brain. An explicit `/cloud` task can save its answer
+without asking any chat model to summarise earlier turns. A due summary waits for the next
+regular chat turn, which supplies its own client. This keeps old history away from a rest
+stand-in even if the switch is in progress when the cloud task finishes.
 
 The core captures a frozen [LocalRequest](../core/src/abel_core/local_request.py) before handing work
 to a thread. It keeps the original client, brain profile, endpoint and configuration. If the server

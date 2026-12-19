@@ -407,7 +407,9 @@ class Agent:
                 self._actions.append(ToolAction("cloud", shown, "error", "tool_crashed"))
                 return self._fail(request_id, "tool_crashed", "The cloud request failed unexpectedly.", 1, 0)
             self._actions.append(ToolAction("cloud", shown, "ok"))
-            return self._finish(request_id, task, result, 1, 0, self.llm)
+            # /cloud authorises this task only. The rest watcher may have switched chat
+            # clients before clearing the old history. Leave summaries to the next chat turn.
+            return self._finish(request_id, task, result, 1, 0, llm=None)
         except AuditError as exc:
             return AgentReply(f"I can't write my audit log, so I won't do anything. ({exc})", request_id,
                               "audit_unavailable")  # fmt: skip

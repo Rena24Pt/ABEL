@@ -387,3 +387,61 @@ def test_a_stand_in_that_needs_a_yes_nobody_can_give_leaves_him_simply_resting(s
         agent.rest.look(False, None)
     agent.rest.wake()
     assert agent.brain.name == "main"
+
+
+def test_cloud_completion_during_rest_switch_cannot_summarise_old_chat(serving, tmp_path, monkeypatch):
+    from abel_core.agent import SUMMARY_EVERY
+    from abel_core.chats import Chats
+
+    server, agent, backend, made = serving("far-trusted")
+    agent.chats = Chats(tmp_path / "chats.db")
+    agent.max_history_turns = 1
+    agent.history = [(f"synthetic private turn {i}", "local answer") for i in range(SUMMARY_EVERY)]
+    saved = agent.save_chat()
+    # Pause the real switch after it publishes the stand-in and before reset clears the chat.
+    running, switching, resume = threading.Event(), threading.Event(), threading.Event()
+    run, reset = backend.run, agent.reset
+
+    def cloud(request):
+        running.set()
+        assert switching.wait(5)
+        return run(request)
+
+    def pause_reset():
+        switching.set()
+        assert resume.wait(5)
+        reset()
+
+    monkeypatch.setattr(backend, "run", cloud)
+    monkeypatch.setattr(agent, "reset", pause_reset)
+    her = Client(server.path)
+    her.until("hello")
+    watcher = threading.Thread(target=agent.rest.rest)
+    her.send({"type": "command", "text": "/cloud --brain trusted synthetic task"})
+    assert running.wait(5)
+    watcher.start()
+    try:
+        assert her.until("assistant_message")["text"] == backend.answer
+        assert agent.brain.name == "far-trusted"
+        assert not made["far-trusted"].calls
+        assert agent.chats.turns(saved.id)[-1].answer == backend.answer
+    finally:
+        resume.set()
+        watcher.join(5)
+        her.close()
+
+
+def test_cloud_turn_is_saved_and_summary_waits_for_chat(tmp_path, policy):
+    from abel_core.agent import SUMMARY_EVERY
+    from abel_core.chats import Chats
+
+    _, agent, _, made = make(tmp_path, policy, BRAINS, text("Local answer."), text("Synthetic summary."))
+    agent.chats = Chats(tmp_path / "chats.db")
+    agent.max_history_turns = 1
+    agent.history = [(f"synthetic turn {i}", "local answer") for i in range(SUMMARY_EVERY)]
+    saved = agent.save_chat()
+    assert agent.handle_cloud("synthetic task", brain="trusted").error_code is None
+    assert agent.chats.get(saved.id).turns == SUMMARY_EVERY + 1
+    assert not made["main"].calls
+    assert agent.handle("next question").text == "Local answer."
+    assert agent.chats.get(saved.id).summary == "Synthetic summary."
