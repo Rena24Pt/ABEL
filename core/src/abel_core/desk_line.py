@@ -14,6 +14,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from abel_core import attachments
 from abel_core.desk import Desk
 from abel_core.desk_store import DeskError
 from abel_core.objectives import KINDS, STATUSES, Objective
@@ -110,6 +111,16 @@ class DeskDiff(_Strict):
     terminal: str = _TERMINAL
     path: str = Field(min_length=1, max_length=4096)
     commit: str | None = Field(default=None, pattern=r"^([0-9a-f]{40,64})?\z")  # "": not committed yet
+
+
+class TerminalImage(_Strict):
+    """One part of a picture the owner pasted into an agent's terminal (see attachments.py)."""
+
+    type: Literal["terminal_image"]
+    terminal: str = _TERMINAL
+    index: int = Field(ge=0, le=1000)
+    last: bool
+    data: str = Field(max_length=attachments.MAX_PART_CHARS)
 
 
 class TerminalRename(_Strict):
@@ -238,7 +249,7 @@ class StreamOpen(_Strict):
 
 _KINDS: dict[str, type[_Strict]] = {
     "desk_get": DeskGet, "desk_watch": DeskWatch, "project_new": ProjectNew, "project_forget": ProjectForget, "terminal_new": TerminalNew,
-    "terminal_again": TerminalAct, "terminal_outside": TerminalAct, "terminal_like": TerminalAct, "terminal_folder": TerminalAct, "worktree_remove": TerminalClose, "desk_files": TerminalAct, "desk_diff": DeskDiff, "terminal_move": TerminalMove,
+    "terminal_again": TerminalAct, "terminal_outside": TerminalAct, "terminal_like": TerminalAct, "terminal_folder": TerminalAct, "worktree_remove": TerminalClose, "desk_files": TerminalAct, "desk_diff": DeskDiff, "terminal_image": TerminalImage, "terminal_move": TerminalMove,
     "agent_card": AgentCard, "agent_start": AgentStart, "terminal_rename": TerminalRename, "terminal_close": TerminalClose,
     "compose_send": ComposeSend, "compose_improve": ComposeImprove, "compose_stop": ComposeStop,
     "terminal_stream": StreamOpen, "windows_get": WindowsGet, "window_go": WindowGo, "window_here": WindowGo,
@@ -280,6 +291,7 @@ class DeskLine:
         self.desk, self.line = desk, line
         self._told: dict[str, Any] | None = None  # the desk as it was last sent
         self._sending = threading.Lock()
+        self._picture = attachments.Pending()
         self._watch: tuple[threading.Event, threading.Event] | None = None  # (stop, look now)
 
     def run(self, first: _Strict) -> None:
@@ -352,6 +364,13 @@ class DeskLine:
                 more["new"] = self.desk.agent_start(asked.project, asked.agent, asked.place, asked.prompt, title=asked.title).name
             elif isinstance(asked, WindowGo):
                 more["new"] = self.desk.terminal_in(self.desk.windows.folder(asked.window)).name
+            elif isinstance(asked, TerminalImage):
+                if asked.index == 0:
+                    self._picture = attachments.Pending()  # one at a time: what never ended is dropped
+                image = self._picture.part(asked.terminal, asked.index, asked.last, asked.data)
+                if image is None:
+                    return  # answered with its last part
+                self.desk.terminal_image(asked.terminal, image)
             elif isinstance(asked, TerminalRename):
                 self.desk.terminal_rename(asked.terminal, asked.title)
             elif isinstance(asked, TerminalMove):
@@ -374,7 +393,7 @@ class DeskLine:
                 if asked.type == "terminal_like":
                     more["new"] = done.name
             self._tell(**more)
-        except DeskError as exc:
+        except (DeskError, attachments.AttachError) as exc:
             self._send(error(exc.code, str(exc), asked))
         except OSError:
             raise

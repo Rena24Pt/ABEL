@@ -816,6 +816,7 @@ ABEL can keep your shells for you, so that closing a window, or restarting her, 
   in here, but the **+** beside one opens a terminal here in the same folder (its project is made if there is none); that window stays
   as it is, for you to close. There is no **+** when one window program holds several shells: which folder is meant cannot be told.
 - **Coding agents** have a list of their own: see AGENTS.
+- **Pasting a picture** works in an agent's terminal only: see AGENTS.
 - **Pasting several lines** shows the text first, because a shell may run each line as it lands.
 - **Keys.** In a terminal every key goes to its program, and no key there answers a question of hers. Only these are the window's:
 
@@ -874,6 +875,8 @@ own browser or on another device, since a browser sign-in opens in the agents' d
 - **Write a prompt with ABEL** (under its terminal): write roughly what you want. "Improve it" has the local model make a clear prompt of it, on this machine; "Back
   to my text" undoes that. Nothing goes to the agent before you click **Send**, and only when it is your turn. Right after a start without a first prompt, or
   after `/clear`, type the first one in its terminal.
+- **A picture:** copy it, then Ctrl+V or Ctrl+Shift+V in the agent's terminal (or Paste with the right button). ABEL saves it in the agent's own home
+  (`~/.local/state/abel/agent-homes`, under `pasted`; at most 5 MB, kept until you delete it) and puts its path in the agent's line. Nothing is sent before you press Enter.
 - **Files** (the tab beside Terminals): which files an agent has changed since it began, with lines added and removed. A terminal of yours is listed too (one for each folder), with what is not committed in its folder: so an agent you typed into a shell shows there, with your own changes beside its.
 - **When it has ended:** "Open again" goes on with its last conversation if it can. "Remove its folder" in the menu takes the folder of its branch away; the
   branch stays, for you to merge or delete. With work in it that is not committed she refuses; files that git ignores there are named first, because they go too. "Close" only

@@ -441,3 +441,19 @@ def test_named_plan_requests(up, tmp_path):
     scope["plan_id"] = b["plan_id"]
     assert line.ask(type="plan_manage", **scope, action="delete")["code"] == "bad_plan"
     assert line.ask(type="plan_manage", **scope, action="delete", confirm=True)["plan_id"] == a["plan_id"]
+
+
+def test_a_picture_comes_in_parts_and_is_answered_once(up, desk, tmp_path, monkeypatch):
+    _, _, _, line = up()
+    name, taken = shell(line, tmp_path), []
+    monkeypatch.setattr(desk, "terminal_image", lambda terminal, image: taken.append((terminal, image.mime, image.data)))
+    png = b"\x89PNG\r\n\x1a\n" + b"x" * 40
+
+    def part(index, data, last):
+        return {"type": "terminal_image", "terminal": name, "index": index, "last": last, "data": base64.b64encode(data).decode()}
+
+    line.send(part(0, b"one that never ended", False))
+    line.send(part(0, png[:20], False))
+    assert line.ask(**part(1, png[20:], True))["type"] == "desk" and taken == [(name, "image/png", png)]
+    refusal = line.ask(**part(0, b"no picture" * 9, True))
+    assert (refusal["code"], refusal["terminal"]) == ("not_an_image", name) and len(taken) == 1

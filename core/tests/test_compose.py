@@ -11,7 +11,8 @@ from fakes import text as says
 from test_agents import desk, home, lab, log, one, refused, rows, started  # noqa: F401
 from test_desk import audit, events, open_stream  # noqa: F401
 
-from abel_core import compose
+from abel_core import compose, guest
+from abel_core.attachments import check
 from abel_core.compose import MAX_TEXT, Improver, checked, is_typing
 from abel_core.desk_store import DeskError
 from abel_core.llm import LLMUnavailableError
@@ -62,6 +63,42 @@ def test_an_escape_cannot_end_the_paste_early(desk, agent, got):  # noqa: F811
     desk.compose_send(agent.name, "a\x1b[201~\r!ls")
     wait_for(lambda: got().endswith(b"\r"))
     assert got() == START + b"a[201~\n!ls" + END + b"\r"
+
+
+# --- a picture --------------------------------------------------------------------------------------
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 40
+
+
+def home_of(desk, agent):  # noqa: F811
+    home = desk.store.path.parent / "agent-homes" / desk.store.terminal(agent.name).agent
+    home.mkdir(parents=True, exist_ok=True)
+    return home
+
+
+def test_a_picture_is_put_in_the_agents_home_and_its_path_in_the_line(desk, agent, got):  # noqa: F811
+    home = home_of(desk, agent)
+    desk.terminal_image(agent.name, check(PNG, "x"))
+    (kept,) = (home / "pasted").iterdir()
+    assert kept.read_bytes() == PNG and kept.suffix == ".png" and kept.stat().st_mode & 0o777 == 0o600
+    wait_for(lambda: got().endswith(END))
+    assert got() == START + f"{guest.GUEST_HOME}/pasted/{kept.name}".encode() + END  # as the sandbox sees it, and no Enter
+    refused("half_typed", desk.compose_send, agent.name, "hello")
+
+
+def test_a_picture_goes_only_into_an_agent_that_takes_it(desk, lab, agent, got, monkeypatch):  # noqa: F811
+    home = home_of(desk, agent)
+    refused("bad_message", desk.terminal_image, desk.terminal_new(lab).name, check(PNG, "x"))
+    monkeypatch.setattr(desk.tmux, "takes_a_block", lambda name: False)
+    refused("not_ready", desk.terminal_image, agent.name, check(PNG, "x"))
+    assert got() == b"" and not (home / "pasted").exists()
+
+
+def test_a_link_in_the_agents_home_is_not_followed(desk, agent, got, tmp_path):  # noqa: F811
+    (tmp_path / "owners").mkdir()
+    (home_of(desk, agent) / "pasted").symlink_to(tmp_path / "owners")
+    refused("failed", desk.terminal_image, agent.name, check(PNG, "x"))
+    assert got() == b"" and not list((tmp_path / "owners").iterdir())
 
 
 # --- when it may be sent ----------------------------------------------------------------------------

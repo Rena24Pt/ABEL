@@ -1385,6 +1385,10 @@ impl AppWindow {
         self.panes.iter().filter_map(Pane::view).find(|view| view.has_focus())
     }
 
+    fn is_agent(&self, id: &str) -> bool {
+        self.desk.borrow().terminal(id).is_some_and(|one| !one.agent.is_empty())
+    }
+
     fn rename(&self, id: &str) {
         let Some(title) = self.desk.borrow().terminal(id).map(|one| one.title.clone()) else { return };
         let (link, id) = (self.link.clone(), id.to_string());
@@ -1510,6 +1514,9 @@ impl AppWindow {
             Some(Chord::FoldChat) => self.toggle_talk(),
             Some(Chord::Copy) if terminal.is_some() => terminal.iter().for_each(|view| view.copy()),
             Some(Chord::Paste) if terminal.is_some() => terminal.iter().for_each(|view| view.paste_clipboard()),
+            None if rules::pastes_picture(key, modifiers) && terminal.as_ref().is_some_and(|view| view.picture_waits() && self.is_agent(view.name())) => {
+                terminal.iter().for_each(|view| view.paste_clipboard());
+            }
             _ if terminal.is_some() || self.composer.has_focus() => return glib::Propagation::Proceed, // its program's, whatever it is
             _ => return self.chat.key(key, modifiers, gtk::prelude::GtkWindowExt::focus(&self.window)),
         }
@@ -1696,6 +1703,11 @@ impl AppWindow {
                     });
                 }
             }
+            Screen::Image(_) if !self.is_agent(id) => self.note("A picture can be pasted only into an agent.", true),
+            Screen::Image(image) => match desk::image_asks(id, &image) {
+                Some(parts) => parts.iter().for_each(|part| self.ask(part)),
+                None => self.note("That picture is larger than 5 MB, so it was not taken.", true),
+            },
             Screen::AskPaste(text) => {
                 let Some(view) = self.panes[at].view() else { return };
                 let lines = text.lines().count();

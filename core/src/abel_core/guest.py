@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import select
 import signal
 import socket
@@ -43,9 +44,9 @@ AGY_HOOKS = {event: [{"type": "command", "command": f"/opt/abel/bin/abel {what} 
              for event, what in (("SessionStart", "context"), ("PreInvocation", "session working"), ("Stop", "session done"))}
 
 
-def _write_hooks(home: Path, folders: tuple[str, ...], text) -> None:
-    """Writes hooks.json there, with what ``text`` makes of the old one. The agent owns that home, so nothing in it is
-    followed: a link planted there must not make this write a file of the owner's."""
+def _folder_in(home: Path, folders: tuple[str, ...]) -> int:
+    """That folder of an agent's home, made if need be, opened. The agent owns that home, so nothing in it is
+    followed: a link planted there must not make ABEL write a file of the owner's."""
     at = os.open(home, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         for name in folders:
@@ -56,6 +57,29 @@ def _write_hooks(home: Path, folders: tuple[str, ...], text) -> None:
             inner = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=at)
             os.close(at)
             at = inner
+    except BaseException:
+        os.close(at)
+        raise
+    return at
+
+
+def keep_image(home: Path, data: bytes, suffix: str) -> str:
+    """A picture the owner pasted, in the agent's home: the sandbox has a clipboard of its own. Returns its path in there."""
+    # shortcut: kept for good, as a conversation can be resumed; clear old ones when they take up room
+    name = f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}.{suffix}"
+    at = _folder_in(home, ("pasted",))
+    try:
+        with os.fdopen(os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=at), "wb") as file:
+            file.write(data)
+    finally:
+        os.close(at)
+    return f"{GUEST_HOME}/pasted/{name}"
+
+
+def _write_hooks(home: Path, folders: tuple[str, ...], text) -> None:
+    """Writes hooks.json there, with what ``text`` makes of the old one."""
+    at = _folder_in(home, folders)
+    try:
         fd = os.open("hooks.json", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600, dir_fd=at)
         with os.fdopen(fd, "r+", encoding="utf-8", errors="replace") as file:
             old = file.read(1_000_000)

@@ -408,7 +408,7 @@ Full screen is the same layout with more room. Widths are watched in code: plain
 | `Ctrl+Shift+Space` | from the terminal to the chat line and back |
 | `Ctrl+Shift+D` | split, and one terminal again |
 | `Ctrl+Shift+B` | fold the chat, and show it |
-| `Ctrl+Shift+C`, `Ctrl+Shift+V` | copy and paste in a terminal, as in other terminal programs. A paste of several lines into a shell shows its text first |
+| `Ctrl+Shift+C`, `Ctrl+Shift+V` | copy and paste in a terminal, as in other terminal programs. A paste of several lines into a shell shows its text first. A picture goes to an agent as a file; there `Ctrl+V` does it too |
 | `Tab`, arrows | everything outside a terminal, the plan's points included |
 
 ### The card for a hand-off

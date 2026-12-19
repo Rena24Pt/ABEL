@@ -111,6 +111,12 @@ pub enum Chord {
     Paste,
 }
 
+/// Ctrl+V: the agents' own key for a picture. They cannot see the owner's clipboard, so the window takes it when one is there.
+pub fn pastes_picture(key: gdk::Key, modifiers: ModifierType) -> bool {
+    let held = modifiers & (ModifierType::CONTROL_MASK | ModifierType::SHIFT_MASK | ModifierType::ALT_MASK | ModifierType::SUPER_MASK);
+    key.to_lower() == gdk::Key::v && held == ModifierType::CONTROL_MASK
+}
+
 pub fn chord(key: gdk::Key, modifiers: ModifierType) -> Option<Chord> {
     let held = modifiers & (ModifierType::CONTROL_MASK | ModifierType::SHIFT_MASK | ModifierType::ALT_MASK | ModifierType::SUPER_MASK);
     if held != ModifierType::CONTROL_MASK | ModifierType::SHIFT_MASK {
@@ -208,6 +214,8 @@ mod tests {
         let taken: Vec<Chord> = ('a'..='z').chain('A'..='Z').map(String::from).chain(["space", "Tab", "Return", "Up", "0", "plus"].map(String::from)).filter_map(gdk::Key::from_name).filter_map(|key| chord(key, both)).collect();
         assert_eq!(taken.len(), 13); // space, and six letters in both cases
         assert_eq!((chord(gdk::Key::K, both), chord(gdk::Key::space, both)), (Some(Chord::Palette), Some(Chord::ChatLine)));
+        assert!(pastes_picture(gdk::Key::V, ModifierType::CONTROL_MASK | ModifierType::LOCK_MASK));
+        assert!(!pastes_picture(gdk::Key::v, both) && !pastes_picture(gdk::Key::v, ModifierType::empty()) && !pastes_picture(gdk::Key::c, ModifierType::CONTROL_MASK));
         assert_eq!(chord(gdk::Key::K, both | ModifierType::LOCK_MASK), Some(Chord::Palette)); // Caps Lock changes nothing
         for (key, modifiers) in [(gdk::Key::c, ModifierType::CONTROL_MASK), (gdk::Key::k, ModifierType::CONTROL_MASK), (gdk::Key::T, both), (gdk::Key::_1, ModifierType::ALT_MASK), (gdk::Key::Escape, both),
                                  (gdk::Key::Escape, ModifierType::empty()), (gdk::Key::Tab, ModifierType::empty()), (gdk::Key::K, ModifierType::SHIFT_MASK), (gdk::Key::K, both | ModifierType::ALT_MASK)] {

@@ -19,9 +19,10 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from abel_core import agents, agents_screen, fullmode
+from abel_core import agents, agents_screen, fullmode, guest
 from abel_core.workspace import Workspace
 from abel_core.agents import AgentKind, States
+from abel_core.attachments import Attachment
 from abel_core.audit import AuditError, AuditLog
 from abel_core.compose import Improver, checked, is_typing
 from abel_core.desk_store import MAX_AGENTS, DeskError, DeskStore, Project, Terminal
@@ -80,6 +81,7 @@ class Desk:
         self._terminal = tuple(terminal) if terminal else None
         self._run = run
         self.windows = Windows(self.shown_by)
+        self.homes = store.path.parent / "agent-homes"  # what each kind of agent sees as its home
         self.trees = Worktrees(store.path.parent / "worktrees")
         self.plans = Objectives(store)
         self.dispatching: set[tuple[int, int]] = set()
@@ -298,7 +300,7 @@ class Desk:
         command = agents.protected(row.agent, row.repo, program)
         env = self.screen.need()
         return command, {"WAYLAND_DISPLAY": env["WAYLAND_DISPLAY"], "XDG_RUNTIME_DIR": str(self.screen.folder.parent),
-                         "ABEL_GUEST_HOME": str(self.store.path.parent / "agent-homes")}
+                         "ABEL_GUEST_HOME": str(self.homes)}
 
     def accepts_report(self, name, token):
         try:
@@ -567,6 +569,22 @@ class Desk:
             except AuditError:
                 raise Late("io_error", "The prompt may already be sent. Check the terminal before retrying. The result could not be logged.") from None
         return {"type": "compose_sent", "terminal": name, "sent": sent, "why": "" if sent else "The text stands in its line, not sent: something changed there meanwhile. Look at it first."}
+
+    def terminal_image(self, name: str, image: Attachment) -> None:
+        """The owner's paste: the picture becomes a file the agent can see, and its path stands in the agent's line, without Enter."""
+        with self._lock:
+            row = self.store.terminal(name)
+            if row.kind != "agent":
+                raise DeskError("bad_message", "A picture can be pasted only into an agent.")
+            if not self.tmux.takes_a_block(name):
+                raise DeskError("not_ready", "It does not take a picture just now. If you scrolled in it in a terminal of your own, go back to its end.")
+            try:
+                path = guest.keep_image(self.homes / row.agent, image.data, image.mime.partition("/")[2])
+            except OSError:
+                raise DeskError("failed", "The picture could not be saved where the agent can see it.") from None
+            self.audit.log("terminal_typed", terminal=name, bytes=len(path))
+            self.states.typed(name)
+            self.tmux.paste(name, path)
 
     def handoff_card(self, project: int, key: str) -> dict[str, Any]:
         return handoff.card(self, project, key)

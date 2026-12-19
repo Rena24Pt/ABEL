@@ -5,6 +5,7 @@
 use std::collections::HashSet;
 
 use crate::plan::Scope;
+use crate::protocol::{IMAGE_PART_BYTES, MAX_IMAGE_BYTES};
 use serde::Deserialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize)]
@@ -306,6 +307,8 @@ pub enum Ask {
     Diff(String, String, Option<String>),
     Send { terminal: String, text: String, sure: bool, helped: bool },
     Improve { terminal: String, number: u32, text: String },
+    /// One part of a picture for an agent: see `image_asks`.
+    Image { terminal: String, index: usize, last: bool, data: String },
     ImproveStop,
     WindowsGet,
     WindowGo(String),
@@ -330,6 +333,15 @@ pub enum Ask {
     HandoffStart { scope: Scope, key: String, text: String, agent: String, own_branch: bool, start: String, terminal: String, sure: bool },
 }
 
+/// A picture pasted into an agent's terminal, as the parts that are sent. None when it is empty or too big.
+pub fn image_asks(terminal: &str, image: &[u8]) -> Option<Vec<Ask>> {
+    if image.is_empty() || image.len() > MAX_IMAGE_BYTES {
+        return None;
+    }
+    let count = image.len().div_ceil(IMAGE_PART_BYTES);
+    Some(image.chunks(IMAGE_PART_BYTES).enumerate().map(|(index, piece)| Ask::Image { terminal: terminal.to_string(), index, last: index + 1 == count, data: gtk4::glib::base64_encode(piece).to_string() }).collect())
+}
+
 pub fn line(ask: &Ask) -> String {
     use serde_json::json;
     match ask {
@@ -352,6 +364,7 @@ pub fn line(ask: &Ask) -> String {
         Ask::Diff(terminal, path, Some(commit)) => json!({ "type": "desk_diff", "terminal": terminal, "path": path, "commit": commit }),
         Ask::Send { terminal, text, sure, helped } => json!({ "type": "compose_send", "terminal": terminal, "text": text, "sure": sure, "helped": helped }),
         Ask::Improve { terminal, number, text } => json!({ "type": "compose_improve", "terminal": terminal, "n": number, "text": text }),
+        Ask::Image { terminal, index, last, data } => json!({ "type": "terminal_image", "terminal": terminal, "index": index, "last": last, "data": data }),
         Ask::ImproveStop => json!({ "type": "compose_stop" }),
         Ask::WindowsGet => json!({ "type": "windows_get" }),
         Ask::WindowHere(window) => json!({ "type": "window_here", "window": window }),
@@ -567,6 +580,15 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_for_an_agent_goes_in_parts() {
+        let parts = image_asks("t7", &vec![7u8; IMAGE_PART_BYTES * 2]).unwrap();
+        let ends: Vec<_> = parts.iter().map(|part| matches!(part, Ask::Image { last: true, .. })).collect();
+        assert_eq!(ends, [false, true]);
+        assert!(parts.iter().all(|part| line(part).len() < 64 * 1024));
+        assert!(image_asks("t7", &[]).is_none() && image_asks("t7", &vec![0u8; MAX_IMAGE_BYTES + 1]).is_none());
+    }
+
+    #[test]
     fn every_ask_is_the_line_the_core_takes() {
         let t = || "t7".to_string();
         for (ask, wanted) in [
@@ -581,6 +603,7 @@ mod tests {
             (Ask::Diff(t(), "a".into(), Some(String::new())), r#"{"type":"desk_diff","terminal":"t7","path":"a","commit":""}"#), (Ask::ImproveStop, r#"{"type":"compose_stop"}"#),
             (Ask::Send { terminal: t(), text: "a".into(), sure: false, helped: true }, r#"{"type":"compose_send","terminal":"t7","text":"a","sure":false,"helped":true}"#),
             (Ask::Improve { terminal: t(), number: 4, text: "a".into() }, r#"{"type":"compose_improve","terminal":"t7","n":4,"text":"a"}"#),
+            (Ask::Image { terminal: t(), index: 1, last: true, data: "aGk=".into() }, r#"{"type":"terminal_image","terminal":"t7","index":1,"last":true,"data":"aGk="}"#),
             (Ask::AgentCard(2), r#"{"type":"agent_card","project":2}"#), (Ask::WorktreeRemove { terminal: t(), sure: false }, r#"{"type":"worktree_remove","terminal":"t7","sure":false}"#),
             (Ask::AgentStart { project: 2, agent: "codex".into(), own_branch: true, prompt: "a\nb".into(), title: "dark mode".into() }, r#"{"type":"agent_start","project":2,"agent":"codex","place":"worktree","prompt":"a\nb","title":"dark mode"}"#),
             (Ask::WindowsGet, r#"{"type":"windows_get"}"#), (Ask::WindowGo("0x1".into()), r#"{"type":"window_go","window":"0x1"}"#),

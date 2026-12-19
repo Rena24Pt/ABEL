@@ -40,6 +40,8 @@ pub enum Told {
     Back,
     /// Text of several lines is about to be pasted: show it first, then `paste`.
     AskPaste(String),
+    /// A picture was pasted (a PNG): a terminal takes only text, so the core hands it over.
+    Image(glib::Bytes),
 }
 
 pub struct TerminalView {
@@ -181,8 +183,19 @@ impl TerminalView {
         self.paste_from(&self.vte.clipboard());
     }
 
+    /// The clipboard holds a picture and no text.
+    pub fn picture_waits(&self) -> bool {
+        is_picture(&self.vte.clipboard())
+    }
+
     fn paste_from(&self, clipboard: &gdk::Clipboard) {
         let view = self.me.clone();
+        if is_picture(clipboard) {
+            return clipboard.read_texture_async(gtk::gio::Cancellable::NONE, move |found| {
+                let (Some(view), Ok(Some(texture))) = (view.upgrade(), found) else { return };
+                (view.on)(Told::Image(texture.save_to_png_bytes()));
+            });
+        }
         clipboard.read_text_async(gtk::gio::Cancellable::NONE, move |text| {
             let (Some(view), Ok(Some(text))) = (view.upgrade(), text) else { return };
             if rules::asks_before_paste(&text) { (view.on)(Told::AskPaste(text.to_string())) } else { view.paste(&text) }
@@ -313,6 +326,11 @@ impl TerminalView {
     }
 }
 
+fn is_picture(clipboard: &gdk::Clipboard) -> bool {
+    let formats = clipboard.formats();
+    formats.contains_type(gdk::Texture::static_type()) && !formats.contains_type(glib::Type::STRING)
+}
+
 /// How wide a terminal of so many columns is, with the room around its text.
 pub fn width_of(columns: i32) -> i32 {
     let one = vte4::Terminal::new();
@@ -360,5 +378,27 @@ mod by_hand {
             view.close();
             place.remove(view.widget());
         }
+    }
+
+    /// A picture on the clipboard is told as a PNG, text as always. Needs a `gtk4-broadwayd`, too.
+    #[test]
+    #[ignore]
+    fn a_picture_is_told_and_not_dropped() {
+        assert_eq!(std::env::var("GDK_BACKEND").as_deref(), Ok("broadway"), "never on the screen that is worked on");
+        gtk::init().unwrap();
+        let told = Rc::new(RefCell::new(Vec::new()));
+        let heard = told.clone();
+        let view = TerminalView::new("t1", move |what| heard.borrow_mut().push(what));
+        let clipboard = view.vte.clipboard();
+        clipboard.set_texture(&gdk::MemoryTexture::new(2, 1, gdk::MemoryFormat::R8g8b8, &glib::Bytes::from_static(&[9; 6]), 6));
+        assert!(view.picture_waits());
+        view.paste_clipboard();
+        crate::plan_view::by_hand::wait(300);
+        assert!(matches!(&told.borrow()[..], [Told::Image(png)] if png.starts_with(b"\x89PNG")), "{:?}", told.borrow());
+        clipboard.set_text("a\nb");
+        assert!(!view.picture_waits());
+        view.paste_clipboard();
+        crate::plan_view::by_hand::wait(300);
+        assert_eq!(told.borrow().last(), Some(&Told::AskPaste("a\nb".into())));
     }
 }
