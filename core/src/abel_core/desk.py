@@ -172,7 +172,7 @@ class Desk:
             more = {}
             if row.kind == "agent":
                 kind = kinds.get(row.agent)
-                more = {"agent": row.agent, "branch": row.branch, "since": int(self.states.of(row.name)[1]), "reports": bool(kind and kind.source)}
+                more = {"agent": row.agent, "branch": row.branch, "on": row.branch or ("" if row.ended else self.trees.branch(row.folder)), "since": int(self.states.of(row.name)[1]), "reports": bool(kind and kind.source)}
             return {"id": row.name, "kind": row.kind, "title": row.title, "folder": row.folder, "command": row.command, "state": self._state(row, pane),
                     "program": self._program(row, pane) if pane and row.ended is None else "", "started": row.started, "ended": row.ended, "code": row.code, "objective": working.get(row.name, ""), **more}  # fmt: skip
 

@@ -34,6 +34,7 @@ button.abel-flat:disabled { opacity: 0.45; }
 .abel-outer .abel-state-mark.done { color: #eceff4; }
 .abel-outer .abel-state-mark.failed { color: #ff9d95; }
 .abel-outer .abel-state-mark.waiting, .abel-list button.abel-row > box > .abel-state-mark.waiting, .abel-list button.abel-head .abel-state-mark.waiting { color: #f0bd6a; }
+.abel-outer label.abel-row-on { color: #7d8594; font-size: 11px; }
 .abel-outer label.abel-row-says.waiting { color: #f0bd6a; }
 .abel-list button.abel-head { padding: 5px 8px; }
 .abel-list button.abel-head .abel-icon { color: #8c94a3; }
@@ -281,10 +282,11 @@ impl DeskList {
                 self.press(&head, "others".into(), Act::Fold(OTHERS));
                 line.append(&head);
             }
-            Row::Shell { id, title, says, state, agent, branch } => {
-                let button = entry_row(if *agent { "brain" } else { "term" }, title, says, Some(*state));
-                if !branch.is_empty() {
-                    button.set_tooltip_text(Some(&format!("{title}: {says}\nOn its branch {branch}\nRight-click for more")));
+            Row::Shell { id, title, says, state, agent, branch, on } => {
+                let button = entry_row(if *agent { "brain" } else { "term" }, title, says, on, Some(*state));
+                let place = if branch.is_empty() { "In the project's folder, on branch" } else { "On its own branch" };
+                if !on.is_empty() {
+                    button.set_tooltip_text(Some(&format!("{title}: {says}\n{place} {on}\nRight-click for more")));
                 }
                 let of = id.clone();
                 self.menu(&button, move |x, y| Act::TerminalMenu(of.clone(), x, y));
@@ -295,7 +297,7 @@ impl DeskList {
                 line.append(&button);
             }
             Row::Other { id, name, says, here } => {
-                let button = entry_row("out", name, says, None);
+                let button = entry_row("out", name, says, "", None);
                 button.set_tooltip_text(Some("Go to that window\nRight-click for more"));
                 button.set_hexpand(true);
                 self.press(&button, format!("other-{id}"), Act::Other(id.clone()));
@@ -413,7 +415,7 @@ impl DeskList {
 }
 
 /// A terminal's line: its name, under it what it does, and at the right a mark whose shape says it too.
-fn entry_row(picture: &str, name: &str, says: &str, state: Option<State>) -> gtk::Button {
+fn entry_row(picture: &str, name: &str, says: &str, on: &str, state: Option<State>) -> gtk::Button {
     let inside = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     inside.append(&icon(picture, 16));
     let words = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -424,6 +426,11 @@ fn entry_row(picture: &str, name: &str, says: &str, state: Option<State>) -> gtk
         doing.add_css_class("waiting");
     }
     words.append(&doing);
+    if !on.is_empty() {
+        let branch = text(&format!("on {on}"), "abel-row-on");
+        branch.set_ellipsize(gtk::pango::EllipsizeMode::Middle); // its end tells two agents' branches apart
+        words.append(&branch);
+    }
     inside.append(&words);
     let button = flat("", "");
     if let Some(state) = state {

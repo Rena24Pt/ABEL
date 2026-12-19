@@ -868,7 +868,7 @@ own browser or on another device, since a browser sign-in opens in the agents' d
     a session starts, that they are on a branch of their own and that merging is yours.
   - **The project's folder:** the agent works in your real files. One at a time.
   - A first prompt, if you like. The agent may ask first whether it can trust the folder: answer that in its terminal.
-- **What it is doing** stands under its name: starting, working, **needs you** (it asks you something), your turn, stopped with an error, ended. This comes
+- **What it is doing** stands under its name, and under that the branch it works on: starting, working, **needs you** (it asks you something), your turn, stopped with an error, ended. This comes
   from its hooks (see SESSIONS); without them its terminal works all the same, but she cannot tell and you cannot send from the composer. "Not known" comes after
   a restart of ABEL, until the agent's next step. When one needs you and the window is not in front, her card has "Open the app".
 - **Write a prompt with ABEL** (under its terminal): write roughly what you want. "Improve it" has the local model make a clear prompt of it, on this machine; "Back

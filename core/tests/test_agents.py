@@ -116,12 +116,13 @@ def test_it_runs_with_no_shell_and_without_the_sockets(desk, lab, log, home):
     assert (was["arguments"], was["cwd"], was["terminal"], was["parent"]) == ([], str(home / "lab"), row.name, "bwrap")
     told = rows(desk)[row.name]
     assert (told["kind"], told["agent"], told["title"], told["program"], told["branch"]) == ("agent", "claude", "Claude Code 1", "Claude Code", "")
+    assert told["on"] == "main"  # the project's folder: what is checked out there
 
 
 def test_a_branch_of_its_own(desk, lab, log, home):
     row = desk.agent_start(lab, "codex", "worktree")
     assert started(log)["cwd"] == row.folder != str(home / "lab")
-    assert rows(desk)[row.name]["branch"] == "abel/lab-codex-1" and row.since == git(home / "lab", "rev-parse", "HEAD")
+    assert rows(desk)[row.name]["on"] == rows(desk)[row.name]["branch"] == "abel/lab-codex-1" and row.since == git(home / "lab", "rev-parse", "HEAD")
 
 
 @pytest.mark.parametrize("prompt", ["two words; `x` #(touch y) $HOME\nand a line;", "é" * 6000])

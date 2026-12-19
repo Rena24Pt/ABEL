@@ -619,7 +619,7 @@ each `{"commit", "subject", "files", "count"}`, newest first, at most 30; what i
 `lines` are git's, without its head: hunks (`@@`), then lines that begin with `+`, `-` or a space; a new file's are all `+`. At most 3,000
 lines of at most 400 characters; `more` says that some were left out.
 
-In `desk` such a terminal has `kind` `agent` and also `agent` (its name), `branch` (empty in the real folder), `since` (when its state began) and `reports` (whether its
+In `desk` such a terminal has `kind` `agent` and also `agent` (its name), `branch` (empty in the real folder), `on` (the branch it works on: its own, or what is checked out in the real folder while it runs), `since` (when its state began) and `reports` (whether its
 hooks tell anything). Its `state` is `starting`, `working`, `waiting`, `done`, `error`, `unknown` or `ended`, and `running` for one that reports nothing. After a restart of the core it is `unknown` until the next report.
 
 `compose_send` is refused with `not_ready` unless the state is `done`, and with `half_typed` when the owner typed in the terminal since the agent's last turn (or may have: the core was restarted), until it is sent with `sure` true.

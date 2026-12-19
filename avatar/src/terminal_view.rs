@@ -236,11 +236,15 @@ impl TerminalView {
         let mut tries = 0;
         let mut away = false;
         loop {
-            // It has a size once it stands in a window that is shown.
+            // It has a size once it is laid out in a window that is shown (until then VTE says 80 by 24) and that size stands
+            // still. Every other size would reach its program, and a full-screen one may not draw itself right again.
+            let mut before = None;
             let opening = loop {
                 let Some(view) = weak.upgrade().filter(|view| !view.closed.get()) else { return };
                 let size = view.columns_and_rows();
-                if let Some(opening) = rules::opening(&view.name, size).filter(|_| view.online.get() && view.root.is_mapped()) {
+                let laid_out = view.root.is_mapped() && view.vte.width() > 0;
+                let still = laid_out && before.replace(size) == Some(size);
+                if let Some(opening) = rules::opening(&view.name, size).filter(|_| view.online.get() && still) {
                     view.size.set(size);
                     break opening;
                 }
@@ -314,4 +318,47 @@ pub fn width_of(columns: i32) -> i32 {
     let one = vte4::Terminal::new();
     one.set_font(Some(&gtk::pango::FontDescription::from_string(FONT)));
     columns * one.char_width() as i32 + 34
+}
+
+#[cfg(test)]
+mod by_hand {
+    use super::*;
+    use std::io::{BufRead, BufReader};
+    use std::sync::{Arc, Mutex};
+
+    /// What a terminal asks of the core each time it is shown again, as after a look at another tab: its program sees every size.
+    /// Needs a `gtk4-broadwayd` in an empty XDG_RUNTIME_DIR, where this also plays the core.
+    #[test]
+    #[ignore]
+    fn shown_again_it_asks_for_one_size() {
+        assert_eq!(std::env::var("GDK_BACKEND").as_deref(), Ok("broadway"), "never on the screen that is worked on");
+        let path = crate::wire::socket_path().unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let core = std::os::unix::net::UnixListener::bind(&path).expect("an XDG_RUNTIME_DIR of its own");
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let heard = asked.clone();
+        std::thread::spawn(move || {
+            for line in core.incoming().flatten() {
+                let heard = heard.clone();
+                std::thread::spawn(move || BufReader::new(line).lines().map_while(Result::ok).for_each(|line| heard.lock().unwrap().push(line)));
+            }
+        });
+        gtk::init().unwrap();
+        let place = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let window = gtk::Window::builder().default_width(1200).default_height(800).child(&place).build();
+        window.present();
+        crate::plan_view::by_hand::wait(400);
+        for turn in 0..3 {
+            let view = TerminalView::new("t1", |_| {});
+            view.online(true);
+            place.append(view.widget());
+            crate::plan_view::by_hand::wait(900);
+            let now = view.columns_and_rows();
+            let lines = std::mem::take(&mut *asked.lock().unwrap());
+            println!("turn {turn}: stands at {now:?}, asked {lines:?}");
+            assert_eq!(lines, [rules::opening("t1", now).unwrap()], "turn {turn}");
+            view.close();
+            place.remove(view.widget());
+        }
+    }
 }

@@ -149,6 +149,13 @@ class Worktrees:
         submodules = len(_ask(repo, "config", "--blob", "HEAD:.gitmodules", "--get-regexp", r"^submodule\..*\.path$").splitlines())
         return Ground(repo, _ask(repo, "branch", "--show-current"), self.commit(repo), tuple(name for name in INSTRUCTIONS if name in names - carried), unsaved, submodules)
 
+    def branch(self, folder: str) -> str:
+        """What is checked out there, for the list; "" when that is not known."""
+        try:
+            return clean(_ask(folder, "branch", "--show-current"), 120) if os.path.isdir(folder) else ""
+        except DeskError:
+            return ""
+
     def _carried(self, folder: str, repo: str) -> list[str]:
         """The rules for agents that git ignores here, at the repository's top and in the project's own folder. A link is left out."""
         inside = os.path.relpath(os.path.realpath(folder), os.path.realpath(repo))

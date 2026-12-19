@@ -71,6 +71,8 @@ pub struct Terminal {
     pub agent: String,
     /// Its own branch, when it works in a folder of its own.
     pub branch: String,
+    /// The branch an agent works on, its own or the project's; empty when none is checked out.
+    pub on: String,
     /// When its state began.
     pub since: i64,
     /// It tells what it is doing.
@@ -371,7 +373,7 @@ pub enum Row {
     /// `says` stands at its right: how many run while it is folded, or that its folder is gone.
     /// `done`: nothing of it runs, so it may be taken off the list. `needs`: how many agents ask the owner something.
     Project { id: i64, name: String, folder: String, folded: bool, there: bool, says: String, done: bool, needs: usize },
-    Shell { id: String, title: String, says: String, state: State, agent: bool, branch: String },
+    Shell { id: String, title: String, says: String, state: State, agent: bool, branch: String, on: String },
     OtherHead { folded: bool, count: usize },
     Other { id: String, name: String, says: String, here: bool },
 }
@@ -428,7 +430,7 @@ pub fn rows(desk: &Desk, others: &[Other], folded: &HashSet<i64>) -> Vec<Row> {
         rows.push(Row::Project { id: project.id, name: project.name.clone(), folder: project.folder.clone(), folded: closed, there: project.there, says, done: running == 0, needs });
         if !closed {
             rows.extend(project.terminals.iter().map(|terminal| Row::Shell { id: terminal.id.clone(), title: terminal.title.clone(),
-                says: if terminal.objective.is_empty() { terminal.says() } else { format!("{} · {}", terminal.objective, terminal.says()) }, state: terminal.state, agent: !terminal.agent.is_empty(), branch: terminal.branch.clone() }));
+                says: if terminal.objective.is_empty() { terminal.says() } else { format!("{} · {}", terminal.objective, terminal.says()) }, state: terminal.state, agent: !terminal.agent.is_empty(), branch: terminal.branch.clone(), on: terminal.on.clone() }));
         }
     }
     if !others.is_empty() {
