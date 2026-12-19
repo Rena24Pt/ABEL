@@ -88,9 +88,55 @@ impl Summary {
     }
 
     pub fn details(&self) -> String {
-        let percent = (100 * self.done).checked_div(self.of).unwrap_or(0);
-        format!("{} · {}/{} ({}%) · {} running", self.state, self.done, self.of, percent, self.running)
+        format!("{} · {}/{} ({}%) · {} running", self.state, self.done, self.of, percent(self.done, self.of), self.running)
     }
+
+    /// Its state's picture in icons.rs: a shape of its own for each, so that none is told by its colour alone.
+    pub fn icon(&self) -> &'static str {
+        match self.state.as_str() {
+            "active" => "dot",
+            "paused" => "pause",
+            "completed" => "check",
+            _ => "archive",
+        }
+    }
+
+    /// Its state in words, where that is worth saying: an active plan is the usual one.
+    pub fn tag(&self) -> Option<&'static str> {
+        match self.state.as_str() {
+            "active" => None,
+            "paused" => Some("Paused"),
+            "completed" => Some("Completed"),
+            _ => Some("Archived"),
+        }
+    }
+}
+
+pub fn percent(done: i64, of: i64) -> i64 {
+    (100 * done).checked_div(of).unwrap_or(0)
+}
+
+/// How many objectives are done, of how many: those without parts that are not cancelled.
+pub fn counts(plan: &Plan) -> (i64, i64) {
+    let leaves = || plan.objectives.iter().filter(|o| o.leaf && o.status != Status::Cancelled);
+    (leaves().filter(|o| o.status == Status::Done).count() as i64, leaves().count() as i64)
+}
+
+/// What cannot begin before this one is done.
+pub fn needed_by<'a>(plan: &'a Plan, key: &str) -> Vec<&'a Objective> {
+    plan.objectives.iter().filter(|o| o.needs.iter().any(|need| need == key)).collect()
+}
+
+/// The plan's parts of this one, as (done, all that are not cancelled).
+pub fn parts(plan: &Plan, key: &str) -> (usize, usize) {
+    let parts = || plan.objectives.iter().filter(|o| o.parent == key && o.status != Status::Cancelled);
+    (parts().filter(|o| o.status == Status::Done).count(), parts().count())
+}
+
+/// A sentence's first letter.
+pub fn capital(words: &str) -> String {
+    let mut letters = words.chars();
+    letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -278,6 +324,17 @@ impl Mark {
         }
     }
 
+    /// The style class that colours it: amber only for "you are needed", red for what stands still, the accent for what is under way.
+    pub fn tone(self) -> &'static str {
+        match self {
+            Mark::Needs => "needs",
+            Mark::Working | Mark::Check | Mark::Mine => "work",
+            Mark::Failed | Mark::Blocked => "stop",
+            Mark::Done => "done",
+            Mark::Pending | Mark::Waits | Mark::Nobody | Mark::Cancelled => "plain",
+        }
+    }
+
     /// Its picture in icons.rs.
     pub fn icon(self) -> &'static str {
         match self {
@@ -458,6 +515,25 @@ mod tests {
             let summary = Summary { done, of, ..Default::default() };
             assert!(summary.details().contains(&format!("{done}/{of} ({percent}%)")));
         }
+    }
+
+    #[test]
+    fn every_state_of_a_plan_has_a_picture_and_only_the_usual_one_no_words() {
+        let of = |state: &str| Summary { state: state.into(), ..Default::default() };
+        let states = ["active", "paused", "completed", "archived"];
+        assert_eq!(states.iter().map(|state| of(state).icon()).collect::<HashSet<_>>().len(), 4);
+        assert!(states.iter().all(|state| crate::icons::known(of(state).icon())));
+        assert_eq!(states.map(|state| of(state).tag()), [None, Some("Paused"), Some("Completed"), Some("Archived")]);
+    }
+
+    #[test]
+    fn what_is_counted_and_what_waits_behind_an_objective() {
+        let one = |key: &str, status, parent: &str, needs: &[&str], leaf| Objective { status, leaf, ..Objective { parent: parent.into(), ..o(key, needs, "") } };
+        let plan = Plan { objectives: vec![one("O1", Status::Done, "", &[], true), one("O2", Status::Pending, "", &["O1"], false), one("O3", Status::Done, "O2", &[], true),
+                                           one("O4", Status::Pending, "O2", &["O1", "O3"], true), one("O5", Status::Cancelled, "O2", &[], true)], ..Default::default() }; // fmt: skip
+        assert_eq!((counts(&plan), parts(&plan, "O2"), parts(&plan, "O1")), ((2, 3), (1, 2), (0, 0)));
+        assert_eq!(needed_by(&plan, "O1").iter().map(|o| o.key.as_str()).collect::<Vec<_>>(), ["O2", "O4"]);
+        assert_eq!((percent(2, 22), percent(0, 0), capital("not begun"), capital("")), (9, 0, "Not begun".into(), String::new()));
     }
 
     #[test]

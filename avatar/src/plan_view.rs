@@ -6,16 +6,21 @@ use std::collections::HashMap;
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
+use gtk::glib;
 use gtk::prelude::*;
 use gtk4 as gtk;
 
 use crate::agent_card::{text_of, writing};
 use crate::desk::{Ask, Desk, Offered, Project, State};
-use crate::desk_list::{dressed, flat, picture};
-use crate::icons::icon;
+use crate::desk_list::flat;
 use crate::lines_view::LinesView;
 use crate::menu;
-use crate::plan::{self, agent_choices, mark, rows, says, steps, whom, Edit, Mark, Objective, Plan, Scope, Status, Step};
+use crate::plan::{self, agent_choices, capital, rows, whom, Edit, Objective, Plan, Scope, Status, Step};
+use crate::plan_head::{Head, Press, Under};
+use crate::plan_list::ListView;
+use crate::plan_panel::{self, Place};
+use crate::plan_parts::{column, keep_scroll, line, mark_icon, modest, prose, row};
+use crate::plan_picker::Pick;
 use crate::sheet::label;
 
 const MAX_INSTRUCTIONS: usize = 4000; // objectives.py: MAX_WANTS
@@ -51,7 +56,12 @@ fn instruction_editor() -> (gtk::Box, gtk::TextView) {
     });
     let counter = label(&instruction_status("").0, "abel-plan-small");
     view.update_relation(&[gtk::accessible::Relation::DescribedBy(&[counter.upcast_ref()])]);
+    counter.set_margin_top(6);
     place.append(&counter);
+    place.remove_css_class("abel-write");
+    if let Some(scroller) = view.parent() {
+        scroller.add_css_class("abel-write"); // the frame is round what is written, the counter under it
+    }
     buffer.connect_changed(move |buffer| {
         let (status, valid) = instruction_status(&text_of(buffer));
         counter.set_text(&status);
@@ -60,40 +70,48 @@ fn instruction_editor() -> (gtk::Box, gtk::TextView) {
     (place, view)
 }
 
-fn instruction_preview(text: &str) -> String {
-    // Pango limits lines per paragraph. Only the preview may lose paragraph breaks.
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+/// The goal, written over as many lines as it needs; it has no lines of its own.
+struct Goal {
+    place: gtk::Box,
+    view: gtk::TextView,
+}
+
+impl Goal {
+    fn new() -> Goal {
+        let (place, view) = writing("The plan's goal", 78);
+        place.set_vexpand(false);
+        view.buffer().connect_insert_text(|buffer, at, text| {
+            if text.contains(['\r', '\n', '\t']) {
+                buffer.stop_signal_emission_by_name("insert-text");
+                buffer.insert(at, &text.replace("\r\n", " ").replace(['\r', '\n', '\t'], " "));
+            }
+        });
+        Goal { place, view }
+    }
+
+    fn text(&self) -> String {
+        text_of(&self.view.buffer())
+    }
+
+    fn set_text(&self, words: &str) {
+        self.view.buffer().set_text(words);
+    }
+
+    fn grab_focus(&self) -> bool {
+        self.view.grab_focus()
+    }
 }
 
 /// Under this width the chosen objective takes the list's place, with a way back.
 pub const NARROW: i32 = 760;
-/// The chosen objective's place beside the lines.
-const PANEL: i32 = 380;
+/// The chosen objective's place beside the lines or the list.
+const PANEL: i32 = 384;
 /// Under this the chosen objective goes under the lines, not beside them: the map keeps at least 560 px.
 const SIDE: i32 = PANEL + 580;
 const KINDS: [&str; 5] = ["build", "fix", "review", "research", "write"];
 
-pub const CSS: &str = "
-.abel-plan { padding: 14px 20px; }
-.abel-plan-list { min-width: 300px; }
-.abel-plan button.abel-plan-row { padding: 5px 10px; min-height: 28px; border-radius: 8px; }
-.abel-plan button.abel-plan-row.on { background-color: rgba(255,255,255,0.07); }
-.abel-outer label.abel-plan-key { color: #9aa1ad; font-size: 12.5px; font-feature-settings: 'tnum'; }
-.abel-plan dropdown > button { background-image: none; background-color: #171b23; color: #eceff4; border: none; border-radius: 9px; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.09); min-height: 32px; }
-.abel-plan dropdown label { color: #eceff4; }
-.abel-plan checkbutton check { background-image: none; -gtk-icon-source: none; background-color: #171b23; border: 1px solid rgba(255,255,255,0.28); border-radius: 5px; min-width: 16px; min-height: 16px; color: #04140a; }
-.abel-plan checkbutton check:checked { background-color: @abel_accent; border-color: @abel_accent; -gtk-icon-source: -gtk-icontheme('object-select-symbolic'); }
-.abel-plan checkbutton { color: #d5dae3; padding: 3px 0; }
-.abel-outer label.abel-plan-who { color: #b4bac6; font-size: 12px; }
-.abel-outer label.abel-plan-head { font-size: 16px; font-weight: 600; }
-.abel-outer label.abel-plan-small { color: #b4bac6; font-size: 12.5px; }
-.abel-outer label.abel-plan-problem { color: #ff8a80; }
-.abel-plan-one { padding: 4px 6px 12px 22px; }
-.abel-plan .abel-icon.needs, .abel-outer label.abel-plan-who.needs { color: #f0bd6a; }
-.abel-plan .abel-icon.check { color: @abel_accent; }
-.abel-plan-note { background-color: rgba(255,255,255,0.05); border-radius: 9px; padding: 8px 12px; }
-.abel-plan entry { background-color: #171b23; color: #eceff4; border: none; border-radius: 9px; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.09); min-height: 32px; padding: 0 10px; }
-";
+/// The widest a form or a text is drawn: longer lines are hard to read.
+const COLUMN: i32 = 660;
 
 /// What is typed in the form.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -151,12 +169,6 @@ pub fn status_ask(step: Step, scope: Scope, key: &str, note: &str) -> Option<Ask
         _ => return None,
     };
     Some(Ask::ObjectiveStatus { scope, key: key.into(), status, note: note.into() })
-}
-
-/// "2 of 8 done": the objectives without parts that are not cancelled.
-pub fn progress(plan: &Plan) -> String {
-    let leaves: Vec<&Objective> = plan.objectives.iter().filter(|o| o.leaf && o.status != Status::Cancelled).collect();
-    format!("{} of {} done", leaves.iter().filter(|o| o.status == Status::Done).count(), leaves.len())
 }
 
 /// The project shown: the one chosen before while it is there, else the shown terminal's, else the first.
@@ -226,7 +238,7 @@ impl Form {
 pub fn read_out(o: &Objective, agents: &[Offered]) -> String {
     let who = whom(agents, &o.agent);
     let done = format!("Done when: {}.", o.done_when.join("; "));
-    let kind = format!("{} work, for {who}", o.kind);
+    let kind = format!("{} work, for {who}{}", o.kind, if o.needs.is_empty() { String::new() } else { format!(", after {}", o.needs.join(", ")) });
     [o.goal.as_str(), &done, &kind].iter().filter(|part| !part.is_empty()).copied().collect::<Vec<_>>().join("\n")
 }
 
@@ -236,8 +248,9 @@ pub fn seen(desk: &Desk, project: Option<i64>) -> Vec<(String, State, String)> {
     terminals.map(|one| (one.id.clone(), one.state, one.title.clone())).collect()
 }
 
-/// The panel beside the lines shows this, unless it already shows the same: then its keyboard and scroll stay.
-fn put(panel: &gtk::ScrolledWindow, new: &impl IsA<gtk::Widget>) {
+/// The place for the chosen objective shows this, unless it already shows the same: then its keyboard and scroll stay.
+/// `same`: it is the objective that stood there, with something new in it, and is read on from where it was.
+fn put(holder: &gtk::Box, new: &gtk::Box, same: bool) {
     fn words(widget: &gtk::Widget, out: &mut Vec<String>) {
         if let Some(label) = widget.downcast_ref::<gtk::Label>() {
             out.push(label.label().to_string());
@@ -249,15 +262,44 @@ fn put(panel: &gtk::ScrolledWindow, new: &impl IsA<gtk::Widget>) {
             child = one.next_sibling();
         }
     }
-    let (mut was, mut now) = (Vec::new(), Vec::new());
-    if let Some(child) = panel.child() {
-        let shown = child.downcast_ref::<gtk::Viewport>().and_then(|viewport| viewport.child()).unwrap_or(child);
-        words(&shown, &mut was);
+    let scroll = |one: &gtk::Widget| one.first_child().and_then(|top| top.next_sibling()).and_downcast::<gtk::ScrolledWindow>();
+    if let Some(old) = holder.first_child() {
+        let (mut was, mut now) = (Vec::new(), Vec::new());
+        words(&old, &mut was);
+        words(new.upcast_ref(), &mut now);
+        if was == now {
+            return;
+        }
+        if let (true, Some(old), Some(new)) = (same, scroll(&old), scroll(new.upcast_ref())) {
+            keep_scroll(&new, old.vadjustment().value());
+        }
+        // The keyboard goes on from the same button: the one with its words, or the one in its place (a link to an
+        // objective that has moved on has other words).
+        let (mut were, mut are) = (Vec::new(), Vec::new());
+        buttons(&old, &mut were);
+        buttons(new.upcast_ref(), &mut are);
+        let at = were.iter().position(|(_, button)| button.is_focus()).filter(|_| same);
+        holder.remove(&old);
+        holder.append(new);
+        if let Some(at) = at {
+            let next = are.iter().find(|(words, _)| *words == were[at].0).or_else(|| are.get(at).filter(|_| are.len() == were.len())).or(are.last());
+            next.map(|(_, button)| button.grab_focus());
+        }
+        return;
     }
-    words(new.upcast_ref(), &mut now);
-    if was.is_empty() || was != now {
-        panel.set_child(Some(new));
+    holder.append(new);
+}
+
+/// Every button in it that can be pressed, in order, with its words.
+fn buttons(widget: &gtk::Widget, out: &mut Vec<(String, gtk::Button)>) {
+    fn said(widget: &gtk::Widget) -> String {
+        let own = widget.downcast_ref::<gtk::Label>().map(|label| label.label().to_string()).unwrap_or_default();
+        std::iter::successors(widget.first_child(), |one| one.next_sibling()).fold(own, |all, one| all + &said(&one))
     }
+    if let Some(button) = widget.downcast_ref::<gtk::Button>().filter(|button| button.is_sensitive()) {
+        return out.push((said(widget), button.clone()));
+    }
+    std::iter::successors(widget.first_child(), |one| one.next_sibling()).for_each(|one| buttons(&one, out));
 }
 
 struct Position {
@@ -269,12 +311,13 @@ struct Position {
 }
 
 pub struct PlanView {
-    selector: gtk::MenuButton,
+    pub root: gtk::Box,
+    head: Rc<Head>,
+    /// Why something was refused, under the header.
+    strip: gtk::Label,
+    body: gtk::Box,
     positions: RefCell<HashMap<i64, Position>>,
     destination: RefCell<Option<(i64, i64, String)>>,
-    pub root: gtk::Box,
-    chooser: gtk::Box,
-    body: gtk::Box,
     project: Cell<Option<i64>>,
     projects: RefCell<Vec<(i64, String)>>,
     desk: RefCell<Desk>,
@@ -285,13 +328,12 @@ pub struct PlanView {
     form: RefCell<Option<Form>>,
     /// Where it is narrow: the objective is open in place of the list.
     open: Cell<bool>,
-    narrow: Cell<bool>,
     width: Cell<i32>,
     /// What the list last showed of the desk.
     seen: RefCell<Vec<(String, State, String)>>,
     problem: RefCell<String>,
     waiting: RefCell<Waiting>,
-    goal: gtk::Entry,
+    goal: Goal,
     notes: (gtk::Box, gtk::TextView),
     expanded_project: Cell<Option<i64>>,
     /// The goal and what the owner wants, being edited over the plan: the editor and its problem line.
@@ -299,161 +341,203 @@ pub struct PlanView {
     /// The plan as lines, shown in the list's place where there is room for it.
     lines: Rc<LinesView>,
     lines_on: Cell<bool>,
-    /// While the lines are shown: the head above them and the chosen objective beside them, drawn again on their own.
-    top: RefCell<Option<gtk::Box>>,
-    panel: RefCell<Option<gtk::ScrolledWindow>>,
+    list: Rc<ListView>,
+    /// While a plan is shown: how it is laid out, and the place of the chosen objective with whose it is.
+    laid: Cell<Option<Shape>>,
+    panel: RefCell<Option<(gtk::Box, Option<String>)>>,
+    /// The column of words or fields that is shown, if one is: it follows the width.
+    column: glib::WeakRef<gtk::Box>,
     act: Box<dyn Fn(Act)>,
     me: Weak<PlanView>,
 }
 
+/// What stands where, for a plan with objectives.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Shape {
+    /// The lines, the list, or neither: the chosen objective alone.
+    lines: bool,
+    list: bool,
+    panel: Option<Place>,
+}
+
+fn shape(width: i32, lines: bool, open: bool) -> Shape {
+    match width {
+        ..NARROW => Shape { lines: false, list: !open, panel: open.then_some(Place::Alone) },
+        NARROW..SIDE => Shape { lines, list: !lines, panel: Some(if lines { Place::Under } else { Place::Beside }) },
+        _ => Shape { lines, list: !lines, panel: Some(Place::Beside) },
+    }
+}
+
 impl PlanView {
     pub fn new(act: impl Fn(Act) + 'static) -> Rc<PlanView> {
-        let root = gtk::Box::new(gtk::Orientation::Vertical, 12);
+        let root = column(0);
         root.add_css_class("abel-plan");
         root.set_vexpand(true);
         root.set_hexpand(true);
         root.set_visible(false);
-        let chooser = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        let places = gtk::ScrolledWindow::new();
-        places.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Never);
-        places.set_child(Some(&chooser));
-        let body = gtk::Box::new(gtk::Orientation::Vertical, 10);
+        let body = column(0);
         body.set_vexpand(true);
-        let header = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        places.set_hexpand(true);
-        header.append(&places);
-        let selector = gtk::MenuButton::new();
-        selector.set_visible(false);
-        selector.set_hexpand(true);
-        header.append(&selector);
-        root.append(&header);
-        root.append(&body);
-        let goal = gtk::Entry::new();
-        goal.set_placeholder_text(Some("The goal, in a sentence"));
+        let strip = prose("", "abel-plan-problem");
+        strip.add_css_class("strip");
+        strip.set_visible(false);
+        let goal = Goal::new();
         let notes = instruction_editor();
-        Rc::new_cyclic(|me: &Weak<PlanView>| PlanView {
-            lines: {
+        Rc::new_cyclic(|me: &Weak<PlanView>| {
+            let weak = me.clone();
+            let head = Head::new(move |press, button| {
+                if let Some(view) = weak.upgrade() {
+                    view.pressed(press, button);
+                }
+            });
+            root.append(&head.root);
+            root.append(&strip);
+            root.append(&body);
+            let chose = |me: &Weak<PlanView>| {
                 let weak = me.clone();
-                LinesView::new(move |key, next| {
+                move |key: &str, next: bool| {
                     if let Some(view) = weak.upgrade() {
-                        view.chosen.replace(Some(key.to_string()));
-                        view.open.set(true);
-                        view.panel_again();
-                        if next {
-                            view.next_button();
-                        }
+                        view.chose(key, next);
                     }
-                })
-            },
-            lines_on: Cell::new(true), top: RefCell::default(), panel: RefCell::default(),
-            selector, positions: RefCell::default(), destination: RefCell::default(), root, chooser, body, project: Cell::default(), projects: RefCell::default(), desk: RefCell::default(), plan: RefCell::default(), asked: Cell::new((0, 0, -1)),
-            chosen: RefCell::default(), form: RefCell::default(), open: Cell::new(false), narrow: Cell::new(false), width: Cell::new(1000), seen: RefCell::default(), problem: RefCell::default(),
-            waiting: RefCell::new(Waiting::Nothing), goal, notes, expanded_project: Cell::default(), editor: RefCell::default(), act: Box::new(act), me: me.clone(),
+                }
+            };
+            PlanView {
+                lines: LinesView::new(chose(me)), list: ListView::new(chose(me)), lines_on: Cell::new(true), laid: Cell::default(), panel: RefCell::default(), column: glib::WeakRef::new(),
+                positions: RefCell::default(), destination: RefCell::default(), root, head, strip, body, project: Cell::default(), projects: RefCell::default(), desk: RefCell::default(), plan: RefCell::default(), asked: Cell::new((0, 0, -1)),
+                chosen: RefCell::default(), form: RefCell::default(), open: Cell::new(false), width: Cell::new(1000), seen: RefCell::default(), problem: RefCell::default(),
+                waiting: RefCell::new(Waiting::Nothing), goal, notes, expanded_project: Cell::default(), editor: RefCell::default(), act: Box::new(act), me: me.clone(),
+            }
         }) // fmt: skip
     }
 
-    fn selector(&self, plan: &Plan) {
-        let Some(current) = plan.current() else { return };
-        let scope = plan.scope();
-        let caption = current.caption();
-        let face = gtk::Label::new(Some(&format!("{caption}  ▾")));
-        face.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        face.set_max_width_chars(46);
-        self.selector.set_child(Some(&face));
-        self.selector.set_tooltip_text(Some(&caption));
-        self.selector.update_property(&[gtk::accessible::Property::Label(&format!("Choose plan, {caption}"))]);
-        self.selector.set_visible(true);
+    /// Something in the header.
+    fn pressed(&self, press: Press, button: &gtk::Widget) {
+        match press {
+            Press::Project => self.projects_menu(button),
+            Press::More => self.plan_menu(button),
+            Press::Pick(Pick::New) => self.manage("create"),
+            Press::Pick(Pick::Plan(id)) => {
+                let Some(scope) = self.scope().filter(|scope| scope.plan_id != id) else { return };
+                if self.leave_form() {
+                    self.close_editor();
+                    self.select(scope, id);
+                }
+            }
+            Press::Lines(on) => {
+                if self.lines_on.replace(on) != on {
+                    (self.act)(Act::Remember);
+                    self.draw();
+                    if !on {
+                        self.list.bring_in();
+                    }
+                }
+            }
+            Press::Add => self.open_form(""),
+            Press::EditGoal => self.edit_goal(),
+            Press::Instructions(open) => self.expanded_project.set(self.project.get().filter(|_| open)),
+        }
+    }
 
-        let popup = gtk::Popover::new();
-        let body = gtk::Box::new(gtk::Orientation::Vertical, 6);
-        let search = gtk::SearchEntry::new();
-        search.set_placeholder_text(Some("Find a plan"));
-        search.update_property(&[gtk::accessible::Property::Label("Find a plan")]);
-        body.append(&search);
-        let archived = gtk::CheckButton::with_label("Show archived plans");
-        archived.set_visible(plan.plans.iter().any(|p| p.state == "archived"));
-        body.append(&archived);
-        let list = gtk::Box::new(gtk::Orientation::Vertical, 2);
-        let scroll = gtk::ScrolledWindow::new();
-        scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-        scroll.set_propagate_natural_height(true);
-        scroll.set_max_content_height(210);
-        scroll.set_child(Some(&list));
-        body.append(&scroll);
-        let mut rows = Vec::new();
-        for p in &plan.plans {
-            let id = p.id;
-            let row = flat("", &p.caption());
-            let words = label(&format!("{}  ·  P{id}\n{}", p.name, p.details()), "abel-plan-small");
-            words.set_max_width_chars(36);
-            row.set_child(Some(&words));
-            row.update_property(&[gtk::accessible::Property::Label(&p.caption())]);
-            if id == plan.plan_id { row.add_css_class("on"); }
-            let hidden = p.state == "archived" && id != plan.plan_id;
-            row.set_visible(!hidden);
-            self.press(&row, move |view, _| {
-                view.selector.popdown();
-                if scope.plan_id != id && view.scope() == Some(scope) && view.leave_form() {
-                    view.close_editor();
-                    view.select(scope, id);
-                }
-            });
-            list.append(&row);
-            rows.push((row, p.name.to_lowercase(), hidden));
+    /// An objective was chosen on the lines or in the list; `next`: with Enter, for its next step.
+    fn chose(&self, key: &str, next: bool) {
+        self.chosen.replace(Some(key.to_string()));
+        self.open.set(true);
+        if self.laid.get().is_some_and(|laid| laid.panel.is_some()) {
+            self.panel_again();
+        } else {
+            self.draw(); // narrow: it takes the list's place
         }
-        let query = search.downgrade();
-        let toggle = archived.downgrade();
-        let filter = Rc::new(move || {
-            let (Some(search), Some(archived)) = (query.upgrade(), toggle.upgrade()) else { return };
-            let query = search.text().to_lowercase();
-            for (row, name, hidden) in &rows {
-                row.set_visible((!*hidden || archived.is_active()) && name.contains(query.trim()));
-            }
-        });
-        let changed = filter.clone();
-        search.connect_changed(move |_| changed());
-        archived.connect_toggled(move |_| filter());
-        search.connect_activate(move |_| {
-            let mut child = list.first_child();
-            while let Some(row) = child {
-                if row.is_visible() {
-                    if let Ok(button) = row.downcast::<gtk::Button>() { button.emit_clicked(); }
-                    break;
-                }
-                child = row.next_sibling();
-            }
-        });
-        popup.connect_show(move |_| { search.grab_focus(); });
-        let mut actions = vec![("New", "create"), ("Rename", "rename"), ("Duplicate", "duplicate")];
-        match current.state.as_str() {
-            "archived" => actions.push(("Restore", "restore")),
-            "active" => actions.extend([("Pause", "pause"), ("Complete", "complete")]),
-            _ => actions.push(("Resume", "resume")),
+        if next {
+            self.next_button();
         }
-        if current.state != "archived" { actions.push(("Archive", "archive")); }
-        actions.push(("Delete", "delete"));
-        for group in actions.chunks(3) {
-            let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 3);
-            for &(word, action) in group {
-                let button = flat(word, &format!("{word} plan"));
-                let name = current.name.clone();
-                self.press(&button, move |view, _| {
-                    view.selector.popdown();
-                    if view.scope() != Some(scope) || !view.leave_form() { return; }
+    }
+
+    fn projects_menu(&self, over: &gtk::Widget) {
+        let chosen = self.project.get();
+        let items = self.projects.borrow().iter().map(|(id, name)| {
+            let (weak, id) = (self.me.clone(), *id);
+            menu::one(if Some(id) == chosen { "check" } else { "folder" }, name.clone(), move || {
+                if let Some(view) = weak.upgrade() {
+                    view.go_to_project(id);
+                }
+            }).into()
+        }).collect(); // fmt: skip
+        menu::show(over, None, items, || {});
+    }
+
+    fn go_to_project(&self, id: i64) {
+        if self.project.get() != Some(id) && self.leave_form() {
+            self.close_editor();
+            self.project.set(Some(id));
+            self.plan.take();
+            self.chosen.take();
+            self.open.set(false);
+            self.ask_plan(id);
+            self.name_project();
+            self.draw();
+        }
+    }
+
+    /// Everything that can be done with the plan, what takes something away last.
+    fn plan_menu(&self, over: &gtk::Widget) {
+        let plan = self.plan.borrow().clone();
+        let Some(plan) = plan else { return };
+        let state = plan.current().map_or("active", |one| one.state.as_str()).to_string();
+        let item = |icon, words: &str, action: &'static str| {
+            let weak = self.me.clone();
+            menu::one(icon, words, move || {
+                if let Some(view) = weak.upgrade() {
+                    view.manage(action);
+                }
+            })
+        };
+        let mut items: Vec<menu::Item> = Vec::new();
+        if state == "active" {
+            let weak = self.me.clone();
+            items.push(menu::one("pen", "Edit goal and instructions…", move || weak.upgrade().into_iter().for_each(|view| view.edit_goal())).into());
+        }
+        let named = plan.current().is_some();
+        if named {
+            items.extend([item("plan", "Rename…", "rename").into(), item("copy", "Duplicate…", "duplicate").into(), menu::Item::Line]);
+            match state.as_str() {
+                "active" => items.extend([item("pause", "Pause", "pause").into(), item("check", "Complete", "complete").into()]),
+                "archived" => items.push(item("undo", "Restore", "restore").into()),
+                _ => items.push(item("undo", "Resume", "resume").into()),
+            }
+            if state != "archived" {
+                items.push(item("archive", "Archive…", "archive").into());
+            }
+        }
+        items.push(menu::Item::Line);
+        if state == "active" {
+            let (weak, scope) = (self.me.clone(), plan.scope());
+            items.push(menu::one("close", "Clear goal, instructions and objectives…", move || {
+                if let Some(view) = weak.upgrade().filter(|view| view.leave_form()) {
                     view.close_editor();
                     view.draw();
-                    if matches!(action, "create" | "rename" | "duplicate" | "archive" | "delete") {
-                        (view.act)(Act::Manage { scope, action, name: name.clone() });
-                    } else {
-                        view.send(Ask::PlanManage { scope, action, name: String::new(), target: 0, confirm: false }, Waiting::Other);
-                    }
-                });
-                buttons.append(&button);
-            }
-            body.append(&buttons);
+                    (view.act)(Act::Clear { scope });
+                }
+            }).away().into()); // fmt: skip
         }
-        popup.set_child(Some(&body));
-        self.selector.set_popover(Some(&popup));
+        if named {
+            items.push(item("bin", "Delete plan…", "delete").away().into());
+        }
+        menu::show(over, None, items, || {});
+    }
+
+    /// A change to the plan itself. What needs a name or a yes is asked for first.
+    fn manage(&self, action: &'static str) {
+        let Some(scope) = self.scope() else { return };
+        let name = self.plan.borrow().as_ref().and_then(|plan| plan.current().map(|one| one.name.clone())).unwrap_or_default();
+        if !self.leave_form() {
+            return;
+        }
+        self.close_editor();
+        self.draw();
+        if matches!(action, "create" | "rename" | "duplicate" | "archive" | "delete") {
+            (self.act)(Act::Manage { scope, action, name });
+        } else {
+            self.send(Ask::PlanManage { scope, action, name: String::new(), target: 0, confirm: false }, Waiting::Other);
+        }
     }
 
     fn select(&self, scope: Scope, target: i64) {
@@ -465,15 +549,23 @@ impl PlanView {
         self.close_editor();
         self.destination.replace(Some((project, plan_id, key.to_string())));
         self.project.set(Some(project));
-        self.draw_chooser();
+        self.name_project();
         self.ask_plan(project);
     }
 
     /// The width it has.
     pub fn fit(&self, width: i32) {
-        let moved = (self.width.replace(width) - width).abs() > 40;
-        if (self.narrow.replace(width < NARROW) != (width < NARROW) || moved) && self.root.is_visible() {
+        let was = self.width.replace(width);
+        if was == width || !self.root.is_visible() {
+            return;
+        }
+        if let Some(column) = self.column.upgrade() {
+            column.set_margin_end((width - COLUMN).max(0));
+        }
+        if self.laid.get().is_some() {
             self.draw();
+        } else {
+            self.head_again(); // what is typed stays as it is
         }
     }
 
@@ -486,7 +578,6 @@ impl PlanView {
         let now = project_of(desk, shown, was);
         if now != was {
             self.project.set(now);
-            self.selector.set_visible(false);
             self.plan.take();
             self.chosen.take();
             self.form.take();
@@ -501,7 +592,7 @@ impl PlanView {
             _ => {}
         }
         if changed || now != was {
-            self.draw_chooser();
+            self.name_project();
         }
         // Drawn again only for what it shows: a rebuild takes the keyboard from what is typed in it, and scrolls the list back.
         let seen = seen(desk, now);
@@ -519,8 +610,8 @@ impl PlanView {
                     summary.running = running;
                 }
                 if update {
-                    self.selector(plan);
                     self.plan.replace(shown);
+                    self.head_again();
                 }
             }
         }
@@ -547,21 +638,27 @@ impl PlanView {
 
     /// Edit the goal and what the owner wants, in place of the plan.
     pub fn edit_goal(&self) {
-        let Some(scope) = self.scope() else { return };
+        let Some(scope) = self.scope().filter(|_| self.leave_form()) else { return };
         let (goal, wants) = self.plan.borrow().as_ref().map(|plan| (plan.goal.clone(), plan.wants.clone())).unwrap_or_default();
         self.close_editor();
         self.goal.set_text(&goal);
         self.notes.1.buffer().set_text(&wants);
-        let root = gtk::Box::new(gtk::Orientation::Vertical, 10);
-        root.set_vexpand(true);
-        root.append(&label("The goal, and what you want", "abel-plan-head"));
-        root.append(&self.goal);
-        root.append(&label("ABEL reads it when she drafts, and every agent gets it with its brief.", "abel-plan-small"));
+        let root = self.page(8);
+        root.append(&label("Goal and instructions", "abel-plan-head"));
+        let says = label("Goal: what is there when it is done", "abel-plan-small");
+        says.add_css_class("abel-plan-field");
+        root.append(&says);
+        root.append(&self.goal.place);
+        let says = label("Instructions: ABEL reads them when she drafts, and every agent gets them with its brief", "abel-plan-small");
+        says.set_margin_top(8);
+        root.append(&says);
+        self.notes.0.set_vexpand(true);
         root.append(&self.notes.0);
         let problem = label("", "abel-plan-problem");
         problem.set_visible(false);
         root.append(&problem);
-        let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let buttons = row(6);
+        buttons.add_css_class("abel-plan-acts");
         let (save, cancel) = (flat("Save", ""), flat("Cancel", ""));
         save.add_css_class("yes");
         self.press(&save, move |view, _| {
@@ -576,6 +673,7 @@ impl PlanView {
         });
         buttons.append(&save);
         buttons.append(&cancel);
+        let root = whole(&root);
         root.append(&buttons);
         self.editor.replace(Some((root, problem)));
         self.draw();
@@ -585,7 +683,7 @@ impl PlanView {
     /// The goal line and the notes go back to being free, for the form of a project without a plan.
     fn close_editor(&self) {
         if self.editor.take().is_some() {
-            for widget in [self.goal.clone().upcast::<gtk::Widget>(), self.notes.0.clone().upcast()] {
+            for widget in [self.goal.place.clone().upcast::<gtk::Widget>(), self.notes.0.clone().upcast()] {
                 if widget.parent().is_some() {
                     widget.unparent();
                 }
@@ -599,15 +697,15 @@ impl PlanView {
             self.close_editor(); // like the form: what is typed stays only within its own project
         }
         if self.project.replace(Some(project)) != Some(project) {
-            self.selector.set_visible(false);
             self.plan.take();
             self.form.take();
             self.ask_plan(project);
         }
         self.chosen.replace(Some(key.to_string()));
         self.open.set(true);
-        self.draw_chooser();
+        self.name_project();
         self.draw();
+        self.list.bring_in();
     }
 
     fn ask_plan(&self, project: i64) {
@@ -661,6 +759,7 @@ impl PlanView {
             let position = self.positions.borrow_mut().remove(&plan.plan_id);
             self.open.set(position.as_ref().is_some_and(|p| p.open));
             self.expanded_project.set(position.as_ref().is_some_and(|p| p.expanded).then_some(plan.project));
+            self.head.unfold(self.expanded_project.get().is_some());
             if let Some(position) = position {
                 unsaved = position.unsaved.filter(|(revision, _, _)| *revision == plan.revision);
                 self.lines_on.set(position.lines);
@@ -668,11 +767,10 @@ impl PlanView {
             }
             self.form.take();
             self.close_editor();
-            self.top.take();
+            self.laid.set(None);
             self.waiting.replace(Waiting::Nothing);
         }
         if let Some(key) = jump { self.chosen.replace(Some(key)); self.open.set(true); }
-        self.selector(&plan);
         let waiting = self.waiting.replace(Waiting::Nothing);
         // shortcut: an answer is known as the save's by its words (the core trims them as Rust does); one it changed otherwise leaves the editor open
         let pending = matches!(&waiting, Waiting::Goal(goal, wants) if (goal, wants) != (&plan.goal, &plan.wants));
@@ -704,6 +802,7 @@ impl PlanView {
             self.goal.set_text(&words.0);
             self.notes.1.buffer().set_text(&words.1);
         }
+        self.head_again();
         if begin { return self.open_form(""); }
         if self.form.borrow().is_some() {
             return; // what is typed in it stays where it is; its revision says whether the plan moved meanwhile
@@ -739,32 +838,18 @@ impl PlanView {
         });
     }
 
-    fn draw_chooser(&self) {
-        while let Some(child) = self.chooser.first_child() {
-            self.chooser.remove(&child);
-        }
-        let chosen = self.project.get();
-        for (id, name) in self.projects.borrow().iter() {
-            let button = flat(name, "");
-            if Some(*id) == chosen {
-                button.add_css_class("on");
-            }
-            let id = *id;
-            self.press(&button, move |view, _| {
-                if view.project.get() != Some(id) && view.leave_form() {
-                    view.close_editor();
-                    view.project.set(Some(id));
-                    view.selector.set_visible(false);
-                    view.plan.take();
-                    view.chosen.take();
-                    view.open.set(false);
-                    view.ask_plan(id);
-                    view.draw_chooser();
-                    view.draw();
-                }
-            });
-            self.chooser.append(&button);
-        }
+    /// The header's first word: the project, which can be changed where there are others.
+    fn name_project(&self) {
+        let projects = self.projects.borrow();
+        let name = projects.iter().find(|(id, _)| Some(*id) == self.project.get()).map(|(_, name)| name.as_str());
+        self.head.name(name, projects.len() > 1);
+    }
+
+    /// The header, with what is known now.
+    fn head_again(&self) {
+        let plan = self.plan.borrow();
+        let whole = plan.as_ref().is_some_and(|plan| plan.draft.is_none() && !plan.objectives.is_empty()) && self.form.borrow().is_none() && self.editor.borrow().is_none();
+        self.head.take(plan.as_ref(), self.lines_on.get(), if whole { Under::Plan } else { Under::Other }, self.width.get());
     }
 
     /// May what the form shows go? Asks when something typed is not saved.
@@ -786,54 +871,72 @@ impl PlanView {
     }
 
     fn draw(&self) {
+        self.head_again();
         let form = self.form.borrow().as_ref().map(|form| (form.root.clone(), form.problem.clone())).or_else(|| self.editor.borrow().clone());
-        if let Some((root, problem)) = form.as_ref().filter(|(root, _)| root.parent().as_ref() == Some(self.body.upcast_ref())) {
-            let why = self.problem.borrow().clone();
+        let why = self.problem.borrow().clone();
+        plain(&self.strip, if form.is_none() { &why } else { "" });
+        if let Some((root, problem)) = &form {
             plain(problem, &why);
-            return root.set_visible(true); // left in place: taken out and put back, what has the keyboard would lose it
+            if root.parent().as_ref() == Some(self.body.upcast_ref()) {
+                return; // left in place: taken out and put back, what has the keyboard would lose it
+            }
         }
         if form.is_none() && self.soft() {
             return;
         }
-        let kept = self.lines.has_focus();
-        self.top.take();
+        let (on_lines, on_list) = (self.lines.has_focus(), self.list.has_focus());
+        self.laid.set(None);
         self.panel.take();
-        if self.lines.root.parent().is_some() {
-            self.lines.root.unparent(); // put back below if they are still shown
+        for kept in [self.lines.root.upcast_ref::<gtk::Widget>(), self.list.root.upcast_ref()] {
+            if kept.parent().is_some() {
+                kept.unparent(); // put back below if it is still shown
+            }
         }
-        self.draw_all(form);
-        if kept && self.lines.root.parent().is_some() {
-            self.lines.focus();
+        self.draw_all(form.map(|(root, _)| root));
+        if on_lines || on_list {
+            self.focus_plan();
         }
     }
 
-    /// The lines are on screen already: they keep their place, a drag and the keyboard; the head and the chosen one are new.
+    /// The keyboard goes to the lines or the list, whichever is there.
+    fn focus_plan(&self) {
+        match self.laid.get() {
+            Some(Shape { lines: true, .. }) => self.lines.focus(),
+            Some(Shape { list: true, .. }) => self.list.focus(),
+            _ => {}
+        }
+    }
+
+    /// The plan that is shown, when it has objectives and nothing else stands over it.
+    fn shown(&self) -> Option<Plan> {
+        self.plan.borrow().clone().filter(|plan| plan.draft.is_none() && !plan.objectives.is_empty() && Some(plan.project) == self.project.get())
+    }
+
+    /// It is laid out already as it should be: the lines, the list, a drag and the keyboard keep their place, and only what is new is drawn.
     fn soft(&self) -> bool {
-        let (top, panel) = (self.top.borrow().clone(), self.panel.borrow().clone());
-        let (Some(top), Some(panel), Some(project)) = (top, panel, self.project.get()) else { return false };
-        let plan = self.plan.borrow().clone();
-        let Some(plan) = plan.filter(|plan| plan.draft.is_none() && !plan.objectives.is_empty() && plan.project == project) else { return false };
-        if top.parent().as_ref() != Some(self.body.upcast_ref()) || self.editor.borrow().is_some() || !self.lines_shown() {
-            return false;
-        }
-        let under = self.lines.root.parent().and_downcast::<gtk::Box>().is_some_and(|both| both.orientation() == gtk::Orientation::Vertical);
-        if under != (self.width.get() < SIDE) {
-            return false; // the chosen one moves beside the lines or under them: drawn whole
-        }
-        while let Some(child) = top.first_child() {
-            top.remove(&child);
-        }
-        self.fill_top(&top, project, &plan);
-        let desk = self.desk.borrow().clone();
-        self.lines.take(&plan, &desk);
-        self.lines.choose(self.chosen.borrow().as_deref());
-        put(&panel, &self.objective(project, &plan));
+        let now = shape(self.width.get(), self.lines_on.get(), self.open.get());
+        let Some(plan) = self.shown().filter(|_| self.laid.get() == Some(now) && self.editor.borrow().is_none()) else { return false };
+        self.fill(&plan, now);
         true
     }
 
-    /// Lines in the list's place: chosen, and room for them.
-    fn lines_shown(&self) -> bool {
-        self.lines_on.get() && self.width.get() >= NARROW
+    fn fill(&self, plan: &Plan, now: Shape) {
+        let desk = self.desk.borrow().clone();
+        let chosen = self.chosen.borrow().clone();
+        let panel = if now.panel == Some(Place::Beside) { PANEL.min(self.width.get() * 9 / 20) } else { 0 };
+        let holder = self.panel.borrow().as_ref().map(|(holder, _)| holder.clone()).filter(|_| panel > 0);
+        if let Some(holder) = holder {
+            holder.set_size_request(panel, -1);
+        }
+        if now.lines {
+            self.lines.take(plan, &desk);
+            self.lines.choose(chosen.as_deref());
+        }
+        if now.list {
+            self.list.take(plan, &desk, self.width.get() - panel);
+            self.list.choose(chosen.as_deref());
+        }
+        self.panel_again();
     }
 
     pub fn lines_on(&self) -> bool {
@@ -844,16 +947,72 @@ impl PlanView {
         self.lines_on.set(on);
     }
 
-    /// The chosen objective beside the lines, drawn again.
+    /// The chosen objective in its place, drawn again.
     fn panel_again(&self) {
-        let panel = self.panel.borrow().clone();
-        let plan = self.plan.borrow().clone();
-        if let (Some(panel), Some(plan), Some(project)) = (panel, plan, self.project.get()) {
-            put(&panel, &self.objective(project, &plan));
+        let Some((plan, place)) = self.shown().zip(self.laid.get().and_then(|laid| laid.panel)) else { return };
+        let chosen = self.chosen.borrow().clone();
+        let Some((holder, was)) = self.panel.borrow().clone() else { return };
+        let (weak, plan_id, key) = (self.me.clone(), plan.plan_id, chosen.clone().unwrap_or_default());
+        let told = Rc::new(move |press: plan_panel::Press, button: &gtk::Button| {
+            if let Some(view) = weak.upgrade() {
+                view.on_objective(press, plan_id, &key, button);
+            }
+        });
+        let new = plan_panel::build(&plan, chosen.as_deref(), &self.desk.borrow(), place, told);
+        put(&holder, &new, was == chosen);
+        self.panel.replace(Some((holder, chosen)));
+    }
+
+    /// Something in the chosen objective's panel.
+    fn on_objective(&self, press: plan_panel::Press, plan_id: i64, key: &str, button: &gtk::Button) {
+        let Some(project) = self.project.get() else { return };
+        match press {
+            plan_panel::Press::Step(step) => self.step(step, project, plan_id, key, button),
+            plan_panel::Press::More(steps) => {
+                let mut items: Vec<menu::Item> = Vec::new();
+                for (n, step) in steps.iter().enumerate() {
+                    let (weak, key, step, over) = (self.me.clone(), key.to_string(), *step, button.clone());
+                    let entry = menu::one(icon_of(step), step.word(), move || {
+                        if let Some(view) = weak.upgrade() {
+                            view.step(step, project, plan_id, &key, &over);
+                        }
+                    });
+                    if n > 0 && step == Step::Edit {
+                        items.push(menu::Item::Line);
+                    }
+                    items.push(if matches!(step, Step::Remove | Step::Cancel) { entry.away().into() } else { entry.into() });
+                }
+                menu::show(button, None, items, || {});
+            }
+            plan_panel::Press::Go(to) => {
+                let known = self.plan.borrow().as_ref().is_some_and(|plan| plan.plan_id == plan_id && plan.objective(&to).is_some());
+                if known {
+                    let by_key = button.is_focus(); // a click leaves the keyboard where it is
+                    self.chosen.replace(Some(to));
+                    self.draw();
+                    self.list.bring_in();
+                    if by_key {
+                        self.focus_plan(); // the link it was on is gone
+                    }
+                }
+            }
+            plan_panel::Press::Back => {
+                self.open.set(false);
+                self.draw();
+                self.list.focus();
+                self.list.bring_in();
+            }
+            plan_panel::Press::Tell => {
+                let text = self.plan.borrow().as_ref().filter(|plan| plan.plan_id == plan_id)
+                    .and_then(|plan| plan.objective(key).map(|o| (o.terminal.clone(), plan::brief(plan, key)))); // fmt: skip
+                if let Some((terminal, text)) = text {
+                    (self.act)(Act::TellAgent { terminal, text });
+                }
+            }
         }
     }
 
-    /// Enter on the lines: the keyboard goes to the chosen objective's next button (it is not pressed).
+    /// Enter on the lines or in the list: the keyboard goes to the chosen objective's next button (it is not pressed).
     fn next_button(&self) {
         fn find(widget: &gtk::Widget) -> Option<gtk::Widget> {
             if widget.is::<gtk::Button>() && widget.has_css_class("yes") {
@@ -869,53 +1028,71 @@ impl PlanView {
             None
         }
         let panel = self.panel.borrow().clone();
-        if let Some(button) = panel.and_then(|panel| find(panel.upcast_ref())) {
+        if let Some(button) = panel.and_then(|(panel, _)| find(panel.upcast_ref())) {
             button.grab_focus();
         }
     }
 
-    fn draw_all(&self, form: Option<(gtk::Box, gtk::Label)>) {
+    /// A column for words and fields, as wide as can be read and no wider than there is room.
+    fn page(&self, space: i32) -> gtk::Box {
+        let page = column(space);
+        page.add_css_class("abel-plan-page");
+        page.set_vexpand(true);
+        page.set_margin_end((self.width.get() - COLUMN).max(0)); // asked for its width, GTK would give it one by its height
+        self.column.set(Some(&page));
+        page
+    }
+
+    fn draw_all(&self, form: Option<gtk::Box>) {
         while let Some(child) = self.body.first_child() {
             self.body.remove(&child);
         }
-        let Some(project) = self.project.get() else {
-            self.body.append(&label("No project yet", "abel-empty-title"));
-            return self.body.append(&label("Add a project; its plan is made here.", "abel-empty-text"));
-        };
-        if let Some((root, problem)) = form {
-            let why = self.problem.borrow().clone();
-            plain(&problem, &why);
+        if let Some(root) = form {
             return self.body.append(&root);
         }
+        let says = |title: &str, words: &str| {
+            let page = self.page(6);
+            page.append(&label(title, "abel-empty-title"));
+            page.append(&label(words, "abel-empty-text"));
+            self.body.append(&page);
+        };
+        if self.project.get().is_none() {
+            return says("No project yet", "Add a project; its plan is made here.");
+        }
         let plan = self.plan.borrow().clone();
-        let Some(plan) = plan else { return self.body.append(&label("Looking…", "abel-empty-text")) };
+        let Some(plan) = plan else {
+            let page = self.page(6);
+            page.append(&label("Looking…", "abel-empty-text"));
+            return self.body.append(&page);
+        };
         if let Some(draft) = &plan.draft {
-            return self.draw_draft(project, &plan, draft);
+            return self.draw_draft(&plan, draft);
         }
         if plan.objectives.is_empty() {
-            if plan.current().is_some_and(|p| p.state != "active") {
-                self.problem_line();
-                return self.body.append(&label("This plan is empty. Resume or restore it in the plan menu to add objectives.", "abel-empty-text"));
-            }
-            return self.draw_none(plan.scope());
+            return match plan.current().and_then(|one| one.tag()) {
+                Some("Archived") => says("This plan is empty", "It is archived. Restore it in its menu to add objectives."),
+                Some(_) => says("This plan is empty", "Resume it in its menu to add objectives."),
+                None => self.draw_none(plan.scope()),
+            };
         }
-        self.draw_plan(project, &plan);
-    }
-
-    fn problem_line(&self) {
-        let problem = self.problem.borrow().clone();
-        if !problem.is_empty() {
-            self.body.append(&label(&problem, "abel-plan-problem"));
-        }
+        self.draw_plan(&plan);
     }
 
     fn draw_none(&self, scope: Scope) {
-        self.body.append(&label("A plan splits a goal into objectives you can hand to agents one by one.", "abel-empty-text"));
-        self.body.append(&self.goal);
-        self.body.append(&label("Optional instructions for this plan. ABEL reads them when drafting and includes them in every brief.", "abel-plan-small"));
-        self.body.append(&self.notes.0);
-        self.problem_line();
-        let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let page = self.page(8);
+        page.append(&label("What should be there when it is done?", "abel-empty-title"));
+        let says = label("A plan splits a goal into objectives you can hand to agents one by one.", "abel-empty-text");
+        says.set_margin_bottom(12);
+        page.append(&says);
+        page.append(&label("Goal", "abel-plan-small"));
+        page.append(&self.goal.place);
+        let notes = label("Instructions, if there are any: ABEL reads them when she drafts, and every agent gets them with its brief", "abel-plan-small");
+        notes.set_margin_top(8);
+        page.append(&notes);
+        self.notes.0.set_vexpand(false);
+        page.append(&self.notes.0);
+        let buttons = row(6);
+        buttons.set_margin_top(8);
         let (draft, mine) = (flat("Draft it with ABEL", "The local brain proposes; nothing is kept until you accept it"), flat("Write it myself", ""));
         draft.add_css_class("yes");
         self.press(&draft, move |view, _| {
@@ -923,7 +1100,9 @@ impl PlanView {
             let goal = view.goal.text().trim().to_string();
             if goal.is_empty() {
                 view.problem.replace("Say the goal first: what is there when it is done?".into());
-                return view.draw();
+                view.draw();
+                view.goal.grab_focus();
+                return;
             }
             view.send(Ask::PlanDraft { scope, goal, notes }, Waiting::Other);
         });
@@ -937,55 +1116,68 @@ impl PlanView {
         });
         buttons.append(&draft);
         buttons.append(&mine);
-        self.body.append(&buttons);
+        page.append(&buttons);
+        self.body.append(&whole(&page));
     }
 
-    fn draw_draft(&self, _project: i64, plan: &Plan, draft: &plan::Draft) {
+    fn draw_draft(&self, plan: &Plan, draft: &plan::Draft) {
         let scope = plan.scope();
+        let page = self.page(8);
         if draft.working {
-            self.body.append(&label(&format!("ABEL drafts a plan for: {}", draft.goal), "abel-plan-head"));
-            let says = if draft.titles.is_empty() { "She is reading the project…".to_string() } else { draft.titles.iter().map(|title| format!("· {title}")).collect::<Vec<_>>().join("\n") };
-            self.body.append(&label(&says, "abel-empty-text"));
+            page.append(&label("ABEL is drafting a plan", "abel-empty-title"));
+            page.append(&label(&draft.goal, "abel-empty-text"));
+            let titles = column(6);
+            titles.set_margin_top(10);
+            for title in &draft.titles {
+                let one = row(10);
+                one.append(&mark_icon(plan::Mark::Pending, 15));
+                one.append(&prose(title, "abel-plan-prose"));
+                titles.append(&one);
+            }
+            if draft.titles.is_empty() {
+                titles.append(&label("She is reading the project…", "abel-plan-small"));
+            }
+            page.append(&titles);
             let stop = flat("Stop", "");
+            stop.set_halign(gtk::Align::Start);
+            stop.set_margin_top(10);
             self.press(&stop, move |view, _| view.send(Ask::PlanDraftStop(scope), Waiting::Other));
-            return self.body.append(&stop);
+            page.append(&stop);
+            return self.body.append(&whole(&page));
         }
-        self.body.append(&label("ABEL's proposal", "abel-plan-head"));
-        self.body.append(&label(&format!("For: {}. Read it; you can change it once it is yours.", draft.goal), "abel-plan-small"));
+        page.append(&label("ABEL's proposal", "abel-empty-title"));
+        page.append(&label(&draft.goal, "abel-empty-text"));
+        page.append(&label("Read it first. You can change it once it is yours.", "abel-plan-small"));
         if !draft.problem.is_empty() {
-            self.body.append(&label(&draft.problem, "abel-plan-problem"));
+            page.append(&label(&draft.problem, "abel-plan-problem"));
         }
         let shown = Plan { objectives: draft.objectives.clone(), ..Default::default() };
-        let list = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        let list = column(20);
+        list.set_margin_top(12);
         for (n, depth) in rows(&shown) {
             let o = &shown.objectives[n];
-            let line = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-            line.set_margin_start(if depth > 0 { 26 } else { 4 });
-            let number = label(&o.key, "abel-plan-key");
+            let one = row(10);
+            one.set_margin_start(i32::from(depth) * 26);
+            let number = line(&o.key, "abel-plan-key");
             number.set_width_chars(4);
-            line.append(&number);
-            let words = gtk::Box::new(gtk::Orientation::Vertical, 2);
-            words.set_hexpand(true);
-            words.append(&label(&o.title, "abel-empty-text"));
-            words.append(&label(&read_out(o, &plan.agents), "abel-plan-small"));
-            line.append(&words);
-            if !o.needs.is_empty() {
-                let after = label(&format!("after {}", o.needs.join(", ")), "abel-plan-small");
-                after.set_wrap(false);
-                after.set_valign(gtk::Align::Start);
-                line.append(&after);
-            }
             number.set_valign(gtk::Align::Start);
-            list.append(&line);
+            number.set_margin_top(2);
+            one.append(&number);
+            let words = column(3);
+            words.set_hexpand(true);
+            words.append(&prose(&o.title, "abel-plan-draft-title"));
+            let said = read_out(o, &plan.agents);
+            let (what, whose) = said.rsplit_once('\n').unwrap_or(("", &said));
+            if !what.is_empty() {
+                words.append(&prose(what, "abel-plan-prose"));
+            }
+            words.append(&prose(&capital(whose), "abel-plan-says"));
+            one.append(&words);
+            list.append(&one);
         }
-        let scroller = gtk::ScrolledWindow::new();
-        scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-        scroller.set_vexpand(true);
-        scroller.set_propagate_natural_height(true);
-        scroller.set_child(Some(&list));
-        self.body.append(&scroller);
-        self.problem_line();
-        let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        page.append(&list);
+        let buttons = row(6);
+        buttons.add_css_class("abel-plan-acts");
         if !draft.objectives.is_empty() {
             let take = flat("Use this plan", "");
             take.add_css_class("yes");
@@ -995,280 +1187,39 @@ impl PlanView {
         let away = flat("Discard", "");
         self.press(&away, move |view, _| view.send(Ask::PlanDraftStop(scope), Waiting::Other));
         buttons.append(&away);
+        self.body.append(&whole(&page));
         self.body.append(&buttons);
     }
 
-    fn draw_plan(&self, project: i64, plan: &Plan) {
-        let top = gtk::Box::new(gtk::Orientation::Vertical, 10);
-        top.set_vexpand(false);
-        self.fill_top(&top, project, plan);
-        self.body.append(&top);
-        let narrow = self.narrow.get();
-        let both = gtk::Box::new(gtk::Orientation::Horizontal, 16);
+    fn draw_plan(&self, plan: &Plan) {
+        let now = shape(self.width.get(), self.lines_on.get(), self.open.get());
+        let both = gtk::Box::new(if now.panel == Some(Place::Under) { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal }, 0);
         both.set_vexpand(true);
-        if self.lines_shown() {
-            if self.lines.root.parent().is_some() {
-                self.lines.root.unparent();
-            }
+        if now.lines {
             both.append(&self.lines.root);
-            let one = gtk::ScrolledWindow::new();
-            one.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-            if self.width.get() < SIDE {
-                both.set_orientation(gtk::Orientation::Vertical);
-                one.set_propagate_natural_height(true);
-                one.set_max_content_height(240);
-            } else {
-                one.set_size_request(PANEL, -1);
-            }
-            one.set_child(Some(&self.objective(project, plan)));
-            both.append(&one);
-            self.body.append(&both);
-            let desk = self.desk.borrow().clone();
-            self.lines.take(plan, &desk);
-            self.lines.choose(self.chosen.borrow().as_deref());
-            self.top.replace(Some(top));
-            self.panel.replace(Some(one));
-            return;
         }
-        if !narrow || !self.open.get() {
-            let list = gtk::ScrolledWindow::new();
-            list.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-            list.add_css_class("abel-plan-list");
-            list.set_hexpand(narrow);
-            if !narrow {
-                list.set_size_request((self.width.get() * 2 / 5).clamp(320, 560), -1); // titles keep their words where there is room
-            }
-            list.set_child(Some(&self.list(plan)));
-            both.append(&list);
+        if now.list {
+            both.append(&self.list.root);
         }
-        if !narrow || self.open.get() {
-            let one = gtk::ScrolledWindow::new();
-            one.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-            one.set_hexpand(true);
-            one.set_child(Some(&self.objective(project, plan)));
-            both.append(&one);
+        self.laid.set(Some(now));
+        if let Some(place) = now.panel {
+            let holder = column(0);
+            holder.add_css_class("abel-plan-pane");
+            match place {
+                Place::Beside => {} // its width follows the window's: fill()
+                Place::Under => {
+                    holder.add_css_class("under");
+                    holder.set_size_request(-1, 300);
+                    holder.set_vexpand(false); // what is in it scrolls; the lines take the rest
+                }
+                Place::Alone => holder.add_css_class("alone"),
+            }
+            holder.set_hexpand(place == Place::Alone);
+            both.append(&holder);
+            self.panel.replace(Some((holder, None)));
         }
         self.body.append(&both);
-    }
-
-    /// The goal, how far along it is, the buttons for the whole plan, what the owner wants, and a problem.
-    fn fill_top(&self, top: &gtk::Box, project: i64, plan: &Plan) {
-        let head = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-        let goal = label(if plan.goal.is_empty() { "No goal written" } else { &plan.goal }, "abel-plan-head");
-        goal.set_hexpand(true);
-        head.append(&goal);
-        head.append(&label(&progress(plan), "abel-plan-small"));
-        if self.width.get() >= NARROW {
-            let switch = gtk::Box::new(gtk::Orientation::Horizontal, 2);
-            for (words, on) in [("Map", true), ("List", false)] {
-                let button = flat(words, if on { "The plan as lines" } else { "The plan as a list" });
-                if self.lines_on.get() == on {
-                    button.add_css_class("on");
-                }
-                self.press(&button, move |view, _| {
-                    if view.lines_on.replace(on) != on {
-                        (view.act)(Act::Remember);
-                        view.top.take();
-                        view.draw();
-                    }
-                });
-                switch.append(&button);
-            }
-            head.append(&switch);
-        }
-        let active = plan.current().is_none_or(|p| p.state == "active");
-        let add = dressed("plus", "Add an objective", "");
-        add.set_sensitive(active);
-        self.press(&add, |view, _| view.open_form(""));
-        head.append(&add);
-        let more = picture("dots", "The plan");
-        more.set_sensitive(active);
-        let scope = plan.scope();
-        self.press(&more, move |view, button| {
-            let (edit, weak) = (view.me.clone(), view.me.clone());
-            menu::show(button, None, vec![
-                menu::one("pen", "The goal, and what you want…", move || { if let Some(view) = edit.upgrade() { view.edit_goal() } }).into(),
-                menu::one("bin", "Clear objectives and instructions…", move || { if let Some(view) = weak.upgrade() { (view.act)(Act::Clear { scope }) } }).away().into(),
-            ], || {}); // fmt: skip
-        });
-        head.append(&more);
-        top.append(&head);
-        if !plan.wants.is_empty() {
-            let section = gtk::Expander::new(Some("Plan instructions"));
-            section.set_vexpand(false);
-            section.set_expanded(self.expanded_project.get() == Some(project));
-            let weak = self.me.clone();
-            section.connect_expanded_notify(move |section| {
-                if let Some(view) = weak.upgrade() {
-                    view.expanded_project.set(section.is_expanded().then_some(project));
-                }
-            });
-            let full = label(&plan.wants, "abel-plan-small");
-            full.set_selectable(true);
-            let scroll = gtk::ScrolledWindow::new();
-            scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-            scroll.set_propagate_natural_height(true);
-            scroll.set_max_content_height(144);
-            scroll.set_vexpand(false);
-            scroll.set_child(Some(&full));
-            section.set_child(Some(&scroll));
-            top.append(&section);
-
-            let preview = label(&instruction_preview(&plan.wants), "abel-plan-small");
-            preview.set_lines(3);
-            preview.set_ellipsize(gtk::pango::EllipsizeMode::End);
-            section.bind_property("expanded", &preview, "visible").invert_boolean().sync_create().build();
-            top.append(&preview);
-        }
-        let problem = self.problem.borrow().clone();
-        if !problem.is_empty() {
-            top.append(&label(&problem, "abel-plan-problem"));
-        }
-    }
-
-    fn list(&self, plan: &Plan) -> gtk::Box {
-        let list = gtk::Box::new(gtk::Orientation::Vertical, 2);
-        let desk = self.desk.borrow().clone();
-        let chosen = self.chosen.borrow().clone();
-        for (n, depth) in rows(plan) {
-            let o = &plan.objectives[n];
-            let shown = mark(o, &desk);
-            let face = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-            face.set_margin_start(if depth > 0 { 22 } else { 0 });
-            let picture = icon(shown.icon(), 16);
-            picture.add_css_class(class(shown));
-            face.append(&picture);
-            let number = label(&o.key, "abel-plan-key");
-            number.set_width_chars(4);
-            face.append(&number);
-            let title = label(&o.title, "abel-empty-text");
-            title.set_wrap(false);
-            title.set_ellipsize(gtk::pango::EllipsizeMode::End);
-            title.set_hexpand(true);
-            face.append(&title);
-            let who = label(&says(o, &desk), "abel-plan-who");
-            who.set_wrap(false);
-            who.set_ellipsize(gtk::pango::EllipsizeMode::End);
-            who.set_max_width_chars(22);
-            who.add_css_class(class(shown));
-            face.append(&who);
-            let row = flat("", "");
-            row.set_child(Some(&face));
-            row.add_css_class("abel-plan-row");
-            row.set_focus_on_click(true);
-            row.update_property(&[gtk::accessible::Property::Label(&format!("{} {}, {}", o.key, o.title, says(o, &desk)))]);
-            if chosen.as_deref() == Some(o.key.as_str()) {
-                row.add_css_class("on");
-            }
-            let key = o.key.clone();
-            self.press(&row, move |view, _| {
-                view.chosen.replace(Some(key.clone()));
-                view.open.set(true);
-                view.draw();
-            });
-            list.append(&row);
-        }
-        list
-    }
-
-    fn objective(&self, project: i64, plan: &Plan) -> gtk::Box {
-        let place = gtk::Box::new(gtk::Orientation::Vertical, 10);
-        place.add_css_class("abel-plan-one");
-        let Some(o) = self.chosen.borrow().as_ref().and_then(|key| plan.objective(key)).cloned() else {
-            place.append(&label("Choose an objective on the left.", "abel-empty-text"));
-            return place;
-        };
-        let desk = self.desk.borrow().clone();
-        if self.narrow.get() {
-            let back = dressed("left", "All objectives", "");
-            self.press(&back, |view, _| {
-                view.open.set(false);
-                view.draw();
-            });
-            place.append(&back);
-        }
-        let shown = mark(&o, &desk);
-        let head = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-        let picture = icon(shown.icon(), 18);
-        picture.add_css_class(class(shown));
-        head.append(&picture);
-        head.append(&label(&format!("{}  {}", o.key, o.title), "abel-plan-head"));
-        place.append(&head);
-        let state = label(&says(&o, &desk), "abel-plan-who");
-        state.add_css_class(class(shown));
-        place.append(&state);
-        if !o.goal.is_empty() {
-            place.append(&label(&o.goal, "abel-empty-text"));
-        }
-        place.append(&label(&format!("It is done when:\n{}", o.done_when.iter().map(|check| format!("· {check}")).collect::<Vec<_>>().join("\n")), "abel-empty-text"));
-        if !o.needs.is_empty() {
-            let needs: Vec<String> = o.needs.iter().map(|key| match plan.objective(key) {
-                Some(n) => format!("· {} {}: {}", n.key, n.title, mark(n, &desk).word()),
-                None => format!("· {key}"),
-            }).collect(); // fmt: skip
-            place.append(&label(&format!("It needs:\n{}", needs.join("\n")), "abel-empty-text"));
-        }
-        if let Some(whole) = plan.objective(&o.parent) {
-            place.append(&label(&format!("A part of {} {}", whole.key, whole.title), "abel-plan-small"));
-        }
-        if !o.kind.is_empty() || !o.agent.is_empty() {
-            let who = whom(&plan.agents, &o.agent);
-            place.append(&label(&format!("{} work, for {who}", o.kind), "abel-plan-small"));
-        }
-        if !o.note.is_empty() && matches!(o.status, Status::Blocked | Status::Cancelled | Status::Done) {
-            let note = label(&o.note, "abel-empty-text");
-            note.add_css_class("abel-plan-note");
-            place.append(&note);
-        }
-        let there = desk.terminal(&o.terminal).is_some_and(|t| t.plan_id == plan.plan_id) && o.there;
-        if o.changed && o.status == Status::InProgress && there {
-            let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-            row.add_css_class("abel-plan-note");
-            let words = label("Changed since it was handed over.", "abel-empty-text");
-            words.set_hexpand(true);
-            row.append(&words);
-            let tell = flat("Tell the agent", "Opens the composer with the brief as it is now");
-            let (terminal, key, plan_id) = (o.terminal.clone(), o.key.clone(), plan.plan_id);
-            self.press(&tell, move |view, _| {
-                let text = view.plan.borrow().as_ref().filter(|plan| plan.plan_id == plan_id
-                    && plan.objective(&key).is_some_and(|o| o.terminal == terminal)).map(|plan| plan::brief(plan, &key));
-                let Some(text) = text else { return };
-                (view.act)(Act::TellAgent { terminal: terminal.clone(), text });
-            });
-            row.append(&tell);
-            place.append(&row);
-        }
-        let plan_id = plan.plan_id;
-        let (next, rest) = steps(&o, &desk);
-        let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        if let Some(step) = next {
-            let button = flat(step.word(), "");
-            button.add_css_class("yes");
-            button.set_focus_on_click(true);
-            let key = o.key.clone();
-            self.press(&button, move |view, button| view.step(step, project, plan_id, &key, button));
-            buttons.append(&button);
-        }
-        if !rest.is_empty() {
-            let more = dressed("dots", "More", "");
-            let key = o.key.clone();
-            self.press(&more, move |view, button| {
-                let items = rest.iter().map(|step| {
-                    let (weak, key, step, over) = (view.me.clone(), key.clone(), *step, button.clone());
-                    let entry = menu::one(icon_of(step), step.word(), move || {
-                        if let Some(view) = weak.upgrade() {
-                            view.step(step, project, plan_id, &key, &over);
-                        }
-                    });
-                    if matches!(step, Step::Remove | Step::Cancel) { entry.away().into() } else { entry.into() }
-                }).collect(); // fmt: skip
-                menu::show(button, None, items, || {});
-            });
-            buttons.append(&more);
-        }
-        buttons.set_sensitive(plan.current().is_none_or(|p| p.state == "active" || (p.state == "paused" && o.status == Status::InProgress)));
-        place.append(&buttons);
-        place
+        self.fill(plan, now);
     }
 
     fn step(&self, step: Step, project: i64, plan_id: i64, key: &str, over: &gtk::Button) {
@@ -1304,29 +1255,32 @@ impl PlanView {
     fn open_form(&self, key: &str) {
         let plan = self.plan.borrow().clone().unwrap_or_default();
         let o = plan.objective(key).cloned().unwrap_or_else(|| Objective { kind: "build".into(), ..Default::default() });
-        let root = gtk::Box::new(gtk::Orientation::Vertical, 8);
-        root.add_css_class("abel-plan-one");
+        let root = self.page(8);
         let question = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         question.add_css_class("abel-plan-note");
         question.set_visible(false);
-        let says = label("Your changes are not saved. Leave them?", "abel-empty-text");
+        let says = prose("Your changes are not saved. Leave them?", "abel-plan-prose");
         says.set_hexpand(true);
         let (leave, stay) = (flat("Leave them", ""), flat("Stay", ""));
         question.append(&says);
         question.append(&leave);
         question.append(&stay);
         root.append(&label(if key.is_empty() { "A new objective" } else { "Edit the objective" }, "abel-plan-head"));
-        let field = |name: &str| label(name, "abel-plan-small");
+        let field = |name: &str| {
+            let field = label(name, "abel-plan-small");
+            field.add_css_class("abel-plan-field");
+            field
+        };
         let title = gtk::Entry::new();
         title.set_text(&o.title);
         title.set_max_length(80);
         root.append(&field("Title: a result somebody can check"));
         root.append(&title);
-        let (goal_place, goal) = writing("Goal", 70);
+        let (goal_place, goal) = writing("Goal", 110);
         goal.buffer().set_text(&o.goal);
         root.append(&field("Goal"));
         root.append(&goal_place);
-        let (checks_place, checks) = writing("Done when", 70);
+        let (checks_place, checks) = writing("Done when", 92);
         checks.buffer().set_text(&o.done_when.join("\n"));
         root.append(&field("It is done when: one check a line, at most six"));
         root.append(&checks_place);
@@ -1338,16 +1292,17 @@ impl PlanView {
         agent.update_property(&[gtk::accessible::Property::Label("The agent it is for")]);
         let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         for (name, widget) in [("Kind", kind.clone().upcast::<gtk::Widget>()), ("Agent", agent.clone().upcast())] {
-            let name = field(name);
+            let name = label(name, "abel-plan-small");
             name.set_wrap(false);
             line.append(&name);
             line.append(&widget);
         }
+        line.add_css_class("abel-plan-field");
         root.append(&line);
         let has_parts = plan.objectives.iter().any(|one| one.parent == key && !key.is_empty());
         let mut parents = vec![String::new()];
         parents.extend(plan.objectives.iter().filter(|one| one.parent.is_empty() && one.key != key && !has_parts).map(|one| one.key.clone()));
-        let names: Vec<String> = parents.iter().map(|k| if k.is_empty() { "no whole: it stands on its own".to_string() } else { format!("a part of {k} {}", plan.objective(k).map_or("", |one| one.title.as_str())) }).collect();
+        let names: Vec<String> = parents.iter().map(|k| if k.is_empty() { "Nothing: it stands on its own".to_string() } else { format!("{k} {}", plan.objective(k).map_or("", |one| one.title.as_str())) }).collect();
         let parent = gtk::DropDown::from_strings(&names.iter().map(String::as_str).collect::<Vec<_>>());
         parent.set_selected(parents.iter().position(|k| *k == o.parent).unwrap_or(0) as u32);
         root.append(&field("Part of"));
@@ -1367,6 +1322,7 @@ impl PlanView {
         let problem = label("", "abel-plan-problem");
         problem.set_visible(false);
         let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        buttons.add_css_class("abel-plan-acts");
         let (save, away) = (flat("Save", ""), flat("Discard", ""));
         save.add_css_class("yes");
         buttons.append(&save);
@@ -1384,17 +1340,16 @@ impl PlanView {
             });
             buttons.append(&remove);
         }
-        let scroller = gtk::ScrolledWindow::new();
-        scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-        scroller.set_vexpand(true);
-        scroller.set_child(Some(&root));
-        let whole = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        let scroller = whole(&root);
+        let whole = column(0);
         whole.set_vexpand(true);
-        question.set_margin_start(22);
+        question.set_margin_start(20);
+        question.set_margin_end(20);
+        question.set_margin_top(12);
         whole.append(&question);
         whole.append(&scroller);
-        problem.set_margin_start(22);
-        buttons.set_margin_start(22);
+        problem.set_margin_start(20);
+        problem.set_margin_bottom(8);
         whole.append(&problem);
         whole.append(&buttons);
         let form = Form { root: whole, key: key.to_string(), title, goal, checks, kind, agent, agents, parent, parents, needs, problem, question, saved: Fields::default() };
@@ -1442,13 +1397,17 @@ fn plain(label: &gtk::Label, text: &str) {
     label.set_visible(!text.is_empty());
 }
 
-/// The class that colours a mark: amber only for "you are needed".
-fn class(mark: Mark) -> &'static str {
-    match mark {
-        Mark::Needs => "needs",
-        Mark::Check => "check",
-        _ => "plain",
-    }
+/// A page that scrolls where it is higher than its place.
+fn whole(page: &gtk::Box) -> gtk::Box {
+    modest(page.upcast_ref());
+    let scroller = gtk::ScrolledWindow::new();
+    scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    scroller.set_vexpand(true);
+    scroller.set_child(Some(page));
+    let whole = column(0);
+    whole.set_vexpand(true);
+    whole.append(&scroller);
+    whole
 }
 
 fn icon_of(step: Step) -> &'static str {
@@ -1473,7 +1432,6 @@ mod tests {
         for text in ["", "Short", "Multiple\n\nparagraphs"] {
             assert!(instruction_status(text).1);
         }
-        assert_eq!(instruction_preview("Multiple\n\nparagraphs"), "Multiple paragraphs");
         let text = "é".repeat(MAX_INSTRUCTIONS);
         assert_eq!(instruction_status(&text), ("4000 / 4000 characters".into(), true));
         let (message, valid) = instruction_status(&(text + "x"));
@@ -1549,9 +1507,13 @@ mod tests {
     }
 
     #[test]
-    fn progress_counts_leaves_that_are_not_cancelled() {
-        let plan = Plan { objectives: vec![o("O1", "", Status::Done, false), o("O2", "O1", Status::Done, true), o("O3", "O1", Status::Cancelled, true), o("O4", "", Status::Pending, true)], ..Default::default() };
-        assert_eq!(progress(&plan), "1 of 2 done");
+    fn what_stands_where_follows_the_width() {
+        assert_eq!(shape(1300, true, false), Shape { lines: true, list: false, panel: Some(Place::Beside) });
+        assert_eq!(shape(1300, false, true), Shape { lines: false, list: true, panel: Some(Place::Beside) });
+        assert_eq!(shape(900, true, false).panel, Some(Place::Under), "the map keeps its width");
+        assert_eq!(shape(900, false, false).panel, Some(Place::Beside));
+        assert_eq!(shape(600, true, false), Shape { lines: false, list: true, panel: None }, "narrow: only the list");
+        assert_eq!(shape(600, true, true), Shape { lines: false, list: false, panel: Some(Place::Alone) });
     }
 
     #[test]
@@ -1562,6 +1524,8 @@ mod tests {
 
 /// The real widget, worked by its own buttons, on a display nobody sees, with pictures of it:
 /// `gtk4-broadwayd :7 & GDK_BACKEND=broadway BROADWAY_DISPLAY=:7 PLAN_SHOTS=folder cargo test plan_view::by_hand -- --ignored --nocapture`
+/// `gallery` wants menus and the pointer's preview too, so it runs on a headless sway of its own (`WLR_BACKENDS=headless`), with `grim`:
+/// `XDG_RUNTIME_DIR=its-folder WAYLAND_DISPLAY=wayland-1 GDK_BACKEND=wayland PLAN_SCREEN=headless PLAN_SHOTS=folder cargo test by_hand::gallery -- --ignored --nocapture`
 #[cfg(test)]
 pub(crate) mod by_hand {
     use std::time::{Duration, Instant};
@@ -1579,6 +1543,28 @@ pub(crate) mod by_hand {
                 std::thread::sleep(Duration::from_millis(1));
             }
         }
+    }
+
+    /// Only on a display nobody works on: Broadway, or a headless compositor that was said to be one.
+    fn private() {
+        let headless = std::env::var("PLAN_SCREEN").as_deref() == Ok("headless");
+        assert!(headless || std::env::var("GDK_BACKEND").as_deref() == Ok("broadway"), "never on the screen that is worked on");
+        gtk::init().unwrap();
+    }
+
+    /// The view in a window with the app's own style.
+    fn framed(view: &PlanView, width: i32, height: i32) -> (gtk::Window, gtk::Box) {
+        let frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        frame.add_css_class("abel-outer");
+        frame.add_css_class("abel-app");
+        frame.append(&view.root);
+        let window = gtk::Window::builder().decorated(false).default_width(width).default_height(height).child(&frame).build();
+        window.add_css_class("abel-app");
+        let css = gtk::CssProvider::new();
+        css.load_from_string(&[ "@define-color abel_accent #45e08a;", crate::chat::CSS, crate::page_view::CSS, crate::app_window::CSS, crate::desk_list::CSS, crate::menu::CSS,
+                                crate::sheet::CSS, crate::agent_card::CSS, crate::plan_parts::CSS, crate::lines_view::CSS].concat()); // fmt: skip
+        gtk::style_context_add_provider_for_display(&WidgetExt::display(&window), &css, 900);
+        (window, frame)
     }
 
     pub(crate) fn texts(widget: &gtk::Widget) -> Vec<String> {
@@ -1672,8 +1658,7 @@ pub(crate) mod by_hand {
     #[test]
     #[ignore]
     fn selector_keyboard_and_return() {
-        assert_eq!(std::env::var("GDK_BACKEND").as_deref(), Ok("broadway"));
-        gtk::init().unwrap();
+        private();
         let asked = Rc::new(RefCell::new(Vec::new()));
         let sent = asked.clone();
         let view = PlanView::new(move |act| {
@@ -1684,6 +1669,7 @@ pub(crate) mod by_hand {
         view.show(&desk(11), None);
         let window = gtk::Window::builder().default_width(540).default_height(640).child(&view.root).build();
         window.present();
+        wait(300); // on Wayland a popover can only open over a window that is there
         let named = |id| Plan {
             plan_id: id,
             plans: vec![
@@ -1695,19 +1681,25 @@ pub(crate) mod by_hand {
         };
         view.take(named(1));
         view.choose(1, "O3");
-        assert_eq!(view.selector.tooltip_text().unwrap().as_str(), "Lab · active · 2/8 (25%) · 1 running");
-        assert!(view.selector.grab_focus());
-        view.selector.popup();
+        let picker = view.head.picker.clone();
+        assert_eq!(picker.button.tooltip_text().unwrap().as_str(), "Lab · active · 2/8 (25%) · 1 running");
+        assert!(picker.button.grab_focus());
+        picker.button.popup();
         wait(80);
-        let pop = view.selector.popover().unwrap();
-        let search = of::<gtk::SearchEntry>(pop.upcast_ref()).pop().unwrap();
-        assert!(search.grab_focus());
-        let past = of::<gtk::Button>(pop.upcast_ref()).into_iter().find(|row| row.tooltip_text().is_some_and(|s| s.starts_with("Past"))).unwrap();
-        assert!(!past.is_visible());
-        of::<gtk::CheckButton>(pop.upcast_ref())[0].set_active(true);
-        assert!(past.is_visible());
-        search.set_text("sEc");
-        search.emit_by_name::<()>("activate", &[]);
+        let pop = picker.button.popover().unwrap();
+        let row = |name: &str| button(pop.upcast_ref(), name);
+        assert!(row("Past").is_none() && row("Second").is_some(), "archived plans are out of the way");
+        assert_eq!(picker.archive.label().unwrap(), "Show 1 archived");
+        picker.archive.emit_clicked();
+        assert!(row("Past").is_some());
+        picker.archive.emit_clicked();
+        // An agent that moves leaves the open list, and what is typed in it.
+        picker.search.set_text("sEc");
+        let mut more = named(1);
+        more.plans[1].running = 2;
+        view.take(more);
+        assert!(pop.is_visible() && picker.search.text() == "sEc" && row("Lab").is_none());
+        picker.search.emit_by_name::<()>("activate", &[]);
         assert!(matches!(asked.borrow().last(), Some(Ask::PlanManage { action: "select", target: 2, scope: Scope { plan_id: 1, stamp: 11, .. }, .. })));
         view.take(named(2));
         view.choose(1, "O1");
@@ -1723,8 +1715,7 @@ pub(crate) mod by_hand {
     #[test]
     #[ignore]
     fn instructions_layout() {
-        assert_eq!(std::env::var("GDK_BACKEND").as_deref(), Ok("broadway"));
-        gtk::init().unwrap();
+        private();
         let view = PlanView::new(|_| {});
         view.root.set_visible(true);
         view.fit(1000);
@@ -1733,30 +1724,35 @@ pub(crate) mod by_hand {
         window.present();
         let root = view.root.upcast_ref::<gtk::Widget>();
         view.take(plan(11));
-        assert!(of::<gtk::Expander>(root).is_empty());
+        let (fold, words, ..) = view.head.parts();
+        assert!(!fold.is_visible() && !words.is_visible(), "no instructions: nothing about them");
         let wants = "A B\n".repeat(999) + "café";
         let long = Plan { wants: wants.clone(), ..plan(11) };
         assert!(plan::brief(&long, "O1").contains(&wants));
         view.take(long);
+        if let Some(settings) = gtk::Settings::default() {
+            settings.set_gtk_enable_animations(false); // open at once, so that it can be measured
+        }
         for map in [true, false] {
             view.set_lines_on(map);
             view.draw();
             // Allocate synchronously even when Broadway has no frame clock client.
             root.allocate(1000, 640, -1, None);
-            let section = of::<gtk::Expander>(root).pop().unwrap();
-            let preview = section.next_sibling().and_downcast::<gtk::Label>().unwrap();
-            assert!(preview.is_visible() && preview.height() > 0 && preview.layout().line_count() <= 3);
-            assert!(section.grab_focus());
-            assert!(section.activate());
+            let folded = view.head.root.height();
+            assert!(fold.is_visible() && !words.is_visible(), "folded: only the title");
+            fold.emit_clicked();
+            wait(60);
             root.allocate(1000, 640, -1, None);
-            assert!(section.is_expanded() && !preview.is_visible());
-            let scroll = section.child().and_downcast::<gtk::ScrolledWindow>().unwrap();
-            assert!((1..=144).contains(&scroll.height()), "scroll height {}", scroll.height());
+            assert!(words.is_visible() && words.is_child_revealed());
+            let scroll = words.child().and_downcast::<gtk::ScrolledWindow>().unwrap();
+            assert!((1..=184).contains(&scroll.height()), "scroll height {}", scroll.height());
             assert!(scroll.vadjustment().upper() > scroll.vadjustment().page_size());
             assert!(texts(scroll.upcast_ref()).contains(&wants));
-            assert!(view.body.last_child().unwrap().height() >= 300);
-            assert!(window.height() <= 640);
-            section.set_expanded(false);
+            assert!(view.body.height() >= 300, "the map keeps its room: {}", view.body.height());
+            fold.emit_clicked();
+            wait(60);
+            root.allocate(1000, 640, -1, None);
+            assert!(!words.is_visible() && view.head.root.height() == folded);
         }
         view.edit_goal();
         let buffer = view.notes.1.buffer();
@@ -1773,8 +1769,7 @@ pub(crate) mod by_hand {
     #[test]
     #[ignore]
     fn by_hand() {
-        assert_eq!(std::env::var("GDK_BACKEND").as_deref(), Ok("broadway"), "never on the screen that is worked on");
-        gtk::init().unwrap();
+        private();
         let asked: Rc<RefCell<Vec<String>>> = Rc::default();
         let into = asked.clone();
         let view = PlanView::new(move |act| into.borrow_mut().push(match act {
@@ -1785,15 +1780,7 @@ pub(crate) mod by_hand {
             Act::Remove { .. } | Act::Manage { .. } | Act::Clear { .. } => "clear".into(),
             Act::Remember => "remember".into(),
         })); // fmt: skip
-        let frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        frame.add_css_class("abel-outer");
-        frame.add_css_class("abel-app");
-        frame.append(&view.root);
-        let window = gtk::Window::builder().default_width(1500).default_height(860).child(&frame).build();
-        let css = gtk::CssProvider::new();
-        css.load_from_string(&format!("@define-color abel_accent #45e0a0; .abel-app {{ background: #07090c; color: #eceff4; }} {}{}{}{}{}{}{}{}", crate::chat::CSS, crate::app_window::CSS,
-                                      crate::desk_list::CSS, crate::menu::CSS, crate::sheet::CSS, crate::agent_card::CSS, CSS, crate::lines_view::CSS)); // fmt: skip
-        gtk::style_context_add_provider_for_display(&WidgetExt::display(&window), &css, 900);
+        let (window, frame) = framed(&view, 1500, 860);
         window.present();
         view.root.set_visible(true);
         let shots = std::env::var("PLAN_SHOTS").ok();
@@ -1808,6 +1795,13 @@ pub(crate) mod by_hand {
         };
         view.set_lines_on(false); // the list first; the lines at the end
         let root: gtk::Widget = view.root.clone().upcast();
+        // The project is chosen in a menu of the header's.
+        let project = |name: &str| {
+            view.head.parts().4.emit_clicked();
+            wait(50);
+            button(&root, name).unwrap_or_else(|| panic!("no project {name}")).emit_clicked();
+            wait(50);
+        };
         let press = |words: &str| button(&root, words).unwrap_or_else(|| panic!("no button {words}: {:?}", texts(&root))).emit_clicked();
 
         // No plan: it asks once, and the two ways in.
@@ -1859,7 +1853,7 @@ pub(crate) mod by_hand {
         picture("goal-edit-1000", 1000);
         // What is typed stays: an objective chosen from a terminal's head, another project asked for.
         view.choose(1, "O3");
-        press("homelab");
+        project("homelab");
         assert!(button(&root, "Save").is_some() && text_of(&view.notes.1.buffer()) == "Only Rust." && view.project.get() == Some(1), "typed words are not dropped");
         assert!(texts(&root).iter().any(|text| text.starts_with("Save or cancel")), "and it says why");
         press("Save");
@@ -1887,15 +1881,12 @@ pub(crate) mod by_hand {
         press("All objectives");
         picture("narrow-list-620", 620);
         press("Count bytes each way");
-        assert!(texts(&root).iter().any(|text| text == "ready for your check"));
-        press("More");
-        wait(200);
-        assert!(button(&root, "Mark done").unwrap().ancestor(gtk::Popover::static_type()).is_some());
-        press("Mark done");
+        assert!(texts(&root).iter().any(|text| text == "Ready for your check"));
+        press("Mark done"); // beside the next step, where it is the likely one
         assert!(asked.borrow().last().unwrap().contains(r#""status":"done""#), "{:?}", asked.borrow());
         view.fit(1500);
         // The form: typed text survives a desk and a plan that change meanwhile; a refusal stands above its buttons.
-        press("Add an objective");
+        press("Add objective");
         let entry = of::<gtk::Entry>(&root).into_iter().find(|entry| WidgetExt::is_visible(entry)).unwrap();
         entry.set_text("Check the timestamps");
         entry.grab_focus();
@@ -1921,7 +1912,7 @@ pub(crate) mod by_hand {
         assert!(entry.has_focus() || entry.first_child().is_some_and(|text| text.has_focus()), "a refusal keeps the keyboard where it was");
         picture("form-refused-1000", 1000);
         // Leaving with changes not saved asks first.
-        press("homelab");
+        project("homelab");
         assert!(button(&root, "Leave them").is_some());
         press("Stay");
         press("Discard");
@@ -1942,7 +1933,7 @@ pub(crate) mod by_hand {
             wait(0);
         }
         eprintln!("a desk with forty objectives shown: {:.1} ms", began.elapsed().as_secs_f64() * 1000.0 / 20.0);
-        assert_eq!(progress(view.plan.borrow().as_ref().unwrap()), "13 of 40 done");
+        assert!(texts(&root).iter().any(|text| text == "13 of 40 done") && texts(&root).iter().any(|text| text == "32%"));
 
         // The lines: the switch is remembered, the picture takes the list's place, the chosen one stands beside it.
         press("Map");
@@ -1960,12 +1951,12 @@ pub(crate) mod by_hand {
         assert_eq!(side(900), Some(gtk::Orientation::Vertical), "less: the chosen one under the lines, the map keeps its width");
         picture("lines-620", 620);
         assert!(view.lines.root.parent().is_none(), "under 760 only the list");
-        assert!(button(&root, "All objectives").is_some() || button(&root, "Find names in DNS and TLS").is_some());
+        assert!(button(&root, "All objectives").is_some());
         picture("lines-1000", 1000);
         // Chosen on the lines: the place beside shows it; Enter takes the keyboard to its next button.
         view.lines.focus();
         (view.lines.chosen)("O5", true);
-        assert!(texts(&root).iter().any(|text| text.contains("O5  Count bytes each way")));
+        assert!(texts(&root).iter().any(|text| text == "Count bytes each way"));
         let next = button(&root, "Show terminal").unwrap();
         assert!(next.has_focus(), "Enter: the keyboard on the next button");
         let mut other = desk(11);
@@ -1973,7 +1964,7 @@ pub(crate) mod by_hand {
         other.projects[0].terminals[1].title = "Something else".into();
         view.show(&other, Some("t1"));
         wait(50);
-        assert!(button(&root, "Show terminal").unwrap() == next && next.has_focus(), "another agent that moves leaves the panel as it is");
+        assert!(button(&root, "Show terminal").unwrap().has_focus(), "another agent that moves leaves the keyboard where it is");
         // A desk that moves while the lines have the keyboard: they keep it, and stay where they are.
         view.lines.focus();
         wait(50);
@@ -2016,7 +2007,7 @@ pub(crate) mod by_hand {
         view.take(plan(11));
         lines.released();
         assert_eq!(view.chosen.borrow().as_deref(), Some("O2"));
-        assert!(texts(&root).iter().any(|text| text.contains("O2  Group packets into flows")));
+        assert!(texts(&root).iter().any(|text| text == "Group packets into flows"));
         // Dragging, with an answer in the middle: the drag goes on from where it began.
         lines.pressed((30.0, 30.0));
         let began = lines.state.borrow().view;
@@ -2057,6 +2048,170 @@ pub(crate) mod by_hand {
             lines.paint(&cr, 1204.0, 750.0);
         }
         eprintln!("a moving picture of the lines: {:.2} ms", began.elapsed().as_secs_f64() * 1000.0 / 60.0);
+        window.destroy();
+    }
+
+    /// A plan of 22 objectives as they come in real work: long titles, long texts, every state.
+    fn realistic() -> Plan {
+        let titles = [
+            ("Write the design note and agree on the scope of the capture workspace", "research", &[][..], Status::Done),
+            ("Read capture files without loading them whole", "build", &["O1"], Status::Done),
+            ("Keep captures on this machine when the brain is switched in mid-request", "fix", &["O1"], Status::Done),
+            ("Group packets into flows", "build", &["O2"], Status::Done),
+            ("Find names in DNS and TLS", "build", &["O2"], Status::InProgress),
+            ("Label flows by service", "build", &["O4"], Status::InProgress),
+            ("Count bytes each way", "build", &["O4"], Status::InProgress),
+            ("Review the parser for memory growth on captures of several gigabytes", "review", &["O2"], Status::Pending),
+            ("Spot retransmissions", "build", &["O4"], Status::Blocked),
+            ("A timeline that shows every flow", "build", &["O5", "O6", "O7"], Status::Pending),
+            ("Search by name, address and port", "build", &["O5"], Status::Pending),
+            ("Colour the flows by how unusual they are", "build", &["O7"], Status::Pending),
+            ("Mark a packet and write a note on it", "build", &["O10"], Status::Pending),
+            ("Export the timeline as SVG", "build", &["O10"], Status::Pending),
+            ("Import rules from a folder", "build", &["O3"], Status::Pending),
+            ("Match rules against the flows", "build", &["O15", "O4"], Status::Pending),
+            ("Show what a rule matched, with the packets around it", "build", &["O16", "O10"], Status::Pending),
+            ("Review the rule engine for patterns that never end", "review", &["O16"], Status::Pending),
+            ("Write the handbook", "write", &["O13", "O14", "O17"], Status::Pending),
+            ("Try it on a capture from the lab network", "research", &["O17", "O11", "O12"], Status::Pending),
+            ("A web page for it", "build", &["O1"], Status::Cancelled),
+            ("Package it, and check the package on a clean machine", "build", &["O19", "O20", "O18", "O8", "O9"], Status::Pending),
+        ];
+        let done = |key: &str| key[1..].parse::<usize>().is_ok_and(|n| titles[n - 1].3 == Status::Done);
+        let objectives = titles.iter().enumerate().map(|(n, (title, kind, needs, status))| Objective {
+            key: format!("O{}", n + 1), title: title.to_string(), kind: kind.to_string(), status: *status, leaf: true,
+            agent: if n % 3 == 0 { "codex" } else if n % 3 == 1 { "claude" } else { "" }.into(),
+            goal: "Read the file in pieces and keep only what the next step needs. A capture of several gigabytes must open in a few seconds and stay under 300 MB of memory. Keep the parser apart from the window, so that the tests can feed it made-up captures. Say clearly what is wrong with a file that is cut short, and show what could still be read of it.".into(),
+            done_when: vec!["A 4 GB sample opens in under five seconds and the memory stays under 300 MB".into(), "A file that is cut short shows what could be read and says where it ends".into(),
+                            "The tests feed the parser without a window".into(), "The existing tests pass".into()],
+            needs: needs.iter().map(|one| one.to_string()).collect(), waits: needs.iter().filter(|one| !done(one)).map(|one| one.to_string()).collect(),
+            terminal: match n { 4 => "t1", 5 => "t2", 6 => "t3", _ => "" }.into(), there: (4..7).contains(&n),
+            note: match n { 8 => "The sample with lost packets has not arrived from the lab yet.", 20 => "The desktop window is enough.", _ => "" }.into(), ..Default::default()
+        }).collect(); // fmt: skip
+        let section = "WORKING RULES\n- Read docs/design.md before you change the parser.\n- Keep the window free: anything over 50 ms goes to a worker.\n- Made-up captures only. Never commit one from the lab.\n\nWHAT TO LEAVE ALONE\nThe file format and the settings stay as they are. Ask before you add a dependency.\n\n";
+        let wants: String = section.chars().cycle().take(MAX_INSTRUCTIONS - 1).chain(['.']).collect();
+        let summary = |id, name: &str, state: &str, done, of, running| plan::Summary { id, name: name.into(), state: state.into(), done, of, running };
+        Plan { agents: agents(), project: 1, plan_id: 1, revision: 7, stamp: 11, objectives, draft: None, wants,
+               goal: "See who talked to whom in a capture: a local workspace that opens large files quickly, groups them into flows, names them, and lets me follow one conversation from the first packet to the last without sending anything off this machine".into(),
+               plans: vec![summary(1, "Capture workspace", "active", 4, 21, 3), summary(2, "Documentation", "active", 3, 5, 0), summary(3, "Faster start", "paused", 1, 6, 0),
+                           summary(4, "Release 0.9, with the signed package and the notes for it", "completed", 12, 12, 0), summary(5, "First sketch", "archived", 2, 9, 0), summary(6, "Old parser", "archived", 7, 7, 0)] } // fmt: skip
+    }
+
+    fn realistic_desk() -> Desk {
+        let mut desk = desk(11);
+        desk.projects[0].terminals = vec![agent("t1", State::Working, "O5"), agent("t2", State::Waiting, "O6"), agent("t3", State::Done, "O7")];
+        desk.projects[0].terminals.iter_mut().for_each(|one| one.plan_id = 1);
+        desk.projects[0].plan = Some(PlanLine { id: 1, stamp: 11, done: 4, of: 21 });
+        desk
+    }
+
+    /// Pictures of everything, as the compositor shows it.
+    #[test]
+    #[ignore]
+    fn gallery() {
+        private();
+        let folder = std::env::var("PLAN_SHOTS").expect("PLAN_SHOTS: where the pictures go");
+        let only = std::env::var("PLAN_ONLY").unwrap_or_default();
+        let view = PlanView::new(|_| {});
+        let (window, _) = framed(&view, 1270, 960);
+        view.root.set_visible(true);
+        view.show(&realistic_desk(), Some("t1"));
+        view.take(realistic());
+        window.present();
+        wait(500);
+        let size = |width: i32, height: i32| {
+            window.set_default_size(width, height);
+            view.fit(width);
+            wait(350);
+        };
+        let shot = |name: &str| {
+            if !name.contains(&only) {
+                return;
+            }
+            wait(260);
+            let region = format!("0,0 {}x{}", window.width(), window.height());
+            assert!(std::process::Command::new("grim").args(["-g", &region, &format!("{folder}/{name}.png")]).status().unwrap().success());
+        };
+        let picker = view.head.picker.clone();
+        let (fold, _, _, more, project, _) = view.head.parts();
+        size(1270, 960);
+        shot("01-map-opens");
+        view.choose(1, "O3");
+        shot("02-map-done-chosen");
+        view.choose(1, "O10");
+        view.lines.fit_all();
+        shot("03-map-waits-chosen");
+        let at = {
+            let state = view.lines.state.borrow();
+            state.screen(state.place(15))
+        };
+        view.lines.pointed(Some(at));
+        shot("04-map-hover");
+        view.lines.pointed(None);
+        picker.button.popup();
+        shot("05-picker");
+        picker.archive.emit_clicked();
+        shot("06-picker-archived");
+        picker.archive.emit_clicked();
+        picker.search.set_text("doc");
+        shot("07-picker-search");
+        picker.search.set_text("sketch");
+        shot("08-picker-none");
+        picker.button.popdown();
+        wait(200);
+        more.emit_clicked();
+        shot("09-plan-menu");
+        button(view.root.upcast_ref(), "Duplicate…").unwrap().ancestor(gtk::Popover::static_type()).and_downcast::<gtk::Popover>().unwrap().popdown();
+        wait(200);
+        project.emit_clicked();
+        shot("10-projects");
+        button(view.root.upcast_ref(), "homelab").unwrap().ancestor(gtk::Popover::static_type()).and_downcast::<gtk::Popover>().unwrap().popdown();
+        wait(200);
+        fold.emit_clicked();
+        shot("11-instructions");
+        fold.emit_clicked();
+        wait(250);
+        view.choose(1, "O9");
+        shot("12-blocked");
+        view.choose(1, "O7");
+        shot("13-check");
+        view.pressed(Press::Lines(false), view.root.upcast_ref());
+        shot("14-list");
+        view.choose(1, "O17");
+        size(1700, 980);
+        shot("15-list-wide");
+        view.pressed(Press::Lines(true), view.root.upcast_ref());
+        shot("16-map-wide");
+        size(900, 900);
+        shot("17-map-900");
+        view.pressed(Press::Lines(false), view.root.upcast_ref());
+        shot("18-list-900");
+        size(560, 820);
+        shot("19-narrow-objective");
+        view.open.set(false);
+        view.draw();
+        shot("20-narrow-list");
+        picker.button.popup();
+        shot("21-narrow-picker");
+        picker.button.popdown();
+        size(1270, 900);
+        view.edit_goal();
+        shot("22-edit-goal");
+        view.close_editor();
+        view.open_form("O10");
+        shot("23-form");
+        view.form.take();
+        let mut paused = realistic();
+        paused.plans[0].state = "paused".into();
+        paused.plans[0].running = 0;
+        view.take(paused);
+        view.pressed(Press::Lines(true), view.root.upcast_ref());
+        shot("24-paused");
+        view.take(Plan { plans: realistic().plans, plan_id: 2, project: 1, ..Default::default() });
+        shot("25-empty");
+        let drawn = realistic();
+        view.take(Plan { plans: drawn.plans.clone(), agents: agents(), plan_id: 2, project: 1, draft: Some(Draft { goal: drawn.goal.clone(), objectives: drawn.objectives[..6].to_vec(), ..Default::default() }), ..Default::default() });
+        shot("26-proposal");
         window.destroy();
     }
 }

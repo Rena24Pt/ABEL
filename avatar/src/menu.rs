@@ -167,7 +167,13 @@ fn open(over: &impl IsA<gtk::Widget>, at: Option<(f64, f64)>, popover: &gtk::Pop
         popover.set_halign(gtk::Align::Start); // its corner at the pointer, not its middle
         popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
     }
+    let (over, told) = (over.clone().upcast::<gtk::Widget>(), over.has_tooltip());
+    over.set_has_tooltip(false); // it would stand over the menu
+    let back = over.downgrade();
     popover.connect_closed(move |popover| {
+        if let Some(over) = back.upgrade().filter(|_| told) {
+            over.set_has_tooltip(true);
+        }
         closed();
         let popover = popover.clone();
         glib::idle_add_local_once(move || {
@@ -182,7 +188,35 @@ fn open(over: &impl IsA<gtk::Widget>, at: Option<(f64, f64)>, popover: &gtk::Pop
             popover.unparent();
         }
     });
+    calm(popover);
     popover.popup();
+}
+
+/// A popover that opens lights its last entry, as if the pointer stood on it, until the pointer moves: in a plan's menu
+/// that is the one that deletes. Put right once it is on screen.
+pub fn calm(popover: &gtk::Popover) {
+    fn out(widget: &gtk::Widget, at: Option<&gtk::Widget>) {
+        if widget.state_flags().contains(gtk::StateFlags::PRELIGHT) && !at.is_some_and(|at| at == widget || at.is_ancestor(widget)) {
+            widget.unset_state_flags(gtk::StateFlags::PRELIGHT);
+        }
+        let mut child = widget.first_child();
+        while let Some(one) = child {
+            out(&one, at);
+            child = one.next_sibling();
+        }
+    }
+    popover.connect_map(|popover| {
+        let frames = std::cell::Cell::new(0);
+        popover.add_tick_callback(move |popover, _| {
+            let pointer = WidgetExt::display(popover).default_seat().and_then(|seat| seat.pointer());
+            let place = popover.surface().zip(pointer).and_then(|(surface, pointer)| surface.device_position(&pointer));
+            let (dx, dy) = popover.surface_transform();
+            let at = place.and_then(|(x, y, _)| popover.pick(x - dx, y - dy, gtk::PickFlags::DEFAULT));
+            out(popover.upcast_ref(), at.as_ref());
+            frames.set(frames.get() + 1);
+            if frames.get() < 4 { glib::ControlFlow::Continue } else { glib::ControlFlow::Break }
+        });
+    });
 }
 
 pub fn show(over: &impl IsA<gtk::Widget>, at: Option<(f64, f64)>, items: Vec<Item>, closed: impl Fn() + 'static) {

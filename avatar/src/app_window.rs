@@ -209,7 +209,7 @@ impl Pane {
 impl AppWindow {
     pub fn new(app: &gtk::Application, chat: Rc<Chat>, orb: &Rc<Orb>, stage: &gtk::DrawingArea, kept: &Remembered, told: impl Fn(Told) + 'static) -> Rc<AppWindow> {
         let css = gtk::CssProvider::new();
-        css.load_from_string(&[CSS, desk_list::CSS, sheet::CSS, menu::CSS, agent_card::CSS, handoff_card::CSS, composer::CSS, files::CSS, workspace_view::CSS, plan_view::CSS, crate::lines_view::CSS].concat());
+        css.load_from_string(&[CSS, desk_list::CSS, sheet::CSS, menu::CSS, agent_card::CSS, handoff_card::CSS, composer::CSS, files::CSS, workspace_view::CSS, crate::plan_parts::CSS, crate::lines_view::CSS].concat());
         if let Some(display) = gdk::Display::default() {
             gtk::style_context_add_provider_for_display(&display, &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
         }

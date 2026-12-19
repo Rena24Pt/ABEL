@@ -15,24 +15,36 @@ use gtk4 as gtk;
 
 use crate::desk::Desk;
 use crate::lines::{self, Laid, Track};
-use crate::plan::{mark, who, Mark, Plan, Status};
+use crate::plan::{capital, mark, says, who, Mark, Plan, Status};
+use crate::plan_parts::{column, line, mark_icon, row};
 
 pub const CSS: &str = "
 .abel-lines { color: @abel_accent; }
-.abel-lines:focus-visible { outline: 2px solid alpha(@abel_accent, 0.6); outline-offset: -3px; }
-.abel-lines-keys button { min-width: 30px; min-height: 30px; padding: 0 8px; border: none; border-radius: 9px; background-image: none; background-color: rgba(20, 24, 29, 0.9); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08); color: #b4bac6; }
-.abel-lines-keys button label { color: #b4bac6; }
-.abel-lines-keys button:hover { background-color: rgba(34, 39, 46, 0.95); }
+.abel-lines:focus-visible { outline: 1px solid alpha(@abel_accent, 0.4); outline-offset: -2px; }
+.abel-lines-keys button { min-width: 30px; min-height: 30px; padding: 0; border: none; border-radius: 9px; background-image: none; background-color: rgba(20, 24, 29, 0.9); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08); color: #b4bac6; }
+.abel-lines-keys button:hover { background-color: rgba(34, 39, 46, 0.95); color: #eceff4; }
+.abel-lines-keys button:focus-visible { outline: 2px solid alpha(@abel_accent, 0.8); outline-offset: -2px; }
+.abel-lines-tip { background-color: #151a22; border-radius: 10px; box-shadow: 0 0 0 1px rgba(255,255,255,0.10), 0 10px 28px rgba(0,0,0,0.55); padding: 9px 13px 10px 13px; }
+.abel-outer label.abel-lines-tip-title { color: #eceff4; font-size: 13.5px; font-weight: 600; }
 ";
 
 type Rgb = (f64, f64, f64);
 /// The lines' own hues: none of them amber, which is for "you are needed", or red.
 const HUES: [Rgb; 6] = [(0.38, 0.78, 1.0), (0.75, 0.63, 1.0), (0.35, 0.86, 0.80), (0.81, 0.86, 0.47), (1.0, 0.55, 0.74), (0.67, 0.76, 0.92)];
 const AMBER: Rgb = (0.94, 0.74, 0.42);
+const RED: Rgb = (1.0, 0.616, 0.584);
 const WHITE: Rgb = (1.0, 1.0, 1.0);
 const NIGHT: Rgb = (0.027, 0.035, 0.047);
 /// Seconds the stations take to glide to new places.
 const GLIDE: f64 = 0.42;
+/// Seconds the view takes to another place, when a button or a key sends it there.
+const TRAVEL: f64 = 0.26;
+/// From here on the stations have their names; under it only their numbers.
+const NAMES: f64 = 0.75;
+/// How large a plan opens that does not fit: the names can be read.
+const OPENS: f64 = 0.85;
+/// The preview's width, at most.
+const TIP: i32 = 290;
 
 /// Between two columns and two rows, at full size.
 pub const GAP: (f64, f64) = (118.0, 86.0);
@@ -40,9 +52,14 @@ pub const GAP: (f64, f64) = (118.0, 86.0);
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Fill {
     White,
+    /// It waits for others: a thin ring that steps back.
     Ring,
+    /// It can begin: a ring in its line's own light.
+    Ready,
     Accent,
     Amber,
+    /// A ring in red: it stands still until somebody does something about it.
+    Stop,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -77,14 +94,15 @@ pub struct Look {
 pub fn look(mark: Mark) -> Look {
     let (fill, sign, train) = match mark {
         Mark::Done => (Fill::White, Sign::Plain, None),
-        Mark::Pending | Mark::Waits => (Fill::Ring, Sign::Plain, None),
+        Mark::Pending => (Fill::Ready, Sign::Plain, None),
+        Mark::Waits => (Fill::Ring, Sign::Plain, None),
         Mark::Working => (Fill::Accent, Sign::Plain, Some(Train::Travels)),
         Mark::Mine => (Fill::Accent, Sign::Plain, None), // the owner does it: no train
         Mark::Needs => (Fill::Amber, Sign::Plain, Some(Train::Waits)),
         Mark::Check => (Fill::Accent, Sign::Tick, Some(Train::Arrived)),
-        Mark::Failed => (Fill::Ring, Sign::Cross, None),
+        Mark::Failed => (Fill::Stop, Sign::Cross, None),
         Mark::Nobody => (Fill::Ring, Sign::Gap, None),
-        Mark::Blocked => (Fill::Ring, Sign::Bar, None),
+        Mark::Blocked => (Fill::Stop, Sign::Bar, None),
         Mark::Cancelled => (Fill::Ring, Sign::Slash, None),
     };
     Look { fill, sign, train }
@@ -107,14 +125,18 @@ pub struct View {
     pub k: f64,
 }
 
-/// All of it when it fits at 75% or more; else at full size around `focus`. True: all of it.
+/// All of it when it fits at 60% or more; else around `focus`, large enough to read, with no empty side where there is more
+/// to see on the other. True: all of it.
 pub fn first_view(laid: &Laid, size: (f64, f64), focus: usize) -> (View, bool) {
     let (left, top, right, bottom) = bounds(laid);
-    if (size.0 / (right - left)).min(size.1 / (bottom - top)) >= 0.75 {
+    if (size.0 / (right - left)).min(size.1 / (bottom - top)) >= 0.6 {
         return (all_of(laid, size), true);
     }
     let (column, row) = laid.stations.get(focus).copied().unwrap_or((0, 0));
-    (View { x: size.0 / 2.0 - column as f64 * GAP.0, y: size.1 / 2.0 - f64::from(row) * GAP.1, k: 1.0 }, false)
+    let inside = |at: f64, size: f64, low: f64, high: f64| if (high - low) * OPENS > size { at.clamp(size - high * OPENS, -low * OPENS) } else { (size - (high + low) * OPENS) / 2.0 };
+    let x = inside(size.0 / 2.0 - column as f64 * GAP.0 * OPENS, size.0, left, right);
+    let y = inside(size.1 / 2.0 - f64::from(row) * GAP.1 * OPENS, size.1, top, bottom);
+    (View { x, y, k: OPENS }, false)
 }
 
 /// All of it in view, small as it must be (to 40%).
@@ -124,11 +146,11 @@ pub fn all_of(laid: &Laid, size: (f64, f64)) -> View {
     View { x: (size.0 - (right - left) * k) / 2.0 - left * k, y: (size.1 - (bottom - top) * k) / 2.0 - top * k, k }
 }
 
-/// What there is to see, with room for the names under the stations and the goal's words.
+/// What there is to see, with room for the names over and under the stations and the goal's words.
 pub fn bounds(laid: &Laid) -> (f64, f64, f64, f64) {
     let rows = laid.stations.iter().map(|s| s.1).chain([0]);
     let (high, low) = (rows.clone().min().unwrap_or(0), rows.max().unwrap_or(0));
-    (-70.0, f64::from(high) * GAP.1 - 40.0, laid.goal as f64 * GAP.0 + 110.0, f64::from(low) * GAP.1 + 80.0)
+    (-70.0, f64::from(high) * GAP.1 - 62.0, laid.goal as f64 * GAP.0 + 110.0, f64::from(low) * GAP.1 + 80.0)
 }
 
 /// When the next picture is due: only while it is seen, in the window being used, and something moves.
@@ -218,6 +240,10 @@ struct Station {
     name: String,
     look: Look,
     status: Status,
+    /// For the preview: its title, its mark and what is said of it.
+    title: String,
+    mark: Mark,
+    says: String,
 }
 
 pub(crate) struct State {
@@ -231,6 +257,10 @@ pub(crate) struct State {
     was: HashMap<String, (f64, f64)>,
     glide: f64,
     pub(crate) view: View,
+    /// The names as they were last placed.
+    names: RefCell<Vec<Name>>,
+    /// On its way to another view: from, to, and for how long already.
+    travel: Option<(View, View, f64)>,
     /// The owner moved or zoomed it: it stays where they put it.
     own: bool,
     /// "Show everything": all of it, whatever the size.
@@ -302,7 +332,39 @@ impl State {
 
     pub(crate) fn focus(&self) -> usize {
         let by = |want: fn(&Station) -> bool| self.stations.iter().position(want);
-        by(|s| s.status == Status::InProgress).or_else(|| by(|s| s.look.fill == Fill::Ring && s.status == Status::Pending)).unwrap_or(0)
+        by(|s| s.status == Status::InProgress).or_else(|| by(|s| s.look.fill == Fill::Ready)).unwrap_or(0)
+    }
+
+    /// Where the view is, or is going.
+    fn aim(&self) -> View {
+        self.travel.map_or(self.view, |(_, to, _)| to)
+    }
+
+    /// The view goes there: in a moment, or at once where there is to be less motion or nothing is on screen yet.
+    fn go(&mut self, to: View) {
+        let there = (to.x - self.view.x).abs() + (to.y - self.view.y).abs() < 1.0 && (to.k - self.view.k).abs() < 0.001;
+        if there || less_motion() || self.size.0 <= 0.0 {
+            self.travel = None;
+            self.view = to;
+        } else {
+            self.travel = Some((self.view, to, 0.0));
+        }
+    }
+
+    /// Time goes on for a view on its way.
+    fn step(&mut self, seconds: f64) {
+        let Some((from, to, was)) = self.travel else { return };
+        let now = was + seconds;
+        if now >= TRAVEL {
+            self.travel = None;
+            self.view = to;
+        } else {
+            // Place and size in step: every station goes straight to where it will be.
+            let t = ease(now / TRAVEL);
+            let mix = |a: f64, b: f64| a + (b - a) * t;
+            self.view = View { x: mix(from.x, to.x), y: mix(from.y, to.y), k: mix(from.k, to.k) };
+            self.travel = Some((from, to, now));
+        }
     }
 
     /// The view nobody has moved: all of it if that was asked for, else as it first opens.
@@ -310,6 +372,7 @@ impl State {
         if self.size.0 <= 0.0 || self.stations.is_empty() {
             return;
         }
+        self.travel = None;
         if self.all {
             self.view = all_of(&self.laid, self.size);
         } else if !self.own {
@@ -322,11 +385,11 @@ impl State {
         if self.size.0 <= 0.0 {
             return; // not on screen yet: it opens as it should when it gets its size
         }
-        let (x, y) = self.screen(self.place(v));
+        let (at, view) = (self.place(v), self.aim());
+        let (x, y) = (view.x + at.0 * view.k, view.y + at.1 * view.k);
         let margin = 70.0;
         if x < margin || x > self.size.0 - margin || y < margin || y > self.size.1 - margin {
-            let at = self.place(v);
-            self.view = View { x: self.size.0 / 2.0 - at.0 * self.view.k, y: self.size.1 / 2.0 - at.1 * self.view.k, ..self.view };
+            self.go(View { x: self.size.0 / 2.0 - at.0 * view.k, y: self.size.1 / 2.0 - at.1 * view.k, ..view });
             (self.own, self.all) = (true, false);
         }
     }
@@ -335,6 +398,8 @@ impl State {
 pub struct LinesView {
     pub root: gtk::Overlay,
     area: gtk::DrawingArea,
+    /// What the station under the pointer is, beside it.
+    tip: gtk::Box,
     pub(crate) state: RefCell<State>,
     /// The standing picture, the `drawn` it shows, and its scale.
     still: RefCell<Option<(cairo::ImageSurface, u64, i32)>>,
@@ -364,23 +429,33 @@ impl LinesView {
         keys.set_valign(gtk::Align::End);
         keys.set_margin_end(10);
         keys.set_margin_bottom(10);
-        let (nearer, further, whole) = (gtk::Button::new(), gtk::Button::new(), gtk::Button::with_label("Show everything"));
+        let (nearer, further, whole) = (gtk::Button::new(), gtk::Button::new(), gtk::Button::new());
         nearer.set_child(Some(&crate::icons::icon("plus", 14)));
         further.set_child(Some(&crate::icons::icon("minus", 14)));
-        nearer.set_tooltip_text(Some("Nearer"));
-        further.set_tooltip_text(Some("Further away"));
+        whole.set_child(Some(&crate::icons::icon("fit", 15)));
+        for (key, tip, says) in [(&nearer, "Nearer (+)", "Nearer"), (&further, "Further away (−)", "Further away"), (&whole, "Show everything (0)", "Show everything")] {
+            key.set_tooltip_text(Some(tip));
+            key.update_property(&[gtk::accessible::Property::Label(says)]);
+        }
         for key in [&nearer, &further, &whole] {
             key.set_focus_on_click(false);
             keys.append(key);
         }
         root.add_overlay(&keys);
+        let tip = column(5);
+        tip.add_css_class("abel-lines-tip");
+        tip.set_halign(gtk::Align::Start);
+        tip.set_valign(gtk::Align::Start);
+        tip.set_can_target(false); // the pointer goes through it
+        tip.set_visible(false);
+        root.add_overlay(&tip);
         let state = State {
             plan_id: 0, positions: HashMap::new(),
             stations: Vec::new(), needs: Vec::new(), laid: Laid::default(), goal: String::new(), was: HashMap::new(), glide: GLIDE, view: View { x: 0.0, y: 0.0, k: 1.0 },
-            own: false, all: false, size: (0.0, 0.0), chosen: None, hover: None, drag: None, pointer: (0.0, 0.0), time: 0.0, drawn: 0,
+            names: RefCell::default(), travel: None, own: false, all: false, size: (0.0, 0.0), chosen: None, hover: None, drag: None, pointer: (0.0, 0.0), time: 0.0, drawn: 0,
         }; // fmt: skip
         let view = Rc::new_cyclic(|me| LinesView {
-            root, area, state: RefCell::new(state), still: RefCell::new(None), clock: RefCell::new(None), last: Cell::new(None), watch: RefCell::new(None), chosen: Box::new(chosen), me: me.clone(),
+            root, area, tip, state: RefCell::new(state), still: RefCell::new(None), clock: RefCell::new(None), last: Cell::new(None), watch: RefCell::new(None), chosen: Box::new(chosen), me: me.clone(),
         }); // fmt: skip
         let weak = view.me.clone();
         nearer.connect_clicked(move |_| weak.upgrade().into_iter().for_each(|view| view.zoom_by(1.3, None)));
@@ -427,9 +502,10 @@ impl LinesView {
             let mut state = self.state.borrow_mut();
             let state = &mut *state;
             if plan.plan_id != state.plan_id {
-                state.positions.insert(state.plan_id, (state.view, state.own, state.all));
+                state.positions.insert(state.plan_id, (state.aim(), state.own, state.all));
                 state.plan_id = plan.plan_id;
                 (state.view, state.own, state.all) = state.positions.remove(&plan.plan_id).unwrap_or((state.view, false, false));
+                state.travel = None;
                 state.chosen = None;
                 state.hover = None;
                 state.drag = None;
@@ -452,7 +528,7 @@ impl LinesView {
                 if let Some(agent) = who(o, desk) {
                     name.push_str(&format!(" · {agent}"));
                 }
-                Station { key: o.key.clone(), name, look: look(shown), status: o.status }
+                Station { key: o.key.clone(), name, look: look(shown), status: o.status, title: o.title.clone(), mark: shown, says: capital(&says(o, desk)) }
             }).collect(); // fmt: skip
             if moved || stations != state.stations || plan.goal != state.goal {
                 state.stations = stations;
@@ -465,6 +541,7 @@ impl LinesView {
                 state.drawn += 1;
             } // else nothing new: the standing picture stays
         }
+        self.preview();
         self.tick();
     }
 
@@ -482,15 +559,49 @@ impl LinesView {
             }
             state.drawn += 1;
         }
-        self.area.queue_draw();
+        self.tick();
+    }
+
+    /// The preview of the station under the pointer, beside it and inside the picture; gone while there is none.
+    fn preview(&self) {
+        let found = {
+            let state = self.state.borrow();
+            state.hover.filter(|&v| v < state.stations.len() && state.drag.is_none_or(|(_, moved, _)| !moved)).map(|v| {
+                let one = &state.stations[v];
+                (one.key.clone(), one.title.clone(), one.mark, one.says.clone(), state.screen(state.place(v)), state.radius(), state.size)
+            })
+        };
+        let Some((key, title, mark, says, at, r, size)) = found else { return self.tip.set_visible(false) };
+        while let Some(child) = self.tip.first_child() {
+            self.tip.remove(&child);
+        }
+        let head = row(8);
+        head.append(&mark_icon(mark, 14));
+        head.append(&line(&key, "abel-plan-key"));
+        let says = line(&says, "abel-plan-says");
+        says.add_css_class(mark.tone());
+        says.set_max_width_chars(32);
+        head.append(&says);
+        self.tip.append(&head);
+        let title = crate::sheet::label(&title, "abel-lines-tip-title");
+        title.set_max_width_chars(34);
+        self.tip.append(&title);
+        self.tip.set_visible(true);
+        let wide = self.tip.measure(gtk::Orientation::Horizontal, -1).1.min(TIP);
+        let high = self.tip.measure(gtk::Orientation::Vertical, wide).1;
+        self.tip.set_size_request(wide, -1);
+        let (x, y) = tip_place(at, r, (f64::from(wide), f64::from(high)), size);
+        self.tip.set_margin_start(x as i32);
+        self.tip.set_margin_top(y as i32);
     }
 
     pub fn focus(&self) {
         self.area.grab_focus();
     }
 
+    /// The keyboard is on the lines, whether or not the window is the one being used.
     pub fn has_focus(&self) -> bool {
-        self.area.has_focus()
+        self.area.is_focus()
     }
 
     fn pointer_and_keys(&self) {
@@ -578,10 +689,12 @@ impl LinesView {
                 return;
             }
             state.drag = Some((was, true, at));
+            state.travel = None;
             state.view = View { x: was.x + dx, y: was.y + dy, ..was };
             (state.own, state.all) = (true, false);
             state.drawn += 1;
         }
+        self.preview();
         self.area.queue_draw();
     }
 
@@ -611,6 +724,7 @@ impl LinesView {
             state.drawn += 1;
             over
         };
+        self.preview();
         self.area.set_cursor_from_name(Some(if over.is_some() { "pointer" } else { "grab" }));
         self.area.queue_draw();
     }
@@ -624,37 +738,51 @@ impl LinesView {
             state.drawn += 1;
             state.stations[v].key.clone()
         };
-        self.area.queue_draw();
+        self.tick();
         (self.chosen)(&key, next_step);
     }
 
     pub(crate) fn zoom_by(&self, factor: f64, at: Option<(f64, f64)>) {
         {
             let mut state = self.state.borrow_mut();
+            let by_wheel = at.is_some();
             let at = at.unwrap_or((state.size.0 / 2.0, state.size.1 / 2.0));
-            let k = (state.view.k * factor).clamp(0.4, 2.0);
-            let by = k / state.view.k;
-            state.view = View { x: at.0 - (at.0 - state.view.x) * by, y: at.1 - (at.1 - state.view.y) * by, k };
+            let was = state.aim();
+            let k = (was.k * factor).clamp(0.4, 2.0);
+            let by = k / was.k;
+            let to = View { x: at.0 - (at.0 - was.x) * by, y: at.1 - (at.1 - was.y) * by, k };
+            if by_wheel {
+                state.travel = None; // the wheel has steps of its own
+                state.view = to;
+            } else {
+                state.go(to);
+            }
             (state.own, state.all) = (true, false);
             state.drawn += 1;
         }
-        self.area.queue_draw();
+        self.preview();
+        self.tick();
     }
 
     pub(crate) fn fit_all(&self) {
         {
             let mut state = self.state.borrow_mut();
             (state.own, state.all) = (false, true);
-            state.settle();
+            if state.size.0 > 0.0 && !state.stations.is_empty() {
+                let to = all_of(&state.laid, state.size);
+                state.go(to);
+            }
             state.drawn += 1;
         }
-        self.area.queue_draw();
+        self.tick();
     }
 
     fn resized(&self, size: (f64, f64)) {
         {
             let mut state = self.state.borrow_mut();
             let was = std::mem::replace(&mut state.size, size);
+            state.view = state.aim();
+            state.travel = None;
             if state.own {
                 state.view.x += (size.0 - was.0) / 2.0; // what was in the middle stays there
                 state.view.y += (size.1 - was.1) / 2.0;
@@ -694,14 +822,22 @@ impl LinesView {
             let seconds = self.last.replace(Some(now)).map_or(0.0, |last| now.duration_since(last).as_secs_f64().min(0.1));
             if pace(true, used, less_motion(), true, true).is_none() {
                 state.glide = GLIDE; // all of it where it goes, at once
+                if state.travel.is_some() {
+                    state.step(TRAVEL);
+                    state.drawn += 1;
+                }
             } else {
+                if state.travel.is_some() {
+                    state.step(seconds);
+                    state.drawn += 1;
+                }
                 state.time += seconds;
                 if state.glide < GLIDE {
                     state.glide += seconds;
                     state.drawn += 1;
                 }
             }
-            (state.working(), state.glide < GLIDE)
+            (state.working(), state.glide < GLIDE || state.travel.is_some())
         };
         self.area.queue_draw();
         if let Some(due) = pace(true, used, less_motion(), working, gliding) {
@@ -776,7 +912,11 @@ impl LinesView {
         }
         let _ = cr.fill();
         let status: Vec<Status> = state.stations.iter().map(|s| s.status).collect();
-        for track in &state.laid.tracks {
+        // The tracks of the chosen and of the pointed at stand out, and over the others.
+        let near = |track: &Track| [state.chosen, state.hover].into_iter().flatten().any(|v| track.from == v || track.to == Some(v));
+        let mut tracks: Vec<&Track> = state.laid.tracks.iter().collect();
+        tracks.sort_by_key(|track| near(track));
+        for track in tracks {
             let corners = state.track(track);
             let hue = HUES[track.line % HUES.len()];
             let stroke = |colour: Rgb, alpha: f64, width: f64| {
@@ -791,6 +931,9 @@ impl LinesView {
                 stroke(hue, 0.22, 10.0);
                 stroke(hue, 1.0, 5.0);
                 stroke(WHITE, 0.55, 1.3);
+            } else if near(track) {
+                stroke(hue, 0.10, 14.0);
+                stroke(mix((0.086, 0.106, 0.137), hue, 0.82), 1.0, 5.0);
             } else {
                 stroke(mix((0.086, 0.106, 0.137), hue, 0.36), 1.0, 5.0);
             }
@@ -811,12 +954,23 @@ impl LinesView {
                 cr.arc(p.0, p.1, radius, from, to);
                 let _ = cr.stroke();
             };
+            if state.chosen == Some(v) {
+                glow(cr, p, r + 26.0, WHITE, 0.16);
+            }
             dot(r + 3.0, NIGHT, 1.0);
             let grey = mix((0.47, 0.53, 0.62), hue, 0.35);
             match station.look.fill {
                 Fill::White => dot(r, WHITE, 1.0),
                 Fill::Accent => dot(r, accent, 1.0),
                 Fill::Amber => dot(r, AMBER, 1.0),
+                Fill::Ready => {
+                    dot(r, mix(NIGHT, hue, 0.16), 1.0);
+                    ring(r - 1.0, mix(hue, WHITE, 0.25), 1.0, 2.6, 0.0, TAU);
+                }
+                Fill::Stop => {
+                    dot(r, mix(NIGHT, RED, 0.12), 1.0);
+                    ring(r - 0.5, RED, 1.0, 2.2, 0.0, TAU);
+                }
                 Fill::Ring => {
                     dot(r, (0.047, 0.063, 0.086), 1.0);
                     if station.look.sign == Sign::Gap {
@@ -843,10 +997,10 @@ impl LinesView {
                     let _ = cr.stroke();
                 }
                 Sign::Cross => {
-                    line((-0.4, -0.4), (0.4, 0.4), (0.85, 0.87, 0.9));
-                    line((-0.4, 0.4), (0.4, -0.4), (0.85, 0.87, 0.9));
+                    line((-0.4, -0.4), (0.4, 0.4), RED);
+                    line((-0.4, 0.4), (0.4, -0.4), RED);
                 }
-                Sign::Bar => line((-0.45, 0.0), (0.45, 0.0), (0.85, 0.87, 0.9)),
+                Sign::Bar => line((-0.45, 0.0), (0.45, 0.0), RED),
                 Sign::Slash => line((-0.45, 0.45), (0.45, -0.45), grey),
                 Sign::Plain | Sign::Gap => {}
             }
@@ -854,9 +1008,9 @@ impl LinesView {
                 ring(r + 5.0, AMBER, 1.0, 2.0, 0.0, TAU);
             }
             if state.chosen == Some(v) {
-                ring(r + 9.0, WHITE, 0.55, 1.0, 0.0, TAU);
+                ring(r + 5.5, WHITE, 0.95, 2.0, 0.0, TAU);
             } else if state.hover == Some(v) {
-                ring(r + 9.0, WHITE, 0.3, 1.0, 0.0, TAU);
+                ring(r + 5.5, WHITE, 0.45, 1.5, 0.0, TAU);
             }
         }
         // The goal: the last station.
@@ -872,18 +1026,43 @@ impl LinesView {
         let _ = cr.stroke();
         cr.arc(g.0, g.1, 5.0 * k.clamp(0.6, 1.4), 0.0, TAU);
         let _ = cr.fill();
-        // Names: whole or not at all, never over another; the chosen, the pointed at and those worked on first.
-        let mut taken: Vec<(f64, f64, f64, f64)> = (0..state.stations.len()).map(|v| state.screen(state.place(v))).map(|p| (p.0 - r, p.1 - r, p.0 + r, p.1 + r)).collect();
+        // Names, the chosen and those worked on first (the pointed at has its preview): under the station or over it, where
+        // there is room and the fewest lines run. Where there is no room for a name there is for its number.
+        let segments: Vec<((f64, f64), (f64, f64))> = state.laid.tracks.iter().flat_map(|track| {
+            let corners = state.track(track);
+            corners.windows(2).map(|two| (two[0], two[1])).collect::<Vec<_>>()
+        }).collect(); // fmt: skip
+        let mut taken: Vec<Area> = (0..state.stations.len()).map(|v| state.screen(state.place(v))).map(|p| (p.0 - r, p.1 - r, p.0 + r, p.1 + r)).collect();
         let mut order: Vec<usize> = (0..state.stations.len()).collect();
-        let must = |v: usize| state.chosen == Some(v) || state.hover == Some(v) || state.stations[v].look.train.is_some();
-        order.sort_by_key(|&v| (!must(v), state.laid.stations[v].0, v));
+        let first = |v: usize| state.chosen == Some(v) || state.stations[v].look.train.is_some();
+        order.sort_by_key(|&v| (state.chosen != Some(v), !first(v), state.laid.stations[v].0, v));
         let goal_words = if state.goal.is_empty() { "The goal".to_string() } else { state.goal.clone() };
-        name(cr, &goal_words, (g.0, g.1 + 15.0 * k.clamp(0.6, 1.4) + 6.0), 150.0, 3, true, WHITE, &mut taken);
+        let mut names = Vec::new();
+        {
+            let reach = 15.0 * k.clamp(0.6, 1.4) + 6.0;
+            let sides = [(g.1 + reach, false), (g.1 - reach, true)];
+            names.extend(name(cr, &goal_words, g.0, &sides, 150.0, 3, true, true, WHITE, state.size, &segments, &taken));
+        }
+        taken.extend(names.iter().map(|one| one.area));
         for v in order {
-            if k >= 0.75 || must(v) {
-                station_name(cr, state, v, must(v), &mut taken);
+            let (station, p, first) = (&state.stations[v], state.screen(state.place(v)), first(v));
+            let chosen = state.chosen == Some(v);
+            let colour = if chosen && station.look.fill != Fill::Amber && station.look.fill != Fill::Stop { WHITE } else { ink_of(station) };
+            let reach = r + if chosen { 9.0 } else { 5.0 };
+            let sides = [(p.1 + reach, false), (p.1 - reach, true)];
+            let wide = (GAP.0 - 14.0).min(GAP.0 * k + 20.0);
+            let found = (k >= NAMES || first)
+                .then(|| name(cr, &station.name, p.0, &sides, if first { GAP.0 + 22.0 } else { wide }, 4, first, false, colour, state.size, &segments, &taken))
+                .flatten()
+                .or_else(|| name(cr, &station.name, p.0, &sides[..1], GAP.0 + 22.0, 4, true, true, colour, state.size, &segments, &taken).filter(|_| chosen))
+                .or_else(|| name(cr, &station.key, p.0, &sides, 60.0, 1, first, false, colour, state.size, &segments, &taken));
+            if let Some(found) = found {
+                taken.push(found.area);
+                names.push(found.of(v));
             }
         }
+        names.iter().for_each(|one| one.draw(cr));
+        state.names.replace(names);
     }
 
     /// What moves: lights along the known tracks, and the trains.
@@ -941,56 +1120,117 @@ impl LinesView {
             let _ = cr.fill();
             cr.restore().ok();
         }
-        // A train must not hide where it is: its station's name again, over it, at the very same place
-        // (a name that must be shown is drawn whatever is near, so `taken` changes nothing here).
-        let mut taken = Vec::new();
-        for v in (0..state.stations.len()).filter(|&v| state.stations[v].look.train.is_some()) {
-            station_name(cr, state, v, true, &mut taken);
+        // A train must not hide where it is: its station's name again, over it, at the very same place.
+        for one in state.names.borrow().iter().filter(|one| one.station.is_some_and(|v| state.stations.get(v).is_some_and(|s| s.look.train.is_some()))) {
+            one.draw(cr);
         }
     }
 }
 
-/// A station's name under it, in the colour of its state.
-fn station_name(cr: &cairo::Context, state: &State, v: usize, must: bool, taken: &mut Vec<(f64, f64, f64, f64)>) {
-    let (k, r) = (state.view.k, state.radius());
-    let p = state.screen(state.place(v));
-    let colour = if state.stations[v].look.fill == Fill::Amber { mix(AMBER, WHITE, 0.25) } else if state.stations[v].look.fill == Fill::Ring { (0.72, 0.76, 0.82) } else { (0.93, 0.94, 0.96) };
-    name(cr, &state.stations[v].name, (p.0, p.1 + r + 6.0), (GAP.0 - 14.0).min(GAP.0 * k + 20.0), 4, must, colour, taken);
+/// The colour a station's words have.
+fn ink_of(station: &Station) -> Rgb {
+    match station.look.fill {
+        Fill::Amber => mix(AMBER, WHITE, 0.25),
+        Fill::Stop => mix(RED, WHITE, 0.25),
+        Fill::Ring => (0.62, 0.66, 0.73),
+        _ => (0.90, 0.92, 0.95),
+    }
+}
+
+/// Where the preview stands: to the right of its station, to the left where there is no room, and always inside.
+fn tip_place(at: (f64, f64), r: f64, tip: (f64, f64), size: (f64, f64)) -> (f64, f64) {
+    let gap = r + 14.0;
+    let right = at.0 + gap;
+    let x = if right + tip.0 <= size.0 - 8.0 { right } else { at.0 - gap - tip.0 };
+    let inside = |v: f64, most: f64| v.min(most - 8.0).max(8.0);
+    (inside(x, size.0 - tip.0), inside(at.1 - tip.1 / 2.0, size.1 - tip.1))
 }
 
 fn less_motion() -> bool {
     !gtk::Settings::default().is_some_and(|settings| settings.is_gtk_enable_animations())
 }
 
-/// Words under a place, in lines no wider than `width`, at most `most` of them, with a dark outline; not written at all
-/// where they would run over what is there already, unless they `must` be read.
-#[allow(clippy::too_many_arguments)]
-fn name(cr: &cairo::Context, text: &str, (x, top): (f64, f64), width: f64, most: usize, must: bool, colour: Rgb, taken: &mut Vec<(f64, f64, f64, f64)>) {
-    const LINE: f64 = 15.0;
-    let measure = |line: &str| crate::sky::advance(&crate::sky::text_line(cr, line, must, 12.5));
-    let lines = crate::sky::wrapped(text, width, measure);
-    if (lines.len() > most || lines.iter().any(|line| measure(line) > width + 40.0))
-        && !must {
-            return; // whole or not at all
+/// Left, top, right, bottom.
+type Area = (f64, f64, f64, f64);
+
+/// A name that has its place on the map.
+#[derive(Debug, Clone)]
+struct Name {
+    lines: Vec<String>,
+    middle: f64,
+    area: Area,
+    strong: bool,
+    colour: Rgb,
+    /// Whose it is; the goal's is nobody's.
+    station: Option<usize>,
+}
+
+const LINE: f64 = 15.0;
+const LETTERS: f64 = 12.5;
+
+/// How many of the segments run through the area.
+fn crossed(area: Area, segments: &[((f64, f64), (f64, f64))]) -> usize {
+    segments.iter().filter(|(a, b)| {
+        // What is left of the segment between the area's sides, one pair after the other.
+        let (mut from, mut to) = (0.0_f64, 1.0_f64);
+        for (start, way, low, high) in [(a.0, b.0 - a.0, area.0, area.2), (a.1, b.1 - a.1, area.1, area.3)] {
+            if way.abs() < 1e-9 {
+                if start < low || start > high {
+                    return false;
+                }
+                continue;
+            }
+            let (one, other) = ((low - start) / way, (high - start) / way);
+            from = from.max(one.min(other));
+            to = to.min(one.max(other));
         }
-    let lines: Vec<String> = lines.into_iter().take(most).collect();
-    let wide = lines.iter().map(|line| measure(line)).fold(0.0, f64::max);
-    let place = (x - wide / 2.0 - 3.0, top, x + wide / 2.0 + 3.0, top + lines.len() as f64 * LINE + 4.0);
-    let over = |b: &(f64, f64, f64, f64)| place.0 < b.2 && b.0 < place.2 && place.1 < b.3 && b.1 < place.3;
-    if !must && taken.iter().any(over) {
-        return;
+        from < to
+    }).count() // fmt: skip
+}
+
+/// Where a name goes: at one of the `sides` (its edge there; true: it stands over that edge, not under it), the one the
+/// fewest lines run through and that can be seen whole. Never over what is there already, unless it `must` be read: then it
+/// stands at the first side anyway. More than `most` lines are cut, and it shows. Words that matter (`strong`) stay inside
+/// the picture, `size` big.
+#[allow(clippy::too_many_arguments)]
+fn name(cr: &cairo::Context, text: &str, x: f64, sides: &[(f64, bool)], width: f64, most: usize, strong: bool, must: bool, colour: Rgb, size: (f64, f64), segments: &[((f64, f64), (f64, f64))], taken: &[Area]) -> Option<Name> {
+    let measure = |line: &str| crate::sky::advance(&crate::sky::text_line(cr, line, strong, LETTERS));
+    let mut lines = crate::sky::wrapped(text, width, measure);
+    let cut = lines.len() > most;
+    if lines.iter().any(|line| measure(line) > width + 40.0) && !strong {
+        return None; // one word as long as two names
     }
-    taken.push(place);
-    cr.set_line_join(cairo::LineJoin::Round);
-    for (n, line) in lines.iter().enumerate() {
-        let layout = crate::sky::text_line(cr, line, must, 12.5);
-        let (lx, ly) = (x - crate::sky::advance(&layout) / 2.0, top + 12.0 + n as f64 * LINE);
-        crate::sky::outline_at(cr, &layout, lx, ly);
-        ink(cr, NIGHT, 0.9);
-        cr.set_line_width(4.0);
-        let _ = cr.stroke();
-        ink(cr, colour, 1.0);
-        crate::sky::ink_at(cr, &layout, lx, ly);
+    lines.truncate(most);
+    if let Some(last) = lines.last_mut().filter(|_| cut) {
+        last.push('…');
+    }
+    let half = lines.iter().map(|line| measure(line)).fold(0.0, f64::max) / 2.0 + 3.0;
+    let high = lines.len() as f64 * LINE + 3.0;
+    let middle = if strong && (0.0..=size.0).contains(&x) && size.0 > 2.0 * half + 12.0 { x.clamp(half + 6.0, size.0 - half - 6.0) } else { x };
+    let area = |&(edge, over): &(f64, bool)| if over { (middle - half, edge - high, middle + half, edge) } else { (middle - half, edge, middle + half, edge + high) };
+    let free = |one: &Area| !taken.iter().any(|b| one.0 < b.2 && b.0 < one.2 && one.1 < b.3 && b.1 < one.3);
+    let found = sides.iter().map(area).filter(free).min_by_key(|one| crossed(*one, segments) + if one.1 < 2.0 || one.3 > size.1 - 2.0 { 100 } else { 0 }).or_else(|| sides.first().map(area).filter(|_| must))?;
+    Some(Name { lines, middle, area: found, strong, colour, station: None })
+}
+
+impl Name {
+    fn of(self, v: usize) -> Name {
+        Name { station: Some(v), ..self }
+    }
+
+    fn draw(&self, cr: &cairo::Context) {
+        cr.set_line_join(cairo::LineJoin::Round);
+        for (n, line) in self.lines.iter().enumerate() {
+            let layout = crate::sky::text_line(cr, line, self.strong, LETTERS);
+            // On whole pixels: between them the feet of the letters are cut.
+            let (x, y) = ((self.middle - crate::sky::advance(&layout) / 2.0).round(), (self.area.1 + 12.0 + n as f64 * LINE).round());
+            crate::sky::outline_at(cr, &layout, x, y);
+            ink(cr, NIGHT, 0.92);
+            cr.set_line_width(6.0);
+            let _ = cr.stroke();
+            ink(cr, self.colour, 1.0);
+            crate::sky::ink_at(cr, &layout, x, y);
+        }
     }
 }
 
@@ -1008,9 +1248,9 @@ mod tests {
         use Fill::*;
         use Sign::*;
         let all = [
-            (Mark::Done, White, Plain, None), (Mark::Pending, Ring, Plain, None), (Mark::Waits, Ring, Plain, None), (Mark::Working, Accent, Plain, Some(Train::Travels)),
+            (Mark::Done, White, Plain, None), (Mark::Pending, Ready, Plain, None), (Mark::Waits, Ring, Plain, None), (Mark::Working, Accent, Plain, Some(Train::Travels)),
             (Mark::Mine, Accent, Plain, None), (Mark::Needs, Amber, Plain, Some(Train::Waits)), (Mark::Check, Accent, Tick, Some(Train::Arrived)),
-            (Mark::Failed, Ring, Cross, None), (Mark::Nobody, Ring, Gap, None), (Mark::Blocked, Ring, Bar, None), (Mark::Cancelled, Ring, Slash, None),
+            (Mark::Failed, Stop, Cross, None), (Mark::Nobody, Ring, Gap, None), (Mark::Blocked, Stop, Bar, None), (Mark::Cancelled, Ring, Slash, None),
         ]; // fmt: skip
         for (mark, fill, sign, train) in all {
             assert_eq!(look(mark), Look { fill, sign, train }, "{mark:?}");
@@ -1042,9 +1282,31 @@ mod tests {
         let chain: Vec<Vec<usize>> = (0..40).map(|n| if n == 0 { vec![] } else { vec![n - 1] }).collect();
         let long = lay_out(&chain);
         let (view, whole) = first_view(&long, (1000.0, 600.0), 30);
-        assert!(!whole && view.k == 1.0);
-        let at = (view.x + 30.0 * GAP.0, view.y + f64::from(long.stations[30].1) * GAP.1);
+        assert!(!whole && view.k == OPENS && OPENS >= NAMES, "large enough for the names");
+        let at = (view.x + 30.0 * GAP.0 * OPENS, view.y + f64::from(long.stations[30].1) * GAP.1 * OPENS);
         assert!((at.0 - 500.0).abs() < 1.0 && (at.1 - 300.0).abs() < 60.0, "the work is in the middle: {at:?}");
+        let (view, _) = first_view(&long, (1000.0, 600.0), 0);
+        assert!((view.x - 70.0 * OPENS).abs() < 1.0, "the first station at the left, not in the middle of nothing: {view:?}");
+    }
+
+    #[test]
+    fn a_name_knows_what_runs_through_it() {
+        let area = (10.0, 10.0, 50.0, 30.0);
+        assert_eq!(crossed(area, &[((0.0, 20.0), (100.0, 20.0)), ((0.0, 5.0), (100.0, 5.0)), ((20.0, 0.0), (20.0, 60.0)), ((0.0, 60.0), (60.0, 60.0))]), 2);
+        assert_eq!(crossed(area, &[((0.0, 0.0), (60.0, 40.0)), ((60.0, 0.0), (100.0, 40.0))]), 1);
+        assert_eq!(crossed(area, &[((0.0, 20.0), (5.0, 20.0))]), 0, "it ends before");
+    }
+
+    #[test]
+    fn the_preview_stays_inside_and_beside_its_station() {
+        let size = (800.0, 600.0);
+        assert_eq!(tip_place((300.0, 300.0), 9.0, (200.0, 60.0), size), (323.0, 270.0));
+        let (x, _) = tip_place((700.0, 300.0), 9.0, (200.0, 60.0), size);
+        assert_eq!(x, 700.0 - 23.0 - 200.0, "no room on the right: on the left");
+        for at in [(5.0, 5.0), (795.0, 595.0), (5.0, 595.0)] {
+            let (x, y) = tip_place(at, 9.0, (200.0, 60.0), size);
+            assert!(x >= 8.0 && y >= 8.0 && x + 200.0 <= 792.0 && y + 60.0 <= 592.0, "{at:?}: {x} {y}");
+        }
     }
 
     #[test]

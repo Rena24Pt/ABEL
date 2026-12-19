@@ -1028,3 +1028,11 @@ counter. That lets two plans both start at O1. A separate selection flag lets bo
 I switch views. A handoff keeps the plan and claim it started with, including while Git makes the
 worktree. Duplicating copies the work to do and leaves execution records behind. The
 [desk upgrade](app-mode-design.md#desk-database-upgrade-and-recovery) saves a verified copy first.
+
+## 2026-12-19 · The Plan tab, drawn again
+
+I gave the tab one header, one place for the map or the list, and one panel for the chosen objective. What acts on a
+plan is in a single menu for the plan that is open, because the core only changes the selected one: buttons on every
+line of the list would have had to switch plans first. Checks are shown as plain points, since no state is kept for
+them and a box would claim there is. A name on the map stands under or over its station, wherever fewer lines run
+through it, and where there is no room the number stays. The core, the protocol and the database are as they were.

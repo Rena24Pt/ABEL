@@ -158,22 +158,32 @@ How they run sandboxed: [setup](setup.md#protected-agents) and [security](securi
 
 ### Named plans
 
-In **Plan**, pick a project and open the plan button beside it. Type part of a name and press Enter to
-choose the first match. The button shows the state, completed and total objectives, percentage and open
-agents. Counts leave out cancelled objectives and objectives with parts. The selection survives a restart.
+In **Plan**, the header names the project and the plan, with how much is done and, while there are any, the
+agents that are open. Press the plan's name to change plan: type part of a name and press Enter for the first
+match, or go through them with the arrows. Counts leave out cancelled objectives and objectives with parts.
+The selection survives a restart.
 
-- **New** starts empty. **Rename** changes only the name. **Duplicate** copies the goal, instructions,
+**New plan** stands under the list of plans. What can be done with the plan you are in is in the menu at the end
+of the header (**⋯**).
+
+- **New plan** starts empty. **Rename** changes only the name. **Duplicate** copies the goal, instructions,
   objectives, checks and links. Work starts pending with no agent, branch, terminal or completion history.
 - Several plans can be active. Switching plans leaves agents running. Their terminal buttons take you
   back to their own objectives. The map and list remember your place while the tab lives.
 - **Pause** prevents new work. You can finish current objectives. Use **Complete** once
   every objective is done or cancelled. **Resume** reopens either state.
-- **Archive** keeps a read-only plan. Choose **Show archived plans**, pick one and use **Restore**.
+- **Archive** keeps a read-only plan. Choose **Show archived** under the list of plans, pick one and use **Restore**.
   Archive and delete ask first. Finish or take back work and discard any draft first. Close the plan’s
   agents before deleting it. **Delete** permanently removes the plan and its history. Files, branches,
   worktrees and terminal records stay in place. Deleting the last plan leaves an empty Main.
 
 Existing plans open as **Main**. See [migration and recovery](app-mode-design.md#desk-database-upgrade-and-recovery).
+
+The goal stands under the header, with the instructions folded away until you open them; the pen edits both.
+**Map** and **List** show the same objectives. On the map a white station is done, a bright ring can begin, a dim one
+waits for others, a red one is blocked or stopped, and agents are trains. Point at a station for a preview, or choose it for
+its description, its checks and what it hangs on, where each linked objective can be pressed. The checks have no ticks:
+nobody has said which of them hold.
 
 Each plan has one goal split into objectives, each with what makes it done and what it needs first. The local model may
 draft one from your goal and the project's README; you read it before it is yours. **Hand over** shows the whole brief an agent will
