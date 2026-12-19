@@ -89,8 +89,30 @@ pub fn why_not(card: &Card, agent: usize, own_branch: bool, prompt: &str) -> Str
     too_much(prompt).unwrap_or_default()
 }
 
-/// What is started: the agent's key, whether on a branch of its own, and the first prompt.
-type Start = Box<dyn Fn(String, bool, String)>;
+/// A title as a branch name has it: the core's `_slug` in worktrees.py, which makes the real one.
+fn slug(title: &str) -> String {
+    let plain = gtk::glib::normalize(title, gtk::glib::NormalizeMode::All).to_lowercase();
+    let mut name = String::new();
+    for c in plain.chars().filter(|c| !('\u{300}'..='\u{36f}').contains(c)) {
+        match c {
+            'a'..='z' | '0'..='9' => name.push(c),
+            _ if name.is_empty() || name.ends_with('-') => {}
+            _ => name.push('-'),
+        }
+    }
+    name.truncate(30);
+    name.trim_end_matches('-').to_string()
+}
+
+/// The branch it would work on. The core puts a number after it when there is one of that name.
+pub fn branch(card: &Card, agent: usize, title: &str) -> String {
+    let name = card.agents.get(agent).map_or("", |agent| &agent.name);
+    let made = slug(if title.trim().is_empty() { name } else { title });
+    format!("{}{}", card.under, if made.is_empty() { "agent" } else { &made })
+}
+
+/// What is started: the agent's key, whether on a branch of its own, the first prompt, and what it is for.
+type Start = Box<dyn Fn(String, bool, String, String)>;
 
 pub struct AgentCard {
     card: Card,
@@ -99,6 +121,9 @@ pub struct AgentCard {
     asked: Cell<bool>,
     agents: Vec<gtk::Button>,
     places: [gtk::Button; 2],
+    naming: gtk::Box,
+    title: gtk::Entry,
+    branch: gtk::Label,
     notes: gtk::Label,
     writing: gtk::Box,
     buffer: gtk::TextBuffer,
@@ -165,7 +190,7 @@ pub fn text_of(buffer: &gtk::TextBuffer) -> String {
 }
 
 impl AgentCard {
-    pub fn show(sheet: &Rc<Sheet>, project: &str, card: Card, start: impl Fn(String, bool, String) + 'static) -> Rc<AgentCard> {
+    pub fn show(sheet: &Rc<Sheet>, project: &str, card: Card, start: impl Fn(String, bool, String, String) + 'static) -> Rc<AgentCard> {
         let start: Start = Box::new(start);
         let root = sheet::card();
         root.append(&sheet::label(&format!("Start an agent in {project}"), "abel-sheet-title"));
@@ -176,6 +201,15 @@ impl AgentCard {
         };
         let agents: Vec<gtk::Button> = card.agents.iter().map(|agent| choice(&agent.name, &agent.why, agent.why.is_empty())).collect();
         let places = [choice("A branch of its own", no_branch(&card), card.own_branch), choice("This folder", &card.taken, card.taken.is_empty())];
+        let naming = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        naming.append(&sheet::label("What is it for? (may stay empty)", "abel-sheet-name"));
+        let title = gtk::Entry::new();
+        title.set_max_length(100);
+        title.set_placeholder_text(Some("dark mode"));
+        title.update_property(&[gtk::accessible::Property::Label("What is it for? It names the branch")]);
+        naming.append(&title);
+        let branch = sheet::label("", "abel-sheet-name");
+        naming.append(&branch);
         let notes = sheet::label("", "abel-sheet-name");
         let writing_place = gtk::Box::new(gtk::Orientation::Vertical, 6);
         writing_place.append(&sheet::label("Its first prompt (may stay empty)", "abel-sheet-name"));
@@ -192,6 +226,7 @@ impl AgentCard {
         inside.append(&group(&agents));
         inside.append(&sheet::label("Where", "abel-sheet-name"));
         inside.append(&group(&places));
+        inside.append(&naming);
         inside.append(&notes);
         inside.append(&writing_place);
         let scroller = gtk::ScrolledWindow::new(); // the buttons stay in sight in a low window
@@ -204,7 +239,7 @@ impl AgentCard {
         root.append(&buttons);
         let (agent, own_branch) = first(&card);
         let made = Rc::new(AgentCard {
-            card, agent: Cell::new(agent), own_branch: Cell::new(own_branch), asked: Cell::new(false), agents, places, notes, writing: writing_place, buffer: view.buffer(), why, start: yes,
+            card, agent: Cell::new(agent), own_branch: Cell::new(own_branch), asked: Cell::new(false), agents, places, naming, title, branch, notes, writing: writing_place, buffer: view.buffer(), why, start: yes,
         });
         let on = |button: &gtk::Button, act: Box<dyn Fn(&AgentCard)>| {
             let weak: Weak<AgentCard> = Rc::downgrade(&made);
@@ -224,7 +259,8 @@ impl AgentCard {
         on(&made.start, Box::new(move |card| {
             card.asked.set(true);
             let agent = &card.card.agents[card.agent.get()];
-            start(agent.key.clone(), card.own_branch.get(), if agent.prompt { text_of(&card.buffer) } else { String::new() });
+            start(agent.key.clone(), card.own_branch.get(), if agent.prompt { text_of(&card.buffer) } else { String::new() },
+                  if card.own_branch.get() { card.title.text().to_string() } else { String::new() }); // fmt: skip
         }));
         let weak = Rc::downgrade(sheet);
         no.connect_clicked(move |_| {
@@ -236,6 +272,18 @@ impl AgentCard {
         made.buffer.connect_changed(move |_| {
             if let Some(card) = weak.upgrade() {
                 card.draw();
+            }
+        });
+        let weak = Rc::downgrade(&made);
+        made.title.connect_changed(move |_| {
+            if let Some(card) = weak.upgrade() {
+                card.draw();
+            }
+        });
+        let weak = Rc::downgrade(&made);
+        made.title.connect_activate(move |_| {
+            if let Some(card) = weak.upgrade().filter(|card| card.start.is_sensitive()) {
+                card.start.emit_clicked();
             }
         });
         made.draw();
@@ -251,6 +299,8 @@ impl AgentCard {
         let (agent, own, asked) = (self.agent.get(), self.own_branch.get(), self.asked.get());
         choose(&self.agents, agent);
         choose(&self.places, if own { 0 } else { 1 });
+        self.naming.set_visible(own);
+        retext(&self.branch, &format!("Its branch: {}, with a number if that name is taken.", branch(&self.card, agent, &self.title.text())));
         retext(&self.notes, &notes(&self.card, own).join("\n"));
         self.writing.set_visible(self.card.agents.get(agent).is_some_and(|agent| agent.prompt));
         let why = why_not(&self.card, agent, own, &text_of(&self.buffer));
@@ -282,10 +332,20 @@ mod tests {
     use super::*;
     use crate::desk::Offered;
 
-    fn card() -> Card {
+    pub(super) fn card() -> Card {
         let offered = |key: &str, prompt, why: &str| Offered { key: key.into(), name: key.to_uppercase(), prompt, why: why.into() };
         Card { project: 1, agents: vec![offered("gone", true, "not installed"), offered("codex", true, ""), offered("mute", false, "")], own_branch: true, repository: true,
-               from: "main".into(), missing: vec!["AGENTS.md".into()], unsaved: 3, submodules: 0, taken: String::new(), room: 3 }
+               from: "main".into(), missing: vec!["AGENTS.md".into()], unsaved: 3, submodules: 0, taken: String::new(), room: 3, under: "abel/".into() }
+    }
+
+    /// The same cases as test_worktrees.py: the card must not promise a name that the core does not make.
+    #[test]
+    fn the_branch_is_shown_as_the_core_will_name_it() {
+        let named = |title: &str| branch(&card(), 1, title);
+        assert_eq!((named("  "), named("dark mode"), named("Fix the login bug!")), ("abel/codex".into(), "abel/dark-mode".into(), "abel/fix-the-login-bug".into()));
+        assert_eq!((named("Correção do início"), named("--x; rm"), named("語")), ("abel/correcao-do-inicio".into(), "abel/x-rm".into(), "abel/agent".into()));
+        assert_eq!(named("twenty nine letters and then-- more"), "abel/twenty-nine-letters-and-then-m");
+        assert_eq!(branch(&Card { under: "abel-".into(), ..card() }, 1, "dark mode"), "abel-dark-mode");
     }
 
     #[test]
@@ -324,5 +384,56 @@ mod tests {
             assert!(!why_not(&card(), 1, true, wrong).is_empty(), "{}", &wrong[..3]);
             assert!(why_not(&card(), 2, true, wrong).is_empty()); // it is not given one
         }
+    }
+}
+
+#[cfg(test)]
+mod by_hand {
+    use std::cell::RefCell;
+
+    use super::*;
+    use crate::plan_view::by_hand::{save, wait};
+
+    /// The real card, worked with its own signals. Needs a `gtk4-broadwayd`.
+    #[test]
+    #[ignore]
+    fn by_hand() {
+        assert_eq!(std::env::var("GDK_BACKEND").as_deref(), Ok("broadway"), "never on the screen that is worked on");
+        gtk::init().unwrap();
+        let behind = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        behind.set_vexpand(true);
+        let sheet = Sheet::new(&behind);
+        let frame = gtk::Overlay::new();
+        frame.add_css_class("abel-outer");
+        frame.add_css_class("abel-app");
+        frame.set_child(Some(&behind));
+        frame.add_overlay(&sheet.root);
+        let window = gtk::Window::builder().default_width(700).default_height(720).child(&frame).build();
+        let css = gtk::CssProvider::new();
+        css.load_from_string(&format!("@define-color abel_accent #45e0a0; .abel-app {{ background: #07090c; color: #eceff4; }} {}{}{}{}", crate::chat::CSS, crate::desk_list::CSS, crate::sheet::CSS, CSS));
+        gtk::style_context_add_provider_for_display(&WidgetExt::display(&window), &css, 900);
+        let sent: Rc<RefCell<Vec<(String, bool, String, String)>>> = Rc::default();
+        let show = || {
+            let into = sent.clone();
+            AgentCard::show(&sheet, "ABEL", tests::card(), move |agent, own, prompt, title| into.borrow_mut().push((agent, own, prompt, title)))
+        };
+        let card = show();
+        assert!(card.branch.text().contains("abel/codex,"));
+        card.title.set_text("Dark mode");
+        window.present(); // only now: without a browser Broadway draws no more than the first frames
+        wait(500);
+        assert!(card.naming.is_mapped() && card.branch.text().contains("abel/dark-mode,"));
+        if let Ok(folder) = std::env::var("PLAN_SHOTS") {
+            save(&frame, &format!("{folder}/agent-card.png"));
+        }
+        card.title.emit_activate();
+        card.title.emit_activate(); // it starts once
+        let card = show();
+        card.title.set_text("Dark mode");
+        card.places[1].emit_clicked();
+        wait(100);
+        assert!(!card.naming.is_mapped(), "the project's folder makes no branch");
+        card.start.emit_clicked();
+        assert_eq!(*sent.borrow(), [("codex".into(), true, String::new(), "Dark mode".into()), ("codex".into(), false, String::new(), String::new())]);
     }
 }

@@ -66,6 +66,7 @@ class AgentStart(_Strict):
     agent: str = Field(max_length=20)
     place: Literal["worktree", "folder"]
     prompt: str = Field(default="", max_length=20000)  # what is too long is said, not dropped
+    title: str = Field(default="", max_length=200)  # what it is for: names its branch
 
 
 class HandoffCard(_Strict):
@@ -348,7 +349,7 @@ class DeskLine:
             elif isinstance(asked, TerminalNew):
                 more["new"] = self.desk.terminal_new(asked.project, asked.title, asked.command).name
             elif isinstance(asked, AgentStart):
-                more["new"] = self.desk.agent_start(asked.project, asked.agent, asked.place, asked.prompt).name
+                more["new"] = self.desk.agent_start(asked.project, asked.agent, asked.place, asked.prompt, title=asked.title).name
             elif isinstance(asked, WindowGo):
                 more["new"] = self.desk.terminal_in(self.desk.windows.folder(asked.window)).name
             elif isinstance(asked, TerminalRename):

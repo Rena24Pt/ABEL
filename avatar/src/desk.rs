@@ -230,6 +230,8 @@ pub struct Card {
     /// Why the project's own folder is not free.
     pub taken: String,
     pub room: i64,
+    /// What a new branch's name begins with.
+    pub under: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
@@ -293,7 +295,8 @@ pub enum Ask {
     Close { terminal: String, sure: bool },
     /// What can be started in this project?
     AgentCard(i64),
-    AgentStart { project: i64, agent: String, own_branch: bool, prompt: String },
+    /// `title`: what it is for, which names its branch.
+    AgentStart { project: i64, agent: String, own_branch: bool, prompt: String, title: String },
     WorktreeRemove { terminal: String, sure: bool },
     Files(String),
     /// One file of what Files listed: the terminal, the path, and its commit (None: all; "": not committed yet).
@@ -338,7 +341,7 @@ pub fn line(ask: &Ask) -> String {
         Ask::Outside(terminal) => json!({ "type": "terminal_outside", "terminal": terminal }),
         Ask::Close { terminal, sure } => json!({ "type": "terminal_close", "terminal": terminal, "sure": sure }),
         Ask::AgentCard(project) => json!({ "type": "agent_card", "project": project }),
-        Ask::AgentStart { project, agent, own_branch, prompt } => json!({ "type": "agent_start", "project": project, "agent": agent, "place": if *own_branch { "worktree" } else { "folder" }, "prompt": prompt }),
+        Ask::AgentStart { project, agent, own_branch, prompt, title } => json!({ "type": "agent_start", "project": project, "agent": agent, "place": if *own_branch { "worktree" } else { "folder" }, "prompt": prompt, "title": title }),
         Ask::WorktreeRemove { terminal, sure } => json!({ "type": "worktree_remove", "terminal": terminal, "sure": sure }),
         Ask::Files(terminal) => json!({ "type": "desk_files", "terminal": terminal }),
         Ask::Diff(terminal, path, None) => json!({ "type": "desk_diff", "terminal": terminal, "path": path }),
@@ -574,7 +577,7 @@ mod tests {
             (Ask::Send { terminal: t(), text: "a".into(), sure: false, helped: true }, r#"{"type":"compose_send","terminal":"t7","text":"a","sure":false,"helped":true}"#),
             (Ask::Improve { terminal: t(), number: 4, text: "a".into() }, r#"{"type":"compose_improve","terminal":"t7","n":4,"text":"a"}"#),
             (Ask::AgentCard(2), r#"{"type":"agent_card","project":2}"#), (Ask::WorktreeRemove { terminal: t(), sure: false }, r#"{"type":"worktree_remove","terminal":"t7","sure":false}"#),
-            (Ask::AgentStart { project: 2, agent: "codex".into(), own_branch: true, prompt: "a\nb".into() }, r#"{"type":"agent_start","project":2,"agent":"codex","place":"worktree","prompt":"a\nb"}"#),
+            (Ask::AgentStart { project: 2, agent: "codex".into(), own_branch: true, prompt: "a\nb".into(), title: "dark mode".into() }, r#"{"type":"agent_start","project":2,"agent":"codex","place":"worktree","prompt":"a\nb","title":"dark mode"}"#),
             (Ask::WindowsGet, r#"{"type":"windows_get"}"#), (Ask::WindowGo("0x1".into()), r#"{"type":"window_go","window":"0x1"}"#),
             (Ask::WindowHere("0x1".into()), r#"{"type":"window_here","window":"0x1"}"#), (Ask::WorkspaceClose(9, "abcd".into()), r#"{"type":"workspace_close","window":9,"capture":"abcd"}"#),
             (Ask::PlanGet(1), r#"{"type":"plan_get","project":1}"#), (Ask::PlanClear { project: 1, revision: 4 }, r#"{"type":"plan_clear","project":1,"revision":4}"#),

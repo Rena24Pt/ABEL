@@ -61,6 +61,15 @@ def test_a_name_is_made_of_plain_letters(trees, repo, project, title, branch):
     assert made == branch if branch else len(made) <= 45
 
 
+@pytest.mark.parametrize(("title", "branch"), [
+    ("dark mode", "abel/dark-mode"), ("Fix the login bug!", "abel/fix-the-login-bug"), ("Correção do início", "abel/correcao-do-inicio"),
+    ("--x; rm", "abel/x-rm"), ("twenty nine letters and then-- more", "abel/twenty-nine-letters-and-then-m"),
+])  # fmt: skip
+def test_the_card_shows_the_same_names(trees, repo, title, branch):
+    """The same cases as in avatar/src/agent_card.rs."""
+    assert trees.make(str(repo), "p", title)[1] == branch
+
+
 def test_the_repositorys_hooks_do_not_run(trees, repo, tmp_path):
     hook = repo / ".git" / "hooks" / "post-checkout"
     hook.parent.mkdir(exist_ok=True)

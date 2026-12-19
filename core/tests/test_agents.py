@@ -219,6 +219,12 @@ def test_closing_one_that_runs_asks_first_and_names_it(desk, lab, log):
     refused("bad_message", desk.terminal_like, name)
 
 
+def test_what_it_is_for_names_its_branch(desk, lab):
+    assert desk.agent_card(lab)["under"] == "abel/"
+    assert desk.agent_start(lab, "claude", "worktree", title="dark mode").branch == "abel/dark-mode"
+    assert desk.agent_start(lab, "codex", "worktree", title="  ").branch == "abel/codex"
+
+
 def test_its_folder_is_removed_by_hand_and_never_with_work_in_it(desk, lab, log, home):
     row = desk.agent_start(lab, "claude", "worktree")
     started(log)

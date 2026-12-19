@@ -1029,7 +1029,7 @@ impl AppWindow {
         let project = card.project;
         let Some(name) = self.desk.borrow().projects.iter().find(|one| one.id == project).map(|one| one.name.clone()) else { return };
         let link = self.link.clone();
-        let shown = AgentCard::show(&self.sheet, &name, card, move |agent, own_branch, prompt| link.ask(&Ask::AgentStart { project, agent, own_branch, prompt }));
+        let shown = AgentCard::show(&self.sheet, &name, card, move |agent, own_branch, prompt, title| link.ask(&Ask::AgentStart { project, agent, own_branch, prompt, title }));
         self.starts.replace(Some(shown));
         self.handing.take();
     }

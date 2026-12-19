@@ -441,12 +441,12 @@ class Desk:
         running = sum(row.kind == "agent" and row.ended is None for row in self.store.terminals())
         return {"type": "agent_card", "project": project, "folder": folder, "agents": offered, "own_branch": bool(ground.commit), "repository": ground.repo is not None,
                 "from": ground.branch or ground.commit[:8], "missing": list(ground.missing), "unsaved": ground.unsaved, "submodules": ground.submodules, "taken": taken,
-                "room": max(0, MAX_AGENTS - running)}  # fmt: skip
+                "room": max(0, MAX_AGENTS - running), "under": ground.under}  # fmt: skip
 
     def agent_start(self, project: int, agent: str, place: str, prompt: str = "", *, title: str = "", start: str = "",
                     tie: Callable[[Terminal], None] | None = None) -> Terminal:  # fmt: skip
         """The owner's button on that card. ``place``: "worktree" (a branch and folder of its own) or "folder" (the project's).
-        A hand-off also gives ``title`` (names the branch only), ``start`` (the branch it begins from) and ``tie``, called
+        ``title``: what it is for, which names the branch only. A hand-off also gives ``start`` (the branch it begins from) and ``tie``, called
         once the row exists and before the program starts."""
         kind = self._kind(agent)
         prompt = checked(prompt) if prompt.strip() else ""
@@ -463,7 +463,7 @@ class Desk:
                 self._alone_in(folder)
                 return self._begin(project, kind, named, folder, program, path, since=self.trees.commit(folder), tie=tie)
         repo = self.trees.ground(folder).repo or ""  # not under the lock: a large repository takes a while to write
-        tree, branch, since = self.trees.make(folder, owner.name, title or kind.name, start)  # its own count: a closed one's branch stays
+        tree, branch, since = self.trees.make(folder, owner.name, title.strip() or kind.name, start)  # its own count: a closed one's branch stays
         try:
             with self._lock:
                 return self._begin(project, kind, named, tree, program, path, branch, since, repo, tie=tie)

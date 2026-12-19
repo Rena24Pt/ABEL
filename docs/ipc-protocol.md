@@ -594,7 +594,7 @@ is. It works where `here` is true; else `bad_folder`. Only the compositor's list
 | Message | Fields | Does |
 |---|---|---|
 | `agent_card` | `project` | what can be started there: answered with `agent_card` |
-| `agent_start` | `project`, `agent`, `place` (`worktree` or `folder`), `prompt` (may be empty) | starts one; the answer is `desk` with `new`, its id |
+| `agent_start` | `project`, `agent`, `place` (`worktree` or `folder`), `prompt` (may be empty), `title` (optional: what it is for) | starts one, on a branch named after `title`, else after the agent; the answer is `desk` with `new`, its id |
 | `worktree_remove` | `terminal`, `sure` (false) | removes the folder of an agent that has ended, and its row; the branch stays. Never forced: `unsaved` when there is work in it. Without `sure`: `not_sure`, whose message says what stays and which ignored files go |
 | `desk_files` | `terminal` | answered with `desk_files`: for an agent, what differs from the commit it began at; for a shell, what is not committed in its folder (`branch` is then "") |
 | `desk_diff` | `terminal`, `path`, `commit` (optional) | (since version 23) one file of that list, its lines as they changed: answered with `desk_diff`. `commit`: one of `commits`' (its own change), "" (what is not committed yet), or left out (all since it began). `unknown` for a path the list does not hold, `private` for a file the denylist names (never shown), `not_text` |
@@ -604,7 +604,7 @@ is. It works where `here` is true; else `bad_folder`. Only the compositor's list
 
 ```json
 {"type": "agent_card", "project": 1, "folder": "/srv/lab", "own_branch": true, "repository": true, "from": "main", "missing": ["AGENTS.md"],
- "unsaved": 2, "submodules": 0, "taken": "", "room": 3, "agents": [{"key": "codex", "name": "Codex", "prompt": true, "why": ""}]}
+ "unsaved": 2, "submodules": 0, "taken": "", "room": 3, "under": "abel/", "agents": [{"key": "codex", "name": "Codex", "prompt": true, "why": ""}]}
 {"type": "desk_files", "terminal": "t7", "branch": "abel/codex", "count": 412,
  "files": [{"path": "a.py", "added": 3, "removed": 1, "new": false}, {"path": "b.py", "added": null, "removed": null, "new": true}]}
 {"type": "desk_diff", "terminal": "t7", "path": "a.py", "more": false, "lines": ["@@ -1,2 +1,2 @@", " import os", "-x = 1", "+x = 2"]}
@@ -674,7 +674,7 @@ At most 40 objectives, on two levels. Codes: `bad_plan` (its message names the o
 {"type": "handoff", "project": 1, "key": "O5", "revision": 6, "objective": {"key": "O5", "title": "Draw the timeline", "status": "pending", "leaf": true},
  "brief": "Objective O5: Draw the timeline\n\nOne bar for each flow.",
  "folder": "/srv/lab", "agents": [{"key": "codex", "name": "Codex", "prompt": true, "why": ""}], "own_branch": true, "repository": true,
- "from": "main", "missing": [], "unsaved": 0, "submodules": 0, "taken": "", "room": 2,
+ "from": "main", "missing": [], "unsaved": 0, "submodules": 0, "taken": "", "room": 2, "under": "abel/",
  "running": [{"terminal": "t7", "title": "Codex 1", "why": ""}],
  "starts": [{"branch": "abel/o3-find-names", "says": "O3: abel/o3-find-names"}, {"branch": "", "says": "main"}],
  "notes": [], "checks": [{"says": "The plan is as you see it.", "ok": true}, {"says": "It waits for O3.", "ok": false}]}

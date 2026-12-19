@@ -14,6 +14,7 @@ import re
 import shutil
 import stat
 import subprocess
+import unicodedata
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -44,6 +45,7 @@ class Ground:
     missing: tuple[str, ...]  # instruction files git ignores here: a worktree will not have them
     unsaved: int  # changes that are not committed: a worktree starts without them; -1 when git was too slow to count
     submodules: int = 0  # in the commit it starts from: their folders are empty in a worktree until updated there
+    under: str = "abel/"  # what an agent's branch begins with
 
 
 @dataclass(frozen=True)
@@ -126,6 +128,8 @@ def _new_lines(top: str, path: str) -> list[str] | None:
 
 
 def _slug(text: str, limit: int) -> str:
+    """The avatar's card shows the name before there is one: ``slug`` in agent_card.rs does the same."""
+    text = re.sub("[\u0300-\u036f]", "", unicodedata.normalize("NFKD", text))  # "correção" is "correcao", not "corre-o"
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:limit].strip("-")
 
 
@@ -147,7 +151,9 @@ class Worktrees:
         # read from the commit, as a worktree gets it; `config --blob` runs nothing the file could name
         carried = {os.path.basename(path) for path in self._carried(folder, repo)}
         submodules = len(_ask(repo, "config", "--blob", "HEAD:.gitmodules", "--get-regexp", r"^submodule\..*\.path$").splitlines())
-        return Ground(repo, _ask(repo, "branch", "--show-current"), self.commit(repo), tuple(name for name in INSTRUCTIONS if name in names - carried), unsaved, submodules)
+        # git cannot have both a branch "abel" and one "abel/x"
+        under = "abel/" if _git(repo, "show-ref", "--verify", "--quiet", "refs/heads/abel")[0] else "abel-"
+        return Ground(repo, _ask(repo, "branch", "--show-current"), self.commit(repo), tuple(name for name in INSTRUCTIONS if name in names - carried), unsaved, submodules, under)
 
     def branch(self, folder: str) -> str:
         """What is checked out there, for the list; "" when that is not known."""
@@ -186,8 +192,7 @@ class Worktrees:
                 raise DeskError("git", f"There is no branch {start[:60]} to begin from.")
             ground = replace(ground, commit=commit)
         self.base.mkdir(parents=True, exist_ok=True, mode=0o700)
-        # git cannot have both a branch "abel" and one "abel/x"
-        under = "abel/" if _git(ground.repo, "show-ref", "--verify", "--quiet", "refs/heads/abel")[0] else "abel-"
+        under = ground.under
         stem, of = _slug(title, 30) or "agent", _slug(project, 20)
         for n in range(1, 100):
             name = stem if n == 1 else f"{stem}-{n}"

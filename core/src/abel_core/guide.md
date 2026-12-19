@@ -862,7 +862,7 @@ with a login of its own: sign in once per program, by code (a device code, or a 
 own browser or on another device, since a browser sign-in opens in the agents' desktop with none of your accounts. ABEL starts it, shows what it is doing, and helps you write to it. She never answers its questions.
 
 - **Start one:** the **+** beside a project, "Start an agent". The card asks which one and where:
-  - **A branch of its own:** a second folder of the repository (a git worktree) under `~/.local/state/abel/worktrees`, on a new branch such as `abel/codex`, then `abel/codex-2` (`abel-codex` where a branch is called `abel` already). Your folder stays as it is. It
+  - **A branch of its own:** a second folder of the repository (a git worktree) under `~/.local/state/abel/worktrees`, on a new branch. **What is it for?** names it: "dark mode" makes `abel/dark-mode`; left empty it is `abel/codex`, then `abel/codex-2` (`abel-...` where a branch is called `abel` already). Your folder stays as it is. It
     starts from your last commit, without changes you have not committed and without files git ignores; the card names both. `AGENTS.md` and `CLAUDE.md` are
     copied into it when git ignores them (and so can reach the agent's maker); `.env` and `.claude` never are. Claude Code and Codex are told, as
     a session starts, that they are on a branch of their own and that merging is yours.
