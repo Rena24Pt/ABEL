@@ -45,6 +45,62 @@ pub fn down(line: &str) -> Option<Down> {
     }
 }
 
+/// An agent's wish for the mouse, kept from the terminal widget: given it, the widget sends the agent every drag and
+/// right click, and nothing can be selected or copied. Clicks and the wheel are reported by `report` instead.
+#[derive(Default)]
+pub struct Mouse {
+    on: std::collections::BTreeSet<u16>,
+    /// The beginning of a sequence whose end has not come yet.
+    cut: Vec<u8>,
+}
+
+const SGR: u16 = 1006;
+const MOUSE: [u16; 6] = [9, 1000, 1001, 1002, 1003, SGR];
+const LONGEST: usize = 64;
+
+impl Mouse {
+    /// What the widget gets of this output: all but the switches of the mouse.
+    pub fn without(&mut self, bytes: &[u8]) -> Vec<u8> {
+        let all = [std::mem::take(&mut self.cut).as_slice(), bytes].concat();
+        let (mut out, mut left) = (Vec::with_capacity(all.len()), all.as_slice());
+        while let Some(at) = left.iter().position(|byte| *byte == 0x1b) {
+            out.extend_from_slice(&left[..at]);
+            left = &left[at..];
+            if left.starts_with(b"\x1bc") {
+                self.on.clear(); // a whole screen begins so
+            }
+            let end = left.iter().skip(3).position(|byte| !matches!(byte, b'0'..=b'9' | b';')).map(|end| end + 3);
+            let ours = left.starts_with(b"\x1b[?");
+            if b"\x1b[?".starts_with(left) || ours && end.is_none() && left.len() < LONGEST {
+                self.cut = left.to_vec();
+                return out;
+            }
+            let Some(end) = end.filter(|end| ours && matches!(left[*end], b'h' | b'l')) else {
+                out.push(0x1b);
+                left = &left[1..];
+                continue;
+            };
+            let (mouse, others): (Vec<&str>, Vec<&str>) = std::str::from_utf8(&left[3..end]).unwrap_or_default().split(';').partition(|mode| mode.parse().is_ok_and(|mode| MOUSE.contains(&mode)));
+            for mode in mouse.iter().filter_map(|mode| mode.parse().ok()) {
+                if left[end] == b'h' { self.on.insert(mode) } else { self.on.remove(&mode) };
+            }
+            if !others.is_empty() {
+                out.extend_from_slice(format!("\x1b[?{}{}", others.join(";"), left[end] as char).as_bytes());
+            }
+            left = &left[end + 1..];
+        }
+        out.extend_from_slice(left);
+        out
+    }
+
+    /// A button pressed (or let go) over this cell, counted from 0, as the agent asked to be told. None: it did not ask.
+    /// 0 is the left button, 64 and 65 the wheel up and down.
+    pub fn report(&self, button: u8, cell: (i64, i64), down: bool) -> Option<String> {
+        // shortcut: only the one way of telling that today's agents ask for (SGR); the older ones when an agent needs them
+        (self.on.contains(&SGR) && self.on.len() > 1).then(|| format!("\x1b[<{button};{};{}{}", cell.0 + 1, cell.1 + 1, if down { 'M' } else { 'm' }))
+    }
+}
+
 /// Columns and rows the core takes.
 fn fits(size: (i64, i64)) -> bool {
     (20..=500).contains(&size.0) && (5..=200).contains(&size.1)
@@ -115,6 +171,34 @@ mod tests {
         assert_eq!(size_line((20, 200)).unwrap(), r#"{"size":[20,200]}"#);
         let opened: serde_json::Value = serde_json::from_str(&opening("t7", (120, 34)).unwrap()).unwrap();
         assert_eq!(opened, serde_json::json!({"type": "terminal_stream", "terminal": "t7", "columns": 120, "rows": 34}));
+    }
+
+    #[test]
+    fn the_mouse_is_kept_from_the_widget_and_nothing_else_is() {
+        let text = "a\x1b[?1049h\x1b[?1000h\x1b[?1002;25;1006hb\x1b[31mc\x1b]0;t\x07\x1b[?u\x1b[?2004l\u{e9}".as_bytes();
+        let wanted = "a\x1b[?1049h\x1b[?25hb\x1b[31mc\x1b]0;t\x07\x1b[?u\x1b[?2004l\u{e9}".as_bytes();
+        for size in 1..=text.len() {
+            let mut mouse = Mouse::default();
+            let got: Vec<u8> = text.chunks(size).flat_map(|piece| mouse.without(piece)).collect();
+            assert_eq!(got, wanted, "in pieces of {size}");
+            assert_eq!(mouse.report(0, (2, 4), true).as_deref(), Some("\x1b[<0;3;5M"));
+        }
+        let endless = [b"\x1b[?".as_slice(), &[b'1'; LONGEST]].concat();
+        assert_eq!(Mouse::default().without(&endless), endless);
+    }
+
+    #[test]
+    fn the_mouse_is_told_only_to_an_agent_that_asked() {
+        let mut mouse = Mouse::default();
+        assert_eq!(mouse.report(64, (0, 0), true), None);
+        mouse.without(b"\x1b[?1000h\x1b[?1003h");
+        assert_eq!(mouse.report(64, (0, 0), true), None); // in a way that is not spoken here
+        mouse.without(b"\x1b[?1006h\x1b[?1003l");
+        assert_eq!(mouse.report(0, (0, 0), false).as_deref(), Some("\x1b[<0;1;1m"));
+        mouse.without(b"\x1b[?1000l");
+        assert_eq!(mouse.report(64, (0, 0), true), None);
+        mouse.without(b"\x1b[?1000;1006h\x1bc");
+        assert_eq!(mouse.report(64, (0, 0), true), None);
     }
 
     #[test]

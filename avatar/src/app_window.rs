@@ -735,7 +735,7 @@ impl AppWindow {
             empty_out(&pane.body);
             if let Some(id) = &wanted {
                 let (weak, of) = (self.me.clone(), id.clone());
-                let view = TerminalView::new(id, move |told| {
+                let view = TerminalView::new(id, self.is_agent(id), move |told| {
                     if let Some(app) = weak.upgrade() {
                         app.screen(at, &of, told);
                     }
@@ -1282,8 +1282,8 @@ impl AppWindow {
         let on = move |act: fn(&TerminalView)| self.later(move |app| app.panes[at].view().iter().for_each(|view| act(view)));
         let (rename, close) = (of.clone(), of);
         vec![
-            // Agents take the mouse for themselves, and VTE then selects only with Shift held.
-            one_of("copy", if marked { "Copy" } else { "Copy (drag with Shift held to select)" }, on(TerminalView::copy)).keys("Ctrl+Shift+C").able(marked).into(),
+            // A program in a shell may take the mouse for itself, and VTE then selects only with Shift held.
+            one_of("copy", if marked { "Copy" } else if self.is_agent(id) { "Copy (drag to select)" } else { "Copy (drag with Shift held to select)" }, on(TerminalView::copy)).keys("Ctrl+Shift+C").able(marked).into(),
             one_of("paste", "Paste", on(TerminalView::paste_clipboard)).keys("Ctrl+Shift+V").able(!ended).into(),
             one_of("ask", if marked { "Ask ABEL about this" } else { "Ask ABEL about this (select it first)" }, self.later(move |app| app.chat.ask_about(&about))).able(marked).into(),
             Item::Line,

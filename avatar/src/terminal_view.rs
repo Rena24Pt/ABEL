@@ -56,12 +56,14 @@ pub struct TerminalView {
     size: Cell<(i64, i64)>,
     sized: Cell<u32>,
     f3: Cell<Option<Instant>>,
+    /// An agent's: the window keeps the mouse, for selecting and the menu.
+    mouse: Option<RefCell<rules::Mouse>>,
     /// Itself, for what is answered later.
     me: Weak<TerminalView>,
 }
 
 impl TerminalView {
-    pub fn new(name: &str, on: impl Fn(Told) + 'static) -> Rc<TerminalView> {
+    pub fn new(name: &str, agent: bool, on: impl Fn(Told) + 'static) -> Rc<TerminalView> {
         let vte = vte4::Terminal::new();
         vte.set_hexpand(true);
         vte.set_vexpand(true);
@@ -83,7 +85,7 @@ impl TerminalView {
         root.set_child(Some(&scroller));
         root.add_overlay(&ruler);
 
-        let view = Rc::new_cyclic(|me| TerminalView { vte, root, name: name.to_string(), on: Box::new(on), wire: RefCell::default(), closed: Cell::new(false), online: Cell::new(false), size: Cell::new((0, 0)), sized: Cell::new(0), f3: Cell::new(None), me: me.clone() });
+        let view = Rc::new_cyclic(|me| TerminalView { vte, root, name: name.to_string(), on: Box::new(on), wire: RefCell::default(), closed: Cell::new(false), online: Cell::new(false), size: Cell::new((0, 0)), sized: Cell::new(0), f3: Cell::new(None), mouse: agent.then(RefCell::default), me: me.clone() });
         let weak = Rc::downgrade(&view);
         ruler.connect_resize(move |_, _, _| {
             if let Some(view) = weak.upgrade() {
@@ -126,6 +128,9 @@ impl TerminalView {
             }
         });
         view.vte.add_controller(middle);
+        if agent {
+            view.pass_on_the_mouse();
+        }
         glib::spawn_future_local(Self::run(Rc::downgrade(&view)));
         view
     }
@@ -160,7 +165,59 @@ impl TerminalView {
         self.vte.has_selection().then(|| self.vte.text_selected(vte4::Format::Text)).flatten().map(|text| text.to_string())
     }
 
-    /// The right button's menu. VTE says when one is due: a program that takes the mouse gets the button
+    /// A click and the wheel are the agent's, if it asked for them; a drag selects.
+    fn pass_on_the_mouse(&self) {
+        let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL | gtk::EventControllerScrollFlags::DISCRETE);
+        wheel.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = self.me.clone();
+        let at = Rc::new(Cell::new((0.0, 0.0)));
+        let motion = gtk::EventControllerMotion::new();
+        let (entered, moved, place) = (at.clone(), at.clone(), at.clone());
+        motion.connect_enter(move |_, x, y| entered.set((x, y)));
+        motion.connect_motion(move |_, x, y| moved.set((x, y)));
+        wheel.connect_scroll(move |_, _, steps| {
+            let Some(view) = weak.upgrade() else { return glib::Propagation::Proceed };
+            let Some(report) = view.report(if steps < 0.0 { 64 } else { 65 }, at.get(), true) else { return glib::Propagation::Proceed };
+            view.send(rules::key_lines(report.repeat(steps.abs() as usize).as_bytes()));
+            glib::Propagation::Stop
+        });
+        let click = gtk::EventControllerLegacy::new(); // VTE claims the button, and a gesture of ours would never end
+        click.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = self.me.clone();
+        click.connect_event(move |_, event| {
+            let left = event.event_type() == gdk::EventType::ButtonRelease && event.downcast_ref::<gdk::ButtonEvent>().is_some_and(|event| event.button() == gdk::BUTTON_PRIMARY);
+            if let Some(view) = weak.upgrade().filter(|view| left && !view.vte.has_selection())
+                && let (Some(down), Some(up)) = (view.report(0, place.get(), true), view.report(0, place.get(), false))
+            {
+                view.send(rules::key_lines((down + &up).as_bytes()));
+            }
+            glib::Propagation::Proceed
+        });
+        self.vte.add_controller(motion);
+        self.vte.add_controller(wheel);
+        self.vte.add_controller(click);
+    }
+
+    /// None also while older output is looked at: the agent would take the place for one on its screen.
+    fn report(&self, button: u8, at: (f64, f64), down: bool) -> Option<String> {
+        let older = self.vte.vadjustment().is_some_and(|place| place.value() + place.page_size() < place.upper() - 0.5);
+        let cell = |at: f64, size: i64, count: i64| (at as i64 / size.max(1)).clamp(0, (count - 1).max(0));
+        let (columns, rows) = self.columns_and_rows();
+        let cell = (cell(at.0, self.vte.char_width(), columns), cell(at.1, self.vte.char_height(), rows));
+        self.mouse.as_ref().filter(|_| !older)?.borrow().report(button, cell, down)
+    }
+
+    fn show(&self, bytes: &[u8]) {
+        match &self.mouse {
+            Some(mouse) => {
+                let shown = mouse.borrow_mut().without(bytes);
+                self.vte.feed(&shown);
+            }
+            None => self.vte.feed(bytes),
+        }
+    }
+
+    /// The right button's menu. VTE says when one is due: in a shell, a program that takes the mouse gets the button
     /// itself, unless Shift is held.
     pub fn on_menu(&self, wanted: impl Fn(&gtk::Widget, (f64, f64)) + 'static) {
         let motion = gtk::EventControllerMotion::new();
@@ -298,7 +355,7 @@ impl TerminalView {
                     if std::mem::take(away) {
                         (view.on)(Told::Back);
                     }
-                    view.vte.feed(&bytes);
+                    view.show(&bytes);
                 }
                 Some(Down::End(code)) => {
                     view.wire.take();
@@ -344,12 +401,8 @@ mod by_hand {
     use std::io::{BufRead, BufReader};
     use std::sync::{Arc, Mutex};
 
-    /// What a terminal asks of the core each time it is shown again, as after a look at another tab: its program sees every size.
-    /// Needs a `gtk4-broadwayd` in an empty XDG_RUNTIME_DIR, where this also plays the core.
-    #[test]
-    #[ignore]
-    fn shown_again_it_asks_for_one_size() {
-        assert_eq!(std::env::var("GDK_BACKEND").as_deref(), Ok("broadway"), "never on the screen that is worked on");
+    /// Plays the core in an empty XDG_RUNTIME_DIR: every line it is sent.
+    fn core() -> Arc<Mutex<Vec<String>>> {
         let path = crate::wire::socket_path().unwrap();
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let core = std::os::unix::net::UnixListener::bind(&path).expect("an XDG_RUNTIME_DIR of its own");
@@ -361,13 +414,23 @@ mod by_hand {
                 std::thread::spawn(move || BufReader::new(line).lines().map_while(Result::ok).for_each(|line| heard.lock().unwrap().push(line)));
             }
         });
+        asked
+    }
+
+    /// What a terminal asks of the core each time it is shown again, as after a look at another tab: its program sees every size.
+    /// Needs a `gtk4-broadwayd` in an empty XDG_RUNTIME_DIR, where this also plays the core.
+    #[test]
+    #[ignore]
+    fn shown_again_it_asks_for_one_size() {
+        assert_eq!(std::env::var("GDK_BACKEND").as_deref(), Ok("broadway"), "never on the screen that is worked on");
+        let asked = core();
         gtk::init().unwrap();
         let place = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let window = gtk::Window::builder().default_width(1200).default_height(800).child(&place).build();
         window.present();
         crate::plan_view::by_hand::wait(400);
         for turn in 0..3 {
-            let view = TerminalView::new("t1", |_| {});
+            let view = TerminalView::new("t1", false, |_| {});
             view.online(true);
             place.append(view.widget());
             crate::plan_view::by_hand::wait(900);
@@ -388,7 +451,7 @@ mod by_hand {
         gtk::init().unwrap();
         let told = Rc::new(RefCell::new(Vec::new()));
         let heard = told.clone();
-        let view = TerminalView::new("t1", move |what| heard.borrow_mut().push(what));
+        let view = TerminalView::new("t1", false, move |what| heard.borrow_mut().push(what));
         let clipboard = view.vte.clipboard();
         clipboard.set_texture(&gdk::MemoryTexture::new(2, 1, gdk::MemoryFormat::R8g8b8, &glib::Bytes::from_static(&[9; 6]), 6));
         assert!(view.picture_waits());
@@ -400,5 +463,47 @@ mod by_hand {
         view.paste_clipboard();
         crate::plan_view::by_hand::wait(300);
         assert_eq!(told.borrow().last(), Some(&Told::AskPaste("a\nb".into())));
+    }
+
+    /// What a drag, the right button, a click and the wheel do, in a shell and in a program that takes the mouse.
+    /// Needs a `gtk4-broadwayd` and a headless browser that does each step when its file is there.
+    #[test]
+    #[ignore]
+    fn the_mouse_in_a_terminal() {
+        assert_eq!(std::env::var("GDK_BACKEND").as_deref(), Ok("broadway"), "never on the screen that is worked on");
+        let folder = std::path::PathBuf::from(std::env::var("XDG_RUNTIME_DIR").unwrap());
+        let heard = core();
+        gtk::init().unwrap();
+        for (phase, modes) in [("shell", ""), ("agent", "\x1b[?1049h\x1b[?1000h\x1b[?1002h\x1b[?1006h")] {
+            let view = TerminalView::new("t1", phase == "agent", |_| {});
+            view.online(true);
+            let menus = Rc::new(Cell::new(0));
+            let seen = menus.clone();
+            view.on_menu(move |_, _| seen.set(seen.get() + 1));
+            let window = gtk::Window::builder().decorated(false).maximized(true).child(view.widget()).build();
+            window.present();
+            crate::plan_view::by_hand::wait(500);
+            view.show(format!("{modes}\x1b[H{}", "some words to select in here\r\n".repeat(8)).as_bytes());
+            crate::plan_view::by_hand::wait(300);
+            for step in ["drag", "right", "click", "wheel"] {
+                std::fs::write(folder.join(format!("{phase}.{step}.ready")), "").unwrap();
+                let begun = Instant::now();
+                while !folder.join(format!("{phase}.{step}.done")).exists() && begun.elapsed().as_secs() < 25 {
+                    crate::plan_view::by_hand::wait(20);
+                }
+                let sent: String = std::mem::take(&mut *heard.lock().unwrap()).iter().filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok()?["in"].as_str().map(glib::base64_decode))
+                    .map(|bytes| String::from_utf8(bytes).unwrap()).collect();
+                println!("{phase} {step}: menus {}, selected {:?}, sent {sent:?}", menus.get(), view.selected());
+                let agent = phase == "agent";
+                match step {
+                    "drag" => assert!(view.selected().is_some_and(|text| text.contains("words to select")) && sent.is_empty()),
+                    "right" => assert!(menus.get() == 1 && view.selected().is_some() && sent.is_empty()),
+                    "click" => assert!(view.selected().is_none() && if agent { sent.starts_with("\x1b[<0;") && sent.ends_with('m') && sent.matches('<').count() == 2 } else { sent.is_empty() }),
+                    _ => assert!(if agent { sent.starts_with("\x1b[<64;") && sent.ends_with('M') } else { sent.is_empty() }),
+                }
+            }
+            view.close();
+            window.close();
+        }
     }
 }

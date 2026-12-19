@@ -804,7 +804,7 @@ ABEL can keep your shells for you, so that closing a window, or restarting her, 
   project (it stays in the folder it runs in), another one like it, open its folder or copy the folder's path, close it. The ⋯ over
   a terminal has the same.
 - **The right button in a terminal's screen:** copy, paste, split, rename, close, and "Ask ABEL about this" for the text you selected:
-  it goes into the chat line, and nothing is sent before you press Enter. In a program that uses the mouse itself, hold Shift.
+  it goes into the chat line, and nothing is sent before you press Enter. In a shell's program that uses the mouse itself, hold Shift; in an agent you need not: a drag selects, and it still gets your clicks and the wheel.
   A program wrote that text, not you, so for that request she asks before any change, also for what you set to "don't ask".
 - **The mark beside a terminal:** a ring is a shell at its prompt, a full dot is a program at work, a dotted ring has ended. The words under
   its name say the same.
