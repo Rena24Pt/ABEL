@@ -25,6 +25,8 @@ from typing import Any
 import openai
 from openai import OpenAI
 
+from abel_core.brains import is_this_machine
+
 DEFAULT_BASE_URL = "http://localhost:1234/v1"
 DEFAULT_TIMEOUT_S = 60.0
 MAX_MODEL_NAME_CHARS = 200
@@ -176,7 +178,7 @@ class LocalLLM:
             api_key=self.config.api_key or "local",
             timeout=self.config.timeout_s,
             max_retries=0,
-            http_client=openai.DefaultHttpxClient(follow_redirects=False),
+            http_client=openai.DefaultHttpxClient(follow_redirects=False, trust_env=not is_this_machine(self.config.base_url)),
         )
 
     def loaded_models(self) -> list[str]:
@@ -286,7 +288,8 @@ class LocalLLM:
         return reply.content.strip()
 
     def chat(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None,
-             on_thought: Callable[[str], None] | None = None, on_text: Callable[[str], None] | None = None) -> ChatReply:  # fmt: skip
+             on_thought: Callable[[str], None] | None = None, on_text: Callable[[str], None] | None = None,
+             *, before_send: Callable[[str], None] | None = None) -> ChatReply:  # fmt: skip
         """One turn. With ``on_thought`` the reply is streamed and each piece of the model's thinking
         is handed to it as it arrives (and each piece of what it writes to ``on_text``, when given);
         the reply returned is the same either way."""
@@ -301,6 +304,8 @@ class LocalLLM:
         try:
             if on_thought is not None and not self._no_stream:
                 try:
+                    if before_send is not None:
+                        before_send(model)
                     reply = self._streamed(model, messages, extra, on_thought, on_text, deadline=time.monotonic() + self.config.timeout_s)
                     self._has_streamed = True
                     return reply
@@ -310,6 +315,8 @@ class LocalLLM:
                     # Asked again below, the plain way. A server that has never streamed for us is not
                     # asked to again; one that has refused this request for another reason (too long, say).
                     self._no_stream = not self._has_streamed
+            if before_send is not None:
+                before_send(model)
             resp = self._client.chat.completions.create(model=model, messages=messages, **extra)
         except _TooLong:
             raise LLMUnavailableError("The model exceeded its response time limit.") from None
@@ -352,7 +359,8 @@ class LocalLLM:
 
     def chat_long(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None,
                   on_piece: Callable[[int], None] | None = None, silence_s: float | None = None, cap_s: float | None = None,
-                  on_arguments: Callable[[str], None] | None = None, on_text: Callable[[str], None] | None = None) -> ChatReply:  # fmt: skip
+                  on_arguments: Callable[[str], None] | None = None, on_text: Callable[[str], None] | None = None,
+                  *, before_send: Callable[[str], None] | None = None) -> ChatReply:  # fmt: skip
         """One turn of long work. Always streamed, so that how long it takes in all does not matter:
         it is given up on when nothing has arrived for ``silence_s``, or when it is still going after
         ``cap_s``. ``on_piece`` is told the size of each piece (thinking, text or a tool call's
@@ -372,12 +380,16 @@ class LocalLLM:
         try:
             try:
                 # The client's timeout counts between two arrivals, not the whole answer.
+                if before_send is not None:
+                    before_send(model)
                 return self._streamed(model, messages, extra, lambda _piece: None, on_text=on_text, client=self._client.with_options(timeout=quiet),
                                       deadline=time.monotonic() + cap, on_piece=on_piece, on_arguments=on_arguments)  # fmt: skip
             except openai.APIStatusError as exc:
                 if exc.status_code not in _NO_STREAM_STATUSES:
                     raise
             # A server that will not stream: asked the plain way, with the whole cap to answer in.
+            if before_send is not None:
+                before_send(model)
             return self._plain(self._client.with_options(timeout=cap).chat.completions.create(model=model, messages=messages, **extra), model)
         except _TooLong:
             raise LLMUnavailableError(f"The model was still writing after {minutes}, so I stopped it.") from None

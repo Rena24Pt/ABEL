@@ -322,7 +322,7 @@ itself. **This proves that the words are there, not that they mean what the clai
 that it is still local and that rest mode is off. If either fails the session pauses and says so. There is no setting, card or retry that leads to a cloud
 brain. `brains.is_this_machine` already refuses to call an address local that is not loopback.
 
-`drafting.py` has a gap here that the lab must not copy: see [Follow-up: the brain can change under a draft](#follow-up-the-brain-can-change-under-a-draft).
+The core now pins local work to its original client. See [Follow-up: the brain can change under a draft](#follow-up-the-brain-can-change-under-a-draft).
 
 ## The shared queue for the local model
 
@@ -637,29 +637,23 @@ over it, read one finding beside its lines, keep it, restart, find it there.
 
 ## Follow-up: the brain can change under a draft
 
-*A recommendation for existing code, not a part of Cyber Lab. Nothing was changed.*
+**Fixed in O18 (2026-12-19).** I reproduced the issue with two stand-ins. When the local brain returned an invalid proposal during a switch,
+the old worker read `agent.llm` again and sent the retry to the replacement. This could have disclosed the goal, notes, project file names and
+up to 8 KB of README text without a cloud confirmation.
 
-**What happens.** `Drafts.ask` (`drafting.py`) checks once that the brain in use is on this machine. Its thread, `Drafts._work`, then reads `agent.llm` again for each of its two attempts. If the first
-proposal cannot be used and the brain was switched meanwhile, the second request goes to the new brain, which may be a cloud one.
-
-**What would be sent:** the plan's goal, the owner's notes, the names at the top of the project's folder and up to 8 KB of its README, chosen under the rules for the *local* brain. It
-would carry no card of its own and no line as a cloud request in the log. That goes against principle 7.
-
-**How sure.** Shown on 2026-12-19 with stand-ins: a first brain that gives an unusable plan and is switched as it answers; the second attempt reached the "remote" one. Not tried with real brains. It needs both an unusable first proposal
-and a switch in those seconds, so it is unlikely. The switch can also be rest mode's, which changes to a stand-in brain by itself when a game starts.
-
-**Recommended,** as a small fix of its own with a test: take `agent.llm` once, in `ask`, at the moment of the check, and hand it to the thread as `Improver.ask` and `course_plans.Desk.start` do; before the second attempt check again that the
-brain is local and not resting, as `teaching.py` does every round; otherwise end with a plain message. It need not wait for the queue, and the queue does not replace it.
+The [regression test](../../core/tests/test_drafting.py) now checks that the replacement receives no call. Future local workers should capture
+[`LocalRequest`](../../core/src/abel_core/local_request.py) before scheduling work and use it for every attempt. See the
+[security model](../security-model.md#local-requests-during-a-model-switch) for the guarantees and limits.
 
 ## Objectives that follow
 
-Independent of each other and of the lab's own steps unless it says so. They are listed here and have not been put into the plan.
+Independent of each other and of the lab's own steps unless it says so. O18 is complete. The other entries below describe separate work.
 
 | Objective | Needs | Done when |
 |---|---|---|
 | **The shared queue** | | Every local call goes through it; one request alone behaves as before; the queue's tests above pass |
 | **Encrypted evidence storage** | The evaluation of `sqlcipher3` closed | The tests for encryption and recovery pass, and one restore was done by hand on another user or machine |
-| **`drafting.py`: the brain can change under a draft** | | The fix and the regression test described above. Small, and worth doing first |
+| **`drafting.py`: the brain can change under a draft** | | Fixed in O18 and covered by the regression above |
 | **ABEL's language preference** | | One setting, with the order of overrides above; existing courses are byte for byte as before; new ones start from it. Needed before reports and the Mentor |
 | **Better detection and redaction of secrets** | | The eleven made-up lines and more like them are caught; the number of lines stays; harmless look-alikes are left alone; `/cloud` behaves as before unless that is decided too. Synthetic fixtures only |
 

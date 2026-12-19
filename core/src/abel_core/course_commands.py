@@ -143,7 +143,8 @@ def run(agent: Any, line: str, out: TextIO) -> None:
             if away is not None:
                 desk.start(teachers.Away(agent, courses, course.id, away, "plan"), course, unit)
             else:
-                desk.start(agent.llm, course, unit, course_plans.loader(agent))
+                request = course_plans.local_request(agent)
+                desk.start(request, course, unit, course_plans.loader(agent, request))
             print("Working on the plan: with a lot of material it takes a minute or two. It is shown in the Teach section (or with /course) to accept.", file=out)
             desk.said = ""
         elif verb == "accept" and not rest:

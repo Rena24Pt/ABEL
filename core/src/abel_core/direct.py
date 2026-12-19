@@ -87,6 +87,7 @@ class Reply:
             None: "",
             "empty_question": "There was nothing to ask.",
             "too_long": f"That is longer than {MAX_QUESTION_CHARS} characters.",
+            "resting": "I am resting. End rest mode to use the local model.",
             "no_model": "No model is loaded. Load one on this page first.",
             "unreachable": "The model server is not answering. Is it running?",
             "server_error": "The model server returned an error.",
@@ -102,6 +103,14 @@ def _local_root(base_url: str) -> str:
     return base_url.rstrip("/")
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+_LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+
+
 def _fetch(url: str, body: dict[str, Any] | None, timeout_s: float) -> tuple[int, Any]:
     """One JSON request to the local server. 0 as the status: it could not be reached."""
     request = urllib.request.Request(url, method="GET" if body is None else "POST")
@@ -110,7 +119,7 @@ def _fetch(url: str, body: dict[str, Any] | None, timeout_s: float) -> tuple[int
         payload = json.dumps(body).encode("utf-8")
         request.add_header("Content-Type", "application/json")  # never an Origin header: the server refuses a foreign one
     try:
-        with urllib.request.urlopen(request, data=payload, timeout=timeout_s) as response:  # noqa: S310 - http to this machine only
+        with _LOCAL.open(request, data=payload, timeout=timeout_s) as response:  # noqa: S310 - http to this machine only
             return response.status, _parsed(response.read())
     except urllib.error.HTTPError as exc:
         return exc.code, _parsed(exc.read())
@@ -154,7 +163,7 @@ def _streamed(url: str, body: dict[str, Any], timeout_s: float, on_piece: Callab
     said: dict[str, list[str]] = {"thought": [], "answer": []}
     finish, usage, size = None, None, 0
     try:
-        with urllib.request.urlopen(request, data=payload, timeout=timeout_s) as response:  # noqa: S310 - http to this machine only
+        with _LOCAL.open(request, data=payload, timeout=timeout_s) as response:  # noqa: S310 - http to this machine only
             if "text/event-stream" not in (response.headers.get("Content-Type") or ""):
                 return response.status, _parsed(response.read())
             for raw in response:
@@ -313,9 +322,12 @@ class Direct:
         self._size = size if isinstance(size, int) and not isinstance(size, bool) and size > 0 else None
         return found["id"], self._size
 
-    def ask(self, question: str, on_piece: Callable[[str, str], None] | None = None) -> Reply:
+    def ask(self, question: str, on_piece: Callable[[str, str], None] | None = None, *, rest: Any = None) -> Reply:
         """Ask the model. With ``on_piece`` the answer is streamed: it gets ("thought" or "answer",
         text) in small batches while the model writes; the reply at the end is the same either way."""
+        root = self._root
+        if getattr(rest, "active", False):
+            return Reply(error="resting")
         question = question.strip()
         if not question:
             return Reply(error="empty_question")
@@ -341,10 +353,12 @@ class Direct:
                 messages += [{"role": "user", "content": asked}, {"role": "assistant", "content": answered}]
             messages.append({"role": "user", "content": question})
             body: dict[str, Any] = {"model": model, **{k: SENT_AS.get(k, {}).get(v, v) for k, v in self._settings.items() if k != "system"}, "messages": messages}
+            if getattr(rest, "active", False):
+                return Reply(error="resting")
             if on_piece is not None:
-                status, data = _streamed(self._root + "/chat/completions", body, self._timeout, on_piece)
+                status, data = _streamed(root + "/chat/completions", body, self._timeout, on_piece)
             else:
-                status, data = _fetch(self._root + "/chat/completions", body, self._timeout)
+                status, data = _fetch(root + "/chat/completions", body, self._timeout)
             if status not in REFUSED or not kept:
                 break
             # Refused as it is (most likely too long for the context: text can take more tokens than

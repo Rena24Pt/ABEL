@@ -17,6 +17,8 @@ from typing import Any
 
 from abel_core.course_plans import Watch
 from abel_core.desk_store import DeskError, Project
+from abel_core.llm import LLMError, LLMUnavailableError
+from abel_core.local_request import LocalRequest
 from abel_core.objectives import KINDS, MAX_CHECKS, MAX_OBJECTIVES, Objective, _goal, _wants, check
 
 README_BYTES = 8192
@@ -113,21 +115,20 @@ class Drafts:
     def ask(self, project: Project, goal: str, notes: str) -> None:
         goal = _goal(goal)
         notes = _wants(notes)
-        agent = self._host()
-        if agent is None or getattr(agent, "off_machine", False):
-            raise DeskError("not_ready", "Only the brain on this machine drafts a plan: switch to it first.")
-        if getattr(getattr(agent, "rest", None), "active", False):
-            raise DeskError("not_ready", "I am resting, and this needs the local model: end the rest first.")
+        stop = threading.Event()
+        try:
+            request = LocalRequest.capture(self._host(), stop.is_set)
+        except LLMUnavailableError as exc:
+            raise DeskError("not_ready", str(exc)) from None
         with self._lock:
             if any(draft["working"] for at, draft in self._drafts.items() if at != project.id):
                 raise DeskError("not_ready", "She is drafting another project's plan: wait for it, or stop it.")
             was = self._drafts.get(project.id)
             if was is not None:
                 was["stop"].set()
-            stop = threading.Event()
             self._drafts[project.id] = {"goal": goal, "working": True, "titles": [], "objectives": [], "problem": "", "stop": stop, "notes": notes}
         self._moved(project.id)
-        threading.Thread(target=self._work, args=(agent, stop, project, goal, notes), name="plan-draft", daemon=True).start()
+        threading.Thread(target=self._work, args=(request, stop, project, goal, notes), name="plan-draft", daemon=True).start()
 
     def stop(self, project: int) -> None:
         with self._lock:
@@ -167,7 +168,7 @@ class Drafts:
         self._moved(project)
         return True
 
-    def _work(self, agent: Any, stop: threading.Event, project: Project, goal: str, notes: str) -> None:
+    def _work(self, request: LocalRequest, stop: threading.Event, project: Project, goal: str, notes: str) -> None:
         began, outcome, found, again = time.monotonic(), "ok", [], False
 
         def titles(shown: list[str], _chars: int) -> None:
@@ -176,12 +177,13 @@ class Drafts:
             self._set(project.id, stop, titles=shown)
 
         watch = Watch(titles)
-        messages = [{"role": "system", "content": RULES}, {"role": "user", "content": _asked(project, goal, notes, getattr(agent, "policy", None))}]
+        messages = [{"role": "system", "content": RULES}, {"role": "user", "content": _asked(project, goal, notes, getattr(request.agent, "policy", None))}]
         problem = ""
         try:
             for attempt in (1, 2):
-                long = getattr(agent.llm, "chat_long", None)
-                reply = long(messages, tools=[TOOL], on_piece=watch.piece, on_arguments=watch.arguments) if long else agent.llm.chat(messages, tools=[TOOL])
+                if stop.is_set():
+                    return
+                reply = request.chat_long(messages, tools=[TOOL], on_piece=watch.piece, on_arguments=watch.arguments)
                 if stop.is_set():
                     return
                 try:
@@ -198,8 +200,6 @@ class Drafts:
         except _Stopped:
             return
         except Exception as exc:  # noqa: BLE001  (the model server: said plainly, the window goes on)
-            from abel_core.llm import LLMError  # noqa: PLC0415
-
             problem, outcome, found = (str(exc)[:200] if isinstance(exc, LLMError) else "The model could not be asked for a plan."), "model_error", []
         if not self._set(project.id, stop, working=False, objectives=found, problem=problem, titles=[o.title for o in found]):
             return

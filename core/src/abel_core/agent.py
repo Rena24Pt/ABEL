@@ -39,6 +39,7 @@ from abel_core.chats import Chat, Chats, ChatsError, Folder
 from abel_core.audit import AuditError, AuditLog, new_request_id
 from abel_core.cloud import CloudService
 from abel_core.context import Context
+from abel_core.local_request import LocalRequest
 from abel_core.llm import ChatReply, LLMError, LLMUnavailableError, ToolCall
 from abel_core.models import ModelManager
 from abel_core.outgoing import blank_secrets, find_secrets
@@ -286,6 +287,7 @@ class Agent:
         self.brain = None  # the brain profile this agent thinks with, when it was built by a Session
         self.session = None
         # True while the brain is on another machine: secret-shaped text is then not sent to it.
+        self._retired = False  # a settings rebuild revokes outstanding local requests
         self.off_machine = False
         self._cost = 0.0  # what this request has cost so far, on a priced brain (US dollars, estimated)
         self._day_spent = 0.0  # what today had cost when this request started
@@ -405,7 +407,7 @@ class Agent:
                 self._actions.append(ToolAction("cloud", shown, "error", "tool_crashed"))
                 return self._fail(request_id, "tool_crashed", "The cloud request failed unexpectedly.", 1, 0)
             self._actions.append(ToolAction("cloud", shown, "ok"))
-            return self._finish(request_id, task, result, 1, 0)
+            return self._finish(request_id, task, result, 1, 0, self.llm)
         except AuditError as exc:
             return AgentReply(f"I can't write my audit log, so I won't do anything. ({exc})", request_id,
                               "audit_unavailable")  # fmt: skip
@@ -471,14 +473,15 @@ class Agent:
         if not turns or self.memory is None or self.off_machine or self._local_only_seen:
             return False
         try:
-            ready = getattr(self.llm, "is_loaded", None)
+            request = LocalRequest.capture(self)
+            ready = getattr(request.client, "is_loaded", None)
             if ready is not None and not ready():
                 return False
             lines = []
             for question, answer in turns[-NOTE_TURNS:]:
                 answer = persona_text.split_face(answer)[0]
                 lines.append(f"User: {question[:NOTE_TURN_CHARS]}\nABEL: {answer[:NOTE_TURN_CHARS]}")
-            reply = self.llm.chat([
+            reply = request.chat([
                 {"role": "system", "content": NOTE_INSTRUCTIONS},
                 {"role": "user", "content": "The conversation:\n\n" + "\n\n".join(lines)},
             ])  # fmt: skip
@@ -577,7 +580,7 @@ class Agent:
         self.audit.log("chat_saved", chat=self.saved.id, turns=self.saved.turns, folder=folder, local_only=self.saved.local_only)
         return self.saved
 
-    def _keep_turn(self, question: str, answer: str) -> None:
+    def _keep_turn(self, question: str, answer: str, llm: Any = None) -> None:
         """Write a finished turn into the saved chat, if this conversation is one. The store failing
         never fails the turn: the saving stops, and the user is told once."""
         if self.chats is None:
@@ -600,7 +603,8 @@ class Agent:
             self.saved = None
             self.chat_stopped = f"This chat is no longer being saved: {exc}"
             return
-        self._summarise_older()
+        if llm is not None:  # saving alone gives no authority to ask a model
+            self._summarise_older(llm)
 
     def _folder_brain(self, folder: Folder | None) -> Brain | None:
         """The brain a folder asks for, or None when it asks for none. Raises ``ChatsError`` (no_brain)
@@ -665,7 +669,7 @@ class Agent:
         self.chat_folder, self._apart = found, True
         return found
 
-    def _summarise_older(self) -> None:
+    def _summarise_older(self, llm: Any) -> None:
         """Keep a summary of the part of a long saved chat that no longer fits what the model is sent.
         Rewritten only now and then; any failure means no new summary, and nothing else."""
         if self.saved is None or self.chats is None:
@@ -676,7 +680,7 @@ class Agent:
             return  # not due yet; after a try that failed, the next one waits just as long
         self._summary_tried = outside
         try:
-            ready = getattr(self.llm, "is_loaded", None)
+            ready = getattr(llm.client if isinstance(llm, LocalRequest) else llm, "is_loaded", None)
             if ready is not None and not ready():
                 return
             lines = [f"User: {q[:SUMMARY_TURN_CHARS]}\nAssistant: {persona_text.split_face(a)[0][:SUMMARY_TURN_CHARS]}" for q, a in self.history[covered:outside]]
@@ -686,7 +690,7 @@ class Agent:
                 {"role": "user", "content": so_far + "The next part of the conversation:\n\n" + "\n\n".join(lines)},
             ]
             self._check_budget()  # a priced brain: the summary is paid for like an answer, within the same budgets
-            reply = self.llm.chat(messages)
+            reply = llm.chat(messages)
             if self._priced:
                 spent, estimated = call_cost(self.brain, messages, reply)
                 self._cost += spent
@@ -707,6 +711,12 @@ class Agent:
     # --- the loop ------------------------------------------------------------------
 
     def _handle(self, request_id: str, user_text: str, quoted: bool = False) -> AgentReply:
+        self._actions = []
+        try:
+            llm = self.llm if self.off_machine else LocalRequest.capture(self)
+        except LLMUnavailableError as exc:
+            self.audit.request(request_id, user_text)
+            return self._fail(request_id, "llm_unavailable", str(exc), 0, 0)
         self.audit.request(request_id, user_text)
         now = self.monotonic()
         if self.saved is None and self.history and self._last_turn_at is not None and now - self._last_turn_at >= CONVERSATION_PAUSE_S:
@@ -735,7 +745,6 @@ class Agent:
 
         budget = self.tool_budget_chars
         tool_calls = 0
-        self._actions = []
         self._tools_run = int(quoted)  # content the model has been given in this request: tool results, a screen's text
         self._tools_run_conversation = getattr(self, "_tools_run_conversation", 0) + int(quoted)
         for round_no in range(1, self.max_rounds + 1):
@@ -749,7 +758,7 @@ class Agent:
                     note = STEP_LIMIT_NOTE_WITH_CLOUD if tools else STEP_LIMIT_NOTE
                     messages.append({"role": "user", "content": note})
             try:
-                reply = self._ask_model(request_id, messages, tools=tools)
+                reply = self._ask_model(llm, request_id, messages, tools=tools)
                 if last_round and reply.tool_calls:
                     handover = next((c for c in reply.tool_calls if c.name == ESCALATE_TOOL), None)
                     if handover is None or tools is None:
@@ -757,12 +766,12 @@ class Agent:
                     tool_calls += 1
                     body, result = self._run_tool(request_id, handover)
                     if result is not None and result.final_answer is not None:
-                        return self._finish(request_id, user_text, result, tool_calls, round_no)
+                        return self._finish(request_id, user_text, result, tool_calls, round_no, llm)
                     # Declined or refused: one last turn, with no tools at all, to answer with what it has.
                     messages.append(_assistant_message(ChatReply(reply.content, [handover])))
                     messages.append({"role": "tool", "tool_call_id": handover.id,
                                      "content": json.dumps(body, ensure_ascii=False)})  # fmt: skip
-                    reply = self._ask_model(request_id, messages, tools=None)
+                    reply = self._ask_model(llm, request_id, messages, tools=None)
                     if reply.tool_calls:
                         break
             except _OverBudget as exc:
@@ -789,7 +798,7 @@ class Agent:
                                       round_no)  # fmt: skip
                 self.audit.reply(request_id, answer)
                 self.history.append((user_text, persona_text.with_face(answer, face) if self.persona else answer))
-                self._keep_turn(user_text, answer)
+                self._keep_turn(user_text, answer, llm)
                 return AgentReply(answer, request_id, None, tool_calls, round_no, tuple(self._actions),
                                   cost_usd=self._cost if self._priced else None,
                                   context_tokens=self._context_tokens, face=face)  # fmt: skip
@@ -803,7 +812,7 @@ class Agent:
                     body, result = self._run_tool(request_id, call)
                     if result is not None and result.final_answer is not None:
                         # A cloud answer goes to the user as it is: the local model does not rewrite it.
-                        return self._finish(request_id, user_text, result, tool_calls, round_no)
+                        return self._finish(request_id, user_text, result, tool_calls, round_no, llm)
                 content = json.dumps(body, ensure_ascii=False)
                 if len(content) > budget:
                     content = json.dumps(_error(call, "result_too_large",
@@ -816,16 +825,17 @@ class Agent:
                           "I could not finish that within my step limit. Try a more specific question.",
                           tool_calls, self.max_rounds)  # fmt: skip
 
-    def _ask_model(self, request_id: str, messages: list[dict[str, Any]], tools: list[dict] | None) -> ChatReply:
+    def _ask_model(self, llm: Any, request_id: str, messages: list[dict[str, Any]], tools: list[dict] | None) -> ChatReply:
         self._check_budget()
         start = time.monotonic()
         watching = self._thoughts
-        if watching is not None and getattr(self.llm, "streams", False):
+        client = llm.client if isinstance(llm, LocalRequest) else llm
+        if watching is not None and getattr(client, "streams", False):
             before = watching.chars
-            if getattr(self.llm, "says", False):
-                reply = self.llm.chat(messages, tools=tools, on_thought=watching.add, on_text=watching.say)
+            if getattr(client, "says", False):
+                reply = llm.chat(messages, tools=tools, on_thought=watching.add, on_text=watching.say)
             else:
-                reply = self.llm.chat(messages, tools=tools, on_thought=watching.add)
+                reply = llm.chat(messages, tools=tools, on_thought=watching.add)
             if watching.chars == before and reply.reasoning:
                 watching.add(reply.reasoning)  # a server that did not stream: its thinking came with the answer
             watching.flush()
@@ -834,7 +844,7 @@ class Agent:
             else:
                 watching.flush_said()
         else:
-            reply = self.llm.chat(messages, tools=tools)
+            reply = llm.chat(messages, tools=tools)
         self._model_seconds += time.monotonic() - start
         if reply.completion_tokens is not None:
             self._tokens_out = (self._tokens_out or 0) + reply.completion_tokens
@@ -887,13 +897,13 @@ class Agent:
             raise _OverBudget(why)
 
     def _finish(
-        self, request_id: str, user_text: str, result: ToolResult, tool_calls: int, rounds: int
+        self, request_id: str, user_text: str, result: ToolResult, tool_calls: int, rounds: int, llm: Any
     ) -> AgentReply:
         answer = result.final_answer or ""
         self.audit.reply(request_id, answer)
         kept = answer if len(answer) <= HISTORY_ANSWER_CHARS else answer[:HISTORY_ANSWER_CHARS] + " […]"
         self.history.append((user_text, kept))
-        self._keep_turn(user_text, kept)
+        self._keep_turn(user_text, kept, llm)
         cost = result.audit.get("cost_usd")
         return AgentReply(
             answer, request_id, None, tool_calls, rounds, tuple(self._actions),

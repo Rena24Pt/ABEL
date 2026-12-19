@@ -392,3 +392,18 @@ def test_what_counts_as_this_machine(url: str, local: bool) -> None:
     from abel_core.brains import is_this_machine
 
     assert is_this_machine(url) is local
+
+
+def test_local_request_cannot_follow_a_switch_but_new_requests_can(tmp_path, policy):
+    from abel_core.llm import LLMUnavailableError
+    from abel_core.local_request import LocalRequest
+
+    s, made = session(tmp_path, policy, TWO_LOCAL + '\n[brains.away]\nkind = "tools"\nurl = "https://provider.invalid/v1"\nlocation = "remote"\n')
+    agent = s.agent()
+    pending = LocalRequest.capture(agent)
+    s.switch(agent, "away", asked=True)
+    with pytest.raises(LLMUnavailableError, match="local"):
+        pending.chat([{"role": "user", "content": "synthetic private data"}])
+    assert not made["away"].calls
+    assert agent.handle("new question").text == "hello from away"
+    assert "synthetic private data" not in made["away"].sent()

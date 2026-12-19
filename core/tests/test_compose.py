@@ -257,3 +257,14 @@ def test_a_stopped_one_says_nothing(improver):
     improver.llm.let.set()
     time.sleep(0.1)
     assert not improver.told
+
+
+def test_queued_prompt_stops_when_rest_begins():
+    host = SimpleNamespace(llm=Writer("unused"), rest=SimpleNamespace(active=False))
+    helper = Improver(lambda: host, lambda *args, **kwargs: None)
+    told = []
+    with helper._one:
+        helper.ask(1, "synthetic prompt", "lab", told.append)
+        host.rest.active = True
+    wait_for(lambda: told)
+    assert "rest" in told[0]["problem"] and not host.llm.asked

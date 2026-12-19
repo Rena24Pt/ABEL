@@ -404,3 +404,17 @@ def agent_history_is_empty(policy, audit, leak: str) -> bool:
 def test_ordinary_angle_brackets_are_fine(policy, audit) -> None:
     reply = make_agent(FakeLLM(text("Use `a < b | c > d` or <b>bold</b> or x <| y.")), policy, audit).handle("hi")
     assert reply.error_code is None
+
+
+def test_switch_during_local_turn_does_not_forward_history(policy, audit):
+    cloud = FakeLLM(text("unused"))
+
+    class Switching(FakeLLM):
+        def chat(self, *args, **kwargs):
+            agent.llm, agent.off_machine = cloud, True
+            return super().chat(*args, **kwargs)
+
+    agent = make_agent(Switching(calls(("list_dir", {"path": "."}))), policy, audit)
+    reply = agent.handle("synthetic local question")
+    assert reply.error_code == "llm_unavailable"
+    assert not cloud.calls and not agent.history

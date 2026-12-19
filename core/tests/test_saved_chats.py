@@ -457,6 +457,7 @@ def test_a_summary_on_a_priced_brain_is_counted(make, store, tmp_path) -> None:
     from types import SimpleNamespace
 
     agent, _ = long_chat(make, store, text("They discussed the walnut plan."), turns=8)
+    agent.off_machine = True  # Session.switch sets both the location and this flag
     agent.brain = SimpleNamespace(name="paid", location="remote", usd_per_mtok_in=3.0, usd_per_mtok_out=15.0, budget_per_request=None)
     for n in range(1, 8):
         agent.handle(f"question {n}")

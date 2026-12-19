@@ -633,3 +633,24 @@ def test_a_conversation_the_server_refuses_as_too_long_sheds_its_older_half_and_
     assert talk.turns == 5 and talk.left_out == 4  # and the page says that older turns are no longer sent
     server.refuse_over = 0  # refused even alone: that is said, and nothing is lost
     assert talk.ask("too much").error == "server_error" and talk.turns == 5
+
+
+def test_direct_retry_stops_when_rest_begins(server, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    talk = chat(server, tmp_path)
+    talk.ask("first")
+    rest = SimpleNamespace(active=False)
+    fetch = direct._fetch
+    sent = []
+
+    def refuse(url, body, timeout):
+        if body is None:
+            return fetch(url, body, timeout)
+        sent.append(body)
+        rest.active = True
+        return 400, {}
+
+    monkeypatch.setattr(direct, "_fetch", refuse)
+    reply = talk.ask("synthetic", rest=rest)
+    assert "resting" in reply.said() and len(sent) == 1

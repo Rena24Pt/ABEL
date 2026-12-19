@@ -671,3 +671,21 @@ def test_the_map_keeps_its_order_and_a_damaged_course_does_not_take_the_others_w
         db.execute("UPDATE steps SET needs = '[broken' WHERE course = 2")
     parts = [part["course"] for part in course_view.map_parts(agent)]
     assert [(part["id"], len(part["steps"])) for part in parts] == [(1, 1), (2, 0)]
+
+
+def test_local_course_plan_cannot_retry_after_a_switch(store, policy, home):
+    from abel_core.llm import LLMUnavailableError
+
+    course = store.get(filled(store, policy, home))
+    cloud = Model(GOOD)
+
+    class Switching(Model):
+        def chat(self, *args, **kwargs):
+            agent.llm = cloud
+            return super().chat(*args, **kwargs)
+
+    local = Switching(None, GOOD)
+    agent = SimpleNamespace(llm=local)
+    with pytest.raises(LLMUnavailableError, match="local"):
+        course_plans.propose(course_plans.local_request(agent), store, course)
+    assert len(local.asked) == 1 and not cloud.asked
