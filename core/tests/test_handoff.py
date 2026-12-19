@@ -109,6 +109,14 @@ def test_busy_folder_and_a_kind_not_listed(desk, lab, two):  # noqa: F811
     assert "build" in card(desk, lab)["agents"][0]["why"]
 
 
+@pytest.mark.parametrize("typed", ["claude", "Claude Code", "claude code"])
+def test_an_agent_typed_by_its_name_is_that_agent(desk, lab, two, typed):  # noqa: F811
+    """The form had a text field once: a name in it must not shut out the agent that was meant."""
+    desk.plans.save(lab, desk.plans.get(lab).revision, dataclasses.replace(desk.plans.get(lab).objectives[0], agent=typed))
+    assert [bool(one["why"]) for one in card(desk, lab)["agents"]][:2] == [False, True]
+    assert go(desk, lab)["terminal"]
+
+
 def test_two_yeses_start_one_agent(desk, lab, two, home):  # noqa: F811
     answers = []
 

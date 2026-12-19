@@ -67,7 +67,7 @@ def brief(plan: Plan, key: str) -> str:
 
 
 def _kind_why(kind: AgentKind, o: Objective) -> str:
-    if o.agent and kind.key != o.agent:
+    if o.agent and o.agent.strip().casefold() not in (kind.key.casefold(), kind.name.casefold()):  # it was typed by hand once
         return f"{o.key} is for {o.agent}."
     if o.kind not in kind.kinds:
         return f"It is not given {o.kind} work (agents.toml)."

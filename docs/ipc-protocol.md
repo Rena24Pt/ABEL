@@ -646,6 +646,7 @@ that carries `project`. Only the owner's clicks come this way; no model can writ
 
 ```json
 {"type": "oplan", "project": 1, "goal": "See who talked to whom", "wants": "Only Python.", "revision": 6, "stamp": 11,
+ "agents": [{"key": "codex", "name": "Codex", "prompt": true}],
  "objectives": [{"key": "O3", "title": "Find names in DNS and TLS", "goal": "...", "done_when": ["..."], "needs": ["O2"], "parent": "",
                  "kind": "build", "agent": "", "status": "in-progress", "note": "", "terminal": "t7", "branch": "abel/packet-lab-names",
                  "leaf": true, "waits": [], "changed": false, "there": true}],
@@ -655,6 +656,7 @@ that carries `project`. Only the owner's clicks come this way; no model can writ
 `revision` goes up with every change of content, and an edit names the revision it was made on: an older one is
 refused with `old_plan`. `stamp` goes up with statuses too. `kind` is `build`, `fix`, `review`, `research` or `write`;
 `status` is `pending`, `in-progress`, `done`, `blocked` or `cancelled`; the status of one with parts is worked out from them.
+An objective's `agent` is the `key` of one of `agents`, or "" for any; one with `prompt` false cannot be handed an objective.
 `draft`: null, or `{"goal", "working": true, "titles": [...], "objectives": [], "problem": ""}` while it is written;
 then `working` is false and `objectives` is as in the plan, or empty with `problem` saying why. Nothing of a proposal is
 kept until `plan_accept`, and the stamp also moves with it. The notes are kept as `wants` when it is accepted (if there are any).

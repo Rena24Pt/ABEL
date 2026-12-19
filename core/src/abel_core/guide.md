@@ -917,7 +917,7 @@ Terminals (or "Its plan" in a project's menu).
   for folders. Only the brain on this machine drafts, and not while she rests. Read the proposal, then **Use this plan** or
   **Discard**. **Write it myself** starts an empty one. A proposal is only for a project with no objectives yet.
 - **An objective** has a title (a result somebody can check), a goal, what makes it done (one check a line, at most six), what it
-  needs first, the whole it is part of, its kind (build, fix, review, research, write) and, if you like, the agent it is for. At most
+  needs first, the whole it is part of, its kind (build, fix, review, research, write) and, if you like, the agent it is for, chosen from a list. At most
   40 in a plan, on two levels: a part has no parts. Its number (O3) is never used again in the project, also after the plan was
   thrown away.
 - **What each one is at** stands beside it in words and a mark: not begun, waits for O2, Codex 1 works on it, **needs you**, ready

@@ -219,7 +219,12 @@ class Desk:
         if draft is not None:
             shown = Plan(project, draft["goal"], 0, tuple(draft["objectives"]), 0)
             draft["objectives"] = [_told(shown, o, open_rows) for o in shown.objectives]
+        try:
+            kinds = self._kinds()
+        except DeskError:
+            kinds = {}
         return {"type": "oplan", "project": project, "goal": plan.goal, "wants": plan.wants, "revision": plan.revision, "stamp": plan.stamp + self.drafts.moves(project),
+                "agents": [{"key": kind.key, "name": kind.name, "prompt": kind.prompt is not None} for kind in kinds.values()],
                 "objectives": [_told(plan, o, open_rows) for o in plan.objectives], "draft": draft}  # fmt: skip
 
     def _plan_line(self, project: int, stamps: dict[int, tuple[int, int, int]]) -> dict[str, int] | None:

@@ -366,7 +366,9 @@ def test_a_terminal_shown_by_abel_itself_is_no_window(desk, lab_shell):
 def test_an_edit_goes_over_the_line(up, tmp_path):
     _, _, _, line = up()
     project = line.ask(type="project_new", folder=str(tmp_path / "lab"), name="")["projects"][0]["id"]
-    assert line.ask(type="plan_get", project=project) == {"type": "oplan", "project": project, "goal": "", "wants": "", "revision": 0, "stamp": 0, "objectives": [], "draft": None}
+    empty = line.ask(type="plan_get", project=project)
+    assert {"key": "claude", "name": "Claude Code", "prompt": True} in empty.pop("agents")
+    assert empty == {"type": "oplan", "project": project, "goal": "", "wants": "", "revision": 0, "stamp": 0, "objectives": [], "draft": None}
     new = {"key": "", "title": "Find names", "goal": "In DNS and TLS", "done_when": ["It lists them"], "needs": [], "parent": "", "kind": "build", "agent": ""}
     told = line.ask(type="objective_save", project=project, revision=0, objective=new)
     assert (told["type"], told["revision"], [one["key"] for one in told["objectives"]]) == ("oplan", 1, ["O1"])

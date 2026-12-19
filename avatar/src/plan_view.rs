@@ -9,12 +9,12 @@ use gtk::prelude::*;
 use gtk4 as gtk;
 
 use crate::agent_card::{text_of, writing};
-use crate::desk::{Ask, Desk, Project, State};
+use crate::desk::{Ask, Desk, Offered, Project, State};
 use crate::desk_list::{dressed, flat, picture};
 use crate::icons::icon;
 use crate::lines_view::LinesView;
 use crate::menu;
-use crate::plan::{self, mark, rows, says, steps, Edit, Mark, Objective, Plan, Status, Step};
+use crate::plan::{self, agent_choices, mark, rows, says, steps, whom, Edit, Mark, Objective, Plan, Status, Step};
 use crate::sheet::label;
 
 /// Under this width the chosen objective takes the list's place, with a way back.
@@ -147,7 +147,8 @@ struct Form {
     goal: gtk::TextView,
     checks: gtk::TextView,
     kind: gtk::DropDown,
-    agent: gtk::Entry,
+    agent: gtk::DropDown,
+    agents: Vec<(String, String)>,
     parent: gtk::DropDown,
     parents: Vec<String>,
     needs: Vec<(String, gtk::CheckButton)>,
@@ -163,7 +164,7 @@ impl Form {
             goal: text_of(&self.goal.buffer()),
             checks: text_of(&self.checks.buffer()),
             kind: KINDS.get(self.kind.selected() as usize).unwrap_or(&"build").to_string(),
-            agent: self.agent.text().to_string(),
+            agent: self.agents.get(self.agent.selected() as usize).map(|(key, _)| key.clone()).unwrap_or_default(),
             parent: self.parents.get(self.parent.selected() as usize).cloned().unwrap_or_default(),
             needs: self.needs.iter().filter(|(_, tick)| tick.is_active()).map(|(key, _)| key.clone()).collect(),
         }
@@ -171,8 +172,8 @@ impl Form {
 }
 
 /// What a proposal says of one objective under its title: its goal, what makes it done, and its kind and agent.
-pub fn read_out(o: &Objective) -> String {
-    let who = if o.agent.is_empty() { "any agent" } else { o.agent.as_str() };
+pub fn read_out(o: &Objective, agents: &[Offered]) -> String {
+    let who = whom(agents, &o.agent);
     let done = format!("Done when: {}.", o.done_when.join("; "));
     let kind = format!("{} work, for {who}", o.kind);
     [o.goal.as_str(), &done, &kind].iter().filter(|part| !part.is_empty()).copied().collect::<Vec<_>>().join("\n")
@@ -697,7 +698,7 @@ impl PlanView {
             let words = gtk::Box::new(gtk::Orientation::Vertical, 2);
             words.set_hexpand(true);
             words.append(&label(&o.title, "abel-empty-text"));
-            words.append(&label(&read_out(o), "abel-plan-small"));
+            words.append(&label(&read_out(o, &plan.agents), "abel-plan-small"));
             line.append(&words);
             if !o.needs.is_empty() {
                 let after = label(&format!("after {}", o.needs.join(", ")), "abel-plan-small");
@@ -918,7 +919,7 @@ impl PlanView {
             place.append(&label(&format!("A part of {} {}", whole.key, whole.title), "abel-plan-small"));
         }
         if !o.kind.is_empty() || !o.agent.is_empty() {
-            let who = if o.agent.is_empty() { "any agent".to_string() } else { o.agent.clone() };
+            let who = whom(&plan.agents, &o.agent);
             place.append(&label(&format!("{} work, for {who}", o.kind), "abel-plan-small"));
         }
         if !o.note.is_empty() && matches!(o.status, Status::Blocked | Status::Cancelled) {
@@ -1032,9 +1033,10 @@ impl PlanView {
         root.append(&checks_place);
         let kind = gtk::DropDown::from_strings(&KINDS);
         kind.set_selected(KINDS.iter().position(|one| *one == o.kind).unwrap_or(0) as u32);
-        let agent = gtk::Entry::new();
-        agent.set_text(&o.agent);
-        agent.set_placeholder_text(Some("any agent"));
+        let (agents, at) = agent_choices(&plan.agents, &o.agent);
+        let agent = gtk::DropDown::from_strings(&agents.iter().map(|(_, name)| name.as_str()).collect::<Vec<_>>());
+        agent.set_selected(at as u32);
+        agent.update_property(&[gtk::accessible::Property::Label("The agent it is for")]);
         let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         for (name, widget) in [("Kind", kind.clone().upcast::<gtk::Widget>()), ("Agent", agent.clone().upcast())] {
             let name = field(name);
@@ -1094,7 +1096,7 @@ impl PlanView {
         buttons.set_margin_start(22);
         whole.append(&problem);
         whole.append(&buttons);
-        let form = Form { root: whole, key: key.to_string(), title, goal, checks, kind, agent, parent, parents, needs, problem, question, saved: Fields::default() };
+        let form = Form { root: whole, key: key.to_string(), title, goal, checks, kind, agent, agents, parent, parents, needs, problem, question, saved: Fields::default() };
         let saved = form.fields();
         self.form.replace(Some(Form { saved, ..form }));
         self.press(&save, |view, _| {
@@ -1168,8 +1170,8 @@ mod tests {
     #[test]
     fn a_proposal_is_read_whole_before_it_is_taken() {
         let o = Objective { goal: "Each flow gets a bar.".into(), done_when: vec!["a capture shows it".into(), "the tests pass".into()], kind: "build".into(), ..Default::default() };
-        assert_eq!(read_out(&o), "Each flow gets a bar.\nDone when: a capture shows it; the tests pass.\nbuild work, for any agent");
-        assert_eq!(read_out(&Objective { goal: String::new(), agent: "codex".into(), ..o }), "Done when: a capture shows it; the tests pass.\nbuild work, for codex");
+        assert_eq!(read_out(&o, &[]), "Each flow gets a bar.\nDone when: a capture shows it; the tests pass.\nbuild work, for any agent");
+        assert_eq!(read_out(&Objective { goal: String::new(), agent: "codex".into(), ..o }, &[Offered { key: "codex".into(), name: "Codex".into(), ..Default::default() }]), "Done when: a capture shows it; the tests pass.\nbuild work, for Codex");
     }
 
     #[test]
@@ -1323,6 +1325,11 @@ pub(crate) mod by_hand {
                     status, terminal: terminal.into(), there: !terminal.is_empty(), leaf: true, ..Default::default() } // fmt: skip
     }
 
+    fn agents() -> Vec<Offered> {
+        let one = |key: &str, name: &str, prompt| Offered { key: key.into(), name: name.into(), prompt, ..Default::default() };
+        vec![one("claude", "Claude Code", true), one("codex", "Codex", true), one("agy", "Antigravity", false)]
+    }
+
     fn plan(stamp: i64) -> Plan {
         let mut objectives = vec![
             one("O1", "Read a capture file", Status::Done, "", &[], ""),
@@ -1344,7 +1351,7 @@ pub(crate) mod by_hand {
         objectives[2].changed = true;
         objectives[10].note = "no cable to the lab switch".into();
         objectives[11].note = "the owner has one already".into();
-        Plan { project: 1, goal: "See who talked to whom in a capture".into(), revision: 7, stamp, objectives, draft: None, wants: String::new() }
+        Plan { agents: agents(), project: 1, goal: "See who talked to whom in a capture".into(), revision: 7, stamp, objectives, draft: None, wants: String::new() }
     }
 
     #[test]
@@ -1487,8 +1494,11 @@ pub(crate) mod by_hand {
         assert!(texts(&root).iter().any(|text| text.starts_with("Write at least one check")));
         let views = of::<gtk::TextView>(&root);
         views[1].buffer().set_text("every packet is in order\nnone is from the future");
+        let whose = of::<gtk::DropDown>(&root).into_iter().find(|list| list.model().is_some_and(|names| names.n_items() == 4)).expect("the list of agents");
+        assert_eq!(whose.selected(), 0, "any agent, until one is chosen");
+        whose.set_selected(1);
         press("Save");
-        assert!(asked.borrow().last().unwrap().contains("objective_save"));
+        assert!(asked.borrow().last().unwrap().contains("objective_save") && asked.borrow().last().unwrap().contains(r#""agent":"claude""#), "{:?}", asked.borrow().last());
         entry.grab_focus();
         assert!(view.failed(1, "O13 needs itself, its whole or one of its parts."));
         wait(50);

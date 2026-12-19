@@ -82,6 +82,39 @@ pub struct Plan {
     pub stamp: i64,
     pub objectives: Vec<Objective>,
     pub draft: Option<Draft>,
+    /// The agents an objective can be for.
+    pub agents: Vec<Offered>,
+}
+
+/// The one this is for: by its key, or by its name as it could be typed once.
+fn agent_of<'a>(agents: &'a [Offered], agent: &str) -> Option<&'a Offered> {
+    let agent = agent.trim().to_lowercase();
+    agents.iter().find(|one| one.key.to_lowercase() == agent || one.name.to_lowercase() == agent)
+}
+
+/// Whom an objective is for, in words.
+pub fn whom(agents: &[Offered], agent: &str) -> String {
+    match agent_of(agents, agent) {
+        _ if agent.trim().is_empty() => "any agent".to_string(),
+        Some(one) => one.name.clone(),
+        None => agent.to_string(),
+    }
+}
+
+/// The agents to choose from, each as it is saved and as it is shown, and which is chosen now. One that is not known stays in the list: saving
+/// something else of the objective must not change it.
+pub fn agent_choices(agents: &[Offered], agent: &str) -> (Vec<(String, String)>, usize) {
+    let mut choices = vec![(String::new(), "any agent".to_string())];
+    choices.extend(agents.iter().map(|one| (one.key.clone(), if one.prompt { one.name.clone() } else { format!("{} (cannot be handed work yet)", one.name) })));
+    if agent.trim().is_empty() {
+        return (choices, 0);
+    }
+    let key = agent_of(agents, agent).map(|one| one.key.clone());
+    let at = key.and_then(|key| choices.iter().position(|(one, _)| *one == key)).unwrap_or_else(|| {
+        choices.push((agent.to_string(), format!("{agent} (not known)")));
+        choices.len() - 1
+    });
+    (choices, at)
 }
 
 impl Plan {
@@ -376,10 +409,25 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_is_chosen_by_name_and_saved_by_key() {
+        let one = |key: &str, name: &str, prompt| Offered { key: key.into(), name: name.into(), prompt, ..Default::default() };
+        let agents = [one("claude", "Claude Code", true), one("codex", "Codex", true), one("agy", "Antigravity", false)];
+        let (all, at) = agent_choices(&agents, "");
+        assert_eq!((at, all.iter().map(|(key, _)| key.as_str()).collect::<Vec<_>>()), (0, vec!["", "claude", "codex", "agy"]));
+        assert_eq!((all[1].1.as_str(), all[3].1.as_str()), ("Claude Code", "Antigravity (cannot be handed work yet)"));
+        for typed in ["claude", "Claude Code", " claude code "] {
+            assert_eq!((agent_choices(&agents, typed).1, whom(&agents, typed)), (1, "Claude Code".to_string()), "{typed}");
+        }
+        let (all, at) = agent_choices(&agents, "other");
+        assert_eq!((all[at].clone(), whom(&agents, "other"), whom(&agents, "")), (("other".into(), "other (not known)".into()), "other".into(), "any agent".into()));
+    }
+
+    #[test]
     fn the_protocols_own_examples_are_read() {
         let Some(Message::Oplan(plan)) = parse(&example("{\"type\": \"oplan\"")) else { panic!("oplan") };
         let o = &plan.objectives[0];
         assert_eq!(plan.wants, "Only Python.");
+        assert_eq!((plan.agents[0].key.as_str(), plan.agents[0].prompt), ("codex", true));
         assert_eq!((plan.revision, plan.stamp, o.key.as_str(), o.status, o.terminal.as_str(), o.leaf, o.there, plan.draft.clone()), (6, 11, "O3", Status::InProgress, "t7", true, true, None));
         let Some(Message::Handoff(card)) = parse(&example("{\"type\": \"handoff\"")) else { panic!("handoff") };
         assert_eq!((card.key.as_str(), card.starts[0].branch.as_str(), card.starts[1].branch.as_str(), card.running[0].terminal.as_str(), card.room), ("O5", "abel/o3-find-names", "", "t7", 2));
