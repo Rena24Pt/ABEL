@@ -162,6 +162,11 @@ def is_leaf(plan: Plan, key: str) -> bool:
     return not any(o.parent == key for o in plan.objectives)
 
 
+def _has_running_leaf(plan: Plan) -> bool:
+    """A parent can show partial progress even when all its children are idle."""
+    return any(o.status == "in-progress" and is_leaf(plan, o.key) for o in plan.objectives)
+
+
 def waits_for(plan: Plan, key: str) -> list[Objective]:
     """What it needs, its whole's needs included, that is not done yet."""
     by_key = {o.key: o for o in plan.objectives}
@@ -354,7 +359,7 @@ class Objectives:
 
     def clear(self, project: int, revision: int) -> Plan:
         def change(db: sqlite3.Connection, plan: Plan) -> None:
-            if any(o.status == "in-progress" for o in plan.objectives if is_leaf(plan, o.key)):
+            if _has_running_leaf(plan):
                 raise _bad("Something in this plan is in progress: take it back or finish it first.")
             db.execute("DELETE FROM objectives WHERE plan = ?", (plan.id,))
             db.execute("UPDATE plans SET goal = '', wants = '' WHERE id = ?", (plan.id,))
@@ -468,7 +473,7 @@ class Objectives:
             elif action == "select":
                 chosen = self.at(target)._read(db, project).id
             elif action == "delete":
-                if any(o.status == "in-progress" for o in plan.objectives) or db.execute(
+                if _has_running_leaf(plan) or db.execute(
                     "SELECT 1 FROM terminals WHERE plan=? AND ended IS NULL", (plan.id,)
                 ).fetchone():
                     raise DeskError("still_running", "Finish the work and close this plan’s agents first.")
@@ -486,7 +491,7 @@ class Objectives:
                     state = "archived" if action == "archive" and plan.state != "archived" else transitions.get((plan.state, action))
                     if not state:
                         raise _bad("That change is not available in this state.")
-                    if state == "archived" and any(o.status == "in-progress" for o in plan.objectives):
+                    if state == "archived" and _has_running_leaf(plan):
                         raise DeskError("still_running", "Finish or take back the work before archiving.")
                     if state == "completed" and (not plan.objectives or any(o.status not in ("done", "cancelled") for o in plan.objectives)):
                         raise _bad("Finish or cancel the remaining objectives first.")

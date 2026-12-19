@@ -453,6 +453,14 @@ mod tests {
     }
 
     #[test]
+    fn selector_percentages_for_partial_complete_and_all_cancelled_plans() {
+        for (done, of, percent) in [(1, 2, 50), (1, 1, 100), (0, 0, 0)] {
+            let summary = Summary { done, of, ..Default::default() };
+            assert!(summary.details().contains(&format!("{done}/{of} ({percent}%)")));
+        }
+    }
+
+    #[test]
     fn same_key_and_revision_in_different_plans() {
         let plans = vec![
             Summary { id: 8, name: "One".into(), state: "active".into(), done: 1, of: 4, running: 2 },

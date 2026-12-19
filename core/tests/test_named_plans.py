@@ -155,3 +155,77 @@ def test_empty_plans_and_name_validation(tmp_path):
     assert plans.at(original.id).get(project) == original
     assert plans.at(other.id, 0).manage(project, 0, "delete", confirm=True) == original
     assert seen.manage(project, 0, "delete", confirm=True).id > other.id
+
+
+@pytest.fixture
+def partial_tree(tmp_path):
+    store = DeskStore(tmp_path / "desk.db")
+    project = store.add_project("/repo").id
+    plans = Objectives(store)
+    other = plans.save(project, 0, Objective("", "Unrelated", "Keep this", ("ok",)))
+    other = plans.status(project, "O1", "in-progress")
+    plans.at(other.id, other.stamp).manage(project, other.revision, "create", "Tree")
+    plans.accept(project, 0, "Goal", [
+        Objective("O1", "Parent", "Goal", ("ok",)),
+        Objective("O2", "First", "Goal", ("ok",), parent="O1"),
+        Objective("O3", "Second", "Goal", ("ok",), parent="O1"),
+    ])
+    plans.status(project, "O2", "in-progress")
+    tree = plans.status(project, "O2", "done")
+    assert [o.status for o in tree.objectives] == ["in-progress", "done", "pending"]
+    return plans, tree, other
+
+
+@pytest.mark.parametrize("action", ["archive", "delete"])
+def test_idle_partial_tree_can_be_archived_or_deleted(partial_tree, action):
+    plans, tree, other = partial_tree
+    result = plans.at(tree.id, tree.stamp).manage(tree.project, tree.revision, action, confirm=True)
+    if action == "archive":
+        assert result.id == tree.id and result.state == "archived"
+        assert result.objectives == tree.objectives
+    else:
+        assert result == other
+        assert [p["id"] for p in plans.summaries(tree.project)] == [other.id]
+    assert plans.at(other.id).get(tree.project) == other
+
+
+@pytest.mark.parametrize("action", ["archive", "delete"])
+@pytest.mark.parametrize("handoff", [False, True])
+def test_running_child_or_pending_handoff_protects_tree(partial_tree, action, handoff):
+    plans, tree, _ = partial_tree
+    if handoff:
+        active = plans.claim(tree.project, tree.revision, "O3")
+    else:
+        active = plans.status(tree.project, "O3", "in-progress")
+    with pytest.raises(DeskError) as error:
+        plans.at(active.id, active.stamp).manage(tree.project, active.revision, action, confirm=True)
+    assert error.value.code == "still_running"
+    assert plans.get(tree.project) == active
+
+
+def test_open_agent_prevents_deletion_after_child_finishes(partial_tree):
+    plans, tree, other = partial_tree
+    agent = plans.store.add_agent(tree.project, "codex", "Agent", "/tree")
+    plans.claim(tree.project, tree.revision, "O3", agent.name)
+    finished = plans.status(tree.project, "O3", "done")
+    scope = plans.at(tree.id, finished.stamp)
+    with pytest.raises(DeskError) as error:
+        scope.manage(tree.project, tree.revision, "delete", confirm=True)
+    assert error.value.code == "still_running"
+    plans.store.ended(agent.name, 0)
+    assert scope.manage(tree.project, tree.revision, "delete", confirm=True) == other
+
+
+def test_tree_progress_excludes_parents_and_cancelled_children(partial_tree):
+    plans, tree, _ = partial_tree
+
+    def check_counts(done, total):
+        summary = next(p for p in plans.summaries(tree.project) if p["id"] == tree.id)
+        assert (summary["done"], summary["of"]) == plans.stamps()[tree.project][2:] == (done, total)
+
+    check_counts(1, 2)
+    plans.status(tree.project, "O3", "cancelled", "No longer needed")
+    check_counts(1, 1)
+    plans.status(tree.project, "O2", "pending")
+    plans.status(tree.project, "O2", "cancelled", "No longer needed")
+    check_counts(0, 0)
