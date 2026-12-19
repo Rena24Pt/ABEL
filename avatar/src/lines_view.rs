@@ -221,6 +221,8 @@ struct Station {
 }
 
 pub(crate) struct State {
+    plan_id: i64,
+    positions: HashMap<i64, (View, bool, bool)>,
     stations: Vec<Station>,
     needs: Vec<Vec<usize>>,
     pub(crate) laid: Laid,
@@ -373,6 +375,7 @@ impl LinesView {
         }
         root.add_overlay(&keys);
         let state = State {
+            plan_id: 0, positions: HashMap::new(),
             stations: Vec::new(), needs: Vec::new(), laid: Laid::default(), goal: String::new(), was: HashMap::new(), glide: GLIDE, view: View { x: 0.0, y: 0.0, k: 1.0 },
             own: false, all: false, size: (0.0, 0.0), chosen: None, hover: None, drag: None, pointer: (0.0, 0.0), time: 0.0, drawn: 0,
         }; // fmt: skip
@@ -423,6 +426,15 @@ impl LinesView {
         {
             let mut state = self.state.borrow_mut();
             let state = &mut *state;
+            if plan.plan_id != state.plan_id {
+                state.positions.insert(state.plan_id, (state.view, state.own, state.all));
+                state.plan_id = plan.plan_id;
+                (state.view, state.own, state.all) = state.positions.remove(&plan.plan_id).unwrap_or((state.view, false, false));
+                state.chosen = None;
+                state.hover = None;
+                state.drag = None;
+                state.stations.clear();
+            }
             let chosen = state.chosen.map(|v| state.stations[v].key.clone());
             let needs = lines::needs_of(&plan.objectives);
             let keys: Vec<&str> = plan.objectives.iter().map(|o| o.key.as_str()).collect();

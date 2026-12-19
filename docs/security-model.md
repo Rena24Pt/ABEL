@@ -74,3 +74,16 @@ a send can still leave work running on the original local server. An ordinary ne
 entered during rest can use the configured stand-in. Explicit cloud tasks, approved escalations and
 a separately selected cloud teacher retain their own permission checks. None is a retry destination
 for local work.
+
+## Named plans and agent conversations
+
+The core checks the selected project and plan, revision and change stamp on each plan mutation and
+handoff. Plan management is owner-only on the desk connection. It adds no model tools. A stale card
+cannot dispatch a brief to a different plan with the same objective number. A bound terminal cannot move
+to another project or take work from a different plan, even after its objective finishes. Switching the
+selection never starts, pauses or kills a process.
+
+Plans share repository files and the existing permission engine. Separate plans do not isolate filesystem
+access. Check the full brief before sending it. The audit log records IDs and action metadata without
+plan names, goal text, instructions or briefs. The desk database and its private migration backup contain
+the original text and must be protected alike. See [recovery](app-mode-design.md#desk-database-upgrade-and-recovery).

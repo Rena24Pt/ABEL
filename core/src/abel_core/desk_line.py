@@ -69,17 +69,29 @@ class AgentStart(_Strict):
     title: str = Field(default="", max_length=200)  # what it is for: names its branch
 
 
-class HandoffCard(_Strict):
+class PlanRequest(_Strict):
+    project: int = Field(gt=0, lt=2**63)
+    plan_id: int = Field(gt=0, lt=2**63)
+    revision: int = Field(ge=0, lt=2**63)
+    stamp: int = Field(ge=0, lt=2**63)
+
+
+class PlanManage(PlanRequest):
+    type: Literal["plan_manage"]
+    action: Literal["create", "rename", "duplicate", "select", "pause", "resume", "archive", "restore", "complete", "delete"]
+    name: str = Field(default="", max_length=60)
+    target: int = Field(default=0, ge=0, lt=2**63)
+    confirm: bool = False
+
+
+class HandoffCard(PlanRequest):
     type: Literal["handoff_card"]
-    project: int
     key: str = Field(max_length=10)
 
 
-class HandoffStart(_Strict):
+class HandoffStart(PlanRequest):
     type: Literal["handoff_start"]
-    project: int
     key: str = Field(max_length=10)
-    revision: int
     text: str = Field(max_length=20000)  # what is too long is said, not dropped
     agent: str = Field(default="", max_length=20)
     place: Literal["worktree", "folder"] = "worktree"
@@ -160,21 +172,18 @@ class ComposeStop(_Strict):
 
 class PlanGet(_Strict):
     type: Literal["plan_get"]
-    project: int
+    project: int = Field(gt=0, lt=2**63)
 
 
-class PlanGoal(_Strict):
+class PlanGoal(PlanRequest):
     type: Literal["plan_goal"]
-    project: int
-    revision: int
     goal: str = Field(max_length=4000)
     wants: str = Field(max_length=4000)
 
 
-class PlanClear(_Strict):
+class PlanClear(PlanRequest):
     type: Literal["plan_clear"]
-    project: int
-    revision: int
+    confirm: bool
 
 
 class ObjectiveIn(_Strict):
@@ -188,44 +197,36 @@ class ObjectiveIn(_Strict):
     agent: str = Field(max_length=40)
 
 
-class ObjectiveSave(_Strict):
+class ObjectiveSave(PlanRequest):
     type: Literal["objective_save"]
-    project: int
-    revision: int
     objective: ObjectiveIn
 
 
-class ObjectiveDrop(_Strict):
+class ObjectiveDrop(PlanRequest):
     type: Literal["objective_drop"]
-    project: int
-    revision: int
+    confirm: bool
     key: str = Field(max_length=10)
 
 
-class ObjectiveStatus(_Strict):
+class ObjectiveStatus(PlanRequest):
     type: Literal["objective_status"]
-    project: int
     key: str = Field(max_length=10)
     status: Literal[STATUSES]  # type: ignore[valid-type]
     note: str = Field(default="", max_length=1000)
 
 
-class PlanDraft(_Strict):
+class PlanDraft(PlanRequest):
     type: Literal["plan_draft"]
-    project: int
     goal: str = Field(max_length=4000)
     notes: str = Field(max_length=16000)
 
 
-class PlanDraftStop(_Strict):
+class PlanDraftStop(PlanRequest):
     type: Literal["plan_draft_stop"]
-    project: int
 
 
-class PlanAccept(_Strict):
+class PlanAccept(PlanRequest):
     type: Literal["plan_accept"]
-    project: int
-    revision: int
 
 
 class StreamOpen(_Strict):
@@ -241,7 +242,7 @@ _KINDS: dict[str, type[_Strict]] = {
     "agent_card": AgentCard, "agent_start": AgentStart, "terminal_rename": TerminalRename, "terminal_close": TerminalClose,
     "compose_send": ComposeSend, "compose_improve": ComposeImprove, "compose_stop": ComposeStop,
     "terminal_stream": StreamOpen, "windows_get": WindowsGet, "window_go": WindowGo, "window_here": WindowGo,
-    "plan_get": PlanGet, "plan_goal": PlanGoal, "plan_clear": PlanClear, "objective_save": ObjectiveSave, "objective_drop": ObjectiveDrop,
+    "plan_manage": PlanManage, "plan_get": PlanGet, "plan_goal": PlanGoal, "plan_clear": PlanClear, "objective_save": ObjectiveSave, "objective_drop": ObjectiveDrop,
     "objective_status": ObjectiveStatus, "plan_draft": PlanDraft, "plan_draft_stop": PlanDraftStop, "plan_accept": PlanAccept,
     "handoff_card": HandoffCard, "handoff_start": HandoffStart, "workspace_focus": WorkspaceClose, "workspace_close": WorkspaceClose, "workspace_stream": WorkspaceStream,
 }  # fmt: skip
@@ -257,7 +258,7 @@ def parse(line: bytes) -> _Strict | None:
 
 
 def error(code: str, message: str, asked: _Strict | None = None) -> dict[str, Any]:
-    about = {name: getattr(asked, name) for name in ("terminal", "project") if hasattr(asked, name)}
+    about = {name: getattr(asked, name) for name in ("terminal", "project", "plan_id") if hasattr(asked, name)}
     return {"type": "error", "code": code, "message": message, **about}
 
 
@@ -330,14 +331,13 @@ class DeskLine:
             if isinstance(asked, ComposeStop):
                 self.desk.improver.stop()
                 return
-            if isinstance(asked, PlanGet | PlanGoal | PlanClear | ObjectiveSave | ObjectiveDrop | ObjectiveStatus | PlanDraft | PlanDraftStop | PlanAccept):
-                self._send(self._plan(asked))
-                return
-            if isinstance(asked, HandoffCard):
-                self._send(self.desk.handoff_card(asked.project, asked.key))
+            if isinstance(asked, PlanGet | PlanRequest) and not isinstance(asked, HandoffStart):
+                with self.desk._lock:
+                    reply = self._plan(asked)
+                self._send(reply)
                 return
             if isinstance(asked, HandoffStart):
-                handed = self.desk.handoff(asked.project, asked.key, asked.revision, asked.text, asked.agent, asked.place, asked.start, asked.terminal, asked.sure)
+                handed = self.desk.handoff(asked.project, asked.key, asked.revision, asked.text, asked.agent, asked.place, asked.start, asked.terminal, asked.sure, asked.plan_id, asked.stamp)
                 self._send(handed)
                 more["new"] = handed["terminal"]  # shown once the desk has it
             elif isinstance(asked, DeskWatch):
@@ -383,23 +383,37 @@ class DeskLine:
 
     def _plan(self, asked: _Strict) -> dict[str, Any]:
         desk = self.desk
+        if isinstance(asked, PlanGet):
+            return desk.plan_view(asked.project)
+        plan = desk.plans.get(asked.project)
+        if (asked.plan_id, asked.revision, asked.stamp) != (plan.id, plan.revision, plan.stamp + desk.drafts.moves(plan.id)):
+            raise DeskError("old_plan", "The selected plan changed. Look at it again.")
+        if isinstance(asked, PlanManage):
+            return desk.manage_plan(plan, asked.action, asked.name, asked.target, asked.confirm)
+        if isinstance(asked, PlanDraftStop):
+            return desk.plan_draft_stop(asked.project, plan)
+        if plan.state != "active" and not isinstance(asked, ObjectiveStatus):
+            raise DeskError("not_ready", "Resume this plan first.")
+        if isinstance(asked, HandoffCard):
+            return desk.handoff_card(asked.project, asked.key)
+        scope = desk.plans.at(plan.id, plan.stamp)
+        if isinstance(asked, PlanClear | ObjectiveDrop) and not asked.confirm:
+            raise DeskError("bad_plan", "Confirm this action first.")
         if isinstance(asked, PlanGoal):
-            return desk.plan_goal(asked.project, asked.revision, asked.goal, asked.wants)
+            return desk.plan_goal(asked.project, asked.revision, asked.goal, asked.wants, scope=scope)
         if isinstance(asked, PlanClear):
-            return desk.plan_clear(asked.project, asked.revision)
+            return desk.plan_clear(asked.project, asked.revision, scope=scope)
         if isinstance(asked, ObjectiveSave):
             o = asked.objective
-            return desk.objective_save(asked.project, asked.revision, Objective(o.key, o.title, o.goal, tuple(o.done_when), tuple(o.needs), o.parent, o.kind, o.agent))
+            return desk.objective_save(asked.project, asked.revision, Objective(o.key, o.title, o.goal, tuple(o.done_when), tuple(o.needs), o.parent, o.kind, o.agent), scope=scope)
         if isinstance(asked, ObjectiveDrop):
-            return desk.objective_drop(asked.project, asked.revision, asked.key)
+            return desk.objective_drop(asked.project, asked.revision, asked.key, scope=scope)
         if isinstance(asked, ObjectiveStatus):
-            return desk.objective_status(asked.project, asked.key, asked.status, asked.note)
+            return desk.objective_status(asked.project, asked.key, asked.status, asked.note, scope=scope)
         if isinstance(asked, PlanDraft):
-            return desk.plan_draft(asked.project, asked.goal, asked.notes)
-        if isinstance(asked, PlanDraftStop):
-            return desk.plan_draft_stop(asked.project)
+            return desk.plan_draft(asked.project, asked.goal, asked.notes, plan)
         if isinstance(asked, PlanAccept):
-            return desk.plan_accept(asked.project, asked.revision)
+            return desk.plan_accept(asked.project, asked.revision, scope=scope)
         return desk.plan_view(asked.project)
 
     def _watching(self, on: bool) -> None:

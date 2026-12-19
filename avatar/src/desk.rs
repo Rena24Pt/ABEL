@@ -4,6 +4,7 @@
 
 use std::collections::HashSet;
 
+use crate::plan::Scope;
 use serde::Deserialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize)]
@@ -79,6 +80,7 @@ pub struct Terminal {
     pub reports: bool,
     /// The objective of the plan it is on.
     pub objective: String,
+    pub plan_id: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
@@ -97,6 +99,7 @@ pub struct Project {
 #[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize)]
 #[serde(default)]
 pub struct PlanLine {
+    pub id: i64,
     pub stamp: i64,
     pub done: i64,
     pub of: i64,
@@ -260,7 +263,7 @@ pub enum Message {
     Oplan(crate::plan::Plan),
     Handoff(Box<crate::plan::Handoff>),
     /// `sent` false: the text stands in the agent's line.
-    Handed { project: i64, key: String, terminal: String, #[serde(default)] sent: bool, #[serde(default)] why: String },
+    Handed { project: i64, plan_id: i64, key: String, terminal: String, #[serde(default)] sent: bool, #[serde(default)] why: String },
     Error {
         #[serde(default)]
         code: String,
@@ -312,18 +315,19 @@ pub enum Ask {
     WorkspaceFocus(i64, String),
     PlanGet(i64),
     /// `wants`: what the owner wants for the whole project ("" for nothing).
-    PlanGoal { project: i64, revision: i64, goal: String, wants: String },
-    PlanClear { project: i64, revision: i64 },
-    ObjectiveSave { project: i64, revision: i64, objective: crate::plan::Edit },
-    ObjectiveDrop { project: i64, revision: i64, key: String },
+    PlanManage { scope: Scope, action: &'static str, name: String, target: i64, confirm: bool },
+    PlanGoal { scope: Scope, goal: String, wants: String },
+    PlanClear { scope: Scope },
+    ObjectiveSave { scope: Scope, objective: crate::plan::Edit },
+    ObjectiveDrop { scope: Scope, key: String },
     /// A status word of the protocol's; blocked and cancelled need the note.
-    ObjectiveStatus { project: i64, key: String, status: &'static str, note: String },
-    PlanDraft { project: i64, goal: String, notes: String },
-    PlanDraftStop(i64),
-    PlanAccept { project: i64, revision: i64 },
-    HandoffCard { project: i64, key: String },
+    ObjectiveStatus { scope: Scope, key: String, status: &'static str, note: String },
+    PlanDraft { scope: Scope, goal: String, notes: String },
+    PlanDraftStop(Scope),
+    PlanAccept { scope: Scope },
+    HandoffCard { scope: Scope, key: String },
     /// `terminal`: a running agent's; else a new `agent`.
-    HandoffStart { project: i64, key: String, revision: i64, text: String, agent: String, own_branch: bool, start: String, terminal: String, sure: bool },
+    HandoffStart { scope: Scope, key: String, text: String, agent: String, own_branch: bool, start: String, terminal: String, sure: bool },
 }
 
 pub fn line(ask: &Ask) -> String {
@@ -355,17 +359,18 @@ pub fn line(ask: &Ask) -> String {
         Ask::WorkspaceFocus(window, capture) => json!({ "type": "workspace_focus", "window": window, "capture": capture }),
         Ask::WorkspaceClose(window, capture) => json!({ "type": "workspace_close", "window": window, "capture": capture }),
         Ask::PlanGet(project) => json!({ "type": "plan_get", "project": project }),
-        Ask::PlanGoal { project, revision, goal, wants } => json!({ "type": "plan_goal", "project": project, "revision": revision, "goal": goal, "wants": wants }),
-        Ask::PlanClear { project, revision } => json!({ "type": "plan_clear", "project": project, "revision": revision }),
-        Ask::ObjectiveSave { project, revision, objective } => json!({ "type": "objective_save", "project": project, "revision": revision, "objective": objective }),
-        Ask::ObjectiveDrop { project, revision, key } => json!({ "type": "objective_drop", "project": project, "revision": revision, "key": key }),
-        Ask::ObjectiveStatus { project, key, status, note } => json!({ "type": "objective_status", "project": project, "key": key, "status": status, "note": note }),
-        Ask::PlanDraft { project, goal, notes } => json!({ "type": "plan_draft", "project": project, "goal": goal, "notes": notes }),
-        Ask::PlanDraftStop(project) => json!({ "type": "plan_draft_stop", "project": project }),
-        Ask::PlanAccept { project, revision } => json!({ "type": "plan_accept", "project": project, "revision": revision }),
-        Ask::HandoffCard { project, key } => json!({ "type": "handoff_card", "project": project, "key": key }),
-        Ask::HandoffStart { project, key, revision, text, agent, own_branch, start, terminal, sure } => json!({ "type": "handoff_start", "project": project, "key": key,
-            "revision": revision, "text": text, "agent": agent, "place": if *own_branch { "worktree" } else { "folder" }, "start": start, "terminal": terminal, "sure": sure }),
+        Ask::PlanManage { scope, action, name, target, confirm } => json!({ "type": "plan_manage", "project": scope.project, "plan_id": scope.plan_id, "revision": scope.revision, "stamp": scope.stamp, "action": action, "name": name, "target": target, "confirm": confirm }),
+        Ask::PlanGoal { scope, goal, wants } => json!({ "type": "plan_goal", "project": scope.project, "plan_id": scope.plan_id, "revision": scope.revision, "stamp": scope.stamp,  "goal": goal, "wants": wants }),
+        Ask::PlanClear { scope } => json!({ "type": "plan_clear", "confirm": true, "project": scope.project, "plan_id": scope.plan_id, "revision": scope.revision, "stamp": scope.stamp }),
+        Ask::ObjectiveSave { scope, objective } => json!({ "type": "objective_save", "project": scope.project, "plan_id": scope.plan_id, "revision": scope.revision, "stamp": scope.stamp,  "objective": objective }),
+        Ask::ObjectiveDrop { scope, key } => json!({ "type": "objective_drop", "confirm": true, "project": scope.project, "plan_id": scope.plan_id, "revision": scope.revision, "stamp": scope.stamp,  "key": key }),
+        Ask::ObjectiveStatus { scope, key, status, note } => json!({ "type": "objective_status", "project": scope.project, "plan_id": scope.plan_id, "revision": scope.revision, "stamp": scope.stamp, "key": key, "status": status, "note": note }),
+        Ask::PlanDraft { scope, goal, notes } => json!({ "type": "plan_draft", "project": scope.project, "plan_id": scope.plan_id, "revision": scope.revision, "stamp": scope.stamp, "goal": goal, "notes": notes }),
+        Ask::PlanDraftStop(scope) => json!({ "type": "plan_draft_stop", "project": scope.project, "plan_id": scope.plan_id, "revision": scope.revision, "stamp": scope.stamp }),
+        Ask::PlanAccept { scope } => json!({ "type": "plan_accept", "project": scope.project, "plan_id": scope.plan_id, "revision": scope.revision, "stamp": scope.stamp }),
+        Ask::HandoffCard { scope, key } => json!({ "type": "handoff_card", "project": scope.project, "plan_id": scope.plan_id, "revision": scope.revision, "stamp": scope.stamp, "key": key }),
+        Ask::HandoffStart { scope, key, text, agent, own_branch, start, terminal, sure } => json!({ "type": "handoff_start", "project": scope.project, "plan_id": scope.plan_id, "revision": scope.revision, "stamp": scope.stamp, "key": key,
+             "text": text, "agent": agent, "place": if *own_branch { "worktree" } else { "folder" }, "start": start, "terminal": terminal, "sure": sure }),
     }
     .to_string()
 }
@@ -433,7 +438,7 @@ pub fn rows(desk: &Desk, others: &[Other], folded: &HashSet<i64>) -> Vec<Row> {
         rows.push(Row::Project { id: project.id, name: project.name.clone(), folder: project.folder.clone(), folded: closed, there: project.there, says, done: running == 0, needs });
         if !closed {
             rows.extend(project.terminals.iter().map(|terminal| Row::Shell { id: terminal.id.clone(), title: terminal.title.clone(),
-                says: if terminal.objective.is_empty() { terminal.says() } else { format!("{} · {}", terminal.objective, terminal.says()) }, state: terminal.state, agent: !terminal.agent.is_empty(), branch: terminal.branch.clone(), on: terminal.on.clone() }));
+                says: if terminal.objective.is_empty() { terminal.says() } else { format!("{}{} · {}", if terminal.plan_id > 0 { format!("P{} · ", terminal.plan_id) } else { String::new() }, terminal.objective, terminal.says()) }, state: terminal.state, agent: !terminal.agent.is_empty(), branch: terminal.branch.clone(), on: terminal.on.clone() }));
         }
     }
     if !others.is_empty() {
@@ -527,7 +532,7 @@ mod tests {
                    Some(Message::Error { code: "still_running".into(), message: "sleep still runs in it.".into(), terminal: Some("t7".into()), project: None }));
         let planned = parse(r#"{"type":"desk","projects":[{"id":1,"plan":{"stamp":11,"done":2,"of":8},"terminals":[{"id":"t7","objective":"O3"}]},{"id":2,"plan":null}]}"#);
         let Some(Message::Desk(planned)) = planned else { panic!("{planned:?}") };
-        assert_eq!((planned.projects[0].plan, planned.projects[1].plan, planned.terminal("t7").unwrap().objective.as_str()), (Some(PlanLine { stamp: 11, done: 2, of: 8 }), None, "O3"));
+        assert_eq!((planned.projects[0].plan, planned.projects[1].plan, planned.terminal("t7").unwrap().objective.as_str()), (Some(PlanLine { id: 0, stamp: 11, done: 2, of: 8 }), None, "O3"));
     }
 
     #[test]
@@ -580,17 +585,17 @@ mod tests {
             (Ask::AgentStart { project: 2, agent: "codex".into(), own_branch: true, prompt: "a\nb".into(), title: "dark mode".into() }, r#"{"type":"agent_start","project":2,"agent":"codex","place":"worktree","prompt":"a\nb","title":"dark mode"}"#),
             (Ask::WindowsGet, r#"{"type":"windows_get"}"#), (Ask::WindowGo("0x1".into()), r#"{"type":"window_go","window":"0x1"}"#),
             (Ask::WindowHere("0x1".into()), r#"{"type":"window_here","window":"0x1"}"#), (Ask::WorkspaceClose(9, "abcd".into()), r#"{"type":"workspace_close","window":9,"capture":"abcd"}"#),
-            (Ask::PlanGet(1), r#"{"type":"plan_get","project":1}"#), (Ask::PlanClear { project: 1, revision: 4 }, r#"{"type":"plan_clear","project":1,"revision":4}"#),
-            (Ask::PlanGoal { project: 1, revision: 4, goal: "g".into(), wants: "w".into() }, r#"{"type":"plan_goal","project":1,"revision":4,"goal":"g","wants":"w"}"#),
-            (Ask::ObjectiveSave { project: 1, revision: 4, objective: crate::plan::Edit { title: "t".into(), done_when: vec!["c".into()], kind: "build".into(), ..Default::default() } },
-             r#"{"type":"objective_save","project":1,"revision":4,"objective":{"key":"","title":"t","goal":"","done_when":["c"],"needs":[],"parent":"","kind":"build","agent":""}}"#),
-            (Ask::ObjectiveDrop { project: 1, revision: 4, key: "O2".into() }, r#"{"type":"objective_drop","project":1,"revision":4,"key":"O2"}"#),
-            (Ask::ObjectiveStatus { project: 1, key: "O2".into(), status: "blocked", note: "n".into() }, r#"{"type":"objective_status","project":1,"key":"O2","status":"blocked","note":"n"}"#),
-            (Ask::PlanDraft { project: 1, goal: "g".into(), notes: "".into() }, r#"{"type":"plan_draft","project":1,"goal":"g","notes":""}"#),
-            (Ask::PlanDraftStop(1), r#"{"type":"plan_draft_stop","project":1}"#), (Ask::PlanAccept { project: 1, revision: 0 }, r#"{"type":"plan_accept","project":1,"revision":0}"#),
-            (Ask::HandoffCard { project: 1, key: "O2".into() }, r#"{"type":"handoff_card","project":1,"key":"O2"}"#),
-            (Ask::HandoffStart { project: 1, key: "O2".into(), revision: 4, text: "b".into(), agent: "codex".into(), own_branch: true, start: "".into(), terminal: "".into(), sure: false },
-             r#"{"type":"handoff_start","project":1,"key":"O2","revision":4,"text":"b","agent":"codex","place":"worktree","start":"","terminal":"","sure":false}"#),
+            (Ask::PlanGet(1), r#"{"type":"plan_get","project":1}"#), (Ask::PlanClear { scope: Scope { project: 1, plan_id: 9, revision: 4, stamp: 6 } }, r#"{"type":"plan_clear","confirm":true,"project":1,"plan_id":9,"revision":4,"stamp":6}"#),
+            (Ask::PlanGoal { scope: Scope { project: 1, plan_id: 9, revision: 4, stamp: 6 }, goal: "g".into(), wants: "w".into() }, r#"{"type":"plan_goal","project":1,"plan_id":9,"revision":4,"stamp":6,"goal":"g","wants":"w"}"#),
+            (Ask::ObjectiveSave { scope: Scope { project: 1, plan_id: 9, revision: 4, stamp: 6 }, objective: crate::plan::Edit { title: "t".into(), done_when: vec!["c".into()], kind: "build".into(), ..Default::default() } },
+             r#"{"type":"objective_save","project":1,"plan_id":9,"revision":4,"stamp":6,"objective":{"key":"","title":"t","goal":"","done_when":["c"],"needs":[],"parent":"","kind":"build","agent":""}}"#),
+            (Ask::ObjectiveDrop { scope: Scope { project: 1, plan_id: 9, revision: 4, stamp: 6 }, key: "O2".into() }, r#"{"type":"objective_drop","confirm":true,"project":1,"plan_id":9,"revision":4,"stamp":6,"key":"O2"}"#),
+            (Ask::ObjectiveStatus { scope: Scope { project: 1, plan_id: 9, revision: 4, stamp: 6 }, key: "O2".into(), status: "blocked", note: "n".into() }, r#"{"type":"objective_status","project":1,"plan_id":9,"revision":4,"stamp":6,"key":"O2","status":"blocked","note":"n"}"#),
+            (Ask::PlanDraft { scope: Scope { project: 1, plan_id: 9, revision: 4, stamp: 6 }, goal: "g".into(), notes: "".into() }, r#"{"type":"plan_draft","project":1,"plan_id":9,"revision":4,"stamp":6,"goal":"g","notes":""}"#),
+            (Ask::PlanDraftStop(Scope { project: 1, plan_id: 9, revision: 4, stamp: 6 }), r#"{"type":"plan_draft_stop","project":1,"plan_id":9,"revision":4,"stamp":6}"#), (Ask::PlanAccept { scope: Scope { project: 1, plan_id: 9, revision: 4, stamp: 6 } }, r#"{"type":"plan_accept","project":1,"plan_id":9,"revision":4,"stamp":6}"#),
+            (Ask::HandoffCard { scope: Scope { project: 1, plan_id: 9, revision: 4, stamp: 6 }, key: "O2".into() }, r#"{"type":"handoff_card","project":1,"plan_id":9,"revision":4,"stamp":6,"key":"O2"}"#),
+            (Ask::HandoffStart { scope: Scope { project: 1, plan_id: 9, revision: 4, stamp: 6 }, key: "O2".into(), text: "b".into(), agent: "codex".into(), own_branch: true, start: "".into(), terminal: "".into(), sure: false },
+             r#"{"type":"handoff_start","project":1,"plan_id":9,"revision":4,"stamp":6,"key":"O2","text":"b","agent":"codex","place":"worktree","start":"","terminal":"","sure":false}"#),
         ] {
             let same = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
             assert_eq!(same(&line(&ask)), same(wanted));

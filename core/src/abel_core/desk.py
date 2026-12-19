@@ -82,6 +82,7 @@ class Desk:
         self.windows = Windows(self.shown_by)
         self.trees = Worktrees(store.path.parent / "worktrees")
         self.plans = Objectives(store)
+        self.dispatching: set[tuple[int, int]] = set()
         self._kinds = kinds or (lambda: agents.load(agents.default_path(Path.home())))
         self.host: Callable[[], Any] = lambda: None  # ABEL's agent as it is now, with the owner's rules for folders (set by the server)
         self.improver = Improver(lambda: self.host(), audit.log)
@@ -164,8 +165,9 @@ class Desk:
         known = {row.name for row in rows}
         try:
             stamps, working = self.plans.stamps(), self.plans.working()
+            bindings = self.plans.bindings()
         except DeskError:
-            stamps, working = {}, {}
+            stamps, working, bindings = {}, {}, {}
 
         def told(row: Terminal) -> dict[str, Any]:
             pane = seen.get(row.name)
@@ -174,7 +176,7 @@ class Desk:
                 kind = kinds.get(row.agent)
                 more = {"agent": row.agent, "branch": row.branch, "on": row.branch or ("" if row.ended else self.trees.branch(row.folder)), "since": int(self.states.of(row.name)[1]), "reports": bool(kind and kind.source)}
             return {"id": row.name, "kind": row.kind, "title": row.title, "folder": row.folder, "command": row.command, "state": self._state(row, pane),
-                    "program": self._program(row, pane) if pane and row.ended is None else "", "started": row.started, "ended": row.ended, "code": row.code, "objective": working.get(row.name, ""), **more}  # fmt: skip
+                    "program": self._program(row, pane) if pane and row.ended is None else "", "started": row.started, "ended": row.ended, "code": row.code, "objective": working.get(row.name, ""), "plan_id": bindings.get(row.name, 0), **more}  # fmt: skip
 
         more = {}
         if self.screen is not None:
@@ -202,6 +204,8 @@ class Desk:
         with self._lock:
             self._look()
             rows = self.store.terminals(project)
+            if any(pid == project for pid, _ in self.dispatching) or any(self.drafts.of(p["id"]) for p in self.plans.summaries(project)):
+                raise DeskError("not_ready", "Discard this project’s drafts first.")
             self.store.forget_project(project)
             for row in rows:
                 self.tmux.kill(row.name)  # what is left of it: its last screen
@@ -215,7 +219,7 @@ class Desk:
         self._project(project)
         plan = plan or self.plans.get(project)
         open_rows = {row.name for row in self.store.terminals(project) if row.ended is None}
-        draft = self.drafts.of(project)
+        draft = self.drafts.of(plan.id)
         if draft is not None:
             shown = Plan(project, draft["goal"], 0, tuple(draft["objectives"]), 0)
             draft["objectives"] = [_told(shown, o, open_rows) for o in shown.objectives]
@@ -223,55 +227,68 @@ class Desk:
             kinds = self._kinds()
         except DeskError:
             kinds = {}
-        return {"type": "oplan", "project": project, "goal": plan.goal, "wants": plan.wants, "revision": plan.revision, "stamp": plan.stamp + self.drafts.moves(project),
+        return {"type": "oplan", "project": project, "plan_id": plan.id, "plans": self.plans.summaries(project), "goal": plan.goal, "wants": plan.wants, "revision": plan.revision, "stamp": plan.stamp + self.drafts.moves(plan.id),
                 "agents": [{"key": kind.key, "name": kind.name, "prompt": kind.prompt is not None} for kind in kinds.values()],
                 "objectives": [_told(plan, o, open_rows) for o in plan.objectives], "draft": draft}  # fmt: skip
 
-    def _plan_line(self, project: int, stamps: dict[int, tuple[int, int, int]]) -> dict[str, int] | None:
+    def _plan_line(self, project: int, stamps: dict[int, tuple[int, int, int, int]]) -> dict[str, int] | None:
         """What ``desk`` says of a plan: its stamp moves with a proposal being written, too."""
-        moves = self.drafts.moves(project)
-        stamp, done, of = stamps.get(project, (0, 0, 0))
-        return {"stamp": stamp + moves, "done": done, "of": of} if project in stamps or self.drafts.of(project) is not None else None
+        if project not in stamps:
+            return None
+        plan_id, stamp, done, of = stamps[project]
+        moves = self.drafts.moves(plan_id)
+        return {"id": plan_id, "stamp": stamp + moves, "done": done, "of": of}
 
-    def plan_draft(self, project: int, goal: str, notes: str) -> dict[str, Any]:
+    def plan_draft(self, project: int, goal: str, notes: str, plan: Plan | None = None) -> dict[str, Any]:
         """The local brain proposes; nothing is kept until ``plan_accept``."""
-        if self.plans.get(project).objectives:
-            raise DeskError("exists", "This project has a plan already. Throw it away first, or add to it.")
-        self.drafts.ask(self._project(project), goal, notes)
+        plan = plan or self.plans.get(project)
+        if plan.state != "active":
+            raise DeskError("not_ready", "Resume this plan first.")
+        if plan.objectives:
+            raise DeskError("exists", "This plan already has objectives. Create another plan or edit this one.")
+        self.drafts.ask(self._project(project), plan.id, goal, notes)
         return self.plan_view(project)
 
-    def plan_draft_stop(self, project: int) -> dict[str, Any]:
-        self.drafts.stop(project)
+    def plan_draft_stop(self, project: int, plan: Plan | None = None) -> dict[str, Any]:
+        self.drafts.stop((plan or self.plans.get(project)).id)
         return self.plan_view(project)
 
-    def plan_accept(self, project: int, revision: int) -> dict[str, Any]:
-        goal, objectives, notes = self.drafts.take(project)
-        plan = self.plans.accept(project, revision, goal, objectives, notes or None)
-        self.drafts.stop(project)
+    def plan_accept(self, project: int, revision: int, *, scope: Objectives | None = None) -> dict[str, Any]:
+        goal, objectives, notes = self.drafts.take((scope or self.plans).get(project).id)
+        plan = (scope or self.plans).accept(project, revision, goal, objectives, notes or None)
+        self.drafts.stop(plan.id)
         return self._planned(project, "accept", plan)
 
     def _planned(self, project: int, what: str, plan: Plan) -> dict[str, Any]:
         """Logged without a word of it, and the watchers told."""
-        self.audit.log("plan_change", project=project, what=what, revision=plan.revision)
+        self.audit.log("plan_change", project=project, plan=plan.id, what=what, revision=plan.revision)
         self.changed()
         return self.plan_view(project, plan)
 
-    def plan_goal(self, project: int, revision: int, goal: str, wants: str = "") -> dict[str, Any]:
-        return self._planned(project, "goal", self.plans.goal(project, revision, goal, wants))
+    def manage_plan(self, plan: Plan, action: str, name: str, target: int, confirm: bool) -> dict[str, Any]:
+        if action in ("delete", "archive", "complete") and ((plan.project, plan.id) in self.dispatching or self.drafts.of(plan.id)):
+            raise DeskError("not_ready", "Wait for handoffs and discard any draft first.")
+        result = self.plans.at(plan.id, plan.stamp).manage(plan.project, plan.revision, action, name, target, confirm)
+        self.audit.log("plan_change", project=plan.project, plan=plan.id, selected=result.id, what=action, revision=result.revision)
+        self.changed()
+        return self.plan_view(plan.project, result)
 
-    def plan_clear(self, project: int, revision: int) -> dict[str, Any]:
-        return self._planned(project, "clear", self.plans.clear(project, revision))
+    def plan_goal(self, project: int, revision: int, goal: str, wants: str = "", *, scope: Objectives | None = None) -> dict[str, Any]:
+        return self._planned(project, "goal", (scope or self.plans).goal(project, revision, goal, wants))
 
-    def objective_save(self, project: int, revision: int, objective: Objective) -> dict[str, Any]:
-        return self._planned(project, "save", self.plans.save(project, revision, objective))
+    def plan_clear(self, project: int, revision: int, *, scope: Objectives | None = None) -> dict[str, Any]:
+        return self._planned(project, "clear", (scope or self.plans).clear(project, revision))
 
-    def objective_drop(self, project: int, revision: int, key: str) -> dict[str, Any]:
-        return self._planned(project, "drop", self.plans.drop(project, revision, key))
+    def objective_save(self, project: int, revision: int, objective: Objective, *, scope: Objectives | None = None) -> dict[str, Any]:
+        return self._planned(project, "save", (scope or self.plans).save(project, revision, objective))
 
-    def objective_status(self, project: int, key: str, status: str, note: str = "") -> dict[str, Any]:
+    def objective_drop(self, project: int, revision: int, key: str, *, scope: Objectives | None = None) -> dict[str, Any]:
+        return self._planned(project, "drop", (scope or self.plans).drop(project, revision, key))
+
+    def objective_status(self, project: int, key: str, status: str, note: str = "", *, scope: Objectives | None = None) -> dict[str, Any]:
         """The owner's: from the window "in progress" means "I do this myself", with no terminal on it; a hand-off is handoff.py's."""
         with self._lock:
-            return self._planned(project, "status", self.plans.status(project, key, status, note))
+            return self._planned(project, "status", (scope or self.plans).status(project, key, status, note))
 
     # --- terminals ------------------------------------------------------------------------------
 
@@ -555,8 +572,17 @@ class Desk:
         return handoff.card(self, project, key)
 
     def handoff(self, project: int, key: str, revision: int, text: str, agent: str = "", place: str = "worktree", start: str = "", terminal: str = "",
-                sure: bool = False) -> dict[str, Any]:  # fmt: skip
-        return handoff.hand(self, project, key, revision, text, agent, place, start, terminal, sure)
+                sure: bool = False, plan_id: int | None = None, stamp: int | None = None) -> dict[str, Any]:  # fmt: skip
+        with self._lock:
+            scope = (project, plan_id or self.plans.get(project).id)
+            if scope in self.dispatching:
+                raise DeskError("not_ready", "Another handoff is in progress.")
+            self.dispatching.add(scope)
+        try:
+            return handoff.hand(self, project, key, revision, text, agent, place, start, terminal, sure, scope[1], stamp)
+        finally:
+            with self._lock:
+                self.dispatching.discard(scope)
 
     def compose_improve(self, name: str, number: int, text: str, tell: Callable[[dict[str, Any]], None]) -> None:
         self.improver.ask(number, text, self._project(self.store.terminal(name).project).name, tell)

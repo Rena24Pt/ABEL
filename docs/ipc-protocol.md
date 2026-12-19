@@ -1,6 +1,6 @@
 # IPC protocol: avatar ↔ core
 
-Version 26. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
+Version 27. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
 user typed or clicked. They talk over a Unix socket.
 
 - **Socket:** `$XDG_RUNTIME_DIR/abel/abel.sock`, in a folder of its own (mode 700, hidden from the coding agents ABEL starts), created by the core with mode 600. Start the core with
@@ -629,23 +629,37 @@ More codes: `no_agent`, `bad_agents`, `denied`, `busy_folder`, `no_commit`, `uns
 
 A `notice` about one of these terminals carries `terminal`, so that the window can show it.
 
-**A project's plan (since version 21),** on the desk's connection. Each of these is answered with `oplan`, or an `error`
-that carries `project`. Only the owner's clicks come this way; no model can write a plan.
+**Named plans (version 27)** use the desk connection. Only the owner's clicks come this way.
+A successful request returns `oplan` for the selection, including summaries of the project's plans.
+Errors for valid requests carry `project` and, when supplied, `plan_id`.
+
+**Scope** below means four required integer fields in the request itself, `project`, `plan_id`, `revision`
+and `stamp`. Copy them from the last `oplan` (or the handoff card for its yes). IDs are positive.
+The core rejects another selection or an outdated revision or stamp with `old_plan`. Read again before retrying.
+The stamp in a summary is the stored stamp. The top-level stamp includes temporary draft updates too.
 
 | Message | Fields | Does |
 |---|---|---|
-| `plan_get` | `project` | |
-| `plan_goal` | `project`, `revision`, `goal`, `wants` | the plan's goal: plain text, at most 1,000 characters; and (since version 22) what the owner wants for the whole project, at most 4,000, "" for nothing |
-| `plan_clear` | `project`, `revision` | throws the objectives away; their ids are never used again. Refused while one is in progress |
-| `objective_save` | `project`, `revision`, `objective`: `{key, title, goal, done_when, needs, parent, kind, agent}` | `key` empty: a new one. Its status and who is on it stay as they were |
-| `objective_drop` | `project`, `revision`, `key` | refused while it is in progress or has parts; it is taken out of every `needs` |
-| `objective_status` | `project`, `key`, `status`, `note` | a step of the design's table; `blocked` and `cancelled` need a `note`. `in-progress` from here means the owner does it, with no terminal on it |
-| `plan_draft` | `project`, `goal`, `notes` | the brain on this machine proposes a plan; one at a time in the whole desk. Refused with `exists` when the project has objectives, `not_ready` when that brain is not the one in use or rests |
-| `plan_draft_stop` | `project` | stops a proposal, or throws one away |
-| `plan_accept` | `project`, `revision` | the proposal becomes the plan, its ids given then |
+| `plan_get` | `project` | Read the saved selection and list of plans |
+| `plan_manage` | scope, `action`, optional `name`, `target`, `confirm` | See the actions below |
+| `plan_goal` | scope, `goal`, `wants` | the plan's goal: plain text, at most 1,000 characters; and (since version 22) what the owner wants for this plan, at most 4,000, "" for nothing |
+| `plan_clear` | scope, `confirm` true | clears the goal, instructions and objectives. Their ids are never used again. Refused while one is in progress |
+| `objective_save` | scope, `objective`: `{key, title, goal, done_when, needs, parent, kind, agent}` | `key` empty: a new one. Its status and who is on it stay as they were |
+| `objective_drop` | scope, `key`, `confirm` true | refused while it is in progress or has parts; it is taken out of every `needs` |
+| `objective_status` | scope, `key`, `status`, `note` | a step of the design's table; `blocked` and `cancelled` need a `note`. `in-progress` from here means the owner does it, with no terminal on it |
+| `plan_draft` | scope, `goal`, `notes` | the brain on this machine proposes a plan; one at a time in the whole desk. Refused with `exists` when the plan has objectives, `not_ready` when that brain is not the one in use or rests |
+| `plan_draft_stop` | scope | stops a proposal, or throws one away |
+| `plan_accept` | scope | the proposal becomes the plan, its ids given then |
+
+Actions `create`, `duplicate` and `rename` take a unique single-line name of up to 60 characters.
+Creating or duplicating selects the new active plan. `select` takes the destination ID as `target`.
+`pause` allows existing work to finish. `complete` requires all objectives done or cancelled.
+`resume` reopens a paused or completed plan. `archive` and `delete` require `confirm: true` and
+refuse outstanding work or drafts. Deletion also refuses live agents. `restore` makes an archive active.
+Deleting the last plan creates an empty Main. No action removes a file, worktree or branch.
 
 ```json
-{"type": "oplan", "project": 1, "goal": "See who talked to whom", "wants": "Only Python.", "revision": 6, "stamp": 11,
+{"type": "oplan", "project": 1, "plan_id": 3, "plans": [{"id":3,"name":"Main","state":"active","done":2,"of":8,"running":1,"revision":6,"stamp":11,"created":"2026-12-19T10:00:00+00:00","modified":"2026-12-19T10:30:00+00:00"}], "goal": "See who talked to whom", "wants": "Only Python.", "revision": 6, "stamp": 11,
  "agents": [{"key": "codex", "name": "Codex", "prompt": true}],
  "objectives": [{"key": "O3", "title": "Find names in DNS and TLS", "goal": "...", "done_when": ["..."], "needs": ["O2"], "parent": "",
                  "kind": "build", "agent": "", "status": "in-progress", "note": "", "terminal": "t7", "branch": "abel/packet-lab-names",
@@ -669,18 +683,18 @@ At most 40 objectives, on two levels. Codes: `bad_plan` (its message names the o
 
 | Message | Fields | Does |
 |---|---|---|
-| `handoff_card` | `project`, `key` | answered with `handoff`, the card |
-| `handoff_start` | `project`, `key`, `revision`, `text`, `agent`, `place` (`worktree`), `start` (""), `terminal` (""), `sure` (false) | the owner's yes: a new agent with `text` as its first prompt, or, with `terminal`, the text into a running agent's line. Answered with `handed`, then `desk` with its terminal as `new` |
+| `handoff_card` | scope, `key` | answered with `handoff`, the card |
+| `handoff_start` | scope, `key`, `text`, `agent`, `place` (`worktree`), `start` (""), `terminal` (""), `sure` (false) | the owner's yes: a new agent with `text` as its first prompt, or, with `terminal`, the text into a running agent's line. Answered with `handed`, then `desk` with its terminal as `new` |
 
 ```json
-{"type": "handoff", "project": 1, "key": "O5", "revision": 6, "objective": {"key": "O5", "title": "Draw the timeline", "status": "pending", "leaf": true},
+{"type": "handoff", "project": 1, "plan_id": 3, "stamp": 11, "key": "O5", "revision": 6, "objective": {"key": "O5", "title": "Draw the timeline", "status": "pending", "leaf": true},
  "brief": "Objective O5: Draw the timeline\n\nOne bar for each flow.",
  "folder": "/srv/lab", "agents": [{"key": "codex", "name": "Codex", "prompt": true, "why": ""}], "own_branch": true, "repository": true,
  "from": "main", "missing": [], "unsaved": 0, "submodules": 0, "taken": "", "room": 2, "under": "abel/",
  "running": [{"terminal": "t7", "title": "Codex 1", "why": ""}],
  "starts": [{"branch": "abel/o3-find-names", "says": "O3: abel/o3-find-names"}, {"branch": "", "says": "main"}],
  "notes": [], "checks": [{"says": "The plan is as you see it.", "ok": true}, {"says": "It waits for O3.", "ok": false}]}
-{"type": "handed", "project": 1, "key": "O5", "terminal": "t8", "sent": true, "why": ""}
+{"type": "handed", "project": 1, "plan_id": 3, "key": "O5", "terminal": "t8", "sent": true, "why": ""}
 ```
 
 The card has all that `agent_card` has; an agent's `why` also says when the objective is for another agent, when the
@@ -696,9 +710,10 @@ closed to it), `full`, `busy_folder`, and for a running agent `not_ready` and th
 `in-progress` and tied to the terminal, and the agent starts. If it does not start, the objective waits again and
 nothing of it is left. `sent` false: the text stands in the agent's line, not sent; the objective stays taken.
 
-In `desk` each project has `plan`: `{"stamp": 11, "done": 2, "of": 8}` (objectives without parts that are not cancelled),
-or null without objectives; and each terminal has `objective`, the one it is on (else empty). The plan itself is not
-in `desk`: the window asks for it with `plan_get` when the stamp it shows has changed.
+Each project in `desk` carries a selected `plan` like `{"id": 3, "stamp": 11, "done": 2, "of": 8}`.
+Counts include leaves except cancelled ones. Each terminal has `plan_id` (0 if unbound) and `objective`
+(empty when idle). The window requests `plan_get` when either the ID or stamp changes.
+A handoff can use an unbound agent or an agent of that plan. The binding survives finishing an objective.
 
 Both kinds of connection exist only beside the conversation's. One that comes first (after a restart of the core, say) is told
 `bad_message` and closed, so that the conversation finds its place free: open them after its `hello`, and again after each new one.

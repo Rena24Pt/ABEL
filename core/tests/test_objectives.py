@@ -147,7 +147,7 @@ def test_one_with_parts_follows_them(plans, project):
     plans.status(project, "O2", "pending")
     plans.status(project, "O2", "cancelled", "no")
     assert by_key(plans.get(project), "O1").status == "cancelled"
-    assert plans.stamps()[project][1:] == (0, 0)
+    assert plans.stamps()[project][2:] == (0, 0)
 
 
 def test_waits_for_what_it_needs_and_what_its_whole_needs(plans, project):
@@ -207,7 +207,7 @@ def test_stamps_count_the_leaves(plans, project, store):
     plans.status(project, "O4", "cancelled", "no")
     plans.status(project, "O2", "in-progress")
     after = plans.status(project, "O2", "done")
-    assert plans.stamps() == {project: (after.stamp, 1, 2)} and other not in plans.stamps()
+    assert plans.stamps() == {project: (after.id, after.stamp, 1, 2), other: (plans.get(other).id, 0, 0, 0)}
     assert plan.stamp < after.stamp
 
 

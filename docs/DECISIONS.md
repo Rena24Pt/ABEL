@@ -1020,3 +1020,11 @@ new requests. It grants no permission to forward a draft, lesson or chat turn al
 The core keeps the original client and checks eligibility even on a retry without streaming. This
 works independently of the planned inference queue. See the [security model](security-model.md#local-requests-during-a-model-switch)
 and the [synthetic regression](../core/tests/test_drafting.py).
+
+## 2026-12-19 · Named plans within a repository
+
+I kept repository settings and terminals on the project and gave each plan its own ID and objective
+counter. That lets two plans both start at O1. A separate selection flag lets both stay active while
+I switch views. A handoff keeps the plan and claim it started with, including while Git makes the
+worktree. Duplicating copies the work to do and leaves execution records behind. The
+[desk upgrade](app-mode-design.md#desk-database-upgrade-and-recovery) saves a verified copy first.

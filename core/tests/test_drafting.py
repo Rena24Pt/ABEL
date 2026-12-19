@@ -203,7 +203,7 @@ def test_a_discarded_proposal_leaves_no_plan_behind(desk, lab):
     ready(desk, lab)
     assert desk.view()["projects"][0]["plan"] is not None
     desk.plan_draft_stop(lab)
-    assert desk.view()["projects"][0]["plan"] is None
+    assert desk.view()["projects"][0]["plan"]["of"] == 0
 
 
 def test_switch_during_invalid_proposal_never_sends_retry_to_cloud(desk, lab, tmp_path):
@@ -270,3 +270,18 @@ def test_remote_profile_is_refused_even_if_switch_flag_is_stale(desk, lab):
     agent.brain = SimpleNamespace(location="remote")
     refused("not_ready", desk.plan_draft, lab, "synthetic goal", "")
     assert not desk.brain.asked
+
+
+def test_draft_stays_with_its_plan(desk, lab):
+    desk.brain.answers = [proposal(one("a"))]
+    desk.brain.let.clear()
+    a = desk.plans.get(lab)
+    desk.plan_draft(lab, "First", "Only here")
+    refused("not_ready", desk.manage_plan, a, "delete", "", 0, True)
+    desk.manage_plan(a, "create", "Second", 0, False)
+    desk.brain.let.set()
+    assert draft(desk, lab) is None
+    refused("not_ready", desk.plan_accept, lab, 0)
+    desk.manage_plan(desk.plans.get(lab), "select", "", a.id, False)
+    assert ready(desk, lab)["goal"] == "First"
+    assert desk.plan_accept(lab, 0)["wants"] == "Only here"

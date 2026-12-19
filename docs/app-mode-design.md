@@ -62,7 +62,7 @@ A name, a folder, and its terminals. The owner adds one by choosing a folder, or
 folder that is none yet. The core keeps projects, terminals and plans in `desk.db` beside the courses: names,
 folders, states, the agent's own conversation id; never screen text.
 
-A terminal: `id` (`t7`, never used again), `project`, `kind`, `agent`, `title`, `folder`, `branch`,
+A terminal: `id` (`t7`, never used again), `project`, `plan_id`, `kind`, `agent`, `title`, `folder`, `branch`,
 `objective`, `state`, `started`, `ended`. Its tmux session is `abel-t7`.
 
 ### Where they run
@@ -200,9 +200,47 @@ user's systemd (checked). What an agent may do is decided by its own permission 
 
 ## Part 1b: the plan (OPPLAN-lite)
 
-One plan a project, if the owner wants one. It is drawn like a course's plan, by the same map.
+A project owns many [named plans](features.md#named-plans). They share the folder, repository configuration,
+agent catalogue and limits. Each has a stable SQLite ID, a name unique in the project, a goal, instructions,
+a revision, a status stamp and creation and modification times. A partial unique index allows one selected
+plan per project. Selection survives restart independently of active, paused, completed or archived state.
 
-**A plan:** `project`, `goal`, `revision`, `objectives`. **An objective:**
+An objective is addressed by **project ID, plan ID and objective key**. Future external links, including
+those in the lab design, need all three. Plan IDs are never reused in the desk. A composite foreign key
+checks project ownership. SQLite triggers mirror the parent and JSON dependencies into local links whose
+foreign keys are checked at commit, allowing forward references. Status changes keep a per-plan history
+in `progress`. Drafts remain temporary and keyed by plan ID. Only one local draft runs at a time.
+
+Handoffs capture the plan before preparing a worktree. A late tie or release uses that same ID and claim
+even when the selection has changed. A new branch includes the plan ID before the objective key in its
+slug and uses the existing collision counter. Existing branch names and worktree paths stay unchanged.
+A terminal keeps its binding even if an objective is reopened or its plan is deleted. This prevents a
+resumed conversation from receiving another plan’s brief.
+
+### Desk database upgrade and recovery
+
+On first desk access the core reserves the SQLite writer with `BEGIN IMMEDIATE`. Before changing an existing
+unversioned database it uses SQLite backup on a second connection, checks integrity and publishes a private
+`desk.db.before-plans-*.bak` beside `desk.db`. An interrupted copy may leave a `.partial` file. Only a
+`.bak` is a recovery copy. Keep it private. A fresh database needs no backup.
+
+The upgrade adds missing legacy columns, gives each project a selected **Main**, and copies objective
+columns directly, including ordering, claims and revision markers. It preserves the next objective number.
+Creation and modification times begin at migration because the previous schema did not record them.
+Progress begins with the recorded states. Earlier transitions cannot be reconstructed. The core checks
+foreign keys, retires the old tables and sets `user_version=1` in the same transaction. An error rolls back
+that transaction. A newer unknown version is refused.
+
+For rollback after a successful upgrade, stop the avatar, voice and core first. Finish running agents
+before reverting desk records. In `${XDG_STATE_HOME:-$HOME/.local/state}/abel` keep the upgraded
+`desk.db` and any `-wal`, `-shm` or `-journal` sidecars together in a fresh private directory. Copy
+the verified pre-upgrade `.bak` to `desk.db` with mode 0600. Restore the matching previous builds before
+starting services. Never point an older core at the upgraded file. Rollback reverts all desk records to
+backup time. Files, Git branches and worktrees are independent and may need reconciliation.
+
+### Objective fields
+
+**An objective**
 
 | Field | Meaning |
 |---|---|
@@ -275,12 +313,11 @@ their own, because the conversation's is not read while a question is answered.
 | `compose_improve` | `terminal` or `objective`, `text`, `brain` | `compose_text` |
 | `compose_send` | `terminal`, `text` | `compose_sent` |
 | `terminal_read` | `terminal`, `what` (`screen`, `selection`), `text`, `question`, `brain` | `terminal_answer` |
-| `oplan_get` | `project` | `oplan` |
-| `oplan_draft` | `project`, `goal`, `brain` | `oplan` with a proposal |
-| `oplan_save` | `project`, `revision`, the changed objectives | `oplan` |
-| `oplan_status` | `project`, `objective`, `status`, `note` | `oplan` |
-| `handoff_card` | `project`, `objective`, `agent`, `terminal` or `place` | `handoff` |
-| `handoff_go` | `project`, `objective`, `revision`, `agent`, `terminal` or `place`, `brief` | `oplan`, `desk` |
+| `plan_get` | `project` | selected `oplan` and summaries |
+| `plan_manage`, plan edits, drafts and objective operations | project, plan ID, revision, stamp and action fields | `oplan` |
+| `handoff_card`, `handoff_start` | same scope, objective key and action fields | `handoff` or `handed` |
+
+See the [wire format](ipc-protocol.md) for all required fields.
 
 **Core to avatar**
 
