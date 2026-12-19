@@ -73,8 +73,14 @@ def _plain(text: object, limit: int, lines: bool = False) -> bool:
 
 
 def _wants(text: str) -> str:
-    if not isinstance(text, str) or len(text) > MAX_WANTS or not all(part.isprintable() for part in text.split("\n")):
-        raise DeskError("bad_text", f"What you want is plain text, at most {MAX_WANTS} characters.")
+    if not isinstance(text, str):
+        raise DeskError("bad_text", "Project instructions must be plain text.")
+    text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\t", " ")
+    if len(text) > MAX_WANTS:
+        raise DeskError("bad_text", f"Project instructions exceed the limit of {MAX_WANTS} characters.")
+    for char in text:
+        if char != "\n" and not char.isprintable():
+            raise DeskError("bad_text", f"Invalid character U+{ord(char):04X} in project instructions.")
     return text.strip()
 
 

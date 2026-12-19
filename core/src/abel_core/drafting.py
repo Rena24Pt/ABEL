@@ -17,10 +17,9 @@ from typing import Any
 
 from abel_core.course_plans import Watch
 from abel_core.desk_store import DeskError, Project
-from abel_core.objectives import KINDS, MAX_CHECKS, MAX_OBJECTIVES, MAX_WANTS, Objective, _goal, check
+from abel_core.objectives import KINDS, MAX_CHECKS, MAX_OBJECTIVES, Objective, _goal, _wants, check
 
 README_BYTES = 8192
-MAX_NOTES = MAX_WANTS  # they are kept as what the owner wants when the proposal is accepted
 MAX_NAMES = 100
 
 RULES = """You plan work in a software or home-lab project for its owner. Propose the plan with the objectives tool, and say nothing else.
@@ -113,8 +112,7 @@ class Drafts:
 
     def ask(self, project: Project, goal: str, notes: str) -> None:
         goal = _goal(goal)
-        if not isinstance(notes, str) or len(notes) > MAX_NOTES or not all(line.isprintable() for line in notes.split("\n")):
-            raise DeskError("bad_text", f"The notes are plain text, at most {MAX_NOTES} characters.")
+        notes = _wants(notes)
         agent = self._host()
         if agent is None or getattr(agent, "off_machine", False):
             raise DeskError("not_ready", "Only the brain on this machine drafts a plan: switch to it first.")
@@ -127,9 +125,9 @@ class Drafts:
             if was is not None:
                 was["stop"].set()
             stop = threading.Event()
-            self._drafts[project.id] = {"goal": goal, "working": True, "titles": [], "objectives": [], "problem": "", "stop": stop, "notes": notes.strip()}
+            self._drafts[project.id] = {"goal": goal, "working": True, "titles": [], "objectives": [], "problem": "", "stop": stop, "notes": notes}
         self._moved(project.id)
-        threading.Thread(target=self._work, args=(agent, stop, project, goal, notes.strip()), name="plan-draft", daemon=True).start()
+        threading.Thread(target=self._work, args=(agent, stop, project, goal, notes), name="plan-draft", daemon=True).start()
 
     def stop(self, project: int) -> None:
         with self._lock:

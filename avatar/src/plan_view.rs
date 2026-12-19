@@ -17,6 +17,53 @@ use crate::menu;
 use crate::plan::{self, agent_choices, mark, rows, says, steps, whom, Edit, Mark, Objective, Plan, Status, Step};
 use crate::sheet::label;
 
+const MAX_INSTRUCTIONS: usize = 4000; // objectives.py: MAX_WANTS
+
+fn instruction_status(text: &str) -> (String, bool) {
+    use gtk::glib::{Unichar, UnicodeType::*};
+
+    let count = text.chars().count();
+    let mut status = format!("{count} / {MAX_INSTRUCTIONS} characters");
+    // Match the core's str.isprintable(), with newlines allowed between paragraphs.
+    let invalid = text.chars().find(|&c| {
+        c != '\n' && c != ' ' && matches!(c.unicode_type(),
+            Control | Format | Unassigned | PrivateUse | Surrogate | LineSeparator | ParagraphSeparator | SpaceSeparator)
+    });
+    if let Some(c) = invalid {
+        status.push_str(&format!(" · Invalid character U+{:04X}", c as u32));
+    }
+    if count > MAX_INSTRUCTIONS {
+        status.push_str(&format!(" · {} over the limit", count - MAX_INSTRUCTIONS));
+    }
+    (status, invalid.is_none() && count <= MAX_INSTRUCTIONS)
+}
+
+fn instruction_editor() -> (gtk::Box, gtk::TextView) {
+    let (place, view) = writing("Project instructions", 90);
+    place.set_vexpand(false);
+    let buffer = view.buffer();
+    buffer.connect_insert_text(|buffer, at, text| {
+        if text.contains(['\r', '\t']) {
+            buffer.stop_signal_emission_by_name("insert-text");
+            buffer.insert(at, &text.replace("\r\n", "\n").replace('\r', "\n").replace('\t', " "));
+        }
+    });
+    let counter = label(&instruction_status("").0, "abel-plan-small");
+    view.update_relation(&[gtk::accessible::Relation::DescribedBy(&[counter.upcast_ref()])]);
+    place.append(&counter);
+    buffer.connect_changed(move |buffer| {
+        let (status, valid) = instruction_status(&text_of(buffer));
+        counter.set_text(&status);
+        counter.set_css_classes(&[if valid { "abel-plan-small" } else { "abel-plan-problem" }]);
+    });
+    (place, view)
+}
+
+fn instruction_preview(text: &str) -> String {
+    // Pango limits lines per paragraph. Only the preview may lose paragraph breaks.
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// Under this width the chosen objective takes the list's place, with a way back.
 pub const NARROW: i32 = 760;
 /// The chosen objective's place beside the lines.
@@ -231,6 +278,7 @@ pub struct PlanView {
     waiting: RefCell<Waiting>,
     goal: gtk::Entry,
     notes: (gtk::Box, gtk::TextView),
+    expanded_project: Cell<Option<i64>>,
     /// The goal and what the owner wants, being edited over the plan: the editor and its problem line.
     editor: RefCell<Option<(gtk::Box, gtk::Label)>>,
     /// The plan as lines, shown in the list's place where there is room for it.
@@ -260,8 +308,7 @@ impl PlanView {
         root.append(&body);
         let goal = gtk::Entry::new();
         goal.set_placeholder_text(Some("The goal, in a sentence"));
-        let notes = writing("What you want for the whole project", 90);
-        notes.0.set_vexpand(false);
+        let notes = instruction_editor();
         Rc::new_cyclic(|me: &Weak<PlanView>| PlanView {
             lines: {
                 let weak = me.clone();
@@ -279,7 +326,7 @@ impl PlanView {
             lines_on: Cell::new(true), top: RefCell::default(), panel: RefCell::default(),
             root, chooser, body, project: Cell::default(), projects: RefCell::default(), desk: RefCell::default(), plan: RefCell::default(), asked: Cell::new((0, -1)),
             chosen: RefCell::default(), form: RefCell::default(), open: Cell::new(false), narrow: Cell::new(false), width: Cell::new(1000), seen: RefCell::default(), problem: RefCell::default(),
-            waiting: RefCell::new(Waiting::Nothing), goal, notes, editor: RefCell::default(), act: Box::new(act), me: me.clone(),
+            waiting: RefCell::new(Waiting::Nothing), goal, notes, expanded_project: Cell::default(), editor: RefCell::default(), act: Box::new(act), me: me.clone(),
         }) // fmt: skip
     }
 
@@ -333,6 +380,15 @@ impl PlanView {
         }
     }
 
+    fn instructions(&self) -> Option<String> {
+        let text = text_of(&self.notes.1.buffer());
+        if !instruction_status(&text).1 {
+            self.notes.1.grab_focus();
+            return None;
+        }
+        Some(text.trim().to_string())
+    }
+
     /// Edit the goal and what the owner wants, in place of the plan.
     pub fn edit_goal(&self) {
         let Some(project) = self.project.get() else { return };
@@ -354,7 +410,8 @@ impl PlanView {
         save.add_css_class("yes");
         self.press(&save, move |view, _| {
             let revision = view.plan.borrow().as_ref().map_or(0, |plan| plan.revision); // the latest: an agent's step meanwhile is no conflict
-            let (goal, wants) = (view.goal.text().trim().to_string(), text_of(&view.notes.1.buffer()).trim().to_string());
+            let Some(wants) = view.instructions() else { return };
+            let goal = view.goal.text().trim().to_string();
             view.send(Ask::PlanGoal { project, revision, goal: goal.clone(), wants: wants.clone() }, Waiting::Goal(goal, wants));
         });
         self.press(&cancel, |view, _| {
@@ -652,7 +709,8 @@ impl PlanView {
         let (draft, mine) = (flat("Draft it with ABEL", "The local brain proposes; nothing is kept until you accept it"), flat("Write it myself", ""));
         draft.add_css_class("yes");
         self.press(&draft, move |view, _| {
-            let (goal, notes) = (view.goal.text().trim().to_string(), text_of(&view.notes.1.buffer()));
+            let Some(notes) = view.instructions() else { return };
+            let goal = view.goal.text().trim().to_string();
             if goal.is_empty() {
                 view.problem.replace("Say the goal first: what is there when it is done?".into());
                 return view.draw();
@@ -660,7 +718,8 @@ impl PlanView {
             view.send(Ask::PlanDraft { project, goal, notes }, Waiting::Other);
         });
         self.press(&mine, move |view, _| {
-            let (goal, wants) = (view.goal.text().trim().to_string(), text_of(&view.notes.1.buffer()).trim().to_string());
+            let Some(wants) = view.instructions() else { return };
+            let goal = view.goal.text().trim().to_string();
             let revision = view.plan.borrow().as_ref().map_or(0, |plan| plan.revision);
             if !goal.is_empty() || !wants.is_empty() {
                 view.send(Ask::PlanGoal { project, revision, goal, wants }, Waiting::Other);
@@ -732,6 +791,7 @@ impl PlanView {
 
     fn draw_plan(&self, project: i64, plan: &Plan) {
         let top = gtk::Box::new(gtk::Orientation::Vertical, 10);
+        top.set_vexpand(false);
         self.fill_top(&top, project, plan);
         self.body.append(&top);
         let narrow = self.narrow.get();
@@ -822,10 +882,31 @@ impl PlanView {
         head.append(&more);
         top.append(&head);
         if !plan.wants.is_empty() {
-            let wants = label(&plan.wants, "abel-plan-small");
-            wants.set_lines(3);
-            wants.set_ellipsize(gtk::pango::EllipsizeMode::End); // the whole of it is in the editor, and in every brief
-            top.append(&wants);
+            let section = gtk::Expander::new(Some("Project instructions"));
+            section.set_vexpand(false);
+            section.set_expanded(self.expanded_project.get() == Some(project));
+            let weak = self.me.clone();
+            section.connect_expanded_notify(move |section| {
+                if let Some(view) = weak.upgrade() {
+                    view.expanded_project.set(section.is_expanded().then_some(project));
+                }
+            });
+            let full = label(&plan.wants, "abel-plan-small");
+            full.set_selectable(true);
+            let scroll = gtk::ScrolledWindow::new();
+            scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+            scroll.set_propagate_natural_height(true);
+            scroll.set_max_content_height(144);
+            scroll.set_vexpand(false);
+            scroll.set_child(Some(&full));
+            section.set_child(Some(&scroll));
+            top.append(&section);
+
+            let preview = label(&instruction_preview(&plan.wants), "abel-plan-small");
+            preview.set_lines(3);
+            preview.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            section.bind_property("expanded", &preview, "visible").invert_boolean().sync_create().build();
+            top.append(&preview);
         }
         let problem = self.problem.borrow().clone();
         if !problem.is_empty() {
@@ -1168,6 +1249,20 @@ fn icon_of(step: Step) -> &'static str {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn project_instructions() {
+        for text in ["", "Short", "Multiple\n\nparagraphs"] {
+            assert!(instruction_status(text).1);
+        }
+        assert_eq!(instruction_preview("Multiple\n\nparagraphs"), "Multiple paragraphs");
+        let text = "é".repeat(MAX_INSTRUCTIONS);
+        assert_eq!(instruction_status(&text), ("4000 / 4000 characters".into(), true));
+        let (message, valid) = instruction_status(&(text + "x"));
+        assert!(!valid && message.contains("1 over the limit"));
+        let (message, valid) = instruction_status("bad\u{200b}");
+        assert!(!valid && message.contains("U+200B"));
+    }
+
+    #[test]
     fn a_proposal_is_read_whole_before_it_is_taken() {
         let o = Objective { goal: "Each flow gets a bar.".into(), done_when: vec!["a capture shows it".into(), "the tests pass".into()], kind: "build".into(), ..Default::default() };
         assert_eq!(read_out(&o, &[]), "Each flow gets a bar.\nDone when: a capture shows it; the tests pass.\nbuild work, for any agent");
@@ -1352,6 +1447,56 @@ pub(crate) mod by_hand {
         objectives[10].note = "no cable to the lab switch".into();
         objectives[11].note = "the owner has one already".into();
         Plan { agents: agents(), project: 1, goal: "See who talked to whom in a capture".into(), revision: 7, stamp, objectives, draft: None, wants: String::new() }
+    }
+
+    #[test]
+    #[ignore]
+    fn instructions_layout() {
+        assert_eq!(std::env::var("GDK_BACKEND").as_deref(), Ok("broadway"));
+        gtk::init().unwrap();
+        let view = PlanView::new(|_| {});
+        view.root.set_visible(true);
+        view.fit(1000);
+        view.show(&desk(11), Some("t1"));
+        let window = gtk::Window::builder().default_width(1000).default_height(640).child(&view.root).build();
+        window.present();
+        let root = view.root.upcast_ref::<gtk::Widget>();
+        view.take(plan(11));
+        assert!(of::<gtk::Expander>(root).is_empty());
+        let wants = "A B\n".repeat(999) + "café";
+        let long = Plan { wants: wants.clone(), ..plan(11) };
+        assert!(plan::brief(&long, "O1").contains(&wants));
+        view.take(long);
+        for map in [true, false] {
+            view.set_lines_on(map);
+            view.draw();
+            // Allocate synchronously even when Broadway has no frame clock client.
+            root.allocate(1000, 640, -1, None);
+            let section = of::<gtk::Expander>(root).pop().unwrap();
+            let preview = section.next_sibling().and_downcast::<gtk::Label>().unwrap();
+            assert!(preview.is_visible() && preview.height() > 0 && preview.layout().line_count() <= 3);
+            assert!(section.grab_focus());
+            assert!(section.activate());
+            root.allocate(1000, 640, -1, None);
+            assert!(section.is_expanded() && !preview.is_visible());
+            let scroll = section.child().and_downcast::<gtk::ScrolledWindow>().unwrap();
+            assert!((1..=144).contains(&scroll.height()), "scroll height {}", scroll.height());
+            assert!(scroll.vadjustment().upper() > scroll.vadjustment().page_size());
+            assert!(texts(scroll.upcast_ref()).contains(&wants));
+            assert!(view.body.last_child().unwrap().height() >= 300);
+            assert!(window.height() <= 640);
+            section.set_expanded(false);
+        }
+        view.edit_goal();
+        let buffer = view.notes.1.buffer();
+        assert_eq!(text_of(&buffer), wants);
+        buffer.set_text("A\tB\r\nC");
+        assert_eq!(text_of(&buffer), "A B\nC");
+        assert!(texts(root).contains(&"5 / 4000 characters".to_string()));
+        buffer.set_text(&"x".repeat(4001));
+        button(root, "Save").unwrap().emit_clicked();
+        assert!(matches!(*view.waiting.borrow(), Waiting::Nothing));
+        window.close();
     }
 
     #[test]

@@ -3,6 +3,7 @@ import sqlite3
 
 import pytest
 
+from abel_core.handoff import brief
 from abel_core.desk_store import DeskError, DeskStore
 from abel_core.objectives import MAX_OBJECTIVES, MAX_WANTS, Objective, Objectives, check, is_leaf, waits_for
 
@@ -248,6 +249,21 @@ def test_what_the_owner_wants_is_kept_with_the_goal(plans, project):
     assert plans.accept(project, plans.get(project).revision, "g", [one("O1")], "Tabs, not spaces.").wants == "Tabs, not spaces."
     refused("bad_text", plans.goal, project, 0, "g", "a\x07bell")
     refused("bad_text", plans.goal, project, 0, "g", "x" * (MAX_WANTS + 1))
+
+
+def test_instructions_reach_the_brief_in_full(plans, project):
+    pasted = "A\tB\r\n" * 999 + "café"
+    expected = "A B\n" * 999 + "café"
+    assert len(expected) == MAX_WANTS
+    plans.accept(project, 0, "g", [one("O1")], pasted)
+    stored = plans.get(project)
+    assert stored.wants == expected
+    assert expected in brief(stored, "O1")
+    with pytest.raises(DeskError, match="limit of 4000"):
+        plans.goal(project, stored.revision, "g", expected + "x")
+    with pytest.raises(DeskError, match=r"Invalid character U\+0007"):
+        plans.goal(project, stored.revision, "g", "a\x07bell")
+    assert plans.get(project) == stored
 
 
 def test_an_older_file_gets_a_place_for_what_the_owner_wants(tmp_path):
