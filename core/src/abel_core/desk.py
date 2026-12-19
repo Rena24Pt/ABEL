@@ -463,7 +463,7 @@ class Desk:
                 self._alone_in(folder)
                 return self._begin(project, kind, named, folder, program, path, since=self.trees.commit(folder), tie=tie)
         repo = self.trees.ground(folder).repo or ""  # not under the lock: a large repository takes a while to write
-        tree, branch, since = self.trees.make(folder, owner.name, title or named, start)
+        tree, branch, since = self.trees.make(folder, owner.name, title or kind.name, start)  # its own count: a closed one's branch stays
         try:
             with self._lock:
                 return self._begin(project, kind, named, tree, program, path, branch, since, repo, tie=tie)

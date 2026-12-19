@@ -122,7 +122,7 @@ def test_it_runs_with_no_shell_and_without_the_sockets(desk, lab, log, home):
 def test_a_branch_of_its_own(desk, lab, log, home):
     row = desk.agent_start(lab, "codex", "worktree")
     assert started(log)["cwd"] == row.folder != str(home / "lab")
-    assert rows(desk)[row.name]["on"] == rows(desk)[row.name]["branch"] == "abel/lab-codex-1" and row.since == git(home / "lab", "rev-parse", "HEAD")
+    assert rows(desk)[row.name]["on"] == rows(desk)[row.name]["branch"] == "abel/codex" and row.since == git(home / "lab", "rev-parse", "HEAD")
 
 
 @pytest.mark.parametrize("prompt", ["two words; `x` #(touch y) $HOME\nand a line;", "é" * 6000])
@@ -232,7 +232,7 @@ def test_its_folder_is_removed_by_hand_and_never_with_work_in_it(desk, lab, log,
     (home / "lab" / ".git" / "info" / "exclude").write_text(".git-local\n")
     assert ".git-local" in refused("not_sure", desk.worktree_remove, row.name)  # git ignores it, and it would go too
     desk.worktree_remove(row.name, sure=True)
-    assert row.name not in rows(desk) and not Path(row.folder).exists() and "lab-claude-code-1" in git(home / "lab", "branch", "--list", "abel/*")
+    assert row.name not in rows(desk) and not Path(row.folder).exists() and "abel/claude-code" in git(home / "lab", "branch", "--list", "abel/*")
     refused("bad_message", desk.worktree_remove, desk.terminal_new(lab).name)
 
 
@@ -280,7 +280,7 @@ def changes(desk, name):
 
 def test_desk_files_are_what_it_changed_since_it_began(desk, lab, log):
     row = desk.agent_start(lab, "claude", "worktree")
-    assert changes(desk, row.name) == ("abel/lab-claude-code-1", {}, 0)
+    assert changes(desk, row.name) == ("abel/claude-code", {}, 0)
     Path(row.folder, "a").write_text("one\ntwo\n")
     commit(row.folder)
     Path(row.folder, "b").write_text("x\n")
@@ -333,7 +333,7 @@ def test_the_log_has_no_prompt_folder_or_branch(desk, lab, audit, log):  # noqa:
     name = desk.agent_start(lab, "claude", "worktree", "a secret plan").name
     started(log)
     assert [one["kind"] for one in events(audit) if one["event"] == "terminal_start" and one["terminal"] == name] == ["agent"]
-    assert not any(word in audit.path.read_text() for word in ("secret", "abel/lab", "worktrees"))
+    assert not any(word in audit.path.read_text() for word in ("secret", "abel/", "worktrees"))
 
 
 # --- what it is doing ----------------------------------------------------------------------------------

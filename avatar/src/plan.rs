@@ -382,7 +382,7 @@ mod tests {
         assert_eq!(plan.wants, "Only Python.");
         assert_eq!((plan.revision, plan.stamp, o.key.as_str(), o.status, o.terminal.as_str(), o.leaf, o.there, plan.draft.clone()), (6, 11, "O3", Status::InProgress, "t7", true, true, None));
         let Some(Message::Handoff(card)) = parse(&example("{\"type\": \"handoff\"")) else { panic!("handoff") };
-        assert_eq!((card.key.as_str(), card.starts[0].branch.as_str(), card.starts[1].branch.as_str(), card.running[0].terminal.as_str(), card.room), ("O5", "abel/lab-o3-find-names", "", "t7", 2));
+        assert_eq!((card.key.as_str(), card.starts[0].branch.as_str(), card.starts[1].branch.as_str(), card.running[0].terminal.as_str(), card.room), ("O5", "abel/o3-find-names", "", "t7", 2));
         assert!(!card.checks[1].ok && card.brief.starts_with("Objective O5"));
         let handed = parse(r#"{"type": "handed", "project": 1, "key": "O5", "terminal": "t8", "sent": true, "why": ""}"#);
         assert_eq!(handed, Some(Message::Handed { project: 1, key: "O5".into(), terminal: "t8".into(), sent: true, why: String::new() }));

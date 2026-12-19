@@ -605,7 +605,7 @@ is. It works where `here` is true; else `bad_folder`. Only the compositor's list
 ```json
 {"type": "agent_card", "project": 1, "folder": "/srv/lab", "own_branch": true, "repository": true, "from": "main", "missing": ["AGENTS.md"],
  "unsaved": 2, "submodules": 0, "taken": "", "room": 3, "agents": [{"key": "codex", "name": "Codex", "prompt": true, "why": ""}]}
-{"type": "desk_files", "terminal": "t7", "branch": "abel/lab-codex-1", "count": 412,
+{"type": "desk_files", "terminal": "t7", "branch": "abel/codex", "count": 412,
  "files": [{"path": "a.py", "added": 3, "removed": 1, "new": false}, {"path": "b.py", "added": null, "removed": null, "new": true}]}
 {"type": "desk_diff", "terminal": "t7", "path": "a.py", "more": false, "lines": ["@@ -1,2 +1,2 @@", " import os", "-x = 1", "+x = 2"]}
 {"type": "compose_text", "n": 4, "text": "...", "problem": ""}
@@ -676,7 +676,7 @@ At most 40 objectives, on two levels. Codes: `bad_plan` (its message names the o
  "folder": "/srv/lab", "agents": [{"key": "codex", "name": "Codex", "prompt": true, "why": ""}], "own_branch": true, "repository": true,
  "from": "main", "missing": [], "unsaved": 0, "submodules": 0, "taken": "", "room": 2,
  "running": [{"terminal": "t7", "title": "Codex 1", "why": ""}],
- "starts": [{"branch": "abel/lab-o3-find-names", "says": "O3: abel/lab-o3-find-names"}, {"branch": "", "says": "main"}],
+ "starts": [{"branch": "abel/o3-find-names", "says": "O3: abel/o3-find-names"}, {"branch": "", "says": "main"}],
  "notes": [], "checks": [{"says": "The plan is as you see it.", "ok": true}, {"says": "It waits for O3.", "ok": false}]}
 {"type": "handed", "project": 1, "key": "O5", "terminal": "t8", "sent": true, "why": ""}
 ```

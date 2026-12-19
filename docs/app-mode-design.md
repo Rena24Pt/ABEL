@@ -89,7 +89,7 @@ the user's session, so no key the core holds reaches a terminal. Measured: 5.5 M
 | **ABEL restarts** | The core lists the `abel-` sessions and matches them to its table: still there → shown again; gone → `ended`; one it does not know → listed as "found", never sent anything. |
 | **Logout or reboot** | tmux ends with the login. The rows stay as `ended`, with "Open again": a shell in the same folder, an agent with its own resume option and the conversation id its hook reported. |
 
-**Worktrees** live under ABEL's state folder, one branch each (`abel/<project>-<slug>`). ABEL never removes one by
+**Worktrees** live under ABEL's state folder, one branch each (`abel/codex`, or `abel/o3-find-names` for an objective). ABEL never removes one by
 itself. "Remove" is a card and runs `git worktree remove` **without** `--force`: git itself refuses when
 there is uncommitted work. The branch stays. A worktree lacks the files git ignores (an `.env`), except `AGENTS.md` and `CLAUDE.md`, which are copied: the
 start card names the ignored instruction files that will be missing. **It is not a sandbox**: the agent has the

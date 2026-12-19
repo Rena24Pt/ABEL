@@ -47,15 +47,15 @@ def told(found):
 
 
 def test_a_branch_of_its_own(trees, repo):
-    folder, branch, since = trees.make(str(repo), "Packet Lab", "Codex 1")
-    assert branch == "abel/packet-lab-codex-1" and since == git(repo, "rev-parse", "HEAD")
+    folder, branch, since = trees.make(str(repo), "Packet Lab", "Codex")
+    assert branch == "abel/codex" and Path(folder).name == "packet-lab-codex" and since == git(repo, "rev-parse", "HEAD")
     assert (Path(folder) / "a").read_text() == "one\n" and git(folder, "branch", "--show-current") == branch
     assert Path(folder).parent.stat().st_mode & 0o777 == 0o700
-    again = trees.make(str(repo), "Packet Lab", "Codex 1")
-    assert again[1] == "abel/packet-lab-codex-1-2" and again[0] != folder
+    again = trees.make(str(repo), "Packet Lab", "Codex")
+    assert again[1] == "abel/codex-2" and again[0] != folder
 
 
-@pytest.mark.parametrize(("project", "title", "branch"), [("--x; rm", "../..", "abel/x-rm"), ("日本", "語", "abel/agent"), ("a" * 80, "b" * 80, None)])
+@pytest.mark.parametrize(("project", "title", "branch"), [("--x; rm", "../..", "abel/agent"), ("日本", "語", "abel/agent"), ("a" * 80, "b" * 80, None)])
 def test_a_name_is_made_of_plain_letters(trees, repo, project, title, branch):
     made = trees.make(str(repo), project, title)[1]
     assert made == branch if branch else len(made) <= 45
@@ -90,7 +90,7 @@ def test_no_repository_no_commit_and_no_branch(trees, repo, tmp_path):
     refused("no_commit", trees.make, str(tmp_path / "empty"), "p", "a")
     refused("no_commit", trees.make, str(tmp_path / "plain"), "p", "a")
     git(repo, "checkout", "-q", "--detach")
-    assert trees.ground(str(repo)).branch == "" and trees.make(str(repo), "p", "a")[1] == "abel/p-a"
+    assert trees.ground(str(repo)).branch == "" and trees.make(str(repo), "p", "a")[1] == "abel/a"
 
 
 def test_a_project_inside_a_repository_starts_in_the_same_place(trees, repo):
@@ -183,8 +183,8 @@ def test_what_git_ignores_is_named(trees, repo):
 
 def test_a_branch_called_abel_is_in_nobodys_way(trees, repo):
     git(repo, "branch", "abel")
-    assert trees.make(str(repo), "p", "a")[1] == "abel-p-a"
-    assert trees.make(str(repo), "p", "a")[1] == "abel-p-a-2"
+    assert trees.make(str(repo), "p", "a")[1] == "abel-a"
+    assert trees.make(str(repo), "p", "a")[1] == "abel-a-2"
 
 
 def test_a_branch_that_could_not_be_used_goes_again(trees, repo):

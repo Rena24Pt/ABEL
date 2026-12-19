@@ -188,14 +188,15 @@ class Worktrees:
         self.base.mkdir(parents=True, exist_ok=True, mode=0o700)
         # git cannot have both a branch "abel" and one "abel/x"
         under = "abel/" if _git(ground.repo, "show-ref", "--verify", "--quiet", "refs/heads/abel")[0] else "abel-"
-        stem = "-".join(filter(None, (_slug(project, 20), _slug(title, 18)))) or "agent"
+        stem, of = _slug(title, 30) or "agent", _slug(project, 20)
         for n in range(1, 100):
             name = stem if n == 1 else f"{stem}-{n}"
-            if not (self.base / name).exists() and _git(ground.repo, "show-ref", "--verify", "--quiet", f"refs/heads/{under}{name}")[0]:
+            place = self.base / "-".join(filter(None, (of, name)))  # the folders of every project stand together: these name theirs
+            if not place.exists() and _git(ground.repo, "show-ref", "--verify", "--quiet", f"refs/heads/{under}{name}")[0]:
                 break
         else:
             raise DeskError("git", "There are too many branches of that name already.")
-        place, branch = self.base / name, under + name
+        branch = under + name
         try:
             code, _ = _git(ground.repo, "worktree", "add", "-q", "-b", branch, str(place), ground.commit, wait=SLOW_S)
         except DeskError:  # stopped half way: git leaves the folder locked and the branch checked out there
