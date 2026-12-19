@@ -117,12 +117,15 @@ class DeskStore:
     def _upgrade(self, db: sqlite3.Connection) -> None:
         # The writer reservation excludes changes while a second connection backs up the committed file.
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table'").fetchone():
-            fd, path = tempfile.mkstemp(prefix=self.path.name + ".before-plans-", suffix=".bak", dir=self.path.parent)
+            fd, path = tempfile.mkstemp(prefix=self.path.name + ".before-plans-", suffix=".partial", dir=self.path.parent)
             os.close(fd)
             with closing(sqlite3.connect(self.path)) as source, closing(sqlite3.connect(path)) as backup:
                 source.backup(backup)
                 if backup.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
                     raise sqlite3.DatabaseError("Invalid desk backup")
+            # Publish only complete snapshots, without replacing an earlier backup.
+            os.link(path, Path(path).with_suffix(".bak"))
+            os.unlink(path)
         # Bring pre-hand-off desks to the last unversioned schema first.
         for table in _TABLES:
             db.execute(table)

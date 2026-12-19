@@ -73,7 +73,49 @@ pub struct Draft {
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(default)]
+pub struct Summary {
+    pub id: i64,
+    pub name: String,
+    pub state: String,
+    pub done: i64,
+    pub of: i64,
+    pub running: i64,
+}
+
+impl Summary {
+    pub fn caption(&self) -> String {
+        format!("{} · {}", self.name, self.details())
+    }
+
+    pub fn details(&self) -> String {
+        let percent = (100 * self.done).checked_div(self.of).unwrap_or(0);
+        format!("{} · {}/{} ({}%) · {} running", self.state, self.done, self.of, percent, self.running)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Scope {
+    pub project: i64,
+    pub plan_id: i64,
+    pub revision: i64,
+    pub stamp: i64,
+}
+
+impl Plan {
+    pub fn scope(&self) -> Scope {
+        Scope { project: self.project, plan_id: self.plan_id, revision: self.revision, stamp: self.stamp }
+    }
+
+    pub fn current(&self) -> Option<&Summary> {
+        self.plans.iter().find(|p| p.id == self.plan_id)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
 pub struct Plan {
+    pub plans: Vec<Summary>,
+    pub plan_id: i64,
     pub project: i64,
     pub goal: String,
     /// What the owner wants for the whole project: ABEL drafts with it, and every brief carries it.
@@ -151,6 +193,8 @@ pub struct Checked {
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(default)]
 pub struct Handoff {
+    pub plan_id: i64,
+    pub stamp: i64,
     pub project: i64,
     pub key: String,
     pub revision: i64,
@@ -409,6 +453,25 @@ mod tests {
     }
 
     #[test]
+    fn same_key_and_revision_in_different_plans() {
+        let plans = vec![
+            Summary { id: 8, name: "One".into(), state: "active".into(), done: 1, of: 4, running: 2 },
+            Summary { id: 9, name: "Two".into(), state: "paused".into(), ..Default::default() },
+        ];
+        let a = Plan { plans, project: 4, plan_id: 8, revision: 1, stamp: 3, wants: "First".into(),
+            objectives: vec![Objective { key: "O1".into(), ..Default::default() }], ..Default::default() };
+        let b = Plan { plan_id: 9, wants: "Second".into(), ..a.clone() };
+        assert_eq!(a.current().unwrap().caption(), "One · active · 1/4 (25%) · 2 running");
+        assert_eq!(b.current().unwrap().caption(), "Two · paused · 0/0 (0%) · 0 running");
+        assert!(brief(&a, "O1").contains("First") && !brief(&b, "O1").contains("First"));
+        assert_ne!(a.scope(), b.scope());
+        let select = crate::desk::Ask::PlanManage { scope: a.scope(), action: "select", target: 9, name: String::new(), confirm: false };
+        let wire: serde_json::Value = serde_json::from_str(&crate::desk::line(&select)).unwrap();
+        assert_eq!(wire, serde_json::json!({"type":"plan_manage","project":4,"plan_id":8,"revision":1,"stamp":3,
+                                            "action":"select","target":9,"name":"","confirm":false}));
+    }
+
+    #[test]
     fn an_agent_is_chosen_by_name_and_saved_by_key() {
         let one = |key: &str, name: &str, prompt| Offered { key: key.into(), name: name.into(), prompt, ..Default::default() };
         let agents = [one("claude", "Claude Code", true), one("codex", "Codex", true), one("agy", "Antigravity", false)];
@@ -432,8 +495,8 @@ mod tests {
         let Some(Message::Handoff(card)) = parse(&example("{\"type\": \"handoff\"")) else { panic!("handoff") };
         assert_eq!((card.key.as_str(), card.starts[0].branch.as_str(), card.starts[1].branch.as_str(), card.running[0].terminal.as_str(), card.room), ("O5", "abel/o3-find-names", "", "t7", 2));
         assert!(!card.checks[1].ok && card.brief.starts_with("Objective O5"));
-        let handed = parse(r#"{"type": "handed", "project": 1, "key": "O5", "terminal": "t8", "sent": true, "why": ""}"#);
-        assert_eq!(handed, Some(Message::Handed { project: 1, key: "O5".into(), terminal: "t8".into(), sent: true, why: String::new() }));
+        let handed = parse(r#"{"type": "handed", "project": 1, "plan_id": 3, "key": "O5", "terminal": "t8", "sent": true, "why": ""}"#);
+        assert_eq!(handed, Some(Message::Handed { project: 1, plan_id: 3, key: "O5".into(), terminal: "t8".into(), sent: true, why: String::new() }));
         let draft = parse(r#"{"type":"oplan","project":1,"objectives":[],"draft":{"goal":"g","working":true,"titles":["a"],"objectives":[],"problem":""}}"#);
         assert!(matches!(draft, Some(Message::Oplan(Plan { draft: Some(Draft { working: true, .. }), .. }))));
     }

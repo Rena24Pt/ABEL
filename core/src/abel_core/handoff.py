@@ -96,10 +96,11 @@ def _starts(desk: Desk, plan: Plan, o: Objective, folder: str) -> tuple[list[dic
     return ([*starts, here] if len(behind) == 1 else [here, *starts]), notes
 
 
-def _running(desk: Desk, project: int, o: Objective, on: dict[str, str]) -> list[dict[str, str]]:
+def _running(desk: Desk, plan: Plan, o: Objective, on: dict[str, str]) -> list[dict[str, str]]:
     found = []
-    for row in desk.store.terminals(project):
-        if row.kind != "agent" or row.ended is not None:
+    bindings = desk.plans.bindings()
+    for row in desk.store.terminals(plan.project):
+        if row.kind != "agent" or row.ended is not None or bindings.get(row.name, plan.id) != plan.id:
             continue
         kind = desk._kinds().get(row.agent)
         why = "It is no longer known." if kind is None else _kind_why(kind, o)
@@ -127,12 +128,12 @@ def card(desk: Desk, project: int, key: str) -> dict[str, Any]:
         {"says": "What it needs is done." if not waits else "It waits for " + ", ".join(w.key for w in waits) + ".", "ok": not waits},
     ]
     view = desk.plan_view(project, plan)
-    return {**offered, "type": "handoff", "key": key, "objective": next(one for one in view["objectives"] if one["key"] == key), "revision": plan.revision,
-            "brief": brief(plan, key), "running": _running(desk, project, o, desk.plans.working()), "starts": starts, "notes": notes, "checks": checks}  # fmt: skip
+    return {**offered, "type": "handoff", "plan_id": plan.id, "stamp": view["stamp"], "key": key, "objective": next(one for one in view["objectives"] if one["key"] == key), "revision": plan.revision,
+            "brief": brief(plan, key), "running": _running(desk, plan, o, desk.plans.working()), "starts": starts, "notes": notes, "checks": checks}  # fmt: skip
 
 
 def hand(desk: Desk, project: int, key: str, revision: int, text: str, agent: str = "", place: str = "worktree", start: str = "", terminal: str = "",
-         sure: bool = False) -> dict[str, Any]:  # fmt: skip
+         sure: bool = False, plan_id: int | None = None, stamp: int | None = None) -> dict[str, Any]:  # fmt: skip
     """The owner's yes."""
     text = checked(text)
     if not terminal and len(text.encode()) > MAX_FIRST:
@@ -141,7 +142,7 @@ def hand(desk: Desk, project: int, key: str, revision: int, text: str, agent: st
         raise DeskError("bad_message", "A new agent works in a branch of its own or in the project's folder.")
     with desk._lock:
         plan = desk.plans.get(project)
-        if revision != plan.revision:
+        if (plan_id is not None and plan.id != plan_id) or (stamp is not None and plan.stamp + desk.drafts.moves(plan.id) != stamp) or revision != plan.revision:
             raise DeskError("old_plan", "The plan changed meanwhile. Look at it again.")
         o = _find(plan, key)
         if not is_leaf(plan, key):
@@ -177,13 +178,14 @@ def hand(desk: Desk, project: int, key: str, revision: int, text: str, agent: st
                     raise DeskError("bad_message", "Only a branch of its own begins from another branch.")
             elif start not in [s["branch"] for s in _starts(desk, plan, o, folder)[0]]:
                 raise DeskError("bad_message", "A new branch begins only where the card offered.")
-        claimed = desk.plans.claim(project, revision, key, terminal or STARTING, row.branch if terminal else "")
+        plans = desk.plans.at(plan.id)
+        claimed = desk.plans.at(plan.id, plan.stamp).claim(project, revision, key, terminal or STARTING, row.branch if terminal else "")
     claim_id = claimed.stamp
     sent, why, tied = True, "", []
     try:
         if terminal:
             with desk._lock:
-                current = _find(desk.plans.get(project), key)
+                current = _find(plans.get(project), key)
                 if current.claim_id != claim_id or current.status != "in-progress":
                     raise DeskError("not_ready", "The assignment changed before it could be sent.")
                 answer = desk.compose_send(terminal, text, sure)
@@ -191,21 +193,21 @@ def hand(desk: Desk, project: int, key: str, revision: int, text: str, agent: st
         else:
 
             def tie(row: Terminal) -> None:
-                desk.plans.tie(project, key, row.name, row.branch, claim_id=claim_id)
+                plans.tie(project, key, row.name, row.branch, claim_id=claim_id)
                 tied.append(row.name)
 
-            terminal = desk.agent_start(project, kind.key, place, text, title=f"{key} {o.title}", start=start, tie=tie).name
+            terminal = desk.agent_start(project, kind.key, place, text, title=f"p{plan.id} {key} {o.title}", start=start, tie=tie).name
     except Late:
         try:
-            desk.audit.log("handoff", project=project, objective=key, terminal=terminal or (tied[0] if tied else ""), characters=len(text))
+            desk.audit.log("handoff", project=project, plan=plan.id, objective=key, terminal=terminal or (tied[0] if tied else ""), characters=len(text))
         except AuditError:
             pass  # preserve the uncertain dispatch error
         desk.changed()
         raise  # its row stays, and so does the tie: the next look says whether it runs
     except BaseException:
-        desk.plans.release(project, key, terminal or STARTING, *tied, claim_id=claim_id)
+        plans.release(project, key, terminal or STARTING, *tied, claim_id=claim_id)
         desk.changed()
         raise
-    desk.audit.log("handoff", project=project, objective=key, terminal=terminal, characters=len(text))
+    desk.audit.log("handoff", project=project, plan=plan.id, objective=key, terminal=terminal, characters=len(text))
     desk.changed()
-    return {"type": "handed", "project": project, "key": key, "terminal": terminal, "sent": sent, "why": why}
+    return {"type": "handed", "plan_id": plan.id, "project": project, "key": key, "terminal": terminal, "sent": sent, "why": why}

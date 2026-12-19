@@ -803,10 +803,10 @@ impl AppWindow {
             let project = self.desk.borrow().project_of(&one.id).map(|project| project.id);
             if let (false, Some(project)) = (one.objective.is_empty(), project) {
                 let on = flat(&one.objective, "Its objective, in the plan");
-                let (weak, key) = (self.me.clone(), one.objective.clone());
+                let (weak, key, plan_id) = (self.me.clone(), one.objective.clone(), one.plan_id);
                 on.connect_clicked(move |_| {
                     if let Some(app) = weak.upgrade() {
-                        app.open_objective(project, &key);
+                        app.open_objective(project, plan_id, &key);
                     }
                 });
                 pane.more.append(&on); // after the others: the first is the one hidden where it is tight
@@ -1036,16 +1036,22 @@ impl AppWindow {
 
     /// The card for handing an objective over. One for the same objective takes the place of the last, and keeps its edited brief.
     fn show_handoff(&self, card: crate::plan::Handoff) {
-        let old = self.handing().filter(|old| old.of() == (card.project, card.key.as_str()));
+        let old = self.handing().filter(|old| old.of() == (card.project, card.plan_id, card.key.as_str()));
         let (kept, stale) = (old.as_ref().and_then(|old| old.edited()), old.is_some_and(|old| old.brief() != card.brief));
-        let (project, key, revision) = (card.project, card.key.clone(), card.revision);
+        let scope = crate::plan::Scope { project: card.project, plan_id: card.plan_id, revision: card.revision, stamp: card.stamp };
+        let key = card.key.clone();
         let (link, again) = (self.link.clone(), self.link.clone());
         let asked = key.clone();
         let send = move |chosen: handoff_card::Chosen| {
-            link.ask(&Ask::HandoffStart { project, key: key.clone(), revision, text: chosen.text, agent: chosen.agent, own_branch: chosen.own_branch, start: chosen.start,
+            link.ask(&Ask::HandoffStart { scope, key: key.clone(), text: chosen.text, agent: chosen.agent, own_branch: chosen.own_branch, start: chosen.start,
                                           terminal: chosen.terminal, sure: chosen.sure }) // fmt: skip
         };
-        let shown = HandoffCard::show(&self.sheet, card, kept, stale, send, move || again.ask(&Ask::HandoffCard { project, key: asked.clone() }));
+        let weak = self.me.clone();
+        let shown = HandoffCard::show(&self.sheet, card, kept, stale, send, move || {
+            let current = weak.upgrade().and_then(|app| app.plan_view.scope())
+                .filter(|s| s.project == scope.project && s.plan_id == scope.plan_id).unwrap_or(scope);
+            again.ask(&Ask::HandoffCard { scope: current, key: asked.clone() });
+        });
         self.handing.replace(Some(shown));
         self.starts.take();
     }
@@ -1117,7 +1123,7 @@ impl AppWindow {
         match act {
             plan_view::Act::Ask(ask) => self.ask(&ask),
             plan_view::Act::ShowTerminal(id) => self.show_terminal(&id),
-            plan_view::Act::HandOver { project, key } => self.ask(&Ask::HandoffCard { project, key }),
+            plan_view::Act::HandOver { scope, key } => self.ask(&Ask::HandoffCard { scope, key }),
             plan_view::Act::TellAgent { terminal, text } => {
                 self.show_terminal(&terminal);
                 let one = self.desk.borrow().terminal(&terminal).cloned();
@@ -1126,18 +1132,49 @@ impl AppWindow {
                 }
             }
             plan_view::Act::Remember => (self.told)(Told::Keep),
-            plan_view::Act::Clear { project, revision } => {
+            plan_view::Act::Manage { scope, action, name } => {
+                let (yes, says) = match action {
+                    "create" => ("Create", "Start an empty plan in this project."),
+                    "rename" => ("Rename", "Change this plan’s name."),
+                    "duplicate" => ("Duplicate", "Copy goals, instructions and objectives. Assignments, worktrees and progress stay with the original."),
+                    "archive" => ("Archive", "This plan becomes read-only. Restore it from Archived. Agents, files, branches and worktrees stay in place."),
+                    "delete" => ("Delete", "Permanently erase the plan, objectives and progress. Files, branches, worktrees and terminal records stay in place."),
+                    _ => return,
+                };
+                let careful = matches!(action, "archive" | "delete");
+                let title = if action == "create" { "New plan".into() } else { format!("{yes} “{name}”?") };
+                let fields = if careful { vec![] } else {
+                    vec![("Plan name".into(), if action == "rename" { name } else { String::new() }, "Up to 60 characters".into())]
+                };
                 let link = self.link.clone();
-                let ask = sheet::Ask { title: "Throw the plan away?".into(), says: "Its objectives go; their numbers are not used again. Nothing in the project's folder is touched.".into(),
-                                       yes: "Throw it away".into(), no: "Keep it".into(), careful: true, ..Default::default() }; // fmt: skip
-                self.sheet.ask(ask, move |_| link.ask(&Ask::PlanClear { project, revision }));
+                let ask = sheet::Ask { title, says: says.into(), fields, yes: yes.into(), no: "Cancel".into(), careful, ..Default::default() };
+                self.sheet.ask(ask, move |fields| link.ask(&Ask::PlanManage {
+                    scope, action, name: fields.into_iter().next().unwrap_or_default(), target: 0, confirm: careful,
+                }));
+            }
+            plan_view::Act::Remove { scope, key, title } => {
+                let weak = self.me.clone();
+                let ask = sheet::Ask {
+                    title: format!("Remove {key} · {title}?"),
+                    says: "This removes the objective and its links from the plan. Files and branches stay in place.".into(),
+                    yes: "Remove".into(), no: "Keep it".into(), careful: true, ..Default::default()
+                };
+                self.sheet.ask(ask, move |_| {
+                    if let Some(app) = weak.upgrade() { app.plan_view.remove(scope, key); }
+                });
+            }
+            plan_view::Act::Clear { scope } => {
+                let link = self.link.clone();
+                let ask = sheet::Ask { title: "Clear this plan?".into(), says: "This clears the goal, instructions and all objectives. The name and files stay in place. Objective numbers are never reused.".into(),
+                                       yes: "Clear plan".into(), no: "Keep it".into(), careful: true, ..Default::default() }; // fmt: skip
+                self.sheet.ask(ask, move |_| link.ask(&Ask::PlanClear { scope }));
             }
         }
     }
 
     /// Open the Plan tab at this objective.
-    fn open_objective(&self, project: i64, key: &str) {
-        self.plan_view.choose(project, key);
+    fn open_objective(&self, project: i64, plan_id: i64, key: &str) {
+        self.plan_view.show_terminal_plan(project, plan_id, key);
         self.chat.show_tab(Tab::Plan);
     }
 

@@ -105,14 +105,14 @@ class Drafts:
     def __init__(self, host: Callable[[], Any], log: Callable[..., None], changed: Callable[[], None]) -> None:
         self._host, self._log, self._changed = host, log, changed
         self._lock = threading.Lock()
-        self._drafts: dict[int, dict[str, Any]] = {}  # project -> what "draft" says, and its stop
-        self._moves: dict[int, int] = {}  # project -> how often a draft moved on, for the desk's stamp
+        self._drafts: dict[int, dict[str, Any]] = {}  # plan -> what "draft" says, and its stop
+        self._moves: dict[int, int] = {}  # plan -> how often a draft moved on, for the desk's stamp
 
     def moves(self, project: int) -> int:
         with self._lock:
             return self._moves.get(project, 0)
 
-    def ask(self, project: Project, goal: str, notes: str) -> None:
+    def ask(self, project: Project, plan_id: int, goal: str, notes: str) -> None:
         goal = _goal(goal)
         notes = _wants(notes)
         stop = threading.Event()
@@ -121,60 +121,60 @@ class Drafts:
         except LLMUnavailableError as exc:
             raise DeskError("not_ready", str(exc)) from None
         with self._lock:
-            if any(draft["working"] for at, draft in self._drafts.items() if at != project.id):
+            if any(draft["working"] for at, draft in self._drafts.items() if at != plan_id):
                 raise DeskError("not_ready", "She is drafting another project's plan: wait for it, or stop it.")
-            was = self._drafts.get(project.id)
+            was = self._drafts.get(plan_id)
             if was is not None:
                 was["stop"].set()
-            self._drafts[project.id] = {"goal": goal, "working": True, "titles": [], "objectives": [], "problem": "", "stop": stop, "notes": notes}
-        self._moved(project.id)
-        threading.Thread(target=self._work, args=(request, stop, project, goal, notes), name="plan-draft", daemon=True).start()
+            self._drafts[plan_id] = {"goal": goal, "working": True, "titles": [], "objectives": [], "problem": "", "stop": stop, "notes": notes}
+        self._moved(plan_id)
+        threading.Thread(target=self._work, args=(request, stop, project, plan_id, goal, notes), name="plan-draft", daemon=True).start()
 
-    def stop(self, project: int) -> None:
+    def stop(self, plan_id: int) -> None:
         with self._lock:
-            draft = self._drafts.pop(project, None)
+            draft = self._drafts.pop(plan_id, None)
             if draft is not None:
                 draft["stop"].set()
         if draft is not None:
-            self._moved(project)
+            self._moved(plan_id)
 
-    def of(self, project: int) -> dict[str, Any] | None:
+    def of(self, plan_id: int) -> dict[str, Any] | None:
         with self._lock:
-            draft = self._drafts.get(project)
+            draft = self._drafts.get(plan_id)
             return None if draft is None else {k: v for k, v in draft.items() if k not in ("stop", "notes")}
 
-    def take(self, project: int) -> tuple[str, list[Objective], str]:
+    def take(self, plan_id: int) -> tuple[str, list[Objective], str]:
         """The proposal that came, to be accepted; it stays until ``stop``, so that a refused accept loses nothing."""
         with self._lock:
-            draft = self._drafts.get(project)
+            draft = self._drafts.get(plan_id)
             if draft is None or draft["working"] or not draft["objectives"]:
                 raise DeskError("not_ready", "There is no proposal to accept.")
             return draft["goal"], list(draft["objectives"]), draft["notes"]
 
-    def _moved(self, project: int) -> None:
+    def _moved(self, plan_id: int) -> None:
         with self._lock:
-            self._moves[project] = self._moves.get(project, 0) + 1
+            self._moves[plan_id] = self._moves.get(plan_id, 0) + 1
         try:
             self._changed()
         except Exception:  # noqa: BLE001  (waking the window is a courtesy)
             pass
 
-    def _set(self, project: int, stop: threading.Event, **fields: Any) -> bool:
+    def _set(self, plan_id: int, stop: threading.Event, **fields: Any) -> bool:
         with self._lock:
-            draft = self._drafts.get(project)
+            draft = self._drafts.get(plan_id)
             if draft is None or draft["stop"] is not stop or stop.is_set():
                 return False
             draft.update(fields)
-        self._moved(project)
+        self._moved(plan_id)
         return True
 
-    def _work(self, request: LocalRequest, stop: threading.Event, project: Project, goal: str, notes: str) -> None:
+    def _work(self, request: LocalRequest, stop: threading.Event, project: Project, plan_id: int, goal: str, notes: str) -> None:
         began, outcome, found, again = time.monotonic(), "ok", [], False
 
         def titles(shown: list[str], _chars: int) -> None:
             if stop.is_set():
                 raise _Stopped
-            self._set(project.id, stop, titles=shown)
+            self._set(plan_id, stop, titles=shown)
 
         watch = Watch(titles)
         messages = [{"role": "system", "content": RULES}, {"role": "user", "content": _asked(project, goal, notes, getattr(request.agent, "policy", None))}]
@@ -201,9 +201,9 @@ class Drafts:
             return
         except Exception as exc:  # noqa: BLE001  (the model server: said plainly, the window goes on)
             problem, outcome, found = (str(exc)[:200] if isinstance(exc, LLMError) else "The model could not be asked for a plan."), "model_error", []
-        if not self._set(project.id, stop, working=False, objectives=found, problem=problem, titles=[o.title for o in found]):
+        if not self._set(plan_id, stop, working=False, objectives=found, problem=problem, titles=[o.title for o in found]):
             return
         try:
-            self._log("plan_draft", project=project.id, outcome=outcome, objectives=len(found), asked_again=again, seconds=round(time.monotonic() - began, 1))
+            self._log("plan_draft", project=project.id, plan=plan_id, outcome=outcome, objectives=len(found), asked_again=again, seconds=round(time.monotonic() - began, 1))
         except Exception:  # noqa: BLE001  (a log that cannot be written must not lose the proposal)
             pass

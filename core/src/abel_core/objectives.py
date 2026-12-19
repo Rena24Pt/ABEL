@@ -222,17 +222,15 @@ class Objectives:
         """A project without one: goal "", revision 0."""
         return self.store._do(lambda db: self._read(db, project))
 
-    def stamps(self) -> dict[int, tuple[int, int, int]]:
-        """Project -> (stamp, done leaves, leaves that are not cancelled), for the projects that have objectives."""
-
-        def work(db: sqlite3.Connection) -> dict[int, tuple[int, int, int]]:
-            out = {}
-            for (project,) in db.execute("SELECT DISTINCT project FROM objectives WHERE plan IN (SELECT id FROM plans WHERE selected=1)").fetchall():
-                plan = self._read(db, project)
-                leaves = [o for o in plan.objectives if is_leaf(plan, o.key) and o.status != "cancelled"]
-                out[project] = (plan.stamp, sum(o.status == "done" for o in leaves), len(leaves))
-            return out
-
+    def stamps(self) -> dict[int, tuple[int, int, int, int]]:
+        """One snapshot of each project's selected plan, including empty plans."""
+        def work(db):
+            return {project: (plan_id, stamp, done, total)
+                    for project, plan_id, stamp, done, total in db.execute("""
+                        SELECT p.project,p.id,p.stamp,count(o.key) FILTER (WHERE o.status='done'),count(o.key)
+                        FROM plans p LEFT JOIN objectives o ON o.plan=p.id AND o.status!='cancelled'
+                            AND NOT EXISTS (SELECT 1 FROM objectives c WHERE c.plan=p.id AND c.parent=o.key)
+                        WHERE p.selected=1 GROUP BY p.id""")}
         return self.store._do(work)
 
     def working(self) -> dict[str, str]:
@@ -247,6 +245,8 @@ class Objectives:
         def work(db: sqlite3.Connection) -> Plan:
             plan = self._read(db, project)
             if (revision is not None and revision != plan.revision) or (self.stamp is not None and self.stamp != plan.stamp):
+                raise DeskError("old_plan", _OLD)
+            if self.stamp is not None and not db.execute("SELECT selected FROM plans WHERE id=?", (plan.id,)).fetchone()[0]:
                 raise DeskError("old_plan", _OLD)
             if plan.state != "active" and not finishing:
                 raise DeskError("not_ready", "Resume this plan first.")
@@ -292,7 +292,7 @@ class Objectives:
 
         def change(db: sqlite3.Connection, plan: Plan) -> None:
             if plan.objectives:
-                raise _bad("This project has a plan already: change it by hand, or throw it away first.")
+                raise _bad("This plan already contains objectives. Create another plan or edit this one.")
             new = dict(zip((o.key for o in objectives), self._numbers(db, plan.id, len(objectives)), strict=True))
             db.execute("UPDATE plans SET goal = ?, wants = COALESCE(?, wants) WHERE id = ?", (goal, wants, plan.id))
             for place, o in enumerate(objectives):
@@ -422,9 +422,6 @@ class Objectives:
 
         self._write(project, None, change, content=False, finishing=True)
 
-    def selected(self) -> dict[int, int]:
-        return self.store._do(lambda db: dict(db.execute("SELECT project,id FROM plans WHERE selected=1")))
-
     def bindings(self) -> dict[str, int]:
         return self.store._do(lambda db: dict(db.execute("SELECT 't'||id,plan FROM terminals WHERE plan IS NOT NULL")))
 
@@ -448,6 +445,8 @@ class Objectives:
                 raise DeskError("old_plan", _OLD)
             now = _now()
             chosen = plan.id
+            if (action == "select") != (target > 0) or (name and action not in ("create", "duplicate", "rename")):
+                raise _bad("Unexpected plan name or selection.")
             if action in ("create", "duplicate", "rename"):
                 title = _line(name, 60, "A plan name")
                 if not title:

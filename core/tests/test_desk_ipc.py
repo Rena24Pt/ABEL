@@ -368,21 +368,22 @@ def test_an_edit_goes_over_the_line(up, tmp_path):
     project = line.ask(type="project_new", folder=str(tmp_path / "lab"), name="")["projects"][0]["id"]
     empty = line.ask(type="plan_get", project=project)
     assert {"key": "claude", "name": "Claude Code", "prompt": True} in empty.pop("agents")
+    assert empty.pop("plan_id") == empty.pop("plans")[0]["id"] == 1
     assert empty == {"type": "oplan", "project": project, "goal": "", "wants": "", "revision": 0, "stamp": 0, "objectives": [], "draft": None}
     new = {"key": "", "title": "Find names", "goal": "In DNS and TLS", "done_when": ["It lists them"], "needs": [], "parent": "", "kind": "build", "agent": ""}
-    told = line.ask(type="objective_save", project=project, revision=0, objective=new)
+    told = line.ask(type="objective_save", project=project, plan_id=1, stamp=0, revision=0, objective=new)
     assert (told["type"], told["revision"], [one["key"] for one in told["objectives"]]) == ("oplan", 1, ["O1"])
     assert set(told["objectives"][0]) == {"key", "title", "goal", "done_when", "needs", "parent", "kind", "agent", "status", "note", "terminal", "branch", "leaf", "waits", "changed", "there"}
-    again = line.ask(type="objective_save", project=project, revision=0, objective=new)
+    again = line.ask(type="objective_save", project=project, plan_id=1, stamp=0, revision=0, objective=new)
     assert (again["type"], again["code"], again["project"]) == ("error", "old_plan", project)
-    assert line.ask(type="objective_status", project=project, key="O1", status="blocked", note="no cable")["objectives"][0]["status"] == "blocked"
-    assert line.ask(type="objective_drop", project=project, revision=1, key="O1")["objectives"] == []
-    told = line.ask(type="plan_goal", project=project, revision=2, goal="See who talked", wants="Only Python.")
+    assert line.ask(type="objective_status", project=project, plan_id=1, stamp=1, revision=1, key="O1", status="blocked", note="no cable")["objectives"][0]["status"] == "blocked"
+    assert line.ask(type="objective_drop", confirm=True, project=project, plan_id=1, stamp=2, revision=1, key="O1")["objectives"] == []
+    told = line.ask(type="plan_goal", project=project, plan_id=1, stamp=3, revision=2, goal="See who talked", wants="Only Python.")
     assert (told["goal"], told["wants"]) == ("See who talked", "Only Python.")
-    assert line.ask(type="plan_clear", project=project, revision=3)["revision"] == 4
-    assert line.ask(type="desk_get")["projects"][0]["plan"] is None
-    assert line.ask(type="plan_draft_stop", project=project)["draft"] is None
-    assert line.ask(type="plan_accept", project=project, revision=4)["code"] == "not_ready"
+    assert line.ask(type="plan_clear", confirm=True, project=project, plan_id=1, stamp=4, revision=3)["revision"] == 4
+    assert line.ask(type="desk_get")["projects"][0]["plan"]["of"] == 0
+    assert line.ask(type="plan_draft_stop", project=project, plan_id=1, revision=4, stamp=5)["draft"] is None
+    assert line.ask(type="plan_accept", project=project, plan_id=1, stamp=5, revision=4)["code"] == "not_ready"
     assert (gone := line.ask(type="plan_get", project=9))["code"] == "not_found" and gone["project"] == 9
 
 
@@ -410,13 +411,13 @@ def test_a_handoff_is_asked_and_refused_over_the_line(up, tmp_path):
     _, _, _, line = up()
     project = line.ask(type="project_new", folder=str(tmp_path / "lab"), name="")["projects"][0]["id"]
     new = {"key": "", "title": "Find names", "goal": "g", "done_when": ["c"], "needs": [], "parent": "", "kind": "build", "agent": ""}
-    line.ask(type="objective_save", project=project, revision=0, objective=new)
-    told = line.ask(type="handoff_card", project=project, key="O1")
+    line.ask(type="objective_save", project=project, plan_id=1, stamp=0, revision=0, objective=new)
+    told = line.ask(type="handoff_card", project=project, plan_id=1, stamp=1, revision=1, key="O1")
     assert told["type"] == "handoff" and told["brief"].startswith("Objective O1: Find names") and told["objective"]["key"] == "O1"
-    answer = line.ask(type="handoff_start", project=project, key="O1", revision=0, text="x", agent="claude")
+    answer = line.ask(type="handoff_start", project=project, plan_id=1, stamp=1, key="O1", revision=0, text="x", agent="claude")
     assert (answer["code"], answer["project"]) == ("old_plan", project)
-    assert line.ask(type="handoff_start", project=project, key="O1", revision=1, text="x", terminal="t1;x")["code"] == "bad_message"
-    assert line.ask(type="handoff_card", project=project, key="O9")["code"] == "not_found"
+    assert line.ask(type="handoff_start", project=project, plan_id=1, stamp=1, key="O1", revision=1, text="x", terminal="t1;x")["code"] == "bad_message"
+    assert line.ask(type="handoff_card", project=project, plan_id=1, stamp=1, revision=1, key="O9")["code"] == "not_found"
 
 
 def test_a_handoff_names_its_terminal_as_new(up, desk, tmp_path, monkeypatch):
@@ -424,5 +425,19 @@ def test_a_handoff_names_its_terminal_as_new(up, desk, tmp_path, monkeypatch):
     project = line.ask(type="project_new", folder=str(tmp_path / "lab"), name="")["projects"][0]["id"]
     handed = {"type": "handed", "project": project, "key": "O1", "terminal": "t7", "sent": True, "why": ""}
     monkeypatch.setattr(desk, "handoff", lambda *_: handed)
-    assert line.ask(type="handoff_start", project=project, key="O1", revision=1, text="x", agent="claude") == handed
+    assert line.ask(type="handoff_start", project=project, plan_id=1, stamp=1, key="O1", revision=1, text="x", agent="claude") == handed
     assert line.read()["new"] == "t7"  # the window shows it once the desk has it
+
+
+def test_named_plan_requests(up, tmp_path):
+    _, _, _, line = up()
+    project = line.ask(type="project_new", folder=str(tmp_path / "lab"), name="")["projects"][0]["id"]
+    a = line.ask(type="plan_get", project=project)
+    scope = dict(project=project, plan_id=a["plan_id"], stamp=0, revision=0)
+    b = line.ask(type="plan_manage", **scope, action="create", name="Next")
+    assert len(b["plans"]) == 2 and a["plan_id"] != b["plan_id"]
+    assert line.ask(type="plan_clear", confirm=True, **scope)["code"] == "old_plan"
+    assert line.ask(type="plan_clear", confirm=True, project=project, revision=0)["code"] == "bad_message"
+    scope["plan_id"] = b["plan_id"]
+    assert line.ask(type="plan_manage", **scope, action="delete")["code"] == "bad_plan"
+    assert line.ask(type="plan_manage", **scope, action="delete", confirm=True)["plan_id"] == a["plan_id"]

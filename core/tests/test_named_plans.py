@@ -101,3 +101,57 @@ def test_isolation(tmp_path):
     assert manage(plans.get(project), "delete", confirm=True) == a
     with pytest.raises(DeskError):
         manage(a, "delete", confirm=True)
+
+
+def test_unknown_version_and_backup_failure_leave_source_intact(tmp_path, monkeypatch):
+    path = tmp_path / "desk.db"
+    before = legacy(path)
+
+    def no_space(**kwargs):
+        raise OSError("no space")
+
+    monkeypatch.setattr("abel_core.desk_store.tempfile.mkstemp", no_space)
+    with pytest.raises(DeskError):
+        DeskStore(path).projects()
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT * FROM objectives ORDER BY place").fetchall() == before
+        db.execute("PRAGMA user_version=99")
+    with pytest.raises(DeskError, match="newer"):
+        DeskStore(path).projects()
+
+
+def test_completion_history_and_stale_status(tmp_path):
+    store = DeskStore(tmp_path / "desk.db")
+    project = store.add_project("/repo").id
+    plans = Objectives(store)
+    one = plans.save(project, 0, Objective("", "Task", "Goal", ("ok",)))
+    seen = plans.at(one.id, one.stamp)
+    seen.status(project, "O1", "in-progress")
+    with pytest.raises(DeskError, match="changed"):
+        seen.status(project, "O1", "done")
+    done = plans.status(project, "O1", "done", "passed")
+    completed = plans.at(done.id, done.stamp).manage(project, done.revision, "complete")
+    assert completed.state == "completed" and completed.objectives[0].note == "passed"
+    with pytest.raises(DeskError):
+        plans.status(project, "O1", "pending")
+    duplicate = plans.at(completed.id, completed.stamp).manage(project, completed.revision, "duplicate", "Fresh")
+    assert duplicate.objectives[0].note == ""
+    with sqlite3.connect(store.path) as db:
+        assert db.execute("SELECT plan,note FROM progress WHERE status='done'").fetchall() == [(one.id, "passed")]
+
+
+def test_empty_plans_and_name_validation(tmp_path):
+    store = DeskStore(tmp_path / "desk.db")
+    project = store.add_project("/repo").id
+    plans = Objectives(store)
+    original = plans.get(project)
+    seen = plans.at(original.id, 0)
+    for name in ("", " ", "MAIN", "x"*61, "one\ntwo"):
+        with pytest.raises(DeskError):
+            seen.manage(project, 0, "create", name)
+    other = seen.manage(project, 0, "create", "Other")
+    with pytest.raises(DeskError):
+        seen.goal(project, 0, "wrong")
+    assert plans.at(original.id).get(project) == original
+    assert plans.at(other.id, 0).manage(project, 0, "delete", confirm=True) == original
+    assert seen.manage(project, 0, "delete", confirm=True).id > other.id

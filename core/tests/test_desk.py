@@ -72,7 +72,7 @@ def test_the_view(desk, lab, tmp_path):
     assert (view["type"], view["away"], view["found"]) == ("desk", False, [])
     assert {k: view["projects"][0][k] for k in ("id", "name", "folder", "there")} == {"id": lab, "name": "lab", "folder": str(tmp_path / "lab"), "there": True}
     row = rows(desk)[name]
-    assert set(row) == {"id", "kind", "title", "folder", "command", "state", "program", "started", "ended", "code", "objective"}
+    assert set(row) == {"id", "kind", "title", "folder", "command", "state", "program", "started", "ended", "code", "objective", "plan_id"}
     assert (row["kind"], row["title"], row["program"], row["ended"], row["code"]) == ("shell", "shell 1", "sh", None, None)
 
 
@@ -440,10 +440,10 @@ def plan_of(desk, lab):
 
 
 def test_the_desk_says_that_a_plan_changed(desk, lab):
-    assert plan_of(desk, lab) is None
+    assert plan_of(desk, lab)["of"] == 0
     plan = desk.plans.accept(lab, 0, "See who talked", [objective("O1"), objective("O2")])
     before = plan_of(desk, lab)
-    assert before == {"stamp": plan.stamp, "done": 0, "of": 2}
+    assert before == {"id": plan.id, "stamp": plan.stamp, "done": 0, "of": 2}
     told = desk.objective_status(lab, "O1", "in-progress")
     assert told["type"] == "oplan" and plan_of(desk, lab)["stamp"] > before["stamp"]
     desk.objective_status(lab, "O1", "done")

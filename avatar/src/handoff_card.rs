@@ -292,8 +292,8 @@ impl HandoffCard {
     }
 
     /// Which objective it hands over.
-    pub fn of(&self) -> (i64, &str) {
-        (self.card.project, &self.card.key)
+    pub fn of(&self) -> (i64, i64, &str) {
+        (self.card.project, self.card.plan_id, &self.card.key)
     }
 
     /// The objective's brief, as the core wrote it.

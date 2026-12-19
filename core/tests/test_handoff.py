@@ -359,3 +359,21 @@ def test_audit_failure_after_enter_keeps_claim(desk, lab, two, one, monkeypatch)
     monkeypatch.setattr(desk.audit, "log", fail_after_enter)
     refused("io_error", go, desk, lab, terminal=one.name)
     assert desk.plans.get(lab).objectives[0].terminal == one.name
+
+
+def test_two_plans_keep_their_own_agents(desk, lab, two, home):
+    desk.plan_goal(lab, two.revision, "Goal", "First only")
+    first = go(desk, lab)["terminal"]
+    a = desk.plans.get(lab)
+    desk.manage_plan(a, "duplicate", "Another", 0, False)
+    desk.plan_goal(lab, 1, "Goal", "Second only")
+    b = desk.plans.get(lab)
+    assert "Second only" in card(desk, lab)["brief"] and "First only" not in card(desk, lab)["brief"]
+    assert card(desk, lab)["running"] == []
+    second = go(desk, lab)["terminal"]
+    assert rows(desk)[first]["plan_id"] == a.id and rows(desk)[second]["plan_id"] == b.id
+    assert rows(desk)[first]["branch"] != rows(desk)[second]["branch"]
+    desk.manage_plan(desk.plans.get(lab), "select", "", a.id, False)
+    assert desk.plans.get(lab) == a
+    desk.objective_status(lab, "O1", "done")
+    refused("still_running", desk.manage_plan, desk.plans.get(lab), "delete", "", 0, True)
