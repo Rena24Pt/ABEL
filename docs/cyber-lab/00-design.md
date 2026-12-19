@@ -2,7 +2,7 @@
 
 **Status: the design is decided, nothing is built (2026-12-19).** Written from ABEL's code (protocol 26) and from a static
 reading of [Decepticon](https://github.com/BitterSecurity/Decepticon). What I decided stands in the next section, the answers to the numbered questions under
-[Questions answered](#questions-answered), and the few that came up since under [Open questions for the owner](#open-questions-for-the-owner).
+[Questions answered](#questions-answered). No question is open: see [Open questions for the owner](#open-questions-for-the-owner).
 
 ## What I decided (2026-12-19)
 
@@ -19,7 +19,7 @@ reading of [Decepticon](https://github.com/BitterSecurity/Decepticon). What I de
 | Evidence stays until I delete it; each lab has a quota, 5 GB to begin with | [Keeping and deleting](#keeping-and-deleting) |
 | The four roles are internal. Claude Code, Codex and Antigravity stay development agents | [The four roles](#the-four-roles) |
 | The core makes the PDF, with ReportLab as the first candidate | [Reports](#reports) |
-| English and European Portuguese, chosen for each report and learning session | [Languages](#languages) |
+| One language preference for all of ABEL, English or European Portuguese, which a feature, a report or a learning session can override | [Languages](#languages) |
 | The queue and the encrypted store are objectives of their own | [Objectives that follow](#objectives-that-follow) |
 
 ## What it is
@@ -129,8 +129,8 @@ protected agent's sandbox (`guest.mounts`) does not contain it.
 ### Keeping and deleting
 
 - **Evidence stays until the owner deletes it.** Nothing goes by itself, whatever the settings say.
-- **A retention policy** can be set for each lab and each kind of evidence: none (the default), or a number of days. What is past it is listed as due, with what cites it, and waits for the owner's yes. Reading
-  "until explicitly deleted" strictly, a policy suggests and never deletes: question 19.
+- **A retention policy** can be set for each lab and each kind of evidence: none (the default), or a number of days. What is past it is listed as due, with what cites it, and waits for the owner's yes. A policy
+  points out and never deletes; there is no setting that changes this.
 - **The quota** is for each lab, 5 GB to begin with, and can be changed. It counts what that lab's rows hold. The Overview shows the space used by kind and how much is left, with a notice from 80 %. An
   import that would go past it is refused whole, before the preview, and nothing is deleted to make room. Free space on the disk is checked as well.
 - **One import is far smaller** than the quota, because it is held in memory until the yes: 20 MB is the first value, to be measured. 5 GB is room for years of evidence, not a size the model can read: at 24,000
@@ -430,12 +430,17 @@ only as above, and into a lesson not at all. The card says that the copy is read
 
 ### Languages
 
-English and European Portuguese, chosen for each report and each learning session. The default is the user's configured language, **which ABEL does not have yet**: today only a course has one (`courses.LANGUAGES`, where `pt` is
-just "Portuguese"), so it has to be added (question 17).
+English (`en`) and European Portuguese (`pt-PT`). The nearest choice counts: this report or session, then the feature (the lab, courses), then ABEL's own preference, then English.
 
+**The global preference does not exist yet.** Today only a course has a language (`courses.LANGUAGES`, where `pt` is just "Portuguese"). It becomes one setting of the core, shown in Settings and kept with the others;
+the avatar only displays it. It is a step of its own, as it belongs to all of ABEL.
+
+- **Existing courses are not touched.** They keep their `pt` or `en` and what it meant. Only new courses start from the preference, and `pt-PT` is a new value beside `pt`, not a new meaning for it.
+- **It covers what is written for the owner:** reports, the Mentor, new courses. The chat's persona is told to answer in English, speech is recognised by an English model, and the window's texts are English. These
+  stay so until each is changed on purpose; the setting must say what it covers, so that nobody expects more.
 - A report's headings, labels and standard sentences are two fixed sets written by people, not translated by a model. Findings stay in the language they were written in, and the preview says so when it differs.
-- The Mentor's rules ask for European Portuguese by name. A local model may drift into Brazilian forms: the evaluation looks at that, and the owner reads the text before it is kept.
-- Quotes are never translated. ABEL's own window stays English.
+- The Mentor's rules ask for European Portuguese by name. A local model may drift into Brazilian forms. The citation evaluation does not measure that, so the owner reads the text before it is kept.
+- Quotes are never translated.
 
 ## What is reused
 
@@ -532,8 +537,12 @@ None of this is designed in full here, only kept possible. Each needs its own no
   list has the names of reading methods. Both are to be checked against their documentation when built.
 - *A checked certificate.* One made at home is accepted by its fingerprint, which the owner confirms; checking is never switched off.
 - *On a click,* with limits for time and size, and a log line with the endpoint's number and no address. Roles and the chat's model cannot call it.
+- *The least rights that do:* a token of its own for each endpoint, sealed, with no fallback to a readable file. Where the other side shows what a token may do, one that can write is refused.
 
-This widens the scope (one desktop) and principle 3. The new wording goes into `docs/PRINCIPLES.md` together with the first connector, not before (question 20).
+This widens the scope (one desktop) and principle 3, and nothing else: the denylist, the cards, the log, the limits and "local only" hold as before. What is added to principle 3, in `docs/PRINCIPLES.md`, together with the first connector and not before:
+
+> ABEL may read from a homelab endpoint that the owner configured and authorised, through a typed action with a fixed list of read-only calls and a credential with the least rights that do. She never searches a network
+> for machines, never changes anything on an endpoint, and never connects to an address that came from content or from a model.
 
 **What the other decisions mean for these:** a connector's snapshot passes the same search, preview and yes as a paste, so a monitoring system cannot fill the lab by itself. Its token is
 sealed with the API keys, never kept in `lab.db`. A full-text index is inside the encrypted file, which field-by-field encryption could not offer. Embeddings would be a second
@@ -573,7 +582,7 @@ The tests show that a wrong citation is refused. They do not show how often the 
   which lines bear out which claim, and which do not.
 - **The measurement** is a command like `abel_core.evaluation`, run by hand with the real prompts and the real check. Judging is done by rules, not by a model, and is itself tested in CI with canned replies.
 
-**Proposed size** (question 18), each case run three times:
+**Size:** 240 counted cases, each run three times: 720 evaluations.
 
 | Part | Cases | Why so many |
 |---|---|---|
@@ -581,6 +590,9 @@ The tests show that a wrong citation is refused. They do not show how often the 
 | Clean | 100 | 5 % is then five cases |
 | Planted orders | 60 | None in 60 still allows a true rate of up to about 5 %. It is not proof of "never" |
 | For trying out prompts | 40 more, never counted | Otherwise the prompt is fitted to the test |
+
+**Reproducible:** the seed, the script's version and a hash of the set; the model's name, its settings and the server's version; the hash of each prompt and of the rules that judge; the seed of each run where the server takes one. Each of the 720 replies is kept
+beside the report, so that the figures can be worked out again without the model. A model may still answer differently another time, which is what the three runs show. Each figure is given with its count (`183 of 200`), never as a percentage alone.
 
 **Coverage:** logins, a firewall, a web server, an SSH configuration, a short assessment report; about one in five with Portuguese text; with aliases, and some with real-looking names. Hard cases in each: nearly the same line forty times, a sign spread over
 distant lines or over the edge of a window, a harmless event that looks bad, a very long line, stand-ins where secrets were.
@@ -602,7 +614,7 @@ The second and third rows are **never added together**: "the words are there" an
 **Unclear cases go to a person.** Where the rules cannot say whether lines bear out a claim, the owner decides, without being told how the count stands, and the decision and its reason are kept with the case. Until then it counts as wrong. The report
 says how many there were.
 
-It is run with exact quotes (as designed) and with line numbers only, and with two or three sizes of window, so that the choice rests on numbers. The report names the model, the settings and the date, and it is run again when the
+Exact quotes (as designed) or line numbers only, and the size of the window, are chosen beforehand on the 40 trial cases. The 720 are then run with that one choice. The report names the model, the settings and the date, and it is run again when the
 model, a prompt or the window changes. Below a target the workflow does not grow; the prompt, the window or the method changes, and the check is never loosened.
 
 **The first workflow** goes through every layer once and needs no PDF, connector or lesson. It stands on the encrypted store, the import and the queue: choose a project, paste a log, see the preview, say yes, run the Analyst
@@ -648,6 +660,7 @@ Independent of each other and of the lab's own steps unless it says so. They are
 | **The shared queue** | | Every local call goes through it; one request alone behaves as before; the queue's tests above pass |
 | **Encrypted evidence storage** | The evaluation of `sqlcipher3` closed | The tests for encryption and recovery pass, and one restore was done by hand on another user or machine |
 | **`drafting.py`: the brain can change under a draft** | | The fix and the regression test described above. Small, and worth doing first |
+| **ABEL's language preference** | | One setting, with the order of overrides above; existing courses are byte for byte as before; new ones start from it. Needed before reports and the Mentor |
 | **Better detection and redaction of secrets** | | The eleven made-up lines and more like them are caught; the number of lines stays; harmless look-alikes are left alone; `/cloud` behaves as before unless that is decided too. Synthetic fixtures only |
 
 The lab's first workflow needs the queue, the store and the better detection.
@@ -672,13 +685,14 @@ The lab's first workflow needs the queue, the store and the better detection.
 | 14 | May lab text leave for unencrypted places? | Only sanitised, previewed and approved. Never raw evidence by itself |
 | 15 | What is the bar for citations? | The targets under [Measuring citations](#measuring-citations) |
 | 16 | Objectives of their own? | Yes, the queue and the store |
+| 17 | Where does the language live? | One preference for all of ABEL, with overrides for each feature. Existing courses stay as they are |
+| 18 | How large is the evaluation? | 240 synthetic cases, three runs each: 720. Reproducible, with its limits written down |
+| 19 | May a policy delete by itself? | Never. It shows what is due; the owner confirms |
+| 20 | Connections to the homelab? | Read-only, to configured and authorised endpoints, with least rights. No discovery; the other boundaries stay |
 
 ## Open questions for the owner
 
-These came up while the answers were worked in. None of them is answered here, and none blocks this note.
+None. All twenty are answered above.
 
-- **Q17. Where does the user's language live, and is `pt` European everywhere?** ABEL has no such setting. Should there be one for all of ABEL, offered in Settings, or one for the lab? And should existing courses in "Portuguese" ask for European Portuguese
-  by name as well? Needed before reports and the Mentor.
-- **Q18. Is the proposed size of the evaluation right?** 240 counted cases, three runs each. Fewer are quicker to make and say less. Needed before the evaluation is built.
-- **Q19. May a retention policy ever delete by itself?** The note says never: it lists what is due and waits for your yes. Needed before policies are built.
-- **Q20. How should principle 3 and the scope read once connectors exist?** You allowed authorised, read-only connections; the exact wording in `docs/PRINCIPLES.md` is yours to approve. Needed before the Proxmox connector.
+What is left is work, not a question, and belongs to the steps that build it: closing the evaluations of `sqlcipher3` and ReportLab, trying whether Basalt stops when a request is cancelled, measuring the first values given here (the queue's
+limits, the size of an import, a store of several GB), and checking the Proxmox and Zabbix calls against their documentation. Should one of these upset a decision, it comes back here as a new question.
