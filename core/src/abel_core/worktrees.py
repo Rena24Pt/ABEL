@@ -11,6 +11,7 @@ import fnmatch
 import contextlib
 import os
 import re
+import shutil
 import stat
 import subprocess
 from dataclasses import dataclass, replace
@@ -27,6 +28,7 @@ MAX_COMMITS = 30  # the newest, each with its files
 MAX_DIFF_LINES, MAX_LINE = 3000, 400  # what one file's change shows: lines, and characters a line
 MAX_NEW_BYTES = 2_000_000  # a new file larger than this is not read
 INSTRUCTIONS = ("AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", "GEMINI.md", ".claude", ".codex", ".env")
+CARRIED = ("AGENTS.md", "CLAUDE.md")  # of these, copied into a new worktree: how to work here. Never settings or secrets
 QUICK_S, SLOW_S = 10.0, 60.0  # slow: every file of the repository is written
 _COMMIT = re.compile(r"[0-9a-f]{40,64}")
 _BRANCH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]{0,199}")  # never an option, never a range
@@ -77,6 +79,10 @@ def _ask(folder: str, *args: str, more: dict[str, str] | None = None) -> str:
     """Its answer, or "" when it has none."""
     code, out = _git(folder, *args, more=more)
     return out.removesuffix("\n") if code == 0 else ""
+
+
+def _ignores(folder: str, path: str) -> bool:
+    return _git(folder, "check-ignore", "-q", "--", path)[0] == 0
 
 
 def _no_filters(folder: str) -> dict[str, str]:
@@ -139,8 +145,23 @@ class Worktrees:
         except DeskError:
             unsaved = -1  # git took too long: not known, and the card still comes
         # read from the commit, as a worktree gets it; `config --blob` runs nothing the file could name
+        carried = {os.path.basename(path) for path in self._carried(folder, repo)}
         submodules = len(_ask(repo, "config", "--blob", "HEAD:.gitmodules", "--get-regexp", r"^submodule\..*\.path$").splitlines())
-        return Ground(repo, _ask(repo, "branch", "--show-current"), self.commit(repo), tuple(name for name in INSTRUCTIONS if name in names), unsaved, submodules)
+        return Ground(repo, _ask(repo, "branch", "--show-current"), self.commit(repo), tuple(name for name in INSTRUCTIONS if name in names - carried), unsaved, submodules)
+
+    def _carried(self, folder: str, repo: str) -> list[str]:
+        """The rules for agents that git ignores here, at the repository's top and in the project's own folder. A link is left out."""
+        inside = os.path.relpath(os.path.realpath(folder), os.path.realpath(repo))
+        paths = [os.path.normpath(os.path.join(sub, name)) for sub in dict.fromkeys((".", inside)) for name in CARRIED]
+        return [path for path in paths if os.path.isfile(full := os.path.join(repo, path)) and not os.path.islink(full) and _ignores(repo, path)]
+
+    def _carry(self, folder: str, repo: str, place: Path) -> None:
+        """Copy them. Only where the new branch ignores them too: else a private file could be committed with the work."""
+        for path in self._carried(folder, repo):
+            target = place / path
+            if target.parent.resolve() == place.resolve() / Path(path).parent and _ignores(str(place), path):
+                with contextlib.suppress(OSError), open(os.path.join(repo, path), "rb") as source, open(target, "xb") as copy:
+                    shutil.copyfileobj(source, copy)
 
     def commit(self, folder: str) -> str:
         """What is checked out there; "" when nothing is."""
@@ -179,6 +200,7 @@ class Worktrees:
         if code:
             self._drop_branch(ground.repo, branch, ground.commit)
             raise DeskError("git", "git could not make the branch and its folder.")
+        self._carry(folder, ground.repo, place)
         inside = place / os.path.relpath(os.path.realpath(folder), os.path.realpath(ground.repo))
         return str(inside.resolve() if inside.is_dir() else place), branch, ground.commit
 

@@ -32,9 +32,10 @@ NS_GET_USERNS = 0xB701  # linux/nsfs.h
 # (guest_hook.py): the private home starts empty. The relay adds which terminal they come from.
 _STATES = (("UserPromptSubmit", "working"), ("PostToolUse", "working"), ("PermissionRequest", "waiting"), ("Stop", "done"),
            ("StopFailure", "error"), ("SessionEnd", "gone"))
-CLAUDE_HOOKS = json.dumps({"hooks": {event: [{"hooks": [{"type": "command", "command": f"/opt/abel/bin/abel session {state}", "timeout": 5, "async": True}]}]
-                                     for event, state in _STATES}})
-CODEX_HOOKS = json.dumps({"hooks": {event: [{"hooks": [{"type": "command", "command": f"/opt/abel/bin/abel session {state} --source codex",
+_TOLD = {"SessionStart": [{"hooks": [{"type": "command", "command": "/opt/abel/bin/abel context", "timeout": 5}]}]}  # what it prints, the agent reads
+CLAUDE_HOOKS = json.dumps({"hooks": _TOLD | {event: [{"hooks": [{"type": "command", "command": f"/opt/abel/bin/abel session {state}", "timeout": 5, "async": True}]}]
+                                             for event, state in _STATES}})
+CODEX_HOOKS = json.dumps({"hooks": _TOLD | {event: [{"hooks": [{"type": "command", "command": f"/opt/abel/bin/abel session {state} --source codex",
                                                                  "timeout": 3 if event == "SessionEnd" else 5}]}]  # Codex allows 3 s there
                                     for event, state in _STATES if event != "StopFailure"}}, indent=2) + "\n"
 
@@ -96,8 +97,34 @@ def mounts(program: Path, folder: Path, home: Path, display: Path, hook: Path, r
         git = Path(repo) / ".git"
         if not git.is_dir() or git.is_symlink():
             raise ValueError("Cannot isolate this Git layout.")
-        args += ["--bind", str(git), str(git)]
+        args += ["--bind", str(git), str(git), "--dir", "/opt/abel/own-branch"]  # guest_hook.py looks for it
     return args
+
+
+def _global_git(key: str) -> str:
+    done = subprocess.run(["/usr/bin/git", "config", "--global", "--includes", "--type=path", "--get", key], capture_output=True, text=True, timeout=5, check=False)
+    return done.stdout.removesuffix("\n") if done.returncode == 0 else ""
+
+
+def git_setup() -> tuple[list[str], str]:
+    """The owner's commit identity and global hooks, read-only: mounts, and a git config that names them. Nothing else of their
+    git config goes in (it may hold credentials), nor what a hook reads elsewhere, such as a list of private strings: an agent
+    could send that out. The owner's own push runs the hooks again, with everything."""
+    lines, args = [], []
+    for key in ("name", "email"):
+        if (value := _global_git(f"user.{key}")).isprintable() and value:
+            lines += ["[user]", f"\t{key} = " + '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"']
+    hooks = Path(_global_git("core.hooksPath") or "-")
+    if hooks.is_absolute() and hooks.is_dir():
+        lines += ["[core]", "\thooksPath = /opt/abel/git/hooks"]
+        args += ["--ro-bind", str(hooks), "/opt/abel/git/hooks"]
+        # shortcut: of what hooks need outside their folder, only programs beside it, called as ../NAME; a setting when others are needed
+        texts = [one.read_text(errors="replace") for one in hooks.iterdir() if one.is_file()]
+        for name in sorted({name for text in texts for name in re.findall(r"/\.\./([A-Za-z0-9_][\w.-]*)", text)}):
+            beside = hooks.parent / name
+            if beside.is_file() and not beside.is_symlink() and os.access(beside, os.X_OK):
+                args += ["--ro-bind", str(beside), f"/opt/abel/git/{name}"]
+    return args, "\n".join(lines) + "\n" if lines else ""
 
 
 def _relay(listener, notify, marker, launch):
@@ -195,17 +222,24 @@ def _sandbox(options, slirp, marker, command, display):
     passwd = os.memfd_create("passwd")
     os.write(passwd, f"agent:x:{os.getuid()}:{os.getgid()}:Agent:{GUEST_HOME}:/bin/sh\n".encode())
     os.lseek(passwd, 0, 0)
+    shared, config = git_setup()
+    gitconfig = os.memfd_create("gitconfig")
+    os.write(gitconfig, config.encode())
+    os.lseek(gitconfig, 0, 0)
+    if config:
+        env["GIT_CONFIG_GLOBAL"] = "/opt/abel/git/config"
+        options = [*options, *shared, "--ro-bind-data", str(gitconfig), "/opt/abel/git/config"]
     exit_read, lifetime = os.pipe()
     info, publish = os.pipe()
     block, release = os.pipe()
     ready, signal_ready = os.pipe()
     child = network = None
-    opened = {passwd, exit_read, lifetime, dns, info, publish, block, release, ready, signal_ready}
+    opened = {passwd, gitconfig, exit_read, lifetime, dns, info, publish, block, release, ready, signal_ready}
     try:
         # Keep the application behind a barrier until networking is in its own namespace.
         child = subprocess.Popen(["/usr/bin/bwrap", *options, "--ro-bind-data", str(passwd), "/etc/passwd", "--ro-bind-data", str(dns), "/etc/resolv.conf",
                                   "--info-fd", str(publish), "--block-fd", str(block), "--", *command],
-                                 pass_fds=(publish, block, dns, passwd), env=env)
+                                 pass_fds=(publish, block, dns, passwd, gitconfig), env=env)
         os.close(publish)
         opened.remove(publish)
         pid = int(json.loads(_line(info, info=True))["child-pid"])

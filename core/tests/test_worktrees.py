@@ -79,7 +79,7 @@ def test_what_a_worktree_will_not_have(trees, repo):
     (repo / "build" / "AGENTS.md").write_text("x")  # not one that is read here
     (repo / "new.txt").write_text("x")
     ground = trees.ground(str(repo))
-    assert (ground.repo, ground.branch, ground.missing, ground.unsaved) == (str(repo), "main", ("AGENTS.md", ".claude"), 1)
+    assert (ground.repo, ground.branch, ground.missing, ground.unsaved) == (str(repo), "main", (".claude",), 1)  # AGENTS.md is copied
 
 
 def test_no_repository_no_commit_and_no_branch(trees, repo, tmp_path):
@@ -402,3 +402,32 @@ def test_submodules_are_counted_for_the_card(trees, repo):
     (repo / ".gitmodules").write_text('[submodule "inner"]\n\tpath = inner\n\turl = ./inner\n')
     commit(repo)
     assert trees.ground(str(repo)).submodules == 1
+
+
+def test_the_rules_for_agents_come_along(trees, repo, tmp_path):
+    (repo / "web").mkdir()
+    (repo / "web" / "b").write_text("b\n")
+    commit(repo)
+    (repo / "AGENTS.md").write_text("the rules")
+    (repo / "web" / "AGENTS.md").write_text("more rules")
+    (repo / ".env").write_text("KEY=1")
+    folder, branch, since = trees.make(str(repo / "web"), "p", "a")
+    top = Path(folder).parent
+    assert ((top / "AGENTS.md").read_text(), (top / "web" / "AGENTS.md").read_text(), (top / ".env").exists()) == ("the rules", "more rules", False)
+    assert trees.changed(folder, since) == ([], 0)
+    trees.undo(folder, str(repo), branch, since)  # they do not hold it back
+    assert not top.exists() and (repo / "AGENTS.md").read_text() == "the rules"
+
+
+def test_rules_are_not_copied_where_they_could_be_committed_nor_through_a_link(trees, repo, tmp_path):
+    (tmp_path / "private").write_text("private")
+    (repo / "AGENTS.md").symlink_to(tmp_path / "private")
+    assert trees.ground(str(repo)).missing == ("AGENTS.md",)
+    assert not Path(trees.make(str(repo), "p", "a")[0], "AGENTS.md").exists()
+    (repo / "AGENTS.md").unlink()
+    (repo / "AGENTS.md").write_text("the rules")
+    git(repo, "checkout", "-q", "-b", "old")
+    git(repo, "rm", "-q", "--cached", ".gitignore")
+    git(repo, "commit", "-q", "-m", "before it was ignored")
+    git(repo, "checkout", "-q", "-f", "main")
+    assert not Path(trees.make(str(repo), "p", "b", "old")[0], "AGENTS.md").exists()

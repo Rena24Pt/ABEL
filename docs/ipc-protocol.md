@@ -613,7 +613,7 @@ is. It works where `here` is true; else `bad_folder`. Only the compositor's list
 ```
 
 `agents[].why` says why one cannot be started. `taken`: why the real folder cannot be used now. `missing`: instruction files git ignores, which a worktree will not
-have. `unsaved`: changes that are not committed, which it will not have either (-1: git was too slow to count them). `submodules`: how many the
+have (`AGENTS.md` and `CLAUDE.md` are copied into it, and are named only when they are links). `unsaved`: changes that are not committed, which it will not have either (-1: git was too slow to count them). `submodules`: how many the
 commit it starts from has; their folders are empty in a worktree until they are updated there. `files` holds at most 300, `count` is the true number; `added` and `removed` are null for what is not text; a new file has its lines in `added` (since version 23). `commits` (since version 23): the same, one commit at a time,
 each `{"commit", "subject", "files", "count"}`, newest first, at most 30; what is not committed yet comes first with `commit` "", only when there is some. `desk_diff`'s
 `lines` are git's, without its head: hunks (`@@`), then lines that begin with `+`, `-` or a space; a new file's are all `+`. At most 3,000

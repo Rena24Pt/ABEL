@@ -863,7 +863,9 @@ own browser or on another device, since a browser sign-in opens in the agents' d
 
 - **Start one:** the **+** beside a project, "Start an agent". The card asks which one and where:
   - **A branch of its own:** a second folder of the repository (a git worktree) under `~/.local/state/abel/worktrees`, on a new branch `abel/...` (`abel-...` where a branch is called `abel` already). Your folder stays as it is. It
-    starts from your last commit, without changes you have not committed and without files git ignores; the card names both.
+    starts from your last commit, without changes you have not committed and without files git ignores; the card names both. `AGENTS.md` and `CLAUDE.md` are
+    copied into it when git ignores them (and so can reach the agent's maker); `.env` and `.claude` never are. Claude Code and Codex are told, as
+    a session starts, that they are on a branch of their own and that merging is yours.
   - **The project's folder:** the agent works in your real files. One at a time.
   - A first prompt, if you like. The agent may ask first whether it can trust the folder: answer that in its terminal.
 - **What it is doing** stands under its name: starting, working, **needs you** (it asks you something), your turn, stopped with an error, ended. This comes
@@ -879,6 +881,8 @@ own browser or on another device, since a browser sign-in opens in the agents' d
 - **What it may do is up to its own permission questions.** It runs as you, with your files and your network; ABEL only hides her own sockets from it, so that it does not type into
   another terminal or answer a card by accident. Because of how that is done, `sudo` does not work in an agent's terminal. A project in a folder you keep
   local (see PRIVACY) cannot be given to one, unless that brain's profile opens the folder.
+- **Its commits** carry your git name and e-mail and go through your global git hooks (`core.hooksPath`), both read-only. What a hook reads outside
+  its own folder is not there, so push from your own terminal: the hooks run again there, with everything.
 - No model can start, see or write to an agent: there is no tool and no slash command for it. The log says that one was started and that a prompt was sent, with its length, never the text.
 - **Windows an agent opens** (a browser, an app it is trying) appear on a screen of the agents' own that no monitor shows, never on yours and never with your
   keyboard. It is a `sway` with no monitor (install `sway`), started when an agent needs it and stopped a minute after the last one ended. The **Workspace** tab (beside

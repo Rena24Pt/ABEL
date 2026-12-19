@@ -1002,3 +1002,11 @@ I replaced the snapshot-first Workspace and the shell fallback from 17 December.
 I require Bubblewrap and a private slirp4netns network for protected interactive agents, including the shell wrappers. Each CLI has its own persistent home and login. I chose Wayland only to exclude host X11 access. Projects, Git metadata and outbound connections remain real capabilities. I treat the guest desktop as one trust group.
 
 I chose audit metadata over retaining raw prompts, arguments and confirmation details. Existing logs are unchanged. Plan claims carry a persistent generation so delayed work cannot take over a replacement claim. If sending a prompt may have succeeded, I keep its assignment until I can check the terminal.
+
+## 2026-12-19 · What a protected agent is given and told
+
+A branch of its own gets copies of `AGENTS.md` and `CLAUDE.md` when git ignores them, because they say how to work in the project. They are copied only where the new branch ignores them too, so that they cannot be committed, and never through a link. `.env` and `.claude` stay out.
+
+My commit identity and global git hooks go into the sandbox read-only, in a git config made for it. The rest of my git config stays out, since it could hold credentials, and so does the list of private strings my scanner reads: an agent could send it to its maker. My own push runs the full check. The hooks catch mistakes; they do not stop an agent that means to get around them, which can also change the repository's Git metadata.
+
+Claude Code and Codex are told by a session-start hook when they are on a branch of their own, what that means, and that merging is mine.

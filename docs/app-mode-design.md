@@ -91,7 +91,7 @@ the user's session, so no key the core holds reaches a terminal. Measured: 5.5 M
 
 **Worktrees** live under ABEL's state folder, one branch each (`abel/<project>-<slug>`). ABEL never removes one by
 itself. "Remove" is a card and runs `git worktree remove` **without** `--force`: git itself refuses when
-there is uncommitted work. The branch stays. A worktree lacks the files git ignores (a local `AGENTS.md`, an `.env`): the
+there is uncommitted work. The branch stays. A worktree lacks the files git ignores (an `.env`), except `AGENTS.md` and `CLAUDE.md`, which are copied: the
 start card names the ignored instruction files that will be missing. **It is not a sandbox**: the agent has the
 owner's rights and its own permission prompts.
 

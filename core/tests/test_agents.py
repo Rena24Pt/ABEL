@@ -577,7 +577,9 @@ def test_launch_identity_expires(desk, one):
 def test_a_private_home_gets_the_hooks_that_report_state(tmp_path):
     from abel_core import guest
     for text, source in ((guest.CLAUDE_HOOKS, "claude-code"), (guest.CODEX_HOOKS, "codex")):
-        for event, groups in json.loads(text)["hooks"].items():
+        hooks = json.loads(text)["hooks"]
+        assert hooks.pop("SessionStart")[0]["hooks"][0] == {"type": "command", "command": "/opt/abel/bin/abel context", "timeout": 5}  # not async: it is read
+        for event, groups in hooks.items():
             command = groups[0]["hooks"][0]["command"].split()
             assert command[:2] == ["/opt/abel/bin/abel", "session"] and command[2] in ("working", "waiting", "done", "error", "gone"), event
             assert (command[3:] or ["--source", "claude-code"]) == ["--source", source]
@@ -615,16 +617,51 @@ def test_codex_runs_without_its_server_and_with_its_whole_package(tmp_path, monk
     assert made[made.index(str(package)) - 1] == "--ro-bind" and str(package / "bin" / "codex") not in made
 
 
-def test_a_network_helper_that_comes_late_still_gets_in(tmp_path):
+@pytest.fixture
+def slirp():
+    from abel_core.bridge import binary
+    found = binary("slirp4netns")
+    if not found.is_file() or subprocess.run(["bwrap", "--unshare-all", "--ro-bind", "/", "/", "true"], capture_output=True).returncode:
+        pytest.skip("needs slirp4netns and a working bubblewrap")
+    return found
+
+
+def test_a_network_helper_that_comes_late_still_gets_in(tmp_path, slirp):
     """After a boot it is slow to load, and bwrap has moved on to its second user namespace by then."""
     from abel_core import guest
-    from abel_core.bridge import binary
-    slirp = binary("slirp4netns")
-    if not slirp.is_file() or subprocess.run(["bwrap", "--unshare-all", "--ro-bind", "/", "/", "true"], capture_output=True).returncode:
-        pytest.skip("needs slirp4netns and a working bubblewrap")
     late = tmp_path / "late"
     late.write_text(f'#!/bin/sh\nsleep 0.3\nexec {slirp} "$@"\n')
     late.chmod(0o755)
     options = ["--unshare-all", "--die-with-parent", "--cap-drop", "ALL", "--ro-bind", "/usr", "/usr", "--symlink", "usr/lib", "/lib64",
                "--proc", "/proc", "--dev", "/dev"]  # --dev is what makes the second one
     assert guest._sandbox(options, str(late), "t1", ["/usr/bin/true"], tmp_path) == 0
+
+
+def test_the_owners_hooks_and_name_hold_in_the_sandbox_and_it_knows_its_branch(tmp_path, home, slirp, monkeypatch):
+    from abel_core import guest
+    from abel_core.worktrees import Worktrees
+    hooks = tmp_path / "own" / "hooks"
+    hooks.mkdir(parents=True)
+    (hooks / "pre-commit").write_text('#!/bin/sh\nexec "$(dirname "$(readlink -f "$0")")/../scan"\n')
+    (hooks.parent / "scan").write_text("#!/bin/sh\n! git diff --cached | grep -q forbidden\n")
+    (hooks.parent / "private-strings").write_text("not for an agent")
+    for one in (hooks / "pre-commit", hooks.parent / "scan"):
+        one.chmod(0o755)
+    config = tmp_path / "gitconfig"
+    config.write_text(f'[user]\n\tname = "O \\"W\\" Ner"\n\temail = o@example.com\n[core]\n\thooksPath = {hooks}\n[credential]\n\thelper = secret-helper\n')
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    lab, agent_home, out = home / "lab", tmp_path / "agent-home", tmp_path / "agent-home" / "out"
+    folder, branch, _ = Worktrees(tmp_path / "trees").make(str(lab), "lab", "x")
+    agent_home.mkdir()
+    monkeypatch.setattr(guest, "_check_socket", lambda _: None)
+    (tmp_path / "socket").touch()
+    script = """exec > "$HOME/out" 2>&1
+/opt/abel/bin/abel context < /dev/null
+echo fine > b; git add b; git commit -qm one && echo committed; git log -1 --format='by %an <%ae>'
+echo forbidden > c; git add c; git commit -qm two || echo stopped
+ls /opt/abel/git; git config --get credential.helper; echo changed > /opt/abel/git/scan || echo read-only"""
+    options = guest.mounts(Path("/usr/bin/sh"), Path(folder), agent_home, tmp_path / "socket", tmp_path / "socket", str(lab))
+    guest._sandbox(options, str(slirp), "t1", ["/usr/bin/sh", "-c", script], tmp_path)
+    said = out.read_text()
+    assert f"a branch of your own, {branch}," in said and 'committed\nby O "W" Ner <o@example.com>\nstopped\n' in said, said
+    assert "read-only" in said and "private-strings" not in said and "secret-helper" not in said, said

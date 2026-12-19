@@ -41,7 +41,9 @@ Every agent ABEL starts runs in a sandbox of its own (bubblewrap, its own networ
 - **Sign in once per CLI, with a code.** Each CLI has a home of its own in the sandbox, kept between runs, so it needs its
   own login. A browser sign-in opens inside the agents' desktop, which has none of your browsers or accounts: choose the
   CLI's sign-in by code (a device code, or a code to paste) and finish it in your own browser or on another device.
-- **Status hooks** are set up by ABEL; trust Codex's once in its `/hooks`.
+- **Status hooks** are set up by ABEL; trust Codex's once in its `/hooks`. They also tell an agent when it is on a branch of its own.
+- **Git:** an agent commits with your name and e-mail and through your global hooks (`core.hooksPath`), all read-only. Of what
+  a hook needs outside its folder, only programs beside it, called as `../NAME`, are there. Push yourself: the hooks run again.
 - **Workspace** shows their desktop. **Take control** to type and click there; **Hand back**, Ctrl+Esc or switching away
   releases it. That desktop has no clipboard connection to yours.
 - **From your own shell:** source the file in `contrib/shell` that matches your shell (`.sh` for bash, `.fish` for fish),
