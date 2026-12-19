@@ -643,7 +643,7 @@ The stamp in a summary is the stored stamp. The top-level stamp includes tempora
 | `plan_get` | `project` | Read the saved selection and list of plans |
 | `plan_manage` | scope, `action`, optional `name`, `target`, `confirm` | See the actions below |
 | `plan_goal` | scope, `goal`, `wants` | the plan's goal: plain text, at most 1,000 characters; and (since version 22) what the owner wants for this plan, at most 4,000, "" for nothing |
-| `plan_clear` | scope, `confirm` true | clears the goal, instructions and objectives. their ids are never used again. Refused while one is in progress |
+| `plan_clear` | scope, `confirm` true | clears the goal, instructions and objectives. Their ids are never used again. Refused while one is in progress |
 | `objective_save` | scope, `objective`: `{key, title, goal, done_when, needs, parent, kind, agent}` | `key` empty: a new one. Its status and who is on it stay as they were |
 | `objective_drop` | scope, `key`, `confirm` true | refused while it is in progress or has parts; it is taken out of every `needs` |
 | `objective_status` | scope, `key`, `status`, `note` | a step of the design's table; `blocked` and `cancelled` need a `note`. `in-progress` from here means the owner does it, with no terminal on it |

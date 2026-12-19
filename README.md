@@ -47,7 +47,7 @@ The screenshots show a test instance with made-up figures, made-up courses and s
 - **Teaching.** A course from your own notes and PDFs: a plan, lessons that ask, explain and check, practice, plain
   records of what you know, and a knowledge map.
 - **Her window.** Projects, their shells, and coding agents (Claude Code, Codex) running sandboxed beside them, with
-  their state, their changes and a plan to hand them work.
+  their state, their changes and [named plans](docs/features.md#named-plans) to hand them work.
 - **Voice.** Push-to-talk with local speech-to-text; answers in soft blips, a local voice or an online one.
 - **Never in the way.** The orb takes no keyboard and no clicks, and uses about 1.5% of one core while shown.
 
@@ -149,7 +149,7 @@ prompt injection, secrets in outgoing tasks. How a model is evaluated before it 
 | Interface | Pages as tiles, how she got to an answer, the listening pill with live words, the orb with its rings above the chat | done |
 | Model hub | Finding and downloading model packs for the local server, each step confirmed | done |
 | Teaching | Courses from the owner's own material: plans, measuring, lessons, practice, records, the knowledge map, a cloud teacher by choice | done |
-| App mode | Her window with projects, their terminals and the coding agents in them, and a plan to hand them. Design: [`docs/app-mode-design.md`](docs/app-mode-design.md) | shells, agents and plans done |
+| App mode | Her window with projects, their terminals and the coding agents in them, and multiple plans per project. Design: [`docs/app-mode-design.md`](docs/app-mode-design.md) | shells, agents and plans done |
 
 </details>
 
