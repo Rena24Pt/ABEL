@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 from abel_core import gitbox, git_trust
 from abel_core.context import Context
+from abel_core.outgoing import blank_secrets
 from abel_core.permissions import MAX_PATH_CHARS, PathDenied, Policy
 from abel_core.tools.base import PermissionLevel, Tool, ToolError, ToolResult
 
@@ -50,7 +51,7 @@ class GitRunner:
         return self._allowed(out.strip())
 
     def run(self, repo, args, *, read_only=True, stdin=None, max_bytes=None, timeout_s=None,
-            snapshot=None, local=None, network=False):
+            snapshot=None, local=None, network=False, ssh=False):
         if self._binary and str(self._binary) != gitbox.GIT:
             raise ToolError("tool_unavailable", "Protected Git requires the system Git.")
         if args[0] in ("status", "diff"):
@@ -59,7 +60,7 @@ class GitRunner:
             args = ["log", "--no-show-signature", *args[1:]]
         try:
             code, out = gitbox.run(repo, args, writing=not read_only, home=self.policy.home,
-                                   snapshot=snapshot, local=local, network=network, data=(stdin or "").encode(),
+                                   snapshot=snapshot, local=local, network=network, ssh=ssh, data=(stdin or "").encode(),
                                    limit=max_bytes or 1024 * 1024, truncate=args[0] == "diff",
                                    timeout=timeout_s or self.policy.subprocess_timeout_s, errors=not read_only)
             return code, out.decode("utf-8", "replace")
@@ -278,13 +279,14 @@ class GitLog(Tool):
 # --- changing tools: commit and push ask first ----------------------------------------
 
 _STATE_WORDS = {"?": "new", "A": "new", "M": "modified", "D": "deleted", "R": "renamed", "T": "type changed"}
-_COMMIT_HOOKS = ("pre-commit", "prepare-commit-msg", "commit-msg", "post-commit")
-_PUSH_HOOKS = ("pre-push",)
+_COMMIT_HOOKS = ("pre-commit", "prepare-commit-msg", "commit-msg", "post-commit", "post-index-change", "reference-transaction")
+_PUSH_HOOKS = ("pre-push", "reference-transaction")
 _CHANGE_TIMEOUT_S = 120.0  # hooks and the network take longer than a status
 
 
 def _tail(output: str, limit: int = 1500) -> str:
-    output = output.strip()
+    output = blank_secrets(re.sub(r"(?<=://)[^/@\s]+@", "***@", output.strip()))
+    output = "".join(c for c in output if c.isprintable() or c == "\n")
     return output if len(output) <= limit else "[…] " + output[-limit:]
 
 
@@ -317,6 +319,8 @@ class GitCommit(Tool):
     def describe(self, params: GitCommitParams) -> tuple[str, list[tuple[str, str]]]:
         plan = self._plan(params)
         params._shown = (plan, self.git.snapshot(plan["repo"]))
+        if params._shown[1][4].signing:
+            raise ToolError("git_failed", "Global commit.gpgSign requires signing. Commit in a trusted signing environment.")
         files = "\n".join(f"{word}: {path}" for word, path in plan["changes"])
         return "Commit these files?", [
             ("Repository", self.git.short(plan["repo"])),
@@ -334,14 +338,16 @@ class GitCommit(Tool):
         code, out = self.git.run(repo, ["--literal-pathspecs", "add", "--", *files], snapshot=snapshot, read_only=False, timeout_s=_CHANGE_TIMEOUT_S)
         if code != 0:
             raise ToolError("git_failed", f"git could not stage those files:\n{_tail(out)}")
-        code, out = self.git.run(repo, ["--literal-pathspecs", "commit", "--only", "-F", "-", "--", *files], snapshot=snapshot, read_only=False,
+        staged_output = out
+        code, out = self.git.run(repo, ["--literal-pathspecs", "commit", "--quiet", "--only", "-F", "-", "--", *files], snapshot=snapshot, read_only=False,
                                  stdin=plan["message"], timeout_s=_CHANGE_TIMEOUT_S)  # fmt: skip
         if code != 0:
             raise ToolError("git_failed", f"The commit did not go through (the files are still staged). git said:\n{_tail(out)}")
         _, commit = self.git.run(repo, ["rev-parse", "--short", "HEAD"])
         subject = plan["message"].splitlines()[0]
         return ToolResult(
-            data={"repo": str(repo), "commit": commit.strip(), "branch": plan["branch"], "files": files, "subject": subject},
+            data={"repo": str(repo), "commit": commit.strip(), "branch": plan["branch"], "files": files, "subject": subject,
+                  "git_output": _tail(staged_output + out)},
             audit={"repo": str(repo), "commit": commit.strip(), "branch": plan["branch"], "files": len(files)},
         )
 
@@ -418,7 +424,8 @@ class GitPush(Tool):
             raise ToolError("git_failed", "Cannot verify the commit to push.")
         args = ["push", "--receive-pack=git-receive-pack", "--", remote, f"{oid}:{plan['target']}"]
         code, out = self.git.run(repo, args, read_only=False, timeout_s=_CHANGE_TIMEOUT_S,
-                                 snapshot=snapshot, local=plan["local"], network=not plan["local"])
+                                 snapshot=snapshot, local=plan["local"], network=not plan["local"],
+                                 ssh=not plan["local"] and not plan["destination"].startswith("https://"))
         if code != 0:
             raise ToolError("git_failed", f"The push did not go through. git said:\n{_tail(out)}")
         if plan["new_branch"]:
@@ -448,7 +455,7 @@ class GitPush(Tool):
                 raise ToolError("git_failed", "Pushed, but could not set tracking. Check Git configuration.") from None
         return ToolResult(
             data={"repo": str(repo), "remote": remote, "branch": branch, "commits": len(plan["commits"]),
-                  "new_branch": plan["new_branch"]},
+                  "new_branch": plan["new_branch"], "git_output": _tail(out)},
             audit={"repo": str(repo), "remote": remote, "branch": branch, "commits": len(plan["commits"])},
         )  # fmt: skip
 

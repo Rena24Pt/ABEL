@@ -33,6 +33,10 @@ class Unsafe(ValueError):
     pass
 
 
+class Moved(Unsafe):
+    pass
+
+
 @functools.cache
 def check_version():
     version = subprocess.check_output([GIT, "--version"], env=ENV, cwd="/", timeout=5)
@@ -80,16 +84,18 @@ def layout(folder: Path) -> Layout | None:
             line = regular(mark, 4096).decode().rstrip("\n")
             if not line.startswith("gitdir: ") or "\n" in line:
                 raise Unsafe("Invalid worktree link.")
-            own = (top / line[8:]).resolve(strict=True)
+            try:
+                own = (top / line[8:]).resolve(strict=True)
+            except (OSError, RuntimeError) as exc:
+                raise Moved("This worktree was moved or its Git link cannot be resolved.") from exc
             common = own.parent.parent
             if (own.parent.name != "worktrees" or common.name != ".git"
                     or regular(own / "commondir", 4096).strip() != b"../.."
                     or (own / regular(own / "gitdir", 4096).decode().rstrip("\n")).resolve() != mark):
-                raise Unsafe("This worktree was moved or has unsupported Git links.")
+                raise Moved("This worktree was moved or has unsupported Git links.")
         else:
             continue
         if (os.path.lexists(common / "commondir") or os.path.lexists(common / "objects/info/alternates")
-                or os.path.lexists(common / "config.worktree") or os.path.lexists(own / "config.worktree")
                 or any(p.is_symlink() for p in (common / "objects", common / "refs", own / "HEAD"))):
             raise Unsafe("Git alternates, redirected metadata and per-worktree config are unsupported.")
         return Layout(top, common, own)
@@ -121,6 +127,10 @@ def config(data, *, writing=False, bare=False):
     lines = []
     remotes = set()
     for key, value in fields(data):
+        if key == "extensions.worktreeconfig":
+            if writing:
+                raise Unsafe("Sparse or per-worktree Git configurations support inspection only. Use a full checkout for agents.")
+            continue
         if key.startswith("extensions.") and key != "extensions.relativeworktrees":
             raise Unsafe("Unsupported Git extension. Use a standard SHA-1 repository with file refs.")
         if writing and (key.startswith(("filter.", "include.", "includeif.", "gpg.", "credential.", "hook."))
@@ -134,8 +144,11 @@ def config(data, *, writing=False, bare=False):
                 rf"branch\.{NAME}\.(remote|merge)|remote\.{NAME}\.(url|fetch)", key):
             if key.startswith("remote.") and key.endswith(".fetch"):
                 remote = key[7:-6]
-                if value != f"+refs/heads/*:refs/remotes/{remote}/*":
-                    raise Unsafe("Unsupported remote tracking refspec.")
+                narrow = re.fullmatch(rf"\+?refs/heads/({NAME}):refs/remotes/{re.escape(remote)}/\1", value)
+                if value != f"+refs/heads/*:refs/remotes/{remote}/*" and not narrow:
+                    if writing:
+                        raise Unsafe("Unsupported remote tracking refspec. Use a standard branch mapping.")
+                    continue
             if key.startswith("remote.") and key.endswith(".url"):
                 if key in remotes:
                     raise Unsafe("More than one URL for a remote.")
@@ -182,7 +195,9 @@ def execute(options, command, *, env=None, data=b"", files=(), network=False, ti
         argv = base() + list(map(str, options))
         if not network:
             argv += ["--seccomp", feed(offline())]
-        for target, content in files:
+        for target, content, *mode in files:
+            if mode:
+                argv += ["--perms", format(mode[0], "o")]
             argv += ["--ro-bind-data", feed(content), str(target)]
         source = stack.enter_context(tempfile.TemporaryFile())
         source.write(data)
@@ -241,58 +256,102 @@ def metadata(common, writing):
     return args
 
 
-def run(folder, args, *, writing=False, home=None, snapshot=None, local=None, network=False, index=None, **kwargs):
-    folder = Path(folder)
+def require_full(at):
+    if os.path.lexists(at.common / "shallow"):
+        raise Unsafe("Shallow clones support inspection only for agent work. Use a full clone for private branches.")
+    if any(os.path.lexists(path / "config.worktree") for path in (at.common, at.own)):
+        raise Unsafe("Sparse or per-worktree settings require a full checkout for private branches.")
+    config(regular(at.common / "config"), writing=True)
+
+
+def run(folder, args, *, writing=False, home=None, snapshot=None, local=None, network=False, ssh=False, index=None, **kwargs):
+    try:
+        folder = Path(folder).resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise Unsafe("Cannot resolve the Git working folder. Check the path and its symbolic links.") from exc
     at = layout(folder)
     if not at:
         return 128, b""
     if at.top == Path("/") or not str(at.top).isprintable():
         raise Unsafe("Cannot isolate this project path.")
-    from abel_core import git_upgrade
+    from abel_core import git_upgrade, git_runtime
     git_upgrade.check(at)
     raw = regular(at.common / "config")
     if snapshot is not None and snapshot[0] != raw:
         raise Unsafe("Git configuration changed. Look again.")
-    files = [(at.common / "config", config(raw, writing=writing))]
+    safe = config(raw, writing=writing)
+    extra = at.own / "config.worktree"
+    if os.path.lexists(extra):
+        if writing:
+            raise Unsafe("Per-worktree settings support inspection only. Use a full checkout for changes.")
+        for key, value in fields(regular(extra)):
+            if key not in {"core.sparsecheckout", "core.sparsecheckoutcone", "index.sparse"}:
+                raise Unsafe("Only sparse checkout settings are supported in config.worktree.")
+            safe += setting(key, value).encode()
+    files = [(at.common / "config", safe)]
     options = []
     env = {"GIT_DIR": str(at.own), "GIT_WORK_TREE": str(at.top)}
     if index:
         env["GIT_INDEX_FILE"] = str(index)
     hook = Path("/dev/null")
-    if home and (writing or args[0] == "config"):
+    owner_index = False
+    if home and writing:
+        match list(args):
+            case ["--literal-pathspecs", "add" | "commit", *_] if not network and not local:
+                owner_index = True
+            case ["push", "--receive-pack=git-receive-pack", "--", _, _] if bool(network) != bool(local):
+                pass
+            case _:
+                raise Unsafe("Unsupported owner Git operation.")
+    with_identity = home and (writing or args[0] == "config")
+    # check-ignore -q is only used to decide whether to copy instructions.
+    # A guest does not receive private global ignore patterns.
+    use_ignore = (args[0] in ("status", "ls-files") or tuple(args[:2]) == ("worktree", "remove")
+                  or args[0] == "check-ignore" and "-q" not in args)
+    if with_identity or use_ignore:
         from abel_core import git_trust
-        settings = git_trust.read(home, at.top)
+        settings = git_trust.read(home or Path.home(), at.top, ignores_only=not with_identity)
+        if settings.ignores:
+            files.append(("/opt/abel/excludes", settings.ignores))
+            files[0] = (files[0][0], files[0][1] + b"[core]\nexcludesFile=/opt/abel/excludes\n")
+    if with_identity:
         if snapshot is not None and snapshot[1] != settings:
             raise Unsafe("Global Git settings or hooks changed. Review the action again.")
         if writing and (at.own != at.common or any(os.path.lexists(at.common / name) for name in
                 ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-apply", "rebase-merge", "sequencer"))):
             raise Unsafe("Finish the current Git operation in the main checkout first.")
         if writing:
-            hook = settings.hooks
-            if hook != Path("/dev/null"):
-                options += ["--ro-bind", hook.parent, hook.parent]
+            if settings.signing and owner_index:
+                raise Unsafe("Global commit.gpgSign requires a trusted signing environment.")
+            hook = git_runtime.hooks(settings, home, options, files)
+            if settings.hooks != Path("/dev/null") or network:
+                files.append(("/etc/passwd", git_runtime.account(home)))
         files[0] = (files[0][0], settings.identity.encode() + files[0][1])
         env["HOME"] = str(home)
         if network:
-            options += ["--ro-bind", "/etc", "/etc"]
-            if (home / ".ssh").is_dir():
-                options += ["--ro-bind", home / ".ssh", home / ".ssh"]
-            if sock := os.environ.get("SSH_AUTH_SOCK"):
-                options += ["--ro-bind", sock, sock]
-                env["SSH_AUTH_SOCK"] = sock
-            env["GIT_SSH_COMMAND"] = "/usr/bin/ssh -o BatchMode=yes"
+            git_runtime.network(home, ssh, options, files, env)
     options += ["--ro-bind", at.top, at.top]
-    if writing and args[0] == "worktree" and args[1] == "add":
-        (at.common / "worktrees").mkdir(exist_ok=True)
-    options += metadata(at.common, writing)
-    if writing and home and args[0] == "--literal-pathspecs":
-        options += ["--bind", at.own, "/index"]
-        env["GIT_INDEX_FILE"] = "/index/index"
     if args[0] == "worktree":
-        parent = Path(args[-2] if args[1] == "add" else args[-1]).parent
-        if at.top.is_relative_to(parent) or parent.resolve() != parent:
+        if not writing:
+            raise Unsafe("Unexpected worktree operation.")
+        match list(args):
+            case ["worktree", "add", "-q", "-b", branch, destination, tip] if OID.fullmatch(tip) and re.fullmatch(r"abel[/-]" + NAME, branch):
+                require_full(at)
+                (at.common / "worktrees").mkdir(exist_ok=True)
+            case ["worktree", "remove", destination]:
+                target = layout(Path(destination))
+                if not target or target.common != at.common or target.own == target.common or str(target.top) != destination:
+                    raise Unsafe("Cannot verify the worktree selected for removal.")
+            case _:
+                raise Unsafe("Unsupported protected worktree operation.")
+        parent = Path(destination).parent
+        if at.top.is_relative_to(parent) or parent.resolve() != parent or parent.is_relative_to(at.common):
             raise Unsafe("Choose a separate worktree directory.")
         options += ["--bind", parent, parent]
+    options += metadata(at.common, writing)
+    if owner_index:
+        options += ["--bind", at.own, "/index"]
+        env["GIT_INDEX_FILE"] = "/index/index"
     if local:
         if local.is_relative_to(at.top) or at.top.is_relative_to(local) or os.path.lexists(local / "objects/info/alternates"):
             raise Unsafe("Choose an independent bare remote.")
@@ -305,10 +364,58 @@ def run(folder, args, *, writing=False, home=None, snapshot=None, local=None, ne
     return execute([*options, "--chdir", folder], command, files=files, env=env, network=network, **kwargs)
 
 
+@contextlib.contextmanager
+def _ref_lock(path):
+    with path.open("xb") as file:
+        created = os.fstat(file.fileno())
+        try:
+            yield file
+        finally:
+            if owns(path, created):
+                path.unlink()
+
+
+def rollback_packed(repo, ref, since):
+    """The sandbox cannot rename over a packed-refs file mount. Handle only
+    a single, unchanged, fully packed ABEL branch under both Git lock files."""
+    if not re.fullmatch(r"refs/heads/abel[/-][a-z0-9-]+", ref) or not OID.fullmatch(since):
+        raise Unsafe("Unexpected rollback target.")
+    at = layout(repo)
+    if not at or at.own != at.common or at.top != repo:
+        raise Unsafe("Cannot verify the original repository.")
+    loose = at.common / ref
+    packed = at.common / "packed-refs"
+    if loose.parent.resolve() != loose.parent:
+        raise Unsafe("Unsupported symbolic reference directory.")
+    loose.parent.mkdir(exist_ok=True, parents=True)
+    guard, lock = loose.with_name(loose.name + ".lock"), packed.with_name("packed-refs.lock")
+    with _ref_lock(guard) as held, _ref_lock(lock) as stream:
+        raw = regular(packed, 16 << 20)
+        target = f"{since} {ref}\n".encode()
+        lines = raw.splitlines(keepends=True)
+        matches = [i for i, line in enumerate(lines) if line.endswith(f" {ref}\n".encode())]
+        if (len(matches) != 1 or lines[matches[0]] != target
+                or b"".join(lines[matches[0] + 1:matches[0] + 2]).startswith(b"^")):
+            raise Unsafe("Packed branch changed during rollback.")
+        del lines[matches[0]]
+        stream.writelines(lines)
+        stream.flush()
+        os.fsync(stream.fileno())
+        if (os.path.lexists(loose) or not owns(guard, os.fstat(held.fileno()))
+                or not owns(lock, os.fstat(stream.fileno())) or regular(packed, 16 << 20) != raw):
+            raise Unsafe("Branch or lock changed during rollback.")
+        lock.replace(packed)
+
+
 if __name__ == "__main__":
     # tmux cannot pass a seccomp descriptor. Open it in the shell's supervisor.
     fd = os.memfd_create("git-shell", flags=0)
     os.write(fd, offline())
     os.lseek(fd, 0, 0)
-    argv = [*base(), "--seccomp", str(fd), *sys.argv[1:]]
+    from abel_core.git_runtime import account
+    passwd = os.memfd_create("git-shell-passwd", flags=0)
+    os.write(passwd, account("/tmp"))
+    os.lseek(passwd, 0, 0)
+    argv = [*base(), "--proc", "/proc", "--ro-bind-data", str(passwd), "/etc/passwd",
+            "--seccomp", str(fd), *sys.argv[1:]]
     os.execv(argv[0], argv)

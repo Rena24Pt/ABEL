@@ -699,3 +699,62 @@ def test_upstream_update_never_removes_another_writers_lock(registry, repo, home
     error = refused(registry, "git_push", Recorder(True))
     assert "could not set tracking" in str(error)
     assert lock.read_bytes() == b"other writer"
+
+
+@pytest.mark.parametrize("event", ["pre-commit", "pre-push"])
+@pytest.mark.parametrize("method", ["substitution", "stdin", "pipe", "missing", "error", "clean"])
+def test_scanner_runtime_and_diagnostics(event, method, registry, repo, home, remote):
+    push = event == "pre-push"
+    (repo / "app.py").write_text("synthetic-blocked\n")
+    if push:
+        git(repo, home, "commit", "-qam", "second")
+    hooks = home / ".githooks"
+    hooks.mkdir()
+    git(repo, home, "config", "--global", "core.hooksPath", str(hooks))
+    (home / ".ssh/private").write_text("unavailable")
+    source = "cat /dev/stdin" if push else "git diff --cached"
+    match = "refs/heads/main" if push else "synthetic-blocked"
+    bodies = {
+        "substitution": f"grep -q {match} <({source}) && reject",
+        "stdin": f"{source} | grep -q {match} /dev/stdin && reject",
+        "pipe": f"{source} | grep -q {match} && reject",
+        "missing": "no-such-abel-scanner",
+        "error": "echo 'scanner runtime error' >&2; exit 2",
+        "clean": "echo 'synthetic diagnostics' >&2; echo 'https://synthetic-user@invalid/' >&2",
+    }
+    script = hooks / event
+    script.write_text("#!/bin/bash\n"
+                      'test ! -e "$HOME/.ssh/private" || exit 5\n'
+                      'test -r /proc/self/status || exit 6\n'
+                      "reject() { echo 'scanner rejected' >&2; exit 1; }\n" + bodies[method] + "\nexit 0\n")
+    script.chmod(0o755)
+    name = "git_push" if push else "git_commit"
+    args = {} if push else {"message": "second", "files": ["app.py"]}
+    if method == "clean":
+        result = registry.call(name, args, confirm=Recorder(True))
+        assert "synthetic diagnostics" in result.data["git_output"]
+        assert "synthetic-user" not in result.data["git_output"]
+        assert "diagnostics" not in str(result.audit)
+    else:
+        error = refused(registry, name, Recorder(True), **args)
+        expected = {"missing": "runtime failure", "error": "scanner runtime error"}.get(method, "scanner rejected")
+        assert expected in str(error)
+        assert commits(remote if push else repo, home) == ["first commit"]
+
+
+def test_required_global_signing_refuses_before_staging(registry, home, repo):
+    (home / ".gitconfig").write_text("[include]\npath=rules\n")
+    (home / "rules").write_text("[commit]\ngpgSign=true\n")
+    (repo / "app.py").write_text("changed\n")
+    confirmer = Recorder(True)
+    error = refused(registry, "git_commit", confirmer, files=["app.py"], message="unsigned")
+    assert "signing" in str(error) and not confirmer.asked
+    assert commits(repo, home) == ["first commit"] and not staged_files(repo, home)
+
+
+def test_default_global_ignores_survive_typed_status(registry, home, repo):
+    patterns = home / ".config/git/ignore"
+    patterns.parent.mkdir(parents=True)
+    patterns.write_text("owner-only\n")
+    (repo / "owner-only").write_text("temporary")
+    assert "owner-only" not in str(call(registry, "git_status"))
