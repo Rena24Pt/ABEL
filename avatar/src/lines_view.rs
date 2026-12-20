@@ -1028,7 +1028,7 @@ impl LinesView {
         let _ = cr.fill();
         // Names, the chosen and those worked on first (the pointed at has its preview): under the station or over it, where
         // there is room and the fewest lines run. Where there is no room for a name there is for its number.
-        let segments: Vec<((f64, f64), (f64, f64))> = state.laid.tracks.iter().flat_map(|track| {
+        let segments: Vec<Segment> = state.laid.tracks.iter().flat_map(|track| {
             let corners = state.track(track);
             corners.windows(2).map(|two| (two[0], two[1])).collect::<Vec<_>>()
         }).collect(); // fmt: skip
@@ -1152,6 +1152,8 @@ fn less_motion() -> bool {
 
 /// Left, top, right, bottom.
 type Area = (f64, f64, f64, f64);
+/// From one point to another.
+type Segment = ((f64, f64), (f64, f64));
 
 /// A name that has its place on the map.
 #[derive(Debug, Clone)]
@@ -1169,7 +1171,7 @@ const LINE: f64 = 15.0;
 const LETTERS: f64 = 12.5;
 
 /// How many of the segments run through the area.
-fn crossed(area: Area, segments: &[((f64, f64), (f64, f64))]) -> usize {
+fn crossed(area: Area, segments: &[Segment]) -> usize {
     segments.iter().filter(|(a, b)| {
         // What is left of the segment between the area's sides, one pair after the other.
         let (mut from, mut to) = (0.0_f64, 1.0_f64);
@@ -1193,7 +1195,7 @@ fn crossed(area: Area, segments: &[((f64, f64), (f64, f64))]) -> usize {
 /// stands at the first side anyway. More than `most` lines are cut, and it shows. Words that matter (`strong`) stay inside
 /// the picture, `size` big.
 #[allow(clippy::too_many_arguments)]
-fn name(cr: &cairo::Context, text: &str, x: f64, sides: &[(f64, bool)], width: f64, most: usize, strong: bool, must: bool, colour: Rgb, size: (f64, f64), segments: &[((f64, f64), (f64, f64))], taken: &[Area]) -> Option<Name> {
+fn name(cr: &cairo::Context, text: &str, x: f64, sides: &[(f64, bool)], width: f64, most: usize, strong: bool, must: bool, colour: Rgb, size: (f64, f64), segments: &[Segment], taken: &[Area]) -> Option<Name> {
     let measure = |line: &str| crate::sky::advance(&crate::sky::text_line(cr, line, strong, LETTERS));
     let mut lines = crate::sky::wrapped(text, width, measure);
     let cut = lines.len() > most;

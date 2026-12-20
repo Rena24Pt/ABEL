@@ -82,6 +82,8 @@ fn dress(button: &gtk::Button, one: &Line, roomy: bool) {
     button.update_property(&[gtk::accessible::Property::Label(&one.full)]);
 }
 
+type Told = Box<dyn Fn(&str, bool)>;
+
 pub struct ListView {
     pub root: gtk::Box,
     scroll: gtk::ScrolledWindow,
@@ -91,7 +93,7 @@ pub struct ListView {
     buttons: RefCell<Vec<(String, gtk::Button)>>,
     chosen: RefCell<Option<String>>,
     /// An objective was chosen here; true: with Enter, for its next step.
-    told: Box<dyn Fn(&str, bool)>,
+    told: Told,
     me: Weak<ListView>,
 }
 
