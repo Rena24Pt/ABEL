@@ -592,7 +592,7 @@ class CloudService:
             details.append(("Why", reason))
         if request.mode == FULL:
             details += [
-                ("Mode", "full (it works in your real folder; you approve every step that changes or runs something)"),
+                ("Mode", "full (you approve every step that changes or runs something in this non-Git folder)"),
                 ("Works in", f"{self._short(request.workdir)} (it can write only there)"),
                 ("It can see", "your files, except the places under the privacy rules"
                                + ("" if request.local_only else " and your local-only folders")),

@@ -88,3 +88,11 @@ def test_help_points_to_the_guide() -> None:
 @pytest.mark.parametrize("word", ["/home/", "localhost:8080/admin"])
 def test_the_guide_has_no_machine_specific_paths(word: str) -> None:
     assert word not in guide.full_text()
+
+
+
+def test_cloud_and_agent_git_limits_are_in_the_guide():
+    topics = guide.topics()
+    assert "Writable cloud modes" in topics["cloud"]
+    assert "protected desk agent" in topics["cloud"]
+    assert "git-sync" in topics["agents"]

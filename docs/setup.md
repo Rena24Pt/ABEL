@@ -44,9 +44,12 @@ Every agent ABEL starts runs in a sandbox of its own (bubblewrap, its own networ
 - **Status hooks** are set up by ABEL; trust Codex's once in its `/hooks`. They also tell an agent when it is on a branch of its own.
 - **Git:** an agent commits with your name and e-mail and through your global hooks (`core.hooksPath`), all read-only. Of what
   a hook needs outside its folder, only executable helpers beside it called as `../NAME` are shared. Keep the final scan on your own push.
-  Use an absolute global hook directory outside any checkout. Unconditional includes are supported. Check the hook names on the confirmation card.
+  Use a dedicated global hook directory outside writable checkouts. Unconditional includes are supported. Check the hook names on the card.
+  Test the actual scanner in a disposable project. Required commit signing needs a trusted signing environment outside ABEL.
 - **Pending agent commits.** Files is read-only. Normal agent exit imports verified commits onto the assigned branch. After an interruption,
   stop the agent and run `abel git-sync /absolute/path/to/worktree` from a trusted terminal. Review the branch and both commit IDs before confirming.
+  The command may also offer to reconnect restored metadata or follow an owner fast-forward. Confirm only the action you recognize.
+- **Headless cloud tasks** in workspace or full mode require a separate non-Git folder. Use read-only mode for analysis or a protected desk agent for Git edits.
 - **Workspace** shows their desktop. **Take control** to type and click there; **Hand back**, Ctrl+Esc or switching away
   releases it. That desktop has no clipboard connection to yours.
 - **From your own shell:** source the file in `contrib/shell` that matches your shell (`.sh` for bash, `.fish` for fish),

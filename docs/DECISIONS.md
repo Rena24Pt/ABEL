@@ -1067,3 +1067,7 @@ I kept linked worktrees and gave each protected agent a private Git directory. G
 ### Git publication and recovery (2026-12-20)
 
 I separated Files from publication. It can show private commits while the agent is working. I kept automatic import on normal guest exit and added `abel git-sync WORKTREE` for explicit review and recovery. A trusted journal and a linked index candidate let ABEL recognize its own interrupted update and leave another writer's lock alone. The owner tools and guests resolve trusted unconditional Git includes one file at a time so global scanning hooks stay visible. [Git isolation and recovery](workflow/git-security.md) covers unsupported settings, older worktrees and recovery limits.
+
+### Git recovery after an editor refresh or an owner commit
+
+I compare index entries across retries and pin exact files while Git locks are held. If I advance the assigned branch myself and the private copy has no pending work, I can explicitly follow that fast-forward with `abel git-sync`. An interrupted first launch leaves only an unpublished build. A trusted association guards later reuse after a restore. I kept the global hook checks, added a private process filesystem for Bash hooks and chose to stop when required signing is unavailable. [Git recovery and compatibility](workflow/git-security.md) covers the operating limits.
