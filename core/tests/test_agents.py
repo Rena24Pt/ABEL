@@ -1,10 +1,14 @@
 import ast
 import dataclasses
 import json
+import os
+import pty
+import select
 import shutil
 import sqlite3
 import subprocess
 import sys
+import termios
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -702,6 +706,35 @@ def test_a_network_helper_that_comes_late_still_gets_in(tmp_path, slirp):
     options = ["--unshare-all", "--die-with-parent", "--cap-drop", "ALL", "--ro-bind", "/usr", "/usr", "--symlink", "usr/lib", "/lib64",
                "--proc", "/proc", "--dev", "/dev"]  # --dev is what makes the second one
     assert guest._sandbox(options, str(late), "t1", ["/usr/bin/true"], tmp_path) == 0
+
+
+def test_an_agent_is_told_when_its_terminal_changes_size(tmp_path, slirp):
+    """--new-session takes the terminal away from it, so the kernel tells only the supervisor."""
+    options = ["--unshare-all", "--die-with-parent", "--new-session", "--cap-drop", "ALL", "--ro-bind", "/usr", "/usr", "--symlink", "usr/lib", "/lib64",
+               "--proc", "/proc", "--dev", "/dev"]
+    agent = ["/usr/bin/bash", "-c", "trap 'stty size; exit' WINCH; stty size; while :; do sleep 0.1; done"]
+    code = f"from pathlib import Path; from abel_core import guest; guest._sandbox({options!r}, {str(slirp)!r}, 't1', {agent!r}, Path({str(tmp_path)!r}))"
+    ours, its = pty.openpty()
+    termios.tcsetwinsize(ours, (30, 100))
+    runs = subprocess.Popen(["setsid", "--ctty", sys.executable, "-c", code], stdin=its, stdout=its, stderr=its)
+    os.close(its)
+    said = b""
+
+    def says(words):
+        nonlocal said
+        while words not in said and select.select([ours], [], [], 10)[0]:
+            said += os.read(ours, 4096)
+        assert words in said
+
+    try:
+        says(b"30 100")
+        termios.tcsetwinsize(ours, (43, 153))
+        says(b"43 153")
+        assert runs.wait(10) == 0
+    finally:
+        runs.terminate()
+        runs.wait(10)
+        os.close(ours)
 
 
 def test_the_owners_hooks_and_name_hold_in_the_sandbox_and_it_knows_its_branch(tmp_path, home, slirp, monkeypatch):

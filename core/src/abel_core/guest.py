@@ -211,6 +211,13 @@ def _stop(proc):
             proc.wait(timeout=2)
 
 
+def _resized(group):
+    try:
+        os.killpg(group, signal.SIGWINCH)
+    except OSError:
+        pass  # it has not begun, and will read the size then, or it has ended
+
+
 def _line(fd, *, info=False):
     poll = select.poll()
     poll.register(fd, select.POLLIN)
@@ -294,6 +301,8 @@ def _sandbox(options, slirp, marker, command, display):
         os.close(publish)
         opened.remove(publish)
         pid = int(json.loads(_line(info, info=True))["child-pid"])
+        # --new-session takes the terminal away from the agent: only this process is told of a new size, and passes it on.
+        signal.signal(signal.SIGWINCH, lambda *_: _resized(pid))
         # bwrap moves on to a second user namespace, which has no rights over the network: name the one that owns it.
         net = os.open(f"/proc/{pid}/ns/net", os.O_RDONLY | os.O_CLOEXEC)
         opened.add(net)
@@ -324,6 +333,7 @@ def _sandbox(options, slirp, marker, command, display):
                     raise OSError("Private network stopped")
         return child.returncode
     finally:
+        signal.signal(signal.SIGWINCH, signal.SIG_DFL)
         if child is not None:
             _stop(child)
         if network is not None:
