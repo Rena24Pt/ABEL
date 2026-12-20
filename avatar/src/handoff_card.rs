@@ -49,7 +49,7 @@ pub fn first(card: &Handoff) -> Who {
 fn as_card(card: &Handoff, start: usize) -> Card {
     let from = card.starts.get(start).filter(|one| !one.branch.is_empty()).map_or(card.from.clone(), |one| one.branch.clone());
     Card { project: card.project, agents: card.agents.clone(), own_branch: card.own_branch, repository: card.repository, from, missing: card.missing.clone(),
-           unsaved: card.unsaved, submodules: card.submodules, taken: card.taken.clone(), room: card.room, under: String::new() } // fmt: skip
+           unsaved: card.unsaved, submodules: card.submodules, taken: card.taken.clone(), room: card.room, ..Card::default() } // fmt: skip
 }
 
 /// What the owner should know about where it works.
@@ -312,10 +312,11 @@ impl HandoffCard {
         self.asked.set(false);
         self.looking.set(false);
         self.sure.set(code == "half_typed" && matches!(self.who.get(), Who::Running(_)));
-        self.again.set_visible(code == "old_plan");
+        let old = matches!(code, "old_plan" | "old_card");
+        self.again.set_visible(old);
         self.again.set_sensitive(true);
         self.draw();
-        if code == "old_plan" {
+        if old {
             self.yes.set_sensitive(false);
         }
         self.say(why);

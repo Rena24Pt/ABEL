@@ -1616,7 +1616,7 @@ pub(crate) mod by_hand {
 
     fn desk(stamp: i64) -> Desk {
         Desk { projects: vec![Project { id: 1, name: "packet-lab".into(), there: true, plan: Some(PlanLine { id: 0, stamp, done: 1, of: 9 }), folder: String::new(), terminals: vec![
-            agent("t1", State::Working, "O3"), agent("t2", State::Waiting, "O4"), agent("t3", State::Done, "O5"), agent("t4", State::Failed, "O6")] },
+            agent("t1", State::Working, "O3"), agent("t2", State::Waiting, "O4"), agent("t3", State::Done, "O5"), agent("t4", State::Failed, "O6")], ..Default::default() },
             Project { id: 2, name: "homelab".into(), there: true, ..Default::default() }], ..Default::default() } // fmt: skip
     }
 

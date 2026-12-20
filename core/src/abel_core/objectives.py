@@ -242,6 +242,14 @@ class Objectives:
         """Terminal -> the objective it is on (in progress)."""
         return self.store._do(lambda db: dict(db.execute("SELECT terminal, key FROM objectives WHERE status = 'in-progress' AND terminal NOT IN ('', ?)", (STARTING,)).fetchall()))
 
+    def tasks(self) -> dict[str, dict[str, str]]:
+        """Terminal -> the objective it is on, else the last one it was on: what its folder is for, also once that is done."""
+        def work(db):
+            rows = db.execute("""SELECT terminal,key,title,status FROM objectives WHERE terminal NOT IN ('',?)
+                                 ORDER BY status='in-progress', claim_id""", (STARTING,))
+            return {terminal: {"key": key, "title": title, "status": status} for terminal, key, title, status in rows}
+        return self.store._do(work)
+
     # --- writing ------------------------------------------------------------------------------
 
     def _write(self, project: int, revision: int | None, change, content: bool = True, finishing: bool = False) -> Plan:
@@ -429,6 +437,21 @@ class Objectives:
 
     def bindings(self) -> dict[str, int]:
         return self.store._do(lambda db: dict(db.execute("SELECT 't'||id,plan FROM terminals WHERE plan IS NOT NULL")))
+
+    def lines(self) -> dict[int, list[dict]]:
+        """Every project's plans in few words, in the order they were made: a plan that is renamed or chosen keeps its place."""
+        def work(db):
+            found: dict[int, list[dict]] = {}
+            for project, i, name, state, running, done, of in db.execute("""SELECT project,id,name,state,
+                    (SELECT count(*) FROM terminals WHERE plan=p.id AND kind='agent' AND ended IS NULL),
+                    (SELECT count(*) FROM objectives o WHERE o.plan=p.id AND status='done'
+                        AND NOT EXISTS (SELECT 1 FROM objectives c WHERE c.plan=p.id AND c.parent=o.key)),
+                    (SELECT count(*) FROM objectives o WHERE o.plan=p.id AND status!='cancelled'
+                        AND NOT EXISTS (SELECT 1 FROM objectives c WHERE c.plan=p.id AND c.parent=o.key))
+                    FROM plans p ORDER BY id"""):
+                found.setdefault(project, []).append(dict(id=i, name=name, state=state, done=done, of=of, running=running))
+            return found
+        return self.store._do(work)
 
     def summaries(self, project: int) -> list[dict]:
         def work(db):

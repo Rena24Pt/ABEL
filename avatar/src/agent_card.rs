@@ -1,7 +1,7 @@
 //! The card before a coding agent is started: which one, in which folder, and what it would and would
 //! not have there. It stays until the core says that the agent runs, so that nothing typed in it is lost.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
 use gtk::prelude::*;
@@ -30,13 +30,17 @@ pub const FIRST: usize = 12_000;
 
 /// What is chosen when the card opens: the first agent that can be started, and a branch of its own where there can be one.
 pub fn first(card: &Card) -> (usize, bool) {
-    (card.agents.iter().position(|agent| agent.why.is_empty()).unwrap_or(0), card.own_branch)
+    (card.agents.iter().position(|agent| agent.why.is_empty()).unwrap_or(0), card.own_branch && card.beside.is_empty())
 }
 
 /// What the owner should know about this place.
 pub fn notes(card: &Card, own_branch: bool) -> Vec<String> {
     let mut notes = Vec::new();
-    if own_branch {
+    if !card.beside.is_empty() && card.branch.is_empty() {
+        notes.push("It would go on in the worktree you chose.".to_string());
+    } else if !card.beside.is_empty() {
+        notes.push(format!("It goes on in that folder, on {}, with all that is there.", card.branch));
+    } else if own_branch {
         notes.push(format!("It starts from the last commit of {}, in a folder beside your project.", card.from));
         match card.unsaved {
             0 => {}
@@ -114,11 +118,22 @@ pub fn branch(card: &Card, agent: usize, title: &str) -> String {
 /// What is started: the agent's key, whether on a branch of its own, the first prompt, and what it is for.
 type Start = Box<dyn Fn(String, bool, String, String)>;
 
+/// What the owner had chosen and written on a card that is looked at again.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Kept {
+    agent: String,
+    own_branch: bool,
+    title: String,
+    prompt: String,
+}
+
 pub struct AgentCard {
     card: Card,
     agent: Cell<usize>,
     own_branch: Cell<bool>,
     asked: Cell<bool>,
+    /// Why what it shows is no longer so. Empty: it is. Nothing can be started from it then: it has to be looked at again.
+    old: RefCell<String>,
     agents: Vec<gtk::Button>,
     places: [gtk::Button; 2],
     naming: gtk::Box,
@@ -190,7 +205,7 @@ pub fn text_of(buffer: &gtk::TextBuffer) -> String {
 }
 
 impl AgentCard {
-    pub fn show(sheet: &Rc<Sheet>, project: &str, card: Card, start: impl Fn(String, bool, String, String) + 'static) -> Rc<AgentCard> {
+    pub fn show(sheet: &Rc<Sheet>, project: &str, card: Card, kept: Option<Kept>, start: impl Fn(String, bool, String, String) + 'static, look: impl Fn() + 'static) -> Rc<AgentCard> {
         let start: Start = Box::new(start);
         let root = sheet::card();
         root.append(&sheet::label(&format!("Start an agent in {project}"), "abel-sheet-title"));
@@ -225,7 +240,13 @@ impl AgentCard {
         let inside = gtk::Box::new(gtk::Orientation::Vertical, 10);
         inside.append(&group(&agents));
         inside.append(&sheet::label("Where", "abel-sheet-name"));
-        inside.append(&group(&places));
+        if card.beside.is_empty() {
+            inside.append(&group(&places));
+        } else {
+            let only = [choice(if card.branch.is_empty() { "No branch" } else { &card.branch }, "The worktree you chose", true)];
+            choose(&only, 0);
+            inside.append(&only[0]);
+        }
         inside.append(&naming);
         inside.append(&notes);
         inside.append(&writing_place);
@@ -239,7 +260,7 @@ impl AgentCard {
         root.append(&buttons);
         let (agent, own_branch) = first(&card);
         let made = Rc::new(AgentCard {
-            card, agent: Cell::new(agent), own_branch: Cell::new(own_branch), asked: Cell::new(false), agents, places, naming, title, branch, notes, writing: writing_place, buffer: view.buffer(), why, start: yes,
+            card, agent: Cell::new(agent), own_branch: Cell::new(own_branch), asked: Cell::new(false), old: RefCell::default(), agents, places, naming, title, branch, notes, writing: writing_place, buffer: view.buffer(), why, start: yes,
         });
         let on = |button: &gtk::Button, act: Box<dyn Fn(&AgentCard)>| {
             let weak: Weak<AgentCard> = Rc::downgrade(&made);
@@ -258,6 +279,9 @@ impl AgentCard {
         }
         on(&made.start, Box::new(move |card| {
             card.asked.set(true);
+            if !card.old.borrow().is_empty() {
+                return look();
+            }
             let agent = &card.card.agents[card.agent.get()];
             start(agent.key.clone(), card.own_branch.get(), if agent.prompt { text_of(&card.buffer) } else { String::new() },
                   if card.own_branch.get() { card.title.text().to_string() } else { String::new() }); // fmt: skip
@@ -286,6 +310,9 @@ impl AgentCard {
                 card.start.emit_clicked();
             }
         });
+        if let Some(kept) = kept {
+            made.take_back(&kept);
+        }
         made.draw();
         sheet.put(&root);
         match made.agents.get(agent).filter(|button| button.is_sensitive()) {
@@ -303,10 +330,11 @@ impl AgentCard {
         retext(&self.branch, &format!("Its branch: {}, with a number if that name is taken.", branch(&self.card, agent, &self.title.text())));
         retext(&self.notes, &notes(&self.card, own).join("\n"));
         self.writing.set_visible(self.card.agents.get(agent).is_some_and(|agent| agent.prompt));
-        let why = why_not(&self.card, agent, own, &text_of(&self.buffer));
+        let old = self.old.borrow().clone();
+        let why = if old.is_empty() { why_not(&self.card, agent, own, &text_of(&self.buffer)) } else { old.clone() };
         self.say(&why);
-        self.start.set_sensitive(why.is_empty() && !asked);
-        self.start.set_label(if asked { "Starting…" } else { "Start" });
+        self.start.set_sensitive((why.is_empty() || !old.is_empty()) && !asked);
+        self.start.set_label(match (old.is_empty(), asked) { (true, true) => "Starting…", (true, _) => "Start", (_, true) => "Looking…", _ => "Look again" });
     }
 
     fn say(&self, why: &str) {
@@ -319,9 +347,31 @@ impl AgentCard {
         self.asked.get()
     }
 
-    /// It could not be started: what was written stays, and it can be tried again.
-    pub fn failed(&self, why: &str) {
+    /// The project it is for, and the terminal whose worktree it shows.
+    pub fn of(&self) -> (i64, &str) {
+        (self.card.project, &self.card.beside)
+    }
+
+    pub fn kept(&self) -> Kept {
+        Kept { agent: self.card.agents.get(self.agent.get()).map(|agent| agent.key.clone()).unwrap_or_default(), own_branch: self.own_branch.get(), title: self.title.text().to_string(), prompt: text_of(&self.buffer) }
+    }
+
+    fn take_back(&self, kept: &Kept) {
+        if let Some(at) = self.card.agents.iter().position(|agent| agent.key == kept.agent && agent.why.is_empty()) {
+            self.agent.set(at);
+        }
+        self.own_branch.set(kept.own_branch && self.card.own_branch);
+        self.title.set_text(&kept.title);
+        self.buffer.set_text(&kept.prompt);
+    }
+
+    /// It could not be started: what was written stays, and it can be tried again. `old_card`: the folder is not what is shown
+    /// here any more, so the next press looks again and only the one after that starts.
+    pub fn failed(&self, code: &str, why: &str) {
         self.asked.set(false);
+        if code == "old_card" {
+            self.old.replace(why.to_string());
+        }
         self.draw();
         self.say(why);
     }
@@ -335,7 +385,16 @@ mod tests {
     pub(super) fn card() -> Card {
         let offered = |key: &str, prompt, why: &str| Offered { key: key.into(), name: key.to_uppercase(), prompt, why: why.into() };
         Card { project: 1, agents: vec![offered("gone", true, "not installed"), offered("codex", true, ""), offered("mute", false, "")], own_branch: true, repository: true,
-               from: "main".into(), missing: vec!["AGENTS.md".into()], unsaved: 3, submodules: 0, taken: String::new(), room: 3, under: "abel/".into() }
+               from: "main".into(), missing: vec!["AGENTS.md".into()], unsaved: 3, submodules: 0, taken: String::new(), room: 3, under: "abel/".into(), ..Default::default() }
+    }
+
+    #[test]
+    fn in_a_worktree_there_is_one_place() {
+        let mut card = Card { beside: "t7".into(), branch: "abel/names".into(), ..card() };
+        assert_eq!(first(&card), (1, false));
+        assert!(notes(&card, false)[0].contains("on abel/names"));
+        card.taken = "Codex 1 works in that folder already.".into();
+        assert_eq!(why_not(&card, 1, false, ""), card.taken);
     }
 
     /// The same cases as test_worktrees.py: the card must not promise a name that the core does not make.
@@ -413,11 +472,13 @@ mod by_hand {
         css.load_from_string(&format!("@define-color abel_accent #45e0a0; .abel-app {{ background: #07090c; color: #eceff4; }} {}{}{}{}", crate::chat::CSS, crate::desk_list::CSS, crate::sheet::CSS, CSS));
         gtk::style_context_add_provider_for_display(&WidgetExt::display(&window), &css, 900);
         let sent: Rc<RefCell<Vec<(String, bool, String, String)>>> = Rc::default();
-        let show = || {
+        let looks = Rc::new(Cell::new(0));
+        let show = |kept| {
             let into = sent.clone();
-            AgentCard::show(&sheet, "ABEL", tests::card(), move |agent, own, prompt, title| into.borrow_mut().push((agent, own, prompt, title)))
+            let seen = looks.clone();
+            AgentCard::show(&sheet, "ABEL", tests::card(), kept, move |agent, own, prompt, title| into.borrow_mut().push((agent, own, prompt, title)), move || seen.set(seen.get() + 1))
         };
-        let card = show();
+        let card = show(None);
         assert!(card.branch.text().contains("abel/codex,"));
         card.title.set_text("Dark mode");
         window.present(); // only now: without a browser Broadway draws no more than the first frames
@@ -428,12 +489,23 @@ mod by_hand {
         }
         card.title.emit_activate();
         card.title.emit_activate(); // it starts once
-        let card = show();
+        let card = show(None);
         card.title.set_text("Dark mode");
         card.places[1].emit_clicked();
         wait(100);
         assert!(!card.naming.is_mapped(), "the project's folder makes no branch");
         card.start.emit_clicked();
         assert_eq!(*sent.borrow(), [("codex".into(), true, String::new(), "Dark mode".into()), ("codex".into(), false, String::new(), String::new())]);
+        card.failed("busy_folder", "Someone works there.");
+        assert!(card.start.is_sensitive() && card.start.label().as_deref() == Some("Start"));
+        card.buffer.set_text("go on");
+        card.start.emit_clicked();
+        card.failed("old_card", "That folder is on other now.");
+        card.buffer.set_text("go on, then"); // writing on does not make it the folder that was shown
+        assert!(card.start.label().as_deref() == Some("Look again") && card.why.text() == "That folder is on other now.");
+        card.start.emit_clicked();
+        assert!((looks.get(), sent.borrow().len()) == (1, 3) && !card.start.is_sensitive(), "it looked, and started nothing");
+        let card = show(Some(card.kept()));
+        assert!(text_of(&card.buffer) == "go on, then" && !card.own_branch.get() && card.start.label().as_deref() == Some("Start"));
     }
 }

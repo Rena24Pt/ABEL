@@ -10,7 +10,7 @@ import os
 import re
 import sqlite3
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime
@@ -45,7 +45,8 @@ _COLUMNS = "id, project, kind, title, folder, command, started, ended, code, " +
 
 class DeskError(RuntimeError):
     """``code``: io_error, not_found, bad_text, full, exists, bad_folder, still_running, no_tmux, no_terminal; for agents also
-    no_agent, bad_agents, denied, busy_folder, no_commit, unsaved, git, not_ready, half_typed, not_sure, keeps_folder; for a plan
+    no_agent, bad_agents, denied, busy_folder, no_commit, unsaved, git, not_ready, half_typed, not_sure, keeps_folder, old_card, no_branch,
+    other_branch; for a plan
     (objectives.py) bad_plan, old_plan, bad_status."""
 
     def __init__(self, code: str, message: str) -> None:
@@ -338,5 +339,13 @@ class DeskStore:
 
         return self._do(work)
 
-    def drop(self, name: str) -> None:
-        self._do(lambda db: db.execute("DELETE FROM terminals WHERE id = ?", (self._terminal(db, name).id,)))
+    def drop(self, name: str, heirs: Sequence[str] = ()) -> None:
+        """``heirs``: terminals that go on in its worktree. What is known of where that began and whose it is goes to them."""
+
+        def work(db: sqlite3.Connection) -> None:
+            row = self._terminal(db, name)
+            for heir in heirs if row.repo else ():
+                db.execute("UPDATE terminals SET since = ?, repo = ? WHERE id = ?", (row.since, row.repo, self._terminal(db, heir).id))
+            db.execute("DELETE FROM terminals WHERE id = ?", (row.id,))
+
+        self._do(work)

@@ -152,6 +152,11 @@ Claude Code and Codex can run in those terminals too, each in a git worktree of 
 **needs you** (told by their own hooks), and Files shows what each has changed. A prompt can be written with the local model's help; it is sent by your click and only
 when the agent waits for one. She never answers an agent's questions.
 
+The list at the left can be grouped by **worktree** or by **plan**, or stay flat: the button over it changes that. A worktree has the name of
+the objective it is for, and a right-click on any line offers what can be done there: a shell or another agent in the same worktree, its
+changed files and commits, its objective and plan, its branch and path to copy. Folded groups still count who needs you, and the search finds a project,
+a branch, an objective or a terminal. Grouping only changes the picture: no folder is moved and no agent is stopped.
+
 How they run sandboxed: [setup](setup.md#protected-agents) and [security](security-model.md).
 
 ![Three coding agents in her window: one needs an answer, one is working, and a prompt for the third is being written](screenshots/agents.png)

@@ -159,12 +159,22 @@ fn under(widget: &impl IsA<gtk::Widget>, popover: &gtk::Popover) {
     });
 }
 
+/// How much higher a menu of this height has to open, where it fits neither under the pointer nor over it: GTK turns it over
+/// but does not move it, and its last lines would be out of reach.
+fn raised(at: f64, menu: f64, window: f64) -> f64 {
+    if at + menu <= window || at >= menu { 0.0 } else { at - (window - menu).max(0.0) }
+}
+
 /// Open at `at` in this widget, or under it. `closed` is told when it is gone, whatever was chosen.
 fn open(over: &impl IsA<gtk::Widget>, at: Option<(f64, f64)>, popover: &gtk::Popover, closed: impl Fn() + 'static) {
     popover.set_parent(over);
     popover.set_position(gtk::PositionType::Bottom);
     if let Some((x, y)) = at {
         popover.set_halign(gtk::Align::Start); // its corner at the pointer, not its middle
+        // its content and the edge round it: a popover that is not shown yet measures nothing
+        let tall = popover.child().map_or(0.0, |list| list.measure(gtk::Orientation::Vertical, -1).1 as f64 + 12.0);
+        let y = y - over.root().and_then(|root| Some((root.height(), over.compute_point(&root, &graphene::Point::new(0.0, y as f32))?.y())))
+            .map_or(0.0, |(height, at)| raised(at as f64, tall, height as f64));
         popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
     }
     let (over, told) = (over.clone().upcast::<gtk::Widget>(), over.has_tooltip());
@@ -300,4 +310,17 @@ pub fn wanted(widget: &impl IsA<gtk::Widget>, told: impl Fn(&gtk::Widget, f64, f
 pub fn place_in(widget: &gtk::Widget, around: &impl IsA<gtk::Widget>, x: f64, y: f64) -> (f64, f64) {
     let point = widget.compute_point(around, &graphene::Point::new(x as f32, y as f32));
     point.map_or((x, y), |point| (f64::from(point.x()), f64::from(point.y())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::raised;
+
+    #[test]
+    fn a_long_menu_stays_in_the_window() {
+        assert_eq!(raised(100.0, 500.0, 800.0), 0.0, "it fits under the pointer");
+        assert_eq!(raised(600.0, 500.0, 800.0), 0.0, "it fits over it");
+        assert_eq!(raised(405.0, 520.0, 800.0), 125.0, "neither: up to where it ends with the window");
+        assert_eq!(raised(405.0, 900.0, 800.0), 405.0, "longer than the window: from its top");
+    }
 }

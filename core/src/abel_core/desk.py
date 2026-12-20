@@ -33,8 +33,9 @@ from abel_core.permissions import SHELLS, shells
 from abel_core.sessions import Sessions
 from abel_core.terminal_stream import Line, TerminalStream
 from abel_core.tmux import Late, Pane, Tmux, plain_env
+from abel_core.pages import clean
 from abel_core.windows import Windows
-from abel_core.worktrees import Worktrees
+from abel_core.worktrees import Checkout, Place, Worktrees
 
 MAX_STREAMS = 4
 TYPED_EVERY_S = 60.0
@@ -166,19 +167,28 @@ class Desk:
             kinds = {}
         known = {row.name for row in rows}
         try:
-            stamps, working = self.plans.stamps(), self.plans.working()
-            bindings = self.plans.bindings()
+            stamps, tasks = self.plans.stamps(), self.plans.tasks()
+            bindings, plans = self.plans.bindings(), self.plans.lines()
         except DeskError:
-            stamps, working, bindings = {}, {}, {}
+            stamps, tasks, bindings, plans = {}, {}, {}, {}
+        places = {folder: self.trees.place(folder) for folder in {one.folder for one in (*rows, *projects)}}
+
+        def trees(project: Project) -> list[dict[str, Any]]:
+            """The checkouts its terminals are in, its own first: no other folder of the repository is looked for."""
+            own = places[project.folder]
+            found = {one.id: one for one in (own, *(places[row.folder] for row in rows if row.project == project.id))}
+            return [{**asdict(one), "main": one.id == own.id} for one in found.values()]
 
         def told(row: Terminal) -> dict[str, Any]:
-            pane = seen.get(row.name)
+            pane, task = seen.get(row.name), tasks.get(row.name)
             more = {}
             if row.kind == "agent":
                 kind = kinds.get(row.agent)
-                more = {"agent": row.agent, "branch": row.branch, "on": row.branch or ("" if row.ended else self.trees.branch(row.folder)), "since": int(self.states.of(row.name)[1]), "reports": bool(kind and kind.source)}
+                at = places[row.folder]
+                on = at.branch if at.there and (row.branch or not row.ended) else row.branch
+                more = {"agent": row.agent, "branch": row.branch, "on": on, "since": int(self.states.of(row.name)[1]), "reports": bool(kind and kind.source)}
             return {"id": row.name, "kind": row.kind, "title": row.title, "folder": row.folder, "command": row.command, "state": self._state(row, pane),
-                    "program": self._program(row, pane) if pane and row.ended is None else "", "started": row.started, "ended": row.ended, "code": row.code, "objective": working.get(row.name, ""), "plan_id": bindings.get(row.name, 0), **more}  # fmt: skip
+                    "program": self._program(row, pane) if pane and row.ended is None else "", "started": row.started, "ended": row.ended, "code": row.code, "objective": task["key"] if task and task["status"] == "in-progress" else "", "plan_id": bindings.get(row.name, 0), "task": task, "tree": places[row.folder].id, **more}  # fmt: skip
 
         more = {}
         if self.screen is not None:
@@ -188,7 +198,7 @@ class Desk:
         return {
             "type": "desk", "away": panes is None, **more,
             "projects": [{"id": project.id, "name": project.name, "folder": project.folder, "there": os.path.isdir(project.folder),
-                          "plan": self._plan_line(project.id, stamps),
+                          "plan": self._plan_line(project.id, stamps), "plans": plans.get(project.id, []), "trees": trees(project),
                           "terminals": [told(row) for row in rows if row.project == project.id]} for project in projects],
             "found": [{"id": pane.name, "program": pane.program} for pane in seen.values() if pane.name not in known],
         }  # fmt: skip
@@ -310,8 +320,9 @@ class Desk:
         except DeskError:
             return False
 
-    def _start(self, row: Terminal, program: list[str] | None = None, path: str = "") -> None:
-        """``program``: an agent's, and then ``path`` is its PATH."""
+    def _start(self, row: Terminal, program: list[str] | None = None, path: str = "", still: Callable[[], None] | None = None) -> None:
+        """``program``: an agent's, and then ``path`` is its PATH. ``still``: raises when its folder is not what the owner was
+        shown any more; asked last of all, since getting a screen ready can take a while."""
         # With a command the shell is interactive, so that the owner's aliases work; its end is the terminal's end.
         self.audit.log("terminal_start", terminal=row.name, kind=row.kind)  # first: nothing runs that is not logged
         self.tmux.ensure()
@@ -325,12 +336,16 @@ class Desk:
             kind = self._kinds().get(row.agent)
             if kind is None or kind.source is None:
                 self.states.silent(row.name)
+        if still is not None:
+            still()
         self.tmux.start(row.name, row.folder, program or shell, path=path, env=env)
 
-    def terminal_new(self, project: int, title: str = "", command: str = "", folder: str | None = None) -> Terminal:
-        """``folder``: the project's own when none is given."""
+    def terminal_new(self, project: int, title: str = "", command: str = "", folder: str | None = None, beside: str = "") -> Terminal:
+        """``folder``: the project's own when none is given. ``beside``: a terminal of this project, whose folder it gets."""
         with self._lock:
             self._look()  # those that ended make room
+            if beside:
+                folder = self._beside(project, beside).folder
             own = next((one.folder for one in self.store.projects() if one.id == project), None)
             if own is None:
                 raise DeskError("not_found", "There is no such project.")
@@ -362,17 +377,21 @@ class Desk:
                 raise DeskError("no_tmux", "The terminals' server (tmux) did not answer.")
             usable(row.folder)
             self.store.room(row.kind)
-            program, path = None, ""
+            program, path, still = None, "", None
             if row.kind == "agent":
                 kind = self._kind(row.agent)
                 self._may_use(self._project(row.project).folder, kind)
-                if not row.branch:
+                if row.branch:
+                    self._free(row)
+                    still = lambda: self._its_branch(row)  # noqa: E731
+                    still()
+                else:
                     self._alone_in(row.folder)
                 path = agents.login_path(self.shell)
                 program = agents.argv(kind, path, resume=row.session)
             self.tmux.kill(name)  # its last screen
             try:
-                self._start(row, program, path)
+                self._start(row, program, path, still)
             except Late:
                 self.store.again(name)  # the next look says whether it runs
                 raise
@@ -385,12 +404,20 @@ class Desk:
             if panes is None:
                 raise DeskError("no_tmux", "The terminals' server (tmux) did not answer.")
             pane = panes.get(name)
-            if not sure and self._state(row, pane) not in ("prompt", "ended"):
-                raise DeskError("still_running", f"{self._program(row, pane)} still runs in it.")
-            if not sure and row.branch and os.path.isdir(row.folder):
-                raise DeskError("keeps_folder", f"Its folder and its branch {row.branch} stay, but nothing here will show them any more. “Remove its folder” in its menu takes the folder away as well.")
+            at, others = self.trees.place(row.folder), self._others_in(row)
+            if not sure:
+                runs = self._state(row, pane) not in ("prompt", "ended")
+                # the last one in a worktree, an agent or a shell: what could be done with that worktree goes with it
+                if at.made and os.path.isdir(at.id) and not others and not any(self.trees.place(one.folder).id == at.id for one in self.store.projects()):
+                    what = f"Its folder and its branch {at.branch}" if at.branch else "Its folder, where no branch is checked out,"
+                    raise DeskError("keeps_folder", (f"{self._program(row, pane)} still runs in it, and what it has not saved is lost. " if runs else "") +
+                                    f"{what} {'stay' if at.branch else 'stays'}, but nothing here will show {'them' if at.branch else 'it'} any more. " +
+                                    ("“Remove its folder” in its menu takes the folder away as well." if row.ended else "To take the folder away as well, end what runs here, then use “Remove its folder” in its menu."))  # fmt: skip
+                if runs:
+                    raise DeskError("still_running", f"{self._program(row, pane)} still runs in it.")
+            heirs = self._heirs(row, at, others)
             self.tmux.kill(name)
-            self.store.drop(name)
+            self.store.drop(name, heirs)
             if row.ended is None:
                 self.audit.log("terminal_end", terminal=name, code=None)
 
@@ -441,10 +468,83 @@ class Desk:
             if row.kind == "agent" and row.ended is None and (mine.is_relative_to(row.folder) or Path(row.folder).is_relative_to(mine)):
                 raise DeskError("busy_folder", f"{row.title} works in that folder already. Give this one a branch of its own.")
 
-    def agent_card(self, project: int) -> dict[str, Any]:
-        """What the card for a new agent shows: which there are, and what a branch of its own would and would not have."""
+    def _beside(self, project: int, name: str) -> Terminal:
+        row = self.store.terminal(name)
+        if row.project != project:
+            raise DeskError("bad_message", "That terminal is in another project.")
+        return row
+
+    def _others_in(self, row: Terminal) -> list[Terminal]:
+        """The other terminals in the same checkout."""
+        at = self.trees.place(row.folder).id
+        return [one for one in self.store.terminals() if one.name != row.name and self.trees.place(one.folder).id == at]
+
+    def _free(self, row: Terminal) -> None:
+        """Two agents in one worktree would undo each other's work, as they would in the project's folder."""
+        for one in (row, *self._others_in(row)):
+            if one.kind == "agent" and one.ended is None:
+                raise DeskError("busy_folder", f"{one.title} works in that folder already.")
+
+    def _worktree(self, row: Terminal) -> tuple[Checkout, str]:
+        """The worktree this terminal is in, as git has it now, and the checkout of the owner's it belongs to. What was written
+        down when it was made says only which repository that has to be; with no such row left, it is the project's."""
+        at = self.trees.place(row.folder)
+        if not at.made:
+            raise DeskError("bad_message", "That is not a folder made for an agent.")
+        known = [one for one in (*self._others_in(row), row) if one.repo and one.project == row.project]
+        newest = [max(known, key=lambda one: one.id).repo] if known else []
+        return self.trees.made(at.id, [*newest, self._project(row.project).folder])
+
+    def _branch_in(self, row: Terminal) -> tuple[Checkout, str]:
+        """The same, for an agent to work in."""
+        at, repo = self._worktree(row)
+        if not at.branch:
+            raise DeskError("no_branch", f"No branch is checked out in that folder (it is at {at.commit[:8] or 'no commit'}), so an agent's commits would be on none. "
+                            "Switch to a branch there, or finish the rebase or merge that is open.")  # fmt: skip
+        return at, repo
+
+    def _its_branch(self, row: Terminal) -> None:
+        """For an agent that is opened again: it goes on with the work on its own branch, not with whatever is there now."""
+        at, _ = self._branch_in(row)
+        if at.branch != row.branch:
+            raise DeskError("other_branch", f"Its folder is on {clean(at.branch)} now, and it worked on {clean(row.branch)}. Switch that folder back to open it again, or start a new agent there.")
+
+    @staticmethod
+    def _as_shown(at: Checkout | None, seen: str) -> None:
+        """``seen``: what the card had of this checkout. The owner said yes to that one, on that branch."""
+        if at is not None and at.seen == seen:
+            return
+        if at is None or not seen:
+            raise DeskError("old_card", "Nothing was started: that folder is not what a card showed. Look at it again.")
+        now = f"on {clean(at.branch)}" if at.branch else f"on no branch (at {at.commit[:8]})"
+        if at.seen.partition(".")[0] != seen.partition(".")[0]:
+            raise DeskError("old_card", f"Nothing was started. Another worktree or repository is in that folder now, {now}. Look at it again.")
+        raise DeskError("old_card", f"Nothing was started. That folder is {now} now, which is not what the card showed. Look at it again.")
+
+    def _heirs(self, row: Terminal, at: Place, others: list[Terminal]) -> list[str]:
+        """Who keeps what this one, about to be closed, knows of its worktree: the commit it began at, and whose it is. The oldest
+        agent there, if this one is older still; else the terminals that know nothing of it."""
+        if not row.repo or not others or not os.path.isdir(at.id):
+            return []
+        knowing = [one for one in others if one.repo]
+        if any(one.id < row.id for one in knowing):
+            return []
+        try:
+            self.trees.made(at.id, [row.repo])
+        except DeskError as exc:
+            if exc.code == "git":
+                raise  # it was too slow to tell: nothing is closed yet, and it can be tried again
+            return []  # another worktree took its place, of which this one knows nothing
+        return [one.name for one in knowing[:1] or others] if self.trees.holds(at.id, row.since) else []
+
+    def agent_card(self, project: int, beside: str = "") -> dict[str, Any]:
+        """What the card for a new agent shows: which there are, and what a branch of its own would and would not have.
+        ``beside``: a terminal in an agent's worktree, for another agent there; then that folder is the only place."""
         with self._lock:
             self._look()  # those that ended make room
+        row = self._beside(project, beside) if beside else None
+        if row is not None and not self.trees.place(row.folder).made:
+            raise DeskError("bad_message", "That is not a folder made for an agent.")
         folder = usable(self._project(project).folder)
         path = agents.login_path(self.shell)
         offered = []
@@ -456,20 +556,33 @@ class Desk:
             except DeskError as exc:
                 why = str(exc)
             offered.append({"key": kind.key, "name": kind.name, "prompt": kind.prompt is not None, "why": why})
+        at, repo = self.trees.checkout(folder), ""  # before the rest: what is said of it is never newer than its mark
         ground = self.trees.ground(folder)
+        begins = (at.branch or at.commit[:8]) if at and ground.repo else ""
+        seen = at.seen if at and ground.repo else ""
         try:
-            self._alone_in(folder)
+            if row:
+                at, seen = None, ""
+                at, repo = self._worktree(row)
+                seen = at.seen
+                self._branch_in(row)
+                usable(row.folder)
+                self._free(row)
+            else:
+                self._alone_in(folder)
             taken = ""
         except DeskError as exc:
             taken = str(exc)
         running = sum(row.kind == "agent" and row.ended is None for row in self.store.terminals())
         return {"type": "agent_card", "project": project, "folder": folder, "agents": offered, "own_branch": bool(ground.commit), "repository": ground.repo is not None,
-                "from": ground.branch or ground.commit[:8], "missing": list(ground.missing), "unsaved": ground.unsaved, "submodules": ground.submodules, "taken": taken,
-                "room": max(0, MAX_AGENTS - running), "under": ground.under}  # fmt: skip
+                "from": begins, "missing": list(ground.missing), "unsaved": ground.unsaved, "submodules": ground.submodules, "taken": taken,
+                "room": max(0, MAX_AGENTS - running), "under": ground.under, "seen": seen, **({"beside": beside, "branch": clean(at.branch) if at else ""} if row else {})}  # fmt: skip
 
     def agent_start(self, project: int, agent: str, place: str, prompt: str = "", *, title: str = "", start: str = "",
-                    tie: Callable[[Terminal], None] | None = None) -> Terminal:  # fmt: skip
-        """The owner's button on that card. ``place``: "worktree" (a branch and folder of its own) or "folder" (the project's).
+                    tie: Callable[[Terminal], None] | None = None, beside: str = "", seen: str = "") -> Terminal:  # fmt: skip
+        """The owner's button on that card. ``place``: "worktree" (a branch and folder of its own), "folder" (the project's) or
+        "beside" (the worktree that the terminal ``beside`` is in, whose last agent has ended).
+        ``seen``: the card's mark of the folder it showed. When another branch or another checkout is there by now, nothing starts.
         ``title``: what it is for, which names the branch only. A hand-off also gives ``start`` (the branch it begins from) and ``tie``, called
         once the row exists and before the program starts."""
         kind = self._kind(agent)
@@ -483,11 +596,24 @@ class Desk:
             self.store.room("agent")
             self._may_use(folder, kind)
             named = self.store.free_title(project, kind.name)
+            if place == "beside":
+                row = self._beside(project, beside)
+                self._free(row)
+                at, repo = self._branch_in(row)
+                self._as_shown(at, seen)
+                if not Path(folder).is_relative_to(repo):
+                    self._may_use(repo, kind)  # the terminal came from another project
+                return self._begin(project, kind, named, usable(row.folder), program, path, at.branch, at.commit, repo, tie=tie,
+                                   still=lambda: self._as_shown(self._branch_in(row)[0], seen))  # fmt: skip
+            at = self.trees.checkout(folder) if seen and not start else None  # with ``start`` it begins from the branch that names
+            if seen and not start:
+                self._as_shown(at, seen)
             if place == "folder":
                 self._alone_in(folder)
-                return self._begin(project, kind, named, folder, program, path, since=self.trees.commit(folder), tie=tie)
+                return self._begin(project, kind, named, folder, program, path, since=self.trees.commit(folder), tie=tie,
+                                   still=(lambda: self._as_shown(self.trees.checkout(folder), seen)) if at else None)  # fmt: skip
         repo = self.trees.ground(folder).repo or ""  # not under the lock: a large repository takes a while to write
-        tree, branch, since = self.trees.make(folder, owner.name, title.strip() or kind.name, start)  # its own count: a closed one's branch stays
+        tree, branch, since = self.trees.make(folder, owner.name, title.strip() or kind.name, start, at.commit if at else "")  # its own count: a closed one's branch stays
         try:
             with self._lock:
                 return self._begin(project, kind, named, tree, program, path, branch, since, repo, tie=tie)
@@ -501,12 +627,12 @@ class Desk:
             raise
 
     def _begin(self, project: int, kind: AgentKind, title: str, folder: str, program: list[str], path: str, branch: str = "", since: str = "", repo: str = "",
-               tie: Callable[[Terminal], None] | None = None) -> Terminal:  # fmt: skip
+               tie: Callable[[Terminal], None] | None = None, still: Callable[[], None] | None = None) -> Terminal:  # fmt: skip
         row = self.store.add_agent(project, kind.key, title, folder, branch, since, repo)
         try:
             if tie is not None:
                 tie(row)
-            self._start(row, program, path)
+            self._start(row, program, path, still)
         except Late:
             raise  # it stays on the list: the next look says whether it runs
         except Exception:
@@ -590,14 +716,14 @@ class Desk:
         return handoff.card(self, project, key)
 
     def handoff(self, project: int, key: str, revision: int, text: str, agent: str = "", place: str = "worktree", start: str = "", terminal: str = "",
-                sure: bool = False, plan_id: int | None = None, stamp: int | None = None) -> dict[str, Any]:  # fmt: skip
+                sure: bool = False, plan_id: int | None = None, stamp: int | None = None, seen: str = "") -> dict[str, Any]:  # fmt: skip
         with self._lock:
             scope = (project, plan_id or self.plans.get(project).id)
             if scope in self.dispatching:
                 raise DeskError("not_ready", "Another handoff is in progress.")
             self.dispatching.add(scope)
         try:
-            return handoff.hand(self, project, key, revision, text, agent, place, start, terminal, sure, scope[1], stamp)
+            return handoff.hand(self, project, key, revision, text, agent, place, start, terminal, sure, scope[1], stamp, seen)
         finally:
             with self._lock:
                 self.dispatching.discard(scope)
@@ -607,12 +733,14 @@ class Desk:
 
     def desk_files(self, name: str) -> dict[str, Any]:
         """What an agent changed since it was started, as git tells it; for a shell (an agent may have been typed into it), what is
-        not committed in its folder. In the project's own folder the owner's changes are among them."""
+        not committed in its folder, or what changed in a worktree whose agent was closed, since that was made. In the project's own
+        folder the owner's changes are among them."""
         row = self.store.terminal(name)
         since = self._since(row)
+        at = self.trees.place(row.folder)
         files, count = self.trees.changed(row.folder, *since)
         commits = [asdict(one) for one in self.trees.commits(row.folder, *since)]
-        return {"type": "desk_files", "terminal": name, "branch": row.branch, "files": [asdict(one) for one in files], "count": count, "commits": commits}
+        return {"type": "desk_files", "terminal": name, "branch": at.branch or at.commit or row.branch if row.repo else "", "files": [asdict(one) for one in files], "count": count, "commits": commits}
 
     def desk_diff(self, name: str, path: str, commit: str | None = None) -> dict[str, Any]:
         """One file of desk_files' list, its lines as they changed: in all, or in one of its commits ("": not committed yet)."""
@@ -621,7 +749,7 @@ class Desk:
         return {"type": "desk_diff", "terminal": name, "path": path, "commit": commit, "lines": lines, "more": more}
 
     def _since(self, row: Any) -> tuple[str]:
-        since = row.since if row.kind == "agent" else self.trees.ground(row.folder).commit
+        since = row.since if row.kind == "agent" or row.since else self.trees.ground(row.folder).commit
         if not since:
             raise DeskError("git", "This folder was not in a git repository with a commit when the agent began, so what it changed is not known."
                             if row.kind == "agent" else "This folder is not in a git repository with a commit.")  # fmt: skip
@@ -638,22 +766,26 @@ class Desk:
             watcher.set()
 
     def worktree_remove(self, name: str, sure: bool = False) -> None:
-        """An ended agent's folder, and with it its row: there is nothing left to open again. Its branch stays.
+        """The worktree that this ended terminal is in, and with it its row: there is nothing left to open again. The branch stays.
         ``sure``: the owner was told what goes."""
         with self._lock:
             self._look()
             row = self.store.terminal(name)
-            if row.kind != "agent" or not row.branch:
-                raise DeskError("bad_message", "That terminal has no folder of its own.")
-            if row.ended is None:
-                raise DeskError("still_running", f"{row.title} still runs in it.")
+            at = self.trees.place(row.folder)
+            if not at.made:
+                raise DeskError("bad_message", "That terminal is not in a folder made for an agent.")
+            running = next((one for one in (row, *self._others_in(row)) if one.ended is None), None)
+            if running is not None:
+                raise DeskError("still_running", f"{running.title} still runs in it.")
+            now, repo = self._worktree(row)
             if not sure:
-                self.trees.check(row.folder)
-                gone = self.trees.ignored(row.folder)
+                self.trees.check(at.id)
+                gone = self.trees.ignored(at.id)
                 more = f" and {len(gone) - 8} more" if len(gone) > 8 else ""
                 also = f" What git ignores there is deleted too: {', '.join(gone[:8])}{more}." if gone else ""
-                raise DeskError("not_sure", f"Its branch {row.branch} stays, with all that was committed.{also}")
-            self.trees.remove(row.folder, row.repo)
+                stays = f"Its branch {clean(now.branch)} stays, with all that was committed." if now.branch else "All that was committed stays."
+                raise DeskError("not_sure", stays + also)
+            self.trees.remove(at.id, repo)
             self.tmux.kill(name)
             self.store.drop(name)
             self.audit.log("worktree_remove", terminal=name)

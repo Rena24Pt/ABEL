@@ -6,7 +6,7 @@
 //! terminal goes to its program and nowhere else, except those few.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
@@ -26,6 +26,7 @@ use crate::files::{self, Files};
 use crate::workspace_view::{self, WorkspaceView};
 use crate::plan_view::{self, PlanView};
 use crate::menu::{self, one as one_of, Item};
+use crate::navigator::{self, Grouping, Look, Scene};
 use crate::orb::Orb;
 use crate::pages::{Section, Tab};
 use crate::panel;
@@ -131,7 +132,15 @@ pub struct AppWindow {
     known: Cell<bool>,
     away: Cell<bool>,
     others: RefCell<Vec<Other>>,
-    folded: RefCell<HashSet<i64>>,
+    /// How the list is grouped, and what is folded in it.
+    look: RefCell<Look>,
+    /// The terminal whose line was last brought into sight, and the groups it stood in.
+    revealed: RefCell<Option<(String, Vec<String>)>>,
+    /// How wide the list was dragged, and the strip that does it.
+    list_wanted: Cell<i32>,
+    grip: gtk::Box,
+    /// Folder -> how many files Files counted there, and what its terminals were doing then.
+    changed: RefCell<HashMap<String, (usize, String)>>,
     /// Terminals that ended since they were last looked at.
     news: RefCell<HashSet<String>>,
     /// A project was asked for (those there were before): it gets this terminal when it is there, or a new shell.
@@ -158,6 +167,47 @@ fn words(text: &str, class: &str) -> gtk::Label {
     label.set_ellipsize(gtk::pango::EllipsizeMode::End);
     label.add_css_class(class);
     label
+}
+
+/// What the terminals in a folder are doing. Once it is something else, what was counted there may be old.
+fn doing(desk: &Desk, tree: &str) -> String {
+    desk.projects.iter().flat_map(|project| &project.terminals).filter(|one| one.tree == tree).map(|one| format!("{} {:?} {} ", one.id, one.state, one.since)).collect()
+}
+
+/// The strip at the list's edge: dragged, it makes the list wider or narrower; pressed twice, as it was at first.
+fn grip(app: &Weak<AppWindow>) -> gtk::Box {
+    let grip = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    grip.add_css_class("abel-list-grip");
+    grip.set_halign(gtk::Align::Start);
+    grip.set_cursor_from_name(Some("col-resize"));
+    grip.set_tooltip_text(Some("Drag to make the list wider or narrower\nPress twice: as it was"));
+    let drag = gtk::GestureDrag::new();
+    let (weak, handle) = (app.clone(), grip.downgrade());
+    drag.connect_drag_update(move |drag, x, _| {
+        let (Some(app), Some(handle), Some((from, y))) = (weak.upgrade(), handle.upgrade(), drag.start_point()) else { return };
+        handle.add_css_class("drag");
+        // Measured in the window, which stays put while the strip itself moves under the pointer.
+        if let Some(at) = handle.compute_point(&app.window, &gtk::graphene::Point::new((from + x) as f32, y as f32)) {
+            app.pulled(Some(f64::from(at.x())), false);
+        }
+    });
+    let (weak, handle) = (app.clone(), grip.downgrade());
+    drag.connect_drag_end(move |_, x, _| {
+        handle.upgrade().iter().for_each(|handle| handle.remove_css_class("drag"));
+        if let Some(app) = weak.upgrade().filter(|_| x != 0.0) {
+            app.pulled(None, true);
+        }
+    });
+    grip.add_controller(drag);
+    let twice = gtk::GestureClick::new();
+    let weak = app.clone();
+    twice.connect_pressed(move |_, presses, _, _| {
+        if let Some(app) = weak.upgrade().filter(|_| presses == 2) {
+            app.pulled(Some(f64::from(rules::LIST)), true);
+        }
+    });
+    grip.add_controller(twice);
+    grip
 }
 
 fn empty_out(place: &gtk::Box) {
@@ -204,6 +254,11 @@ impl Pane {
     fn view(&self) -> Option<Rc<TerminalView>> {
         self.view.borrow().clone()
     }
+}
+
+/// What is checked out where this agent works, in words.
+fn branch_now(one: &desk::Terminal) -> &str {
+    if one.on.is_empty() { "no branch" } else { &one.on }
 }
 
 impl AppWindow {
@@ -376,6 +431,8 @@ impl AppWindow {
             layers.set_child(Some(&frame));
             let whole = ruler();
             layers.add_overlay(&whole);
+            let grip = grip(me);
+            layers.add_overlay(&grip);
             layers.add_overlay(chat.scrim());
             layers.add_overlay(&sheet.root);
             window.set_child(Some(&layers));
@@ -466,7 +523,8 @@ impl AppWindow {
             AppWindow {
                 window, chat, link, list, sheet, starts: RefCell::default(), handing: RefCell::default(), composer, files, workspace, plan_view, middle, chooser, title, bar, split, back, away_button: away, stage: stage.clone(), talk_button, desk_place, paper_place, pair, panes,
                 active: Cell::new(0), empty, empty_words, talk, elsewhere, desk: RefCell::default(), known: Cell::new(false), away: Cell::new(false), others: RefCell::default(),
-                folded: RefCell::new(kept.folded.iter().copied().collect()), news: RefCell::default(), expects: RefCell::default(), app: Cell::new(App::default()), open: Cell::new(false),
+                look: RefCell::new(Look { grouping: Grouping::of(&kept.grouping), hide_ended: kept.hide_ended, turned: kept.folded.iter().cloned().collect(), search: String::new() }), revealed: RefCell::default(),
+                list_wanted: Cell::new(kept.list_width), grip, changed: RefCell::default(), news: RefCell::default(), expects: RefCell::default(), app: Cell::new(App::default()), open: Cell::new(false),
                 width: Cell::new(kept.app_width), pane_width: Cell::new(terminal_view::width_of(80)), split_now: Cell::new(false), tab: Cell::new(Tab::Chat), online: Cell::new(false), strip, wish: Cell::new(Wish { chat: kept.chat_folded.then_some(false), ..Wish::default() }),
                 told: Box::new(told), me: me.clone(),
             }
@@ -533,9 +591,10 @@ impl AppWindow {
         if width > 0 && height > 0 {
             (kept.app_width, kept.app_height) = (width, height);
         }
-        kept.folded = self.folded.borrow().iter().copied().collect();
+        let look = self.look.borrow();
+        kept.folded = look.turned.iter().take(navigator::MOST_FOLDED).cloned().collect();
+        (kept.grouping, kept.hide_ended, kept.list_width) = (look.grouping.key().to_string(), look.hide_ended, self.list_wanted.get());
         kept.plan_lines = self.plan_view.lines_on();
-        kept.folded.sort_unstable();
         kept.terminal = self.panes[0].shows();
         if self.width.get() >= rules::ROOMY {
             kept.chat_folded = self.wish.get().chat == Some(false);
@@ -592,7 +651,8 @@ impl AppWindow {
         let tab = self.chat.tab();
         let asking = self.chat.asking() && self.chat.home() == Home::Window;
         let wish = Wish { teach: tab == Tab::Courses, asking, ..self.wish.get() };
-        let shape = rules::layout(self.width.get(), self.pane_width.get(), wish);
+        let list = self.list_room();
+        let shape = rules::layout(self.width.get(), self.pane_width.get(), list, wish);
         let here = self.chat.home() == Home::Window;
         self.split_now.set(shape.split);
         if !shape.split && tab == Tab::Chat && self.active.get() == 1 {
@@ -605,7 +665,10 @@ impl AppWindow {
         // Shown before anything is hidden, so that the focus has somewhere to stay.
         self.list.root.set_visible(shape.list);
         self.list.root.set_hexpand(shape.chooser);
-        self.list.root.set_size_request(if shape.chooser { -1 } else { rules::LIST }, -1);
+        self.list.root.set_size_request(if shape.chooser { -1 } else { list }, -1);
+        self.grip.set_visible(shape.list && !shape.chooser);
+        self.grip.set_margin_start(list - 3);
+        self.list.set_still(self.chat.less_motion());
         self.chooser.set_visible(shape.chooser);
         self.strip.set_visible(!shape.list && !self.strip.text().is_empty());
         let says = if asking { "She asks you something" } else if self.list.says() { "Projects · 1 new" } else { "Projects" };
@@ -636,6 +699,7 @@ impl AppWindow {
             }
         } else {
             self.files.root.set_visible(false);
+            self.files.unpin();
         }
         if on_workspace {
             let came = !self.workspace.root.is_visible();
@@ -650,7 +714,7 @@ impl AppWindow {
         if on_plan {
             let desk = self.desk.borrow().clone();
             let came = !self.plan_view.root.is_visible();
-            self.plan_view.fit(self.width.get() - if shape.list { rules::LIST } else { 0 } - if shape.chat { rules::CHAT } else { 0 });
+            self.plan_view.fit(self.width.get() - if shape.list { list } else { 0 } - if shape.chat { rules::CHAT } else { 0 });
             self.plan_view.root.set_visible(true);
             self.plan_view.show(&desk, first.as_deref());
             if came {
@@ -668,7 +732,7 @@ impl AppWindow {
         self.title.set_visible(section != Section::Chat);
         desk_list::retext(&self.title, section.label());
 
-        self.fit_bar(tab, self.width.get() - if shape.list { rules::LIST } else { 0 } - if shape.chat { rules::CHAT } else { 0 });
+        self.fit_bar(tab, self.width.get() - if shape.list { list } else { 0 } - if shape.chat { rules::CHAT } else { 0 });
 
         let nothing = self.panes[0].shown.borrow().is_none();
         self.empty.set_visible(nothing);
@@ -715,11 +779,56 @@ impl AppWindow {
     }
 
     fn draw_list(&self) {
-        let rows = desk::rows(&self.desk.borrow(), &self.others.borrow(), &self.folded.borrow());
-        let on_desk = self.chat.tab() == Tab::Chat;
-        let chosen = if on_desk { self.panes.iter().take(if self.wish.get().split { 2 } else { 1 }).filter_map(Pane::shows).collect() } else { Vec::new() };
-        self.list.draw(rows, chosen);
+        self.reveal();
+        let (rows, grouping, needs) = (self.scene(navigator::rows), self.look.borrow().grouping, self.desk.borrow().needs().len());
+        self.list.draw(rows, grouping, needs);
         self.list.set_away(self.away.get());
+    }
+
+    /// All that the list's rows are made of, as it is now.
+    fn scene<T>(&self, work: impl Fn(&Scene) -> T) -> T {
+        let (desk, others, look) = (self.desk.borrow(), self.others.borrow(), self.look.borrow());
+        let chosen: Vec<String> = self.panes.iter().take(if self.wish.get().split { 2 } else { 1 }).filter_map(Pane::shows).collect();
+        let changed = self.changed.borrow().iter().filter(|(tree, (_, then))| doing(&desk, tree) == *then).map(|(tree, (many, _))| (tree.clone(), *many)).collect();
+        work(&Scene { desk: &desk, others: &others, look: &look, chosen: &chosen, lit: self.chat.tab() == Tab::Chat, changed: &changed, home: &glib::home_dir().to_string_lossy() })
+    }
+
+    /// The groups over the terminal that is shown open when another is shown, or when it comes to stand in another group.
+    /// What the owner folds over it stays folded, and so does what was folded when the window was opened.
+    fn reveal(&self) {
+        let Some(id) = self.panes[self.active.get()].shows().or_else(|| self.panes[0].shows()) else { return };
+        let way = self.scene(|scene| navigator::way_to(scene, &id));
+        if way.is_empty() {
+            return; // the core has not told of it yet
+        }
+        let was = self.revealed.replace(Some((id.clone(), way.clone())));
+        let new: Vec<&String> = match &was {
+            None => Vec::new(),
+            Some((before, over)) => way.iter().filter(|key| *before != id || !over.contains(key)).collect(),
+        };
+        if was.is_none() || !new.is_empty() {
+            new.iter().for_each(|key| self.look.borrow_mut().fold(key, false));
+            self.list.bring_in(&id);
+        }
+    }
+
+    fn list_room(&self) -> i32 {
+        rules::list_width(self.list_wanted.get(), self.width.get())
+    }
+
+    /// The strip at the list's edge was pulled to here. `done`: let go.
+    fn pulled(&self, to: Option<f64>, done: bool) {
+        if let Some(to) = to {
+            self.list_wanted.set((to.round() as i32).clamp(rules::LIST_LEAST, rules::LIST_MOST));
+        }
+        let list = self.list_room();
+        self.list.root.set_size_request(list, -1);
+        self.grip.set_margin_start(list - 3);
+        if done {
+            self.list_wanted.set(list);
+            self.lay_out();
+            (self.told)(Told::Keep);
+        }
     }
 
     /// One pane as it should be: a terminal that is seen has a stream, one that is not has none.
@@ -764,8 +873,8 @@ impl AppWindow {
         let runs = if one.command.trim().is_empty() { one.program.trim() } else { one.command.trim() };
         let folder = desk::short(&one.folder, &glib::home_dir().to_string_lossy());
         desk_list::retext(&pane.says, &match (runs.is_empty(), one.branch.is_empty()) {
-            (true, false) => format!("on {}", one.branch),
-            (_, false) => format!("{runs}, on {}", one.branch),
+            (true, false) => format!("on {}", branch_now(&one)),
+            (_, false) => format!("{runs}, on {}", branch_now(&one)),
             (true, _) => folder,
             _ => format!("{runs}, in {folder}"),
         });
@@ -813,7 +922,7 @@ impl AppWindow {
             }
         }
         // Where it is tight the name comes first; the menu has the same.
-        let room = self.width.get() - if self.talk.is_visible() { rules::CHAT } else { 0 } - if self.list.root.is_visible() { rules::LIST } else { 0 };
+        let room = self.width.get() - if self.talk.is_visible() { rules::CHAT } else { 0 } - if self.list.root.is_visible() { self.list_room() } else { 0 };
         if let Some(outside) = pane.more.first_child() {
             outside.set_visible(room / if self.panes[1].root.is_visible() { 2 } else { 1 } >= 480);
             pane.says.set_visible(room / if self.panes[1].root.is_visible() { 2 } else { 1 } >= 400);
@@ -905,7 +1014,7 @@ impl AppWindow {
             button.connect_clicked(move |_| {
                 if let Some(app) = weak.upgrade() {
                     app.active.set(1);
-                    app.ask(&Ask::New { project: project.id, title: String::new(), command: String::new() });
+                    app.ask(&Ask::New { project: project.id, title: String::new(), command: String::new(), beside: String::new() });
                 }
             });
             place.append(&button);
@@ -959,15 +1068,21 @@ impl AppWindow {
         self.note(if self.away.get() { AWAY } else { "" }, false); // an error stands until the next click
         match act {
             Act::Terminal(id) => self.show_terminal(&id),
-            Act::Fold(id) => {
-                let there = self.folded.borrow_mut().remove(&id);
-                if !there {
-                    self.folded.borrow_mut().insert(id);
-                }
+            Act::Fold(group, folded) => self.look_again(|look| look.fold(&group, folded)),
+            Act::Search(words) => {
+                self.look.borrow_mut().search = words;
                 self.draw_list();
-                (self.told)(Told::Keep);
             }
-            Act::New(project) => self.link.ask(&Ask::New { project, title: String::new(), command: String::new() }),
+            Act::Next => self.next(),
+            Act::Plan(project, plan) => self.open_objective(project, plan, ""),
+            Act::LookMenu(x, y) => menu::show(&self.list.root, Some((x, y)), self.look_items(), self.settles()),
+            Act::PlanMenu(project, plan, x, y) => {
+                let items = vec![one_of("plan", "Open in the Plan tab", self.later(move |app| app.open_objective(project, plan, ""))).into()];
+                menu::show(&self.list.root, Some((x, y)), items, self.settles());
+            }
+            Act::TreeMenu(project, tree, x, y) => menu::show(&self.list.root, Some((x, y)), self.tree_items(project, &tree, true), self.settles()),
+            Act::TreeAdd(project, tree, x, y) => menu::show(&self.list.root, Some((x, y)), self.tree_items(project, &tree, false), self.settles()),
+            Act::New(project) => self.link.ask(&Ask::New { project, title: String::new(), command: String::new(), beside: String::new() }),
             Act::Show(id) => {
                 self.list.hush();
                 self.show_terminal(&id);
@@ -975,7 +1090,7 @@ impl AppWindow {
             Act::Add(project, x, y) => {
                 let items = vec![
                     one_of("terminal-new", "New shell", self.later(move |app| app.act(Act::New(project)))).into(),
-                    one_of("brain", "Start an agent", self.later(move |app| app.agent_asked(project))).into(),
+                    one_of("brain", "Start an agent", self.later(move |app| app.agent_asked(project, ""))).into(),
                 ];
                 menu::show(&self.list.root, Some((x, y)), items, self.settles());
             }
@@ -1012,13 +1127,14 @@ impl AppWindow {
         };
         self.sheet.ask(ask, move |typed| {
             let [title, command] = typed.try_into().unwrap_or_default();
-            link.ask(&Ask::New { project, title, command });
+            link.ask(&Ask::New { project, title, command, beside: String::new() });
         });
     }
 
-    /// The card for a new agent: the core looks first which there are, and what the folder is.
-    fn agent_asked(&self, project: i64) {
-        self.ask(&Ask::AgentCard(project));
+    /// The card for a new agent: the core looks first which there are, and what the folder is. `beside`: a terminal in the
+    /// worktree it is to go on in.
+    fn agent_asked(&self, project: i64, beside: &str) {
+        self.ask(&Ask::AgentCard(project, beside.to_string()));
         if !self.away.get() {
             self.note("Looking at what can be started there…", false);
         }
@@ -1026,10 +1142,13 @@ impl AppWindow {
 
     fn show_agent_card(&self, card: desk::Card) {
         self.note("", false);
-        let project = card.project;
+        let (project, beside, seen) = (card.project, card.beside.clone(), card.seen.clone());
+        let kept = self.starting().filter(|old| old.of() == (project, beside.as_str())).map(|old| old.kept()); // looked at again
+        let (again, of) = (self.link.clone(), beside.clone());
         let Some(name) = self.desk.borrow().projects.iter().find(|one| one.id == project).map(|one| one.name.clone()) else { return };
         let link = self.link.clone();
-        let shown = AgentCard::show(&self.sheet, &name, card, move |agent, own_branch, prompt, title| link.ask(&Ask::AgentStart { project, agent, own_branch, prompt, title }));
+        let shown = AgentCard::show(&self.sheet, &name, card, kept, move |agent, own_branch, prompt, title| link.ask(&Ask::AgentStart { project, agent, own_branch, prompt, title, beside: beside.clone(), seen: seen.clone() }),
+                                    move || again.ask(&Ask::AgentCard(project, of.clone()))); // fmt: skip
         self.starts.replace(Some(shown));
         self.handing.take();
     }
@@ -1039,12 +1158,12 @@ impl AppWindow {
         let old = self.handing().filter(|old| old.of() == (card.project, card.plan_id, card.key.as_str()));
         let (kept, stale) = (old.as_ref().and_then(|old| old.edited()), old.is_some_and(|old| old.brief() != card.brief));
         let scope = crate::plan::Scope { project: card.project, plan_id: card.plan_id, revision: card.revision, stamp: card.stamp };
-        let key = card.key.clone();
+        let (key, seen) = (card.key.clone(), card.seen.clone());
         let (link, again) = (self.link.clone(), self.link.clone());
         let asked = key.clone();
         let send = move |chosen: handoff_card::Chosen| {
             link.ask(&Ask::HandoffStart { scope, key: key.clone(), text: chosen.text, agent: chosen.agent, own_branch: chosen.own_branch, start: chosen.start,
-                                          terminal: chosen.terminal, sure: chosen.sure }) // fmt: skip
+                                          terminal: chosen.terminal, sure: chosen.sure, seen: seen.clone() }) // fmt: skip
         };
         let weak = self.me.clone();
         let shown = HandoffCard::show(&self.sheet, card, kept, stale, send, move || {
@@ -1178,6 +1297,20 @@ impl AppWindow {
         self.chat.show_tab(Tab::Plan);
     }
 
+    /// The Files page, on what changed where this terminal is.
+    fn show_files(&self, id: &str) {
+        self.files.pin(id);
+        self.chat.show_tab(Tab::Files);
+        self.lay_out();
+    }
+
+    /// How the list is looked at is another: drawn so, and remembered.
+    fn look_again(&self, change: impl FnOnce(&mut Look)) {
+        change(&mut self.look.borrow_mut());
+        self.draw_list();
+        (self.told)(Told::Keep);
+    }
+
     fn forget(&self, id: i64) {
         let Some(project) = self.desk.borrow().projects.iter().find(|one| one.id == id).cloned() else { return };
         let link = self.link.clone();
@@ -1238,13 +1371,27 @@ impl AppWindow {
         if one.agent.is_empty() {
             items.push(one_of("copy", "Another one like it", asks(Ask::Like(name()))).into());
         }
+        if let Some(project) = desk.project_of(id) {
+            let tree = project.trees.iter().find(|tree| tree.id == one.tree);
+            if tree.is_some_and(|tree| !tree.main) {
+                items.push(Item::Line);
+                items.extend(self.new_items(project, &one.tree));
+            }
+            let about = self.about_items(project, &[one]);
+            if !about.is_empty() {
+                items.push(Item::Line);
+                items.extend(about);
+            }
+        }
         items.push(Item::Line);
-        let folder = one.folder.clone();
         items.push(one_of("out", "Open in my own terminal", asks(Ask::Outside(name()))).able(!ended).into());
         items.push(one_of("folder", "Open its folder", asks(Ask::Folder(name()))).into());
-        items.push(one_of("copy", "Copy the folder's path", self.later(move |app| app.window.clipboard().set_text(&folder))).into());
+        items.push(self.copy_item("Copy the folder's path", &one.folder));
+        if !one.on.is_empty() {
+            items.push(self.copy_item("Copy the branch's name", &one.on));
+        }
         items.push(Item::Line);
-        if ended && !one.branch.is_empty() {
+        if ended && desk.project_of(id).is_some_and(|project| desk::can_remove(project, one)) {
             let of = name();
             items.push(one_of("bin", "Remove its folder", self.later(move |app| app.ask(&Ask::WorktreeRemove { terminal: of.clone(), sure: false }))).away().into());
         }
@@ -1253,21 +1400,105 @@ impl AppWindow {
         items
     }
 
+    fn copy_item(&self, words: &str, text: &str) -> Item {
+        let text = text.to_string();
+        one_of("copy", words, self.later(move |app| app.window.clipboard().set_text(&text))).into()
+    }
+
+    /// What can be started in one of a project's folders. Two agents in one would undo each other's work, so a second one
+    /// waits until the first has ended, and only a folder made for an agent takes one.
+    fn new_items(&self, project: &desk::Project, tree: &str) -> Vec<Item> {
+        let Some(at) = project.trees.iter().find(|one| one.id == tree) else { return Vec::new() };
+        let inside = || project.terminals.iter().filter(|one| one.tree == tree);
+        let Some(beside) = inside().next().map(|one| one.id.clone()) else { return Vec::new() };
+        let (of, main) = (project.id, at.main);
+        let shell = Ask::New { project: of, title: String::new(), command: String::new(), beside: if main { String::new() } else { beside.clone() } };
+        let mut items: Vec<Item> = vec![one_of("terminal-new", "New shell here", self.later(move |app| app.ask(&shell))).able(at.there).into()];
+        if main {
+            items.push(one_of("brain", "Start an agent", self.later(move |app| app.agent_asked(of, ""))).able(at.there).into());
+        } else if at.made {
+            let works = inside().find(|one| !one.agent.is_empty() && one.state != State::Ended);
+            let words = works.map_or("Start an agent here".to_string(), |one| format!("Start an agent here ({} is in it)", one.title));
+            items.push(one_of("brain", words, self.later(move |app| app.agent_asked(of, &beside))).able(at.there && works.is_none()).into());
+        }
+        items
+    }
+
+    /// Where more is said of what these terminals are for: their files, their objective, its plan.
+    fn about_items(&self, project: &desk::Project, inside: &[&desk::Terminal]) -> Vec<Item> {
+        let mut items: Vec<Item> = Vec::new();
+        if let Some(page) = inside.iter().find_map(|one| files::page_of(project, &one.id)) {
+            items.push(one_of("file", "Changed files and commits", self.later(move |app| app.show_files(&page))).into());
+        }
+        let of = project.id;
+        let Some(plan) = inside.iter().map(|one| navigator::plan_of(project, one)).find(|plan| *plan > 0) else { return items };
+        if let Some(task) = navigator::task_there(project, inside.first().map_or("", |one| one.tree.as_str()), inside) {
+            let key = task.key.clone();
+            items.push(one_of("check", format!("Open objective {}", task.key), self.later(move |app| app.open_objective(of, plan, &key))).into());
+        }
+        let name = project.plans.iter().find(|one| one.id == plan).map_or("", |one| one.name.as_str());
+        items.push(one_of("plan", format!("Open plan “{name}”"), self.later(move |app| app.open_objective(of, plan, ""))).into());
+        items
+    }
+
+    /// The right button on one of a project's folders (`whole`), or its plus.
+    fn tree_items(&self, project: i64, tree: &str, whole: bool) -> Vec<Item> {
+        let desk = self.desk.borrow();
+        let Some(project) = desk.projects.iter().find(|one| one.id == project) else { return Vec::new() };
+        let mut items = self.new_items(project, tree);
+        let inside: Vec<&desk::Terminal> = project.terminals.iter().filter(|one| one.tree == tree && one.state != State::Ended).collect();
+        let (Some(at), Some(first), true) = (project.trees.iter().find(|one| one.id == tree), inside.first(), whole) else { return items };
+        let about = self.about_items(project, &inside);
+        if !about.is_empty() {
+            items.push(Item::Line);
+            items.extend(about);
+        }
+        items.push(Item::Line);
+        let folder = Ask::Folder(first.id.clone());
+        items.push(one_of("folder", "Open its folder", self.later(move |app| app.ask(&folder))).able(at.there).into());
+        items.push(self.copy_item("Copy the folder's path", &at.id));
+        if !at.branch.is_empty() {
+            items.push(self.copy_item("Copy the branch's name", &at.branch));
+        }
+        items
+    }
+
+    /// How the list is grouped, and what it shows.
+    fn look_items(&self) -> Vec<Item> {
+        let (now, hidden) = (self.look.borrow().grouping, self.look.borrow().hide_ended);
+        let tick = |on: bool| if on { "check" } else { "" };
+        let mut items: Vec<Item> = Grouping::ALL.into_iter()
+            .map(|one| one_of(tick(one == now), one.says(), self.later(move |app| app.look_again(|look| look.grouping = one))).into()).collect();
+        items.push(Item::Line);
+        items.push(one_of(tick(!hidden), "Show terminals that have ended", self.later(move |app| app.look_again(|look| look.hide_ended = !hidden))).into());
+        items.push(Item::Line);
+        for (icon, words, folded) in [("down", "Open every group", false), ("right", "Fold every group", true)] {
+            items.push(one_of(icon, words, self.later(move |app| {
+                let groups = app.scene(navigator::every);
+                app.look_again(|look| groups.iter().for_each(|key| look.fold(key, folded)));
+            })).into());
+        }
+        items
+    }
+
     fn project_items(&self, id: i64) -> Vec<Item> {
         let desk = self.desk.borrow();
         let Some(project) = desk.projects.iter().find(|one| one.id == id) else { return Vec::new() };
         let done = project.terminals.iter().all(|one| one.state == State::Ended);
         let folder = project.folder.clone();
+        let branch = project.trees.iter().find(|tree| tree.main).map(|tree| tree.branch.clone()).unwrap_or_default();
+        let named = !branch.is_empty();
         vec![
             one_of("terminal-new", "New shell", self.later(move |app| app.act(Act::New(id)))).able(project.there).into(),
             one_of("pen", "New shell with a name or a command", self.later(move |app| app.new_asked(id))).able(project.there).into(),
-            one_of("brain", "Start an agent", self.later(move |app| app.agent_asked(id))).able(project.there).into(),
+            one_of("brain", "Start an agent", self.later(move |app| app.agent_asked(id, ""))).able(project.there).into(),
             one_of("plan", "Its plan", self.later(move |app| {
                 app.plan_view.choose(id, "");
                 app.chat.show_tab(Tab::Plan);
             })).into(),
             Item::Line,
             one_of("copy", "Copy the folder's path", self.later(move |app| app.window.clipboard().set_text(&folder))).into(),
+            one_of("copy", "Copy the branch's name", self.later(move |app| app.window.clipboard().set_text(&branch))).able(named).into(),
             Item::Line,
             one_of("bin", if done { "Forget this project" } else { "Forget (close its terminals first)" }, self.later(move |app| app.forget(id))).able(done).away().into(),
         ]
@@ -1324,6 +1555,7 @@ impl AppWindow {
             self.chat.show_tab(Tab::Chat);
         }
         self.wish_quietly(|wish| wish.list = false);
+        self.revealed.replace(Some(Default::default())); // asked for: its line comes into sight wherever it is folded away
         if self.width.get() < rules::NARROW {
             self.wish_quietly(|wish| wish.chat = None);
         }
@@ -1365,7 +1597,7 @@ impl AppWindow {
         let weak = self.me.clone();
         glib::idle_add_local_once(move || {
             let Some(app) = weak.upgrade() else { return };
-            let writing = gtk::prelude::GtkWindowExt::focus(&app.window).is_some_and(|focused| app.chat.in_talk(&focused)) || app.composer.has_focus();
+            let writing = gtk::prelude::GtkWindowExt::focus(&app.window).is_some_and(|focused| app.chat.in_talk(&focused)) || app.composer.has_focus() || app.list.finding();
             if !writing && !app.chat.scrim().is_visible() && app.chat.tab() == Tab::Chat {
                 app.focus_terminal();
             }
@@ -1430,7 +1662,7 @@ impl AppWindow {
 
     fn toggle_split(&self) {
         let on = !self.wish.get().split;
-        if on && self.width.get() - rules::LIST < 2 * self.pane_width.get() {
+        if on && self.width.get() - self.list_room() < 2 * self.pane_width.get() {
             return self.note("This window is too narrow for two terminals of 80 columns.", true);
         }
         if !on {
@@ -1545,14 +1777,17 @@ impl AppWindow {
                 self.expects.take();
                 self.away.set(true);
                 if let Some(card) = self.starting() {
-                    card.failed(AWAY);
+                    card.failed("", AWAY);
                 }
                 self.composer.away();
                 self.files.away(AWAY);
                 self.note(AWAY, false);
             }
             desk_link::Told::Message(Message::Desk(now)) => return self.take(now),
-            desk_link::Told::Message(Message::DeskFiles(changes)) => return self.files.take(changes),
+            desk_link::Told::Message(Message::DeskFiles(changes)) => {
+                self.count(&changes);
+                return self.files.take(changes);
+            }
             desk_link::Told::Message(Message::DeskDiff(diff)) => return self.files.take_diff(diff),
             desk_link::Told::Message(Message::ComposeText { n, text, problem }) => return self.composer.improved(n, &text, &problem),
             desk_link::Told::Message(Message::ComposeSent { terminal, sent, why }) => return if sent { self.sent(terminal) } else { self.composer.failed(&terminal, &why) },
@@ -1591,10 +1826,9 @@ impl AppWindow {
                     let program = if matches!(one.state, State::Prompt | State::Ended) { String::new() } else { one.program };
                     let (title, says) = match code.as_str() {
                         "keeps_folder" => (format!("Close {}?", one.title), message),
-                        _ if one.branch.is_empty() => (desk::close_question(&program), "What it has not saved is lost.".to_string()),
-                        _ => (desk::close_question(&program), "What it has not saved is lost. Its folder and its branch stay, but nothing here will show them any more.".to_string()),
+                        _ => (desk::close_question(&program), "What it has not saved is lost.".to_string()),
                     };
-                    let text = if one.branch.is_empty() { String::new() } else { one.folder };
+                    let text = if code == "keeps_folder" { one.folder } else { String::new() };
                     let weak = self.me.clone();
                     let ask = sheet::Ask { title, says, text, yes: "Close it".into(), no: "Keep it".into(), careful: true, ..Default::default() };
                     return self.sheet.ask(ask, move |_| {
@@ -1604,12 +1838,22 @@ impl AppWindow {
                     });
                 }
                 if let Some(card) = self.starting() {
-                    return card.failed(&message);
+                    return card.failed(&code, &message);
                 }
                 return self.note(&message, true);
             }
         }
         self.lay_out();
+    }
+
+    /// How many files changed in a folder, for its line in the list.
+    fn count(&self, changes: &desk::Changes) {
+        let found = {
+            let desk = self.desk.borrow();
+            desk.terminal(&changes.terminal).map(|one| (one.tree.clone(), (changes.count, doing(&desk, &one.tree))))
+        };
+        self.changed.borrow_mut().extend(found);
+        self.draw_list();
     }
 
     /// The desk as it is now.
@@ -1621,6 +1865,9 @@ impl AppWindow {
             self.chat.show_tab(Tab::Chat); // its last window closed: the tab is no longer listed
         }
         self.known.set(true);
+        if !now.away {
+            self.look.borrow_mut().prune(&now);
+        }
         if self.away.replace(now.away) != now.away {
             self.note(if now.away { "The terminals' server did not answer. They are shown as they were." } else { "" }, false);
         }
@@ -1678,7 +1925,7 @@ impl AppWindow {
             let moving = self.expects.take().and_then(|(_, moving)| moving);
             self.link.ask(&match moving {
                 Some(terminal) => Ask::Move(terminal, project),
-                None => Ask::New { project, title: String::new(), command: String::new() },
+                None => Ask::New { project, title: String::new(), command: String::new(), beside: String::new() },
             });
         }
         match new {

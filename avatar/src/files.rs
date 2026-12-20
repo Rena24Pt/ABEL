@@ -36,15 +36,24 @@ pub const CSS: &str = "
 ";
 
 /// What the page lists of a project: its agents, then one shell for each folder none of those is in (an agent may have been
-/// typed into it; what is not committed there is shown). An ended shell is left out.
+/// typed into it; what is not committed there is shown). An ended shell is left out, but not where it is the last to show a
+/// folder that was made for an agent.
 pub fn listed(project: &Project) -> Vec<&Terminal> {
+    let made = |one: &Terminal| project.trees.iter().any(|tree| tree.made && tree.there && tree.id == one.tree);
     let mut found: Vec<&Terminal> = project.terminals.iter().filter(|one| !one.agent.is_empty()).collect();
-    for one in project.terminals.iter().filter(|one| one.agent.is_empty() && one.state != State::Ended) {
+    for one in project.terminals.iter().filter(|one| one.agent.is_empty() && (one.state != State::Ended || made(one))) {
         if !found.iter().any(|known| known.folder == one.folder) {
             found.push(one);
         }
     }
     found
+}
+
+/// The terminal under which the page shows what changed where this one is.
+pub fn page_of(project: &Project, id: &str) -> Option<String> {
+    let found = listed(project);
+    let folder = &project.terminals.iter().find(|one| one.id == id)?.folder;
+    found.iter().find(|one| one.id == id).or_else(|| found.iter().rev().find(|one| one.folder == *folder)).map(|one| one.id.clone())
 }
 
 /// The project whose agents are listed: the one of the terminal that is shown, if it has any, else the first that has.
@@ -105,9 +114,12 @@ pub fn kind(line: &str) -> &'static str {
     }
 }
 
-/// `shell`: a terminal of the owner's, whose folder's changes since the last commit are told.
+/// `shell`: a terminal of the owner's, whose folder's changes since the last commit are told; with a branch, those of a
+/// worktree whose agent was closed, since it was made.
 pub fn summary(changes: &Changes, shell: bool) -> String {
-    let place = if shell {
+    let place = if shell && !changes.branch.is_empty() {
+        format!("On {} since its folder was made", changes.branch)
+    } else if shell {
         "Not committed in its folder, yours and any agent's".to_string()
     } else if changes.branch.is_empty() { "In your project's folder since it began, your own changes included".to_string() } else { format!("On {} since it began", changes.branch) };
     match (changes.count, changes.files.len()) {
@@ -143,6 +155,8 @@ pub struct Files {
     pub root: gtk::ScrolledWindow,
     inside: gtk::Box,
     chosen: RefCell<Option<String>>,
+    /// Asked for from the list, until the page is left: it may be of another project than the terminal that is shown.
+    pinned: RefCell<Option<String>>,
     told: RefCell<Told>,
     agents: RefCell<Vec<(String, String, bool)>>,
     /// The file that is open: its commit (as in Act::Diff), its path, its lines.
@@ -162,11 +176,24 @@ impl Files {
         root.set_vexpand(true);
         root.set_visible(false);
         root.set_child(Some(&inside));
-        Rc::new_cyclic(|me| Files { root, inside, chosen: RefCell::default(), told: RefCell::new(Told::Nothing), agents: RefCell::default(), open: RefCell::default(), folded: RefCell::default(), act: Box::new(act), me: me.clone() })
+        Rc::new_cyclic(|me| Files { root, inside, chosen: RefCell::default(), pinned: RefCell::default(), told: RefCell::new(Told::Nothing), agents: RefCell::default(), open: RefCell::default(), folded: RefCell::default(), act: Box::new(act), me: me.clone() })
+    }
+
+    /// The page is to open on this one.
+    pub fn pin(&self, id: &str) {
+        self.pinned.replace(Some(id.to_string()));
+        self.chosen.take();
+    }
+
+    /// The page was left.
+    pub fn unpin(&self) {
+        self.pinned.take();
     }
 
     /// The page is on the screen: these are the agents, and what is asked about is looked at.
     pub fn show(&self, desk: &Desk, shown: Option<&str>) {
+        let pinned = self.pinned.borrow().clone().filter(|id| desk.terminal(id).is_some());
+        let shown = pinned.as_deref().or(shown);
         let found: Vec<&Terminal> = project(desk, shown).map(listed).unwrap_or_default();
         let agents: Vec<(String, String, bool)> = found.iter().map(|one| (one.id.clone(), one.title.clone(), one.agent.is_empty())).collect();
         let was = self.chosen.borrow().clone();
@@ -187,7 +214,7 @@ impl Files {
 
     /// The page comes up: what was read before may be old. `prefer`: the terminal it was left from.
     pub fn opened(&self, prefer: Option<String>) {
-        let known = prefer.filter(|id| self.agents.borrow().iter().any(|(one, ..)| one == id)).or_else(|| self.chosen.borrow().clone());
+        let known = self.pinned.borrow().clone().or(prefer).filter(|id| self.agents.borrow().iter().any(|(one, ..)| one == id)).or_else(|| self.chosen.borrow().clone());
         if let Some(id) = known {
             self.look(&id);
         }
@@ -477,6 +504,7 @@ mod tests {
         assert!(of(2, "").contains("your own changes included"));
         assert!(summary(&Changes::default(), false).ends_with("nothing has changed."));
         assert_eq!(summary(&Changes { count: 1, ..Changes::default() }, true), "Not committed in its folder, yours and any agent's: 1 file.");
+        assert_eq!(summary(&Changes { count: 1, branch: "abel/x".into(), ..Changes::default() }, true), "On abel/x since its folder was made: 1 file.");
         assert_eq!([change("a", Some(3), Some(0), false), change("b", None, None, false), change("c", None, None, true)].map(|one| says(&one).into_iter().map(|(text, _)| text).collect::<Vec<_>>().join(" ")), ["+3 −0", "not text", "new"]);
         assert_eq!(says(&change("a", Some(3), Some(1), false)).iter().map(|one| one.1).collect::<Vec<_>>(), ["more", "less"]);
     }

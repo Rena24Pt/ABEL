@@ -22,6 +22,8 @@ from abel_core.terminal_stream import Line, size_of
 
 WATCH_EVERY_S = 2.0
 _TERMINAL = Field(pattern=r"^t[1-9][0-9]{0,8}\z", max_length=10)
+_BESIDE = Field(default="", pattern=r"^(t[1-9][0-9]{0,8})?\z")  # a terminal whose folder is meant: no folder is ever named
+_SEEN = Field(default="", pattern=r"^([0-9a-f]{16}\.[0-9a-f]{16})?\z")  # the card's mark of the folder it showed
 
 
 class _Strict(BaseModel):
@@ -54,20 +56,24 @@ class TerminalNew(_Strict):
     kind: Literal["shell"]
     title: str = Field(default="", max_length=200)
     command: str = Field(default="", max_length=4000)
+    beside: str = _BESIDE
 
 
 class AgentCard(_Strict):
     type: Literal["agent_card"]
     project: int
+    beside: str = _BESIDE
 
 
 class AgentStart(_Strict):
     type: Literal["agent_start"]
     project: int
     agent: str = Field(max_length=20)
-    place: Literal["worktree", "folder"]
+    place: Literal["worktree", "folder", "beside"]
+    beside: str = _BESIDE
     prompt: str = Field(default="", max_length=20000)  # what is too long is said, not dropped
     title: str = Field(default="", max_length=200)  # what it is for: names its branch
+    seen: str = _SEEN
 
 
 class PlanRequest(_Strict):
@@ -99,6 +105,7 @@ class HandoffStart(PlanRequest):
     start: str = Field(default="", max_length=200)
     terminal: str = Field(default="", pattern=r"^(t[1-9][0-9]{0,8})?\z")
     sure: bool = False
+    seen: str = _SEEN
 
 
 class TerminalAct(_Strict):
@@ -332,7 +339,7 @@ class DeskLine:
                 self._send({"type": "windows", "windows": [asdict(window) for window in self.desk.windows.look()]})
                 return
             if isinstance(asked, AgentCard):
-                self._send(self.desk.agent_card(asked.project))
+                self._send(self.desk.agent_card(asked.project, asked.beside))
                 return
             if isinstance(asked, ComposeSend):
                 self._send(self.desk.compose_send(asked.terminal, asked.text, asked.sure, asked.helped))
@@ -349,7 +356,7 @@ class DeskLine:
                 self._send(reply)
                 return
             if isinstance(asked, HandoffStart):
-                handed = self.desk.handoff(asked.project, asked.key, asked.revision, asked.text, asked.agent, asked.place, asked.start, asked.terminal, asked.sure, asked.plan_id, asked.stamp)
+                handed = self.desk.handoff(asked.project, asked.key, asked.revision, asked.text, asked.agent, asked.place, asked.start, asked.terminal, asked.sure, asked.plan_id, asked.stamp, asked.seen)
                 self._send(handed)
                 more["new"] = handed["terminal"]  # shown once the desk has it
             elif isinstance(asked, DeskWatch):
@@ -359,9 +366,9 @@ class DeskLine:
             elif isinstance(asked, ProjectForget):
                 self.desk.project_forget(asked.project)
             elif isinstance(asked, TerminalNew):
-                more["new"] = self.desk.terminal_new(asked.project, asked.title, asked.command).name
+                more["new"] = self.desk.terminal_new(asked.project, asked.title, asked.command, beside=asked.beside).name
             elif isinstance(asked, AgentStart):
-                more["new"] = self.desk.agent_start(asked.project, asked.agent, asked.place, asked.prompt, title=asked.title).name
+                more["new"] = self.desk.agent_start(asked.project, asked.agent, asked.place, asked.prompt, title=asked.title, beside=asked.beside, seen=asked.seen).name
             elif isinstance(asked, WindowGo):
                 more["new"] = self.desk.terminal_in(self.desk.windows.folder(asked.window)).name
             elif isinstance(asked, TerminalImage):

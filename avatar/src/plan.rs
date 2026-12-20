@@ -83,6 +83,11 @@ pub struct Summary {
 }
 
 impl Summary {
+    /// Work can go on in it.
+    pub fn living(&self) -> bool {
+        matches!(self.state.as_str(), "active" | "paused")
+    }
+
     pub fn caption(&self) -> String {
         format!("{} · {}", self.name, self.details())
     }
@@ -260,6 +265,8 @@ pub struct Handoff {
     pub starts: Vec<Start>,
     pub notes: Vec<String>,
     pub checks: Vec<Checked>,
+    /// As in the agent card.
+    pub seen: String,
 }
 
 /// The brief an agent is given, as the core makes it (handoff.py): for telling an agent that its objective changed.

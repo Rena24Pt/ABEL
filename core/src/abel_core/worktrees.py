@@ -7,14 +7,16 @@ A repository's hooks do not run for what is done here: nobody asked for them.
 
 from __future__ import annotations
 
-import fnmatch
 import contextlib
+import fnmatch
+import hashlib
 import os
 import re
 import shutil
 import stat
 import subprocess
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -62,6 +64,31 @@ class Commit:
     subject: str
     files: list[Changed]
     count: int  # files in all; ``files`` holds at most MAX_FILES
+
+
+@dataclass(frozen=True)
+class Place:
+    """The checkout a folder is in."""
+
+    id: str  # its top folder: a branch may change there, and two may show the same name
+    branch: str  # "" when none is checked out, or that is not known
+    commit: str  # the commit's first characters, when no branch is checked out
+    git: bool
+    linked: bool  # a worktree beside the repository's main checkout
+    there: bool
+    made: bool = False  # in the folder where ABEL makes worktrees for agents
+
+
+@dataclass(frozen=True)
+class Checkout:
+    """What git itself says of a folder just now. Asked before an agent is started, where ``Place`` is for the list."""
+
+    top: str
+    common: str  # git's folder of the whole repository: the same for each of its worktrees
+    own: str  # git's folder of this checkout alone
+    branch: str  # "" when none is checked out
+    commit: str
+    seen: str  # changes when this is another checkout than it was, or another branch is out; a commit does not change it
 
 
 def _git(folder: str, *args: str, wait: float = QUICK_S, more: dict[str, str] | None = None) -> tuple[int, str]:
@@ -127,6 +154,35 @@ def _new_lines(top: str, path: str) -> list[str] | None:
     return data.decode("utf-8", "replace").replace("\r\n", "\n").splitlines()
 
 
+def _first_line(path: str) -> str:
+    """Of one of git's own small files; "" when it is not one. An agent can write them, so nothing there is believed: the
+    callers take only what reads as a branch or a commit."""
+    try:
+        handle = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    except (OSError, ValueError):  # ValueError: a path with a NUL in it
+        return ""
+    try:
+        return os.read(handle, 4096).decode("utf-8", "replace").split("\n", 1)[0] if stat.S_ISREG(os.fstat(handle).st_mode) else ""
+    except OSError:
+        return ""
+    finally:
+        os.close(handle)
+
+
+def _head(top: str) -> tuple[str, bool] | None:
+    """What HEAD says in the checkout whose top folder this is, and whether it is a linked one. None: it is no checkout."""
+    mark = os.path.join(top, ".git")
+    if os.path.isdir(mark):
+        line, linked = _first_line(os.path.join(mark, "HEAD")), False
+    else:
+        line = _first_line(mark)
+        if not line.startswith("gitdir: "):
+            return None
+        folder = os.path.join(top, line.removeprefix("gitdir: "))
+        line, linked = _first_line(os.path.join(folder, "HEAD")), "/worktrees/" in folder  # else a submodule
+    return (line, linked) if line else None
+
+
 def _slug(text: str, limit: int) -> str:
     """The avatar's card shows the name before there is one: ``slug`` in agent_card.rs does the same."""
     text = re.sub("[\u0300-\u036f]", "", unicodedata.normalize("NFKD", text))  # "correção" is "correcao", not "corre-o"
@@ -155,12 +211,59 @@ class Worktrees:
         under = "abel/" if _git(repo, "show-ref", "--verify", "--quiet", "refs/heads/abel")[0] else "abel-"
         return Ground(repo, _ask(repo, "branch", "--show-current"), self.commit(repo), tuple(name for name in INSTRUCTIONS if name in names - carried), unsaved, submodules, under)
 
-    def branch(self, folder: str) -> str:
-        """What is checked out there, for the list; "" when that is not known."""
-        try:
-            return clean(_ask(folder, "branch", "--show-current"), 120) if os.path.isdir(folder) else ""
-        except DeskError:
-            return ""
+    def place(self, folder: str) -> Place:
+        """The checkout this folder is in, for the list. Asked at every look at the desk, so it is read from git's files and
+        no git is started. A folder that is gone keeps the place it had, where it was made here."""
+        real, base = os.path.realpath(folder), os.path.realpath(self.base)
+        inside = os.path.relpath(real, base).split(os.sep)[0]
+        made = inside not in ("..", ".")  # then it is that folder whatever is in it, also when git knows nothing of it any more
+        top = os.path.join(base, inside) if made else real
+        if not os.path.isdir(real):
+            return Place(top, "", "", False, False, False, made)
+        while (found := _head(top)) is None:
+            if made:
+                return Place(top, "", "", False, False, True, True)
+            if (above := os.path.dirname(top)) == top:
+                return Place(real, "", "", False, False, True)
+            top = above
+        head, linked = found
+        branch = head.removeprefix("ref: refs/heads/") if head.startswith("ref: refs/heads/") else ""
+        if branch == ".invalid":  # a repository that keeps its refs in a table: only git reads that
+            with contextlib.suppress(DeskError):
+                branch = _ask(top, "branch", "--show-current")
+        return Place(top, clean(branch, 120), head[:8] if _COMMIT.fullmatch(head) else "", True, linked, True, made)
+
+    def checkout(self, folder: str) -> Checkout | None:
+        """None: git knows no checkout there."""
+        told = _ask(folder, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir").split("\n") if os.path.isdir(folder) else []
+        if len(told) != 3:
+            return None
+        top, own, common = (os.path.realpath(one) for one in told)
+        branch, commit = _ask(top, "branch", "--show-current"), self.commit(top)
+        try:  # git writes this file once, when it makes a worktree: one made again in the same place has another
+            born = os.stat(os.path.join(own, "commondir") if own != common else common)
+        except OSError:
+            return None
+        which = [top, own, common, str(born.st_ino), str(born.st_mtime_ns) if own != common else ""]
+        marks = ("\0".join(which), f"on {branch}" if branch else f"at {commit}")
+        return Checkout(top, common, own, branch, commit, ".".join(hashlib.sha256(one.encode("utf-8", "surrogateescape")).hexdigest()[:16] for one in marks))
+
+    def made(self, top: str, known: Sequence[str]) -> tuple[Checkout, str]:
+        """The worktree in this folder, and the checkout of the owner's that it belongs to. Refused when it is not, or no
+        longer, the one that was made here. ``known``: where that checkout may be, the likeliest first; the first that is one counts."""
+        if not os.path.isdir(top):
+            raise DeskError("bad_folder", "That folder is not there any more: it was moved or removed.")
+        at = self.checkout(top)
+        if at is None or at.top != os.path.realpath(top) or at.own == at.common:
+            raise DeskError("bad_folder", "git does not know that folder as a worktree any more.")
+        mine = next(((one, found) for one in known if (found := self.checkout(one)) is not None), None)
+        if mine is None:
+            raise DeskError("bad_folder", "The repository that worktree was made from is not where it was.")
+        if mine[1].common != at.common:
+            raise DeskError("bad_folder", "That folder holds a worktree of another repository now.")
+        if os.path.realpath(os.path.join(at.own, _first_line(os.path.join(at.own, "gitdir")))) != os.path.join(at.top, ".git"):
+            raise DeskError("bad_folder", "git has that worktree in another folder: it was moved here by hand, and is not the one that was made here.")
+        return at, mine[1].top
 
     def _carried(self, folder: str, repo: str) -> list[str]:
         """The rules for agents that git ignores here, at the repository's top and in the project's own folder. A link is left out."""
@@ -180,9 +283,9 @@ class Worktrees:
         """What is checked out there; "" when nothing is."""
         return _ask(folder, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
 
-    def make(self, folder: str, project: str, title: str, start: str = "") -> tuple[str, str, str]:
+    def make(self, folder: str, project: str, title: str, start: str = "", at: str = "") -> tuple[str, str, str]:
         """A new branch in a folder of its own: where to work in it, the branch, and the commit it began at. ``start``: a
-        branch of this repository to begin from; "" is what is checked out."""
+        branch of this repository to begin from; "" is ``at``, a commit the owner was shown, or what is checked out."""
         ground = self.ground(folder)
         if not ground.repo or not ground.commit:
             raise DeskError("no_commit", "A branch of its own needs a git repository with at least one commit.")
@@ -191,6 +294,8 @@ class Worktrees:
             if not commit:
                 raise DeskError("git", f"There is no branch {start[:60]} to begin from.")
             ground = replace(ground, commit=commit)
+        elif at:
+            ground = replace(ground, commit=at)
         self.base.mkdir(parents=True, exist_ok=True, mode=0o700)
         under = ground.under
         stem, of = _slug(title, 30) or "agent", _slug(project, 20)
@@ -239,6 +344,10 @@ class Worktrees:
         top = self.check(worktree)
         if _git(repo, "worktree", "remove", top, wait=SLOW_S)[0]:
             raise DeskError("git", "git did not remove the folder.")
+
+    def holds(self, worktree: str, commit: str) -> bool:
+        """Is that commit in what is checked out there?"""
+        return bool(_COMMIT.fullmatch(commit)) and _git(worktree, "merge-base", "--is-ancestor", commit, "HEAD")[0] == 0
 
     def ignored(self, worktree: str) -> list[str]:
         """What git ignores in it, so that it would go without a word: files, and whole folders with a / at the end."""
