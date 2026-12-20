@@ -613,3 +613,89 @@ def test_a_remote_swapped_at_confirmation_is_not_used(registry, repo, home, remo
     git(repo, home, "commit", "--allow-empty", "-qm", "second")
     assert refused(registry, "git_push", Switch()).code == "git_failed"
     assert commits(remote, home, "main") == ["first commit"]
+
+
+def included_hooks(home):
+    root = home / ".config/git"
+    root.mkdir(parents=True, exist_ok=True)
+    (home / ".gitconfig").write_text("[include]\npath = ~/.config/git/included\n")
+    (root / "included").write_text("[include]\npath = scanner\n")
+    (root / "scanner").write_text("[core]\nhooksPath = ~/.config/git/hooks\n")
+    return root
+
+
+@pytest.mark.parametrize("event", ["pre-commit", "pre-push"])
+def test_nested_global_includes_run_the_scanner(event, registry, repo, home, remote):
+    (repo / "app.py").write_text("synthetic\n")
+    if event == "pre-push":
+        git(repo, home, "commit", "-qam", "second")
+    hook(repo, event, "echo 'synthetic scanner blocked' >&2\nexit 1\n")
+    included_hooks(home)
+    confirm = Recorder(True)
+    if event == "pre-push":
+        error = refused(registry, "git_push", confirm)
+    else:
+        error = refused(registry, "git_commit", confirm, message="x", files=["app.py"])
+    assert "synthetic scanner blocked" in str(error)
+    assert event in shown(confirm)["Hooks"]
+    assert commits(remote, home) == ["first commit"]
+
+
+@pytest.mark.parametrize("case", ["missing", "conditional", "cycle", "repository", "symlink",
+                                  "writable", "empty", "permissions", "relative", "named"])
+def test_unsupported_hook_setup_fails_before_confirmation(case, registry, repo, home):
+    root = included_hooks(home)
+    scanner = root / "scanner"
+    hooks = root / "hooks"
+    hooks.mkdir()
+    if case == "missing":
+        scanner.unlink()
+    elif case == "conditional":
+        scanner.write_text('[includeIf "gitdir:~/Projects/"]\npath = rules\n')
+    elif case == "cycle":
+        scanner.write_text("[include]\npath = included\n")
+    elif case == "repository":
+        scanner.write_text(f"[include]\npath = {repo}/.git/config\n")
+    elif case == "symlink":
+        scanner.unlink()
+        scanner.symlink_to(repo / ".git/config")
+    elif case == "writable":
+        scanner.chmod(0o666)
+    elif case == "permissions":
+        (hooks / "pre-commit").write_text("#!/bin/sh\nexit 1\n")
+    elif case == "relative":
+        scanner.write_text("[core]\nhooksPath = .githooks\n")
+    elif case == "named":
+        scanner.write_text('[hook "scan"]\ncommand = run\n')
+    if case not in ("empty", "permissions"):
+        (hooks / "pre-commit").touch(mode=0o755)
+    (repo / "app.py").write_text("two\n")
+    confirm = Recorder(True)
+    error = refused(registry, "git_commit", confirm, message="x", files=["app.py"])
+    assert error.code == "git_failed" and not confirm.asked
+    assert "global" in str(error).lower() or "hook" in str(error).lower()
+
+
+def test_changed_global_include_invalidates_confirmation(registry, repo, home):
+    hook(repo, "pre-commit", "exit 0\n")
+    root = included_hooks(home)
+    (repo / "app.py").write_text("two\n")
+
+    class Switch:
+        def confirm(self, request):
+            (root / "scanner").write_text("")
+            return True
+
+    error = refused(registry, "git_commit", Switch(), message="x", files=["app.py"])
+    assert error.code == "git_failed"
+    assert commits(repo, home) == ["first commit"]
+    assert staged_files(repo, home) == []
+
+
+def test_upstream_update_never_removes_another_writers_lock(registry, repo, home, remote):
+    git(repo, home, "checkout", "-qb", "feature")
+    lock = repo / ".git/config.lock"
+    lock.write_bytes(b"other writer")
+    error = refused(registry, "git_push", Recorder(True))
+    assert "could not set tracking" in str(error)
+    assert lock.read_bytes() == b"other writer"

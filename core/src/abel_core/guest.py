@@ -20,7 +20,7 @@ import sys
 import threading
 import time
 
-from abel_core import agent_git, gitbox, git_upgrade
+from abel_core import agent_git, gitbox, git_upgrade, git_trust
 
 
 # Keep guest paths independent of the host project's location under /home.
@@ -177,36 +177,25 @@ def protect_project(folder: Path) -> list[str]:
     return mounts
 
 
-def _global_git(key: str) -> str:
-    done = subprocess.run(["/usr/bin/git", "config", "--global", "--no-includes", "--type=path", "--get", key],
-                          cwd="/", env={k: os.environ[k] for k in ("HOME", "GIT_CONFIG_GLOBAL") if k in os.environ},
-                          capture_output=True, text=True, timeout=5, check=False)
-    if done.returncode not in (0, 1):
-        raise ValueError("Cannot read global Git configuration.")
-    return done.stdout.removesuffix("\n") if done.returncode == 0 else ""
-
-
 def git_setup() -> tuple[list[str], str]:
     """The owner's commit identity and global hooks, read-only: mounts, and a git config that names them. Nothing else of their
     git config goes in (it may hold credentials), nor what a hook reads elsewhere, such as a list of private strings: an agent
     could send that out. The owner's own push runs the hooks again, with everything."""
-    lines, args = [], []
-    for key in ("name", "email"):
-        if (value := _global_git(f"user.{key}")).isprintable() and value:
-            lines += ["[user]", f"\t{key} = " + '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"']
-    hooks = Path(_global_git("core.hooksPath") or "-")
-    if hooks not in (Path("-"), Path("/dev/null")):
-        if not hooks.is_absolute() or not hooks.is_dir() or hooks.resolve() != hooks or hooks.is_relative_to(Path.cwd()):
-            raise ValueError("Unsafe global hooks directory.")
+    settings = git_trust.read(Path.home(), Path.cwd())
+    lines, args = [settings.identity], []
+    hooks = settings.hooks
+    if hooks != git_trust.DISABLED:
         lines += ["[core]", "\thooksPath = /etc/abel/git/hooks"]
         args += ["--ro-bind", str(hooks), "/etc/abel/git/hooks"]
-        # shortcut: of what hooks need outside their folder, only programs beside it, called as ../NAME; a setting when others are needed
-        texts = [one.read_text(errors="replace") for one in hooks.iterdir() if one.is_file()]
-        for name in sorted({name for text in texts for name in re.findall(r"/\.\./([A-Za-z0-9_][\w.-]*)", text)}):
-            beside = hooks.parent / name
-            if beside.is_file() and not beside.is_symlink() and os.access(beside, os.X_OK):
-                args += ["--ro-bind", str(beside), f"/etc/abel/git/{name}"]
-    return args, "\n".join(lines) + "\n" if lines else ""
+        for helper in settings.helpers:
+            args += ["--ro-bind", str(helper), f"/etc/abel/git/{helper.name}"]
+    return args, "\n".join(lines) + "\n"
+
+
+def git_env(shared):
+    # Command scope takes precedence over a previously modified private config.
+    return {"GIT_CONFIG_GLOBAL": "/etc/abel/git/config", "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "core.hooksPath", "GIT_CONFIG_VALUE_0": "/etc/abel/git/hooks" if shared else "/dev/null"}
 
 
 def _relay(listener, notify, marker, launch):
@@ -292,8 +281,6 @@ def run(kind, slirp, repo, program, *args):
     if state.is_relative_to(folder) or folder == state / "worktrees" or (folder.is_relative_to(state) and not folder.is_relative_to(state / "worktrees")):
         raise ValueError("Do not expose ABEL state to agents.")
     trusted = [Path.home() / ".gitconfig", Path.home() / ".config/git"]
-    if global_hooks := _global_git("core.hooksPath"):
-        trusted.append(Path(global_hooks).resolve())
     if any(path.is_relative_to(folder) or folder.is_relative_to(path) for path in trusted):
         raise ValueError("The agent folder overlaps trusted Git configuration.")
     hook = runtime / "abel" / f"hook-{os.getpid()}"
@@ -307,13 +294,20 @@ def run(kind, slirp, repo, program, *args):
             options = mounts(executable, folder, home, display, hook, repo)
             code = _sandbox(options, slirp, marker, [str(executable), *args], display)
             if repo:
-                agent_git.sync(gitbox.layout(folder))
+                try:
+                    if not checkout or gitbox.layout(folder) != checkout:
+                        raise gitbox.Unsafe("The agent checkout changed. Keep both copies.")
+                    agent_git.sync(checkout)
+                except (OSError, ValueError, TypeError, subprocess.SubprocessError) as exc:
+                    reason = str(exc) if isinstance(exc, gitbox.Unsafe) else "Check Git locks and private state."
+                    raise gitbox.Unsafe(f"{reason} From a trusted terminal run abel git-sync with {str(folder)!r}.") from None
             return code
         finally:
             hook.unlink(missing_ok=True)
 
 
 def _sandbox(options, slirp, marker, command, display):
+    shared, config = git_setup()
     identity = display.stat()
     env = {"GIT_DISCOVERY_ACROSS_FILESYSTEM": "1", "HOME": GUEST_HOME, "USER": "agent", "LANG": "C.UTF-8", "TERM": "tmux-256color",
            "PATH": "/opt/abel/bin:/usr/bin", "WAYLAND_DISPLAY": "wayland-0", "XDG_RUNTIME_DIR": "/run/guest",
@@ -326,13 +320,11 @@ def _sandbox(options, slirp, marker, command, display):
     passwd = os.memfd_create("passwd")
     os.write(passwd, f"agent:x:{os.getuid()}:{os.getgid()}:Agent:{GUEST_HOME}:/bin/sh\n".encode())
     os.lseek(passwd, 0, 0)
-    shared, config = git_setup()
     gitconfig = os.memfd_create("gitconfig")
     os.write(gitconfig, config.encode())
     os.lseek(gitconfig, 0, 0)
-    if config:
-        env["GIT_CONFIG_GLOBAL"] = "/etc/abel/git/config"  # under /etc: Antigravity runs commands in a sandbox of its own, which hides /opt
-        options = [*options, *shared, "--ro-bind-data", str(gitconfig), "/etc/abel/git/config"]
+    env.update(git_env(shared))
+    options = [*options, *shared, "--ro-bind-data", str(gitconfig), "/etc/abel/git/config"]
     exit_read, lifetime = os.pipe()
     info, publish = os.pipe()
     block, release = os.pipe()

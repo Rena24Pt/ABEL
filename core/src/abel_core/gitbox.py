@@ -41,6 +41,13 @@ def check_version():
         raise Unsafe("Protected Git needs Git 2.45 or later.")
 
 
+def owns(path, identity):
+    try:
+        return os.path.samestat(path.lstat(), identity)
+    except FileNotFoundError:
+        return False
+
+
 def regular(file: Path, limit=1_048_576) -> bytes:
     fd = os.open(file, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     with os.fdopen(fd, "rb") as stream:
@@ -139,25 +146,6 @@ def config(data, *, writing=False, bare=False):
     if bare:
         lines.append("[core]\nbare = true\nhooksPath = /dev/null\n")
     return "".join(lines).encode()
-
-
-def global_value(home, key):
-    env = {"HOME": str(home), "PATH": ENV["PATH"], "GIT_CONFIG_NOSYSTEM": "1"}
-    done = subprocess.run([GIT, "config", "--global", "--no-includes", "--type=path", "--get", key],
-                          env=env, cwd="/", capture_output=True, timeout=5)
-    if done.returncode not in (0, 1):
-        raise Unsafe("Cannot read the global Git configuration.")
-    return done.stdout.decode().removesuffix("\n")
-
-
-def hooks(home, repo):
-    value = global_value(home, "core.hooksPath")
-    if not value or value == "/dev/null":
-        return Path("/dev/null")
-    path = Path(value)
-    if not path.is_absolute() or path.resolve() != path or not path.is_dir() or path.is_relative_to(repo):
-        raise Unsafe("Global hooks need an absolute directory outside the project.")
-    return path
 
 
 def offline():
@@ -263,7 +251,7 @@ def run(folder, args, *, writing=False, home=None, snapshot=None, local=None, ne
     from abel_core import git_upgrade
     git_upgrade.check(at)
     raw = regular(at.common / "config")
-    if snapshot is not None and snapshot != raw:
+    if snapshot is not None and snapshot[0] != raw:
         raise Unsafe("Git configuration changed. Look again.")
     files = [(at.common / "config", config(raw, writing=writing))]
     options = []
@@ -271,19 +259,19 @@ def run(folder, args, *, writing=False, home=None, snapshot=None, local=None, ne
     if index:
         env["GIT_INDEX_FILE"] = str(index)
     hook = Path("/dev/null")
-    if home:
+    if home and (writing or args[0] == "config"):
+        from abel_core import git_trust
+        settings = git_trust.read(home, at.top)
+        if snapshot is not None and snapshot[1] != settings:
+            raise Unsafe("Global Git settings or hooks changed. Review the action again.")
         if writing and (at.own != at.common or any(os.path.lexists(at.common / name) for name in
                 ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-apply", "rebase-merge", "sequencer"))):
             raise Unsafe("Finish the current Git operation in the main checkout first.")
         if writing:
-            hook = hooks(home, at.top)
+            hook = settings.hooks
             if hook != Path("/dev/null"):
                 options += ["--ro-bind", hook.parent, hook.parent]
-        identity = ""
-        for key in ("name", "email"):
-            if value := global_value(home, "user." + key):
-                identity += setting("user." + key, value)
-        files[0] = (files[0][0], identity.encode() + files[0][1])
+        files[0] = (files[0][0], settings.identity.encode() + files[0][1])
         env["HOME"] = str(home)
         if network:
             options += ["--ro-bind", "/etc", "/etc"]

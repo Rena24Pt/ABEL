@@ -15,7 +15,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
-from abel_core import gitbox
+from abel_core import gitbox, git_trust
 from abel_core.context import Context
 from abel_core.permissions import MAX_PATH_CHARS, PathDenied, Policy
 from abel_core.tools.base import PermissionLevel, Tool, ToolError, ToolResult
@@ -79,7 +79,7 @@ class GitRunner:
             branch = self.branch(repo)
             if not branch:
                 raise gitbox.Unsafe("Switch to a branch in the main checkout first.")
-            return repo, raw, head, branch, gitbox.hooks(self.policy.home, repo)
+            return repo, raw, head, branch, git_trust.read(self.policy.home, repo)
         except gitbox.Unsafe as exc:
             raise ToolError("git_failed", str(exc)) from None
         except (OSError, ValueError, subprocess.SubprocessError):
@@ -93,7 +93,7 @@ class GitRunner:
             urls = [value for key, value in gitbox.fields(current[1]) if key == f"remote.{plan['remote']}.url"]
             if urls != [plan["destination"]]:
                 raise ToolError("git_failed", "The remote changed. Look again.")
-        return current[1]
+        return current[1], current[4]
 
     def shields(self, repo: Path) -> list[str]:
         """Pathspecs that keep denied names and folders out of a diff."""
@@ -118,9 +118,8 @@ class GitRunner:
         code, out = self.run(repo, ["symbolic-ref", "--short", "-q", "HEAD"])
         return out.strip() if code == 0 and out.strip() else None
 
-    def hooks(self, repo: Path, names: tuple[str, ...]) -> str:
+    def hooks(self, folder: Path, names: tuple[str, ...]) -> str:
         """Which of these hooks will run, for the confirmation: hooks stay on, so the user should see them."""
-        folder = self.snapshot(repo)[4]
         found = [n for n in names if (folder / n).is_file() and os.access(folder / n, os.X_OK)]
         return f"{', '.join(found)} (in {self.short(folder)})" if found else "none"
 
@@ -325,7 +324,7 @@ class GitCommit(Tool):
             ("Files", files),
             ("Message", plan["message"]),
             ("Author", f"{plan['author']} (the identity git has for this repository)"),
-            ("Hooks", self.git.hooks(plan["repo"], _COMMIT_HOOKS)),
+            ("Hooks", self.git.hooks(params._shown[1][4].hooks, _COMMIT_HOOKS)),
         ]
 
     def run(self, params: GitCommitParams) -> ToolResult:
@@ -406,7 +405,7 @@ class GitPush(Tool):
             ("Remote", f"{plan['remote']} ({plan['url']})"),
             ("Branch", target + (" (new branch on the remote)" if plan["new_branch"] else "")),
             ("Commits", "\n".join(commits) or "none that the remote lacks"),
-            ("Hooks", self.git.hooks(plan["repo"], _PUSH_HOOKS)),
+            ("Hooks", self.git.hooks(params._shown[1][4].hooks, _PUSH_HOOKS)),
             ("Note", "never a force-push: if the remote has commits you lack, this fails"),
         ]
 
@@ -426,19 +425,26 @@ class GitPush(Tool):
             # The sandbox sees only an immutable config. Set tracking separately under Git's lock.
             config = repo / ".git/config"
             lock = config.with_name("config.lock")
-            created = False
             try:
                 with lock.open("xb") as file:
-                    created = True
-                    os.fchmod(file.fileno(), 0o600)
-                    if gitbox.regular(config) != snapshot:
-                        raise gitbox.Unsafe("Config changed.")
-                    extra = gitbox.setting(f"branch.{branch}.remote", remote) + gitbox.setting(f"branch.{branch}.merge", plan["target"])
-                    file.write(snapshot + b"\n" + extra.encode())
-                lock.replace(config)
+                    # Keep the inode open through cleanup so its number cannot be reused.
+                    created = os.fstat(file.fileno())
+                    installed = False
+                    try:
+                        os.fchmod(file.fileno(), 0o600)
+                        if gitbox.regular(config) != snapshot[0]:
+                            raise gitbox.Unsafe("Config changed.")
+                        extra = gitbox.setting(f"branch.{branch}.remote", remote) + gitbox.setting(f"branch.{branch}.merge", plan["target"])
+                        file.write(snapshot[0] + b"\n" + extra.encode())
+                        file.flush()
+                        if not gitbox.owns(lock, created):
+                            raise gitbox.Unsafe("Config lock changed.")
+                        lock.replace(config)
+                        installed = True
+                    finally:
+                        if not installed and gitbox.owns(lock, created):
+                            lock.unlink(missing_ok=True)
             except (OSError, ValueError):
-                if created:
-                    lock.unlink(missing_ok=True)
                 raise ToolError("git_failed", "Pushed, but could not set tracking. Check Git configuration.") from None
         return ToolResult(
             data={"repo": str(repo), "remote": remote, "branch": branch, "commits": len(plan["commits"]),

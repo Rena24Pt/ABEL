@@ -1063,3 +1063,7 @@ The database is as it was. The protocol is 28, so the core and the window have t
 ## 2026-12-20 · Private Git metadata before Workflow 2.0
 
 I kept linked worktrees and gave each protected agent a private Git directory. Git reads the agent side in an offline sandbox. Only a strictly verified pack and a checked move of the assigned branch connect it to the project. In the project's own folder I commit. ABEL uses a fresh Git configuration and keeps the global hooks for owner commits and pushes. The desk database and protocol stay as they were. [Git isolation and recovery](workflow/git-security.md) records the boundaries and the one-time check of older projects.
+
+### Git publication and recovery (2026-12-20)
+
+I separated Files from publication. It can show private commits while the agent is working. I kept automatic import on normal guest exit and added `abel git-sync WORKTREE` for explicit review and recovery. A trusted journal and a linked index candidate let ABEL recognize its own interrupted update and leave another writer's lock alone. The owner tools and guests resolve trusted unconditional Git includes one file at a time so global scanning hooks stay visible. [Git isolation and recovery](workflow/git-security.md) covers unsupported settings, older worktrees and recovery limits.

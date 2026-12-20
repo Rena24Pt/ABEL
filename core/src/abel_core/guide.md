@@ -883,11 +883,11 @@ own browser or on another device, since a browser sign-in opens in the agents' d
   takes it off the list: its folder stays, and she says where.
 - **Antigravity** tells her when it works and when it is done, not when it asks you something: it has no hook for that, so it reads "working" while it
   waits for your OK. Look at its terminal when it stays there for long. A first prompt, and so a hand-off to a new one, needs version 1.5.32 or newer (`agy update`).
-- **Git isolation.** A branch of its own has private Git metadata. Open Files to import verified commits, also imported when the agent ends. Use the protected shell in the desk for that worktree. End older agents before upgrading and run `abel git-review FOLDER` for existing projects.
+- **Git isolation.** A branch of its own has private Git metadata. Files shows private commits without importing them. Normal agent exit imports verified commits. For pending work, stop the agent and run `abel git-sync WORKTREE` from a trusted terminal. Check the branch and both commit IDs before typing `yes`. Use the protected shell in the desk for that worktree. End older agents before upgrading and run `abel git-review FOLDER` for existing projects.
 - **What it may do** also depends on the CLI's permission questions. A protected agent sees the project and has network access. Because of how that is done, `sudo` does not work in an agent's terminal. A project in a folder you keep
   local (see PRIVACY) cannot be given to one, unless that brain's profile opens the folder.
 - **Its commits** carry your git name and e-mail and go through your global git hooks (`core.hooksPath`), both read-only. What a hook reads outside
-  its own folder is not there, so push from your own terminal: the hooks run again there, with everything.
+  its own folder may be unavailable in the guest. Keep the final scan on your own push. ABEL accepts unconditional global includes and stops if it cannot verify the settings.
 - No model can start, see or write to an agent: there is no tool and no slash command for it. The log says that one was started and that a prompt was sent, with its length, never the text.
 - **Windows an agent opens** (a browser, an app it is trying) appear on a screen of the agents' own that no monitor shows, never on yours and never with your
   keyboard. It is a `sway` with no monitor (install `sway`), started when an agent needs it and stopped a minute after the last one ended. The **Workspace** tab (beside

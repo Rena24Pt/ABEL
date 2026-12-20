@@ -133,18 +133,31 @@ def test_agent_commit_uses_the_global_scanner(checkout, tmp_path, monkeypatch):
     hooks = tmp_path / "hooks"
     hooks.mkdir()
     scanner = hooks / "pre-commit"
-    scanner.write_text("#!/bin/sh\n! git diff --cached | grep -q synthetic-blocked\n")
+    scanner.write_text('#!/bin/sh\nexec "$(dirname "$0")/../scan"\n')
     scanner.chmod(0o755)
+    helper = tmp_path / "scan"
+    helper.write_text("#!/bin/sh\necho checked >&2\n! git diff --cached | grep -q synthetic-blocked\n")
+    helper.chmod(0o755)
+    (tmp_path / "private-strings").write_text("only for the owner")
     config = tmp_path / "global"
-    config.write_text(f"[core]\nhooksPath={hooks}\n")
+    config.write_text("[include]\npath = scanner-settings\n")
+    (tmp_path / "scanner-settings").write_text(f"[core]\nhooksPath={hooks}\n[user]\nname=Synthetic\nemail=fixture\n")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
     mounts, settings = guest.git_setup()
     at = checkout
+    script = """
+        test ! -e /etc/abel/git/private-strings
+        git config core.hooksPath /dev/null
+        echo clean > a
+        git commit -qam allowed
+        echo synthetic-blocked > a
+        git commit -qam blocked
+    """
     code, result = gitbox.execute(["--bind", at.top, at.top, *agent_git.mounts(at), *mounts, "--chdir", at.top],
-        ["/bin/sh", "-ec", "echo synthetic-blocked > a; git add a; git -c user.name=test -c user.email=fixture commit -m blocked"],
-        files=[("/etc/abel/git/config", settings.encode())], env={"GIT_CONFIG_GLOBAL": "/etc/abel/git/config"}, errors=True)
-    assert code == 1, result
-    assert agent_git.private(at, "rev-parse", "HEAD").strip().decode() == git(at.top, "rev-parse", "HEAD")
+        ["/bin/sh", "-ec", script], files=[("/etc/abel/git/config", settings.encode())], env=guest.git_env(mounts), errors=True)
+    assert code == 1 and result.count(b"checked") == 2, result
+    assert agent_git.private(at, "show", "HEAD:a") == b"clean\n"
+    assert git(at.top, "show", "HEAD:a") == "one"
 
 
 def test_upgrade_keeps_plans_and_requires_explicit_review(repo, tmp_path, monkeypatch, capsys):
