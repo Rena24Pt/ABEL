@@ -7,6 +7,7 @@ a command or any other way to the desk, and nothing of a screen is kept, logged 
 
 from __future__ import annotations
 
+import logging
 import os
 import pwd
 import secrets
@@ -81,8 +82,12 @@ class Desk:
         self.store, self.tmux, self.audit = store, tmux, audit
         try:
             git_upgrade.inventory(store)
-        except (OSError, DeskError):
-            pass  # Git remains closed without the inventory. Plans stay accessible.
+        except (OSError, ValueError, DeskError) as exc:
+            logging.getLogger(__name__).warning("Git inventory unavailable (%s). Check state storage before using Git.", type(exc).__name__)
+            try:
+                audit.log("git_inventory_failed", error=type(exc).__name__)
+            except AuditError:
+                pass  # Plans stay accessible even when state storage is unavailable.
         self._shell = shell
         self._terminal = tuple(terminal) if terminal else None
         self._run = run
@@ -90,6 +95,7 @@ class Desk:
         self.homes = store.path.parent / "agent-homes"  # what each kind of agent sees as its home
         self.trees = Worktrees(store.path.parent / "worktrees")
         self.plans = Objectives(store)
+        self._removal_preview: dict[str, tuple] = {}
         self.dispatching: set[tuple[int, int]] = set()
         self._kinds = kinds or (lambda: agents.load(agents.default_path(Path.home())))
         self.host: Callable[[], Any] = lambda: None  # ABEL's agent as it is now, with the owner's rules for folders (set by the server)
@@ -350,7 +356,7 @@ class Desk:
                     raise gitbox.Unsafe("Cannot protect this worktree shell.")
                 git_upgrade.check(at)
                 shell = [sys.executable, "-I", "-m", "abel_core.gitbox", "--clearenv", "--setenv", "PATH", "/usr/bin:/bin",
-                         "--setenv", "TERM", "tmux-256color", "--setenv", "HOME", "/tmp",
+                         "--setenv", "TERM", "tmux-256color", "--setenv", "HOME", "/tmp", "--setenv", "LANG", "C.UTF-8",
                          "--bind", str(at.top), str(at.top), "--ro-bind", str(at.top / ".git"), str(at.top / ".git"),
                          "--ro-bind", str(at.common), str(at.common), "--chdir", row.folder, "--", *shell]
             except (OSError, ValueError):
@@ -797,9 +803,11 @@ class Desk:
             if running is not None:
                 raise DeskError("still_running", f"{running.title} still runs in it.")
             now, repo = self._worktree(row)
-            if not sure:
-                self.trees.check(at.id)
-                gone = self.trees.ignored(at.id)
+            self.trees.check(at.id)
+            gone = self.trees.ignored(at.id)
+            selection = (now.seen, now.commit, tuple(gone))
+            if not sure or self._removal_preview.pop(name, None) != selection:
+                self._removal_preview[name] = selection
                 more = f" and {len(gone) - 8} more" if len(gone) > 8 else ""
                 also = f" What git ignores there is deleted too: {', '.join(gone[:8])}{more}." if gone else ""
                 stays = f"Its branch {clean(now.branch)} stays, with all that was committed." if now.branch else "All that was committed stays."

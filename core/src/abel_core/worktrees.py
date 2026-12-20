@@ -23,7 +23,7 @@ from pathlib import Path
 from abel_core.desk_store import DeskError
 from abel_core.pages import clean
 from abel_core.permissions import DEFAULT_DENY_NAMES
-from abel_core import agent_git, gitbox
+from abel_core import agent_git, gitbox, git_state
 
 MAX_FILES = 300
 MAX_COMMITS = 30  # the newest, each with its files
@@ -94,6 +94,8 @@ def _git(folder: str, *args: str, wait: float = QUICK_S) -> tuple[int, str]:
     try:
         code, out = gitbox.run(folder, args, writing=args[0] in ("worktree", "update-ref"), timeout=wait)
         return code, out.decode("utf-8", "replace")
+    except gitbox.Moved as exc:
+        raise DeskError("bad_folder", str(exc)) from None
     except gitbox.Unsafe as exc:
         raise DeskError("git", str(exc)) from None
     except (OSError, ValueError, subprocess.SubprocessError):
@@ -197,7 +199,8 @@ def _slug(text: str, limit: int) -> str:
 
 class Worktrees:
     def __init__(self, base: Path) -> None:
-        self.base = Path(base)
+        self.base = Path(base).resolve()
+        self._created = {}
 
     def _private(self, folder):
         if Path(folder).parent == self.base:
@@ -211,6 +214,13 @@ class Worktrees:
         try:
             if at := self._private(top):
                 data = agent_git.private(at, *args, inspect=True)
+                if data and args[0] == "ls-files" and "-o" in args:
+                    # Keep owner ignore patterns out of the private Git process.
+                    code, ignored = gitbox.run(top, ["check-ignore", "--no-index", "-z", "--stdin"], data=data)
+                    if code not in (0, 1):
+                        raise DeskError("git", "Cannot verify the owner ignore rules.")
+                    hidden = set(ignored.split(b"\0"))
+                    data = b"".join(name + b"\0" for name in data.split(b"\0") if name and name not in hidden)
                 return 0, data.decode("utf-8", "replace")
             return _git(top, *args)
         except gitbox.Unsafe as exc:
@@ -278,12 +288,7 @@ class Worktrees:
         longer, the one that was made here. ``known``: where that checkout may be, the likeliest first; the first that is one counts."""
         if not os.path.isdir(top):
             raise DeskError("bad_folder", "That folder is not there any more: it was moved or removed.")
-        try:
-            at = self.checkout(top)
-        except DeskError as exc:
-            if "moved" in str(exc):
-                raise DeskError("bad_folder", str(exc)) from None
-            raise
+        at = self.checkout(top)
         if at is None or at.top != os.path.realpath(top) or at.own == at.common:
             raise DeskError("bad_folder", "git does not know that folder as a worktree any more.")
         mine = next(((one, found) for one in known if (found := self.checkout(one)) is not None), None)
@@ -301,13 +306,17 @@ class Worktrees:
         paths = [os.path.normpath(os.path.join(sub, name)) for sub in dict.fromkeys((".", inside)) for name in CARRIED]
         return [path for path in paths if os.path.isfile(full := os.path.join(repo, path)) and not os.path.islink(full) and _ignores(repo, path)]
 
-    def _carry(self, folder: str, repo: str, place: Path) -> None:
+    def _carry(self, folder: str, repo: str, place: Path) -> dict:
         """Copy them. Only where the new branch ignores them too: else a private file could be committed with the work."""
+        copied = {}
         for path in self._carried(folder, repo):
             target = place / path
             if target.parent.resolve() == place.resolve() / Path(path).parent and _ignores(str(place), path):
                 with contextlib.suppress(OSError), open(os.path.join(repo, path), "rb") as source, open(target, "xb") as copy:
                     shutil.copyfileobj(source, copy)
+                    copy.flush()
+                    copied[path] = os.fstat(copy.fileno()).st_ctime_ns
+        return copied
 
     def commit(self, folder: str) -> str:
         """What is checked out there; "" when nothing is."""
@@ -342,7 +351,10 @@ class Worktrees:
         code, _ = _git(ground.repo, "worktree", "add", "-q", "-b", branch, str(place), ground.commit, wait=SLOW_S)
         if code:
             raise DeskError("git", "Git could not make the branch and its folder. Check for an incomplete worktree.")
-        self._carry(folder, ground.repo, place)
+        copied = self._carry(folder, ground.repo, place)
+        made = self.checkout(str(place))
+        if made and made.branch == branch and made.commit == ground.commit:
+            self._created[str(place)] = (made, copied)
         inside = place / os.path.relpath(os.path.realpath(folder), os.path.realpath(ground.repo))
         if inside.is_dir() and inside.resolve() != inside:
             raise DeskError("bad_folder", "The project path on that branch contains a symbolic link.")
@@ -371,15 +383,27 @@ class Worktrees:
         if code:
             raise DeskError("git", "Git could not check for unsaved work.")
         if status:
-            raise DeskError("unsaved", "There are changes in it that are not committed. Commit them, or throw them away yourself, first.")
+            raise DeskError("unsaved", "Uncommitted work remains. Preserve it in the protected session or save a reviewed copy before removal.")
         if not _ask(top, "for-each-ref", "--count=1", "--contains", "HEAD", "--format=%(refname)", "refs/heads", "refs/tags", "refs/remotes"):
             raise DeskError("unsaved", "Its last commits are on no branch and would be lost. Give them a branch first.")
         return top
 
     def remove(self, worktree: str, repo: str) -> None:
         top = self.check(worktree)
-        if _git(repo, "worktree", "remove", top, wait=SLOW_S)[0]:
-            raise DeskError("git", "git did not remove the folder.")
+        try:
+            at = gitbox.layout(Path(top))
+            if not at or at.own == at.common or at.common != Path(repo).resolve() / ".git":
+                raise DeskError("bad_folder", "This worktree does not belong to the selected repository.")
+            with git_state.exclusive(at):
+                self.check(top)
+                root = git_state.locate(at)
+                if _git(repo, "worktree", "remove", top, wait=SLOW_S)[0]:
+                    raise DeskError("git", "git did not remove the folder.")
+                self._created.pop(top, None)
+                if root.is_dir():
+                    root.rename(root.with_name(".retired-" + root.name))
+        except (ValueError, OSError) as exc:
+            raise DeskError("git", str(exc) if isinstance(exc, gitbox.Unsafe) else "Check worktree and private state.") from None
 
     def holds(self, worktree: str, commit: str) -> bool:
         """Is that commit in what is checked out there?"""
@@ -398,10 +422,27 @@ class Worktrees:
     def _drop_branch(self, repo: str, branch: str, since: str) -> None:
         """A branch nothing was added to."""
         if _BRANCH.fullmatch(branch) and _COMMIT.fullmatch(since):
-            _git(repo, "update-ref", "--no-deref", "-d", f"refs/heads/{branch}", since)
+            ref = f"refs/heads/{branch}"
+            if _git(repo, "update-ref", "--no-deref", "-d", ref, since)[0]:
+                try:
+                    gitbox.rollback_packed(Path(repo), ref, since)
+                except (ValueError, OSError):
+                    raise DeskError("git", "Branch rollback stopped. Inspect the assigned branch and Git locks.") from None
 
     def undo(self, worktree: str, repo: str, branch: str, since: str) -> None:
         """Take back one that was just made and never used: its branch goes too, if nothing was added to it."""
+        now = self.checkout(worktree)
+        if not now or now.top not in self._created:
+            raise DeskError("git", "Cannot verify the newly created worktree.")
+        made, copied = self._created[now.top]
+        if now != made or now.branch != branch or now.commit != since:
+            raise DeskError("git", "This checkout changed. Keep its branch and review it.")
+        try:
+            if any(path not in copied or (Path(now.top) / path).lstat().st_ctime_ns != copied[path]
+                   for path in self.ignored(now.top)):
+                raise DeskError("unsaved", "Ignored files changed after creation. Review them before removing the worktree.")
+        except OSError:
+            raise DeskError("git", "Cannot check ignored files during rollback.") from None
         self.remove(worktree, repo)
         self._drop_branch(repo, branch, since)
 

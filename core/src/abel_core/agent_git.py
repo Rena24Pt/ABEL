@@ -8,18 +8,14 @@ import json
 import os
 import re
 import secrets
-import stat
 import subprocess
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from abel_core import gitbox as box
-
-
-def state(at):
-    # A recreated checkout at the same path must never inherit an old agent.
-    stamp = (at.own / "commondir").stat()
-    return at.top.parent.parent / "agent-git" / f"{at.top.name}-{stamp.st_ino}-{stamp.st_mtime_ns}"
+from abel_core.git_index import equivalent, fingerprint as _index
+from abel_core import git_state
+from abel_core.git_state import state
 
 
 def owner(at, *args, **kwargs):
@@ -29,10 +25,10 @@ def owner(at, *args, **kwargs):
     return out.strip().decode()
 
 
-def private(at, *args, initialize=False, inspect=False, **kwargs):
+def private(at, *args, initialize=False, inspect=False, root=None, **kwargs):
     # Only the object store is shared. An agent may have rewritten *anything*
     # in /private, including commondir. Never mount owner metadata or a home here.
-    options = ["--bind" if initialize else "--ro-bind", state(at) / "private", "/private",
+    options = ["--bind" if initialize else "--ro-bind", (root or state(at)) / "private", "/private",
                "--ro-bind", at.common / "objects", "/opt/abel/objects"]
     if inspect:
         options += ["--ro-bind", at.top, at.top, "--chdir", at.top]
@@ -48,17 +44,38 @@ def prepare(folder, repo, expected=""):
     at = box.layout(folder)
     if not at or at.own == at.common or at.common != Path(repo) / ".git":
         raise box.Unsafe("Cannot identify the agent worktree.")
+    box.require_full(at)
     branch = owner(at, "symbolic-ref", "HEAD")
     if not re.fullmatch(r"refs/heads/abel[/-]" + box.NAME, branch) or (expected and branch != "refs/heads/" + expected):
         raise box.Unsafe("Only the assigned ABEL branch can receive agent commits.")
     root = state(at)
     if root.exists():
         require_current(at)
+        if not (at.own / "abel-private").exists():
+            _bind(at, git_state.locate(at))
         return at
     tip = owner(at, "rev-parse", "--verify", "HEAD^{commit}")
     if not box.OID.fullmatch(tip):
         raise box.Unsafe("Invalid starting commit.")
-    root.mkdir(mode=0o700, parents=True)
+    root.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    pending = root.parent / (".initializing-" + secrets.token_hex(16))
+    _build(at, pending, branch, tip)
+    if _current(at, branch) != tip or git_state.expected(at) != root or git_state.exists(root):
+        raise box.Unsafe(_CHANGED)
+    pending.rename(root)
+    _flush(root.parent)
+    _bind(at, root)
+    return at
+
+
+def _bind(at, root):
+    _save(at.own / "abel-private", git_state.binding(at, root))
+    _save(root / "bound", True)
+
+
+def _build(at, root, branch, tip):
+    # Only a complete generation can ever be mounted by a guest.
+    root.mkdir(mode=0o700)
     git = root / "private"
     (git / "objects/info").mkdir(parents=True)
     (git / "refs/heads").mkdir(parents=True)
@@ -66,10 +83,9 @@ def prepare(folder, repo, expected=""):
     (git / "config").write_text("[core]\nrepositoryformatversion = 0\nbare = false\n")
     (git / "HEAD").write_text(f"ref: {branch}\n")
     # Git validates the ref name and creates any intermediate directories.
-    private(at, "update-ref", branch, tip, initialize=True)
-    private(at, "read-tree", tip, initialize=True)
+    private(at, "update-ref", branch, tip, initialize=True, root=root)
+    private(at, "read-tree", tip, initialize=True, root=root)
     _save(root / "record", [str(at.own), branch, tip])
-    return at
 
 
 def mounts(at):
@@ -104,17 +120,6 @@ def _save(path, value):
     _flush(path.parent)
 
 
-def _index(path):
-    """Match the exact index, including staged-only state and extensions."""
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    with os.fdopen(fd, "rb") as file:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode):
-            raise box.Unsafe(_INDEX)
-        digest = hashlib.file_digest(file, "sha256").hexdigest()
-        return f"{info.st_dev}:{info.st_ino}:{digest}"
-
-
 @dataclass
 class Publication:
     own: str
@@ -127,11 +132,12 @@ class Publication:
     candidate: str = ""
     replacement: str = ""
     advanced: bool = False
+    installing: bool = False
 
 
 def _journal(at):
     path = state(at) / "publishing"
-    if not os.path.lexists(path):
+    if not git_state.exists(path):
         return None
     try:
         job = Publication(**json.loads(box.regular(path)))
@@ -145,8 +151,11 @@ def _journal(at):
         raise box.Unsafe("Invalid Git publication journal. Keep the worktree and private state for inspection.") from None
 
 
-def _record(at):
-    own, branch, old = json.loads(box.regular(state(at) / "record"))
+def _record(at, root=None):
+    path = (root or state(at)) / "record"
+    if not git_state.exists(path):
+        raise box.Unsafe("Incomplete private Git setup. Keep the directory and run abel git-sync WORKTREE.")
+    own, branch, old = json.loads(box.regular(path))
     if (own != str(at.own) or not re.fullmatch(r"refs/heads/abel[/-]" + box.NAME, branch)
             or not box.OID.fullmatch(old) or owner(at, "symbolic-ref", "HEAD") != branch):
         raise box.Unsafe(_CHANGED)
@@ -178,20 +187,48 @@ def plan(at):
                 or (job.advanced or recorded == job.tip) and current != job.tip):
             raise box.Unsafe(_CHANGED)
         return branch, job.old, job.tip, True
+    tip = _tip(at, branch)
     if current != recorded:
-        raise box.Unsafe(_CHANGED)
-    return branch, recorded, _tip(at, branch), False
+        if tip != recorded or box.run(at.top, ["merge-base", "--is-ancestor", recorded, current])[0]:
+            raise box.Unsafe(_CHANGED + " Both histories need separate review. Do not reset either branch.")
+        _clean_private(at, branch, recorded)
+        return branch, recorded, current, "owner"
+    return branch, recorded, tip, False
 
 
 def require_current(at, *, removing=False):
     branch, old, tip, recovering = plan(at)
+    if recovering == "owner":
+        if removing:
+            return
+        raise box.Unsafe("The owner advanced the assigned branch. " + _RETRY)
     if recovering or old != tip:
-        raise box.Unsafe("There is pending agent work. " + _RETRY)
+        raise box.Unsafe("Pending agent commits block another launch or removal. " + _RETRY)
     if removing:
-        if private(at, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--name-only", "-z", tip, "--"):
-            raise box.Unsafe("The private index has staged changes. Preserve them before removing this worktree.")
-        if private(at, "for-each-ref", "--format=%(refname)") != (branch + "\n").encode():
-            raise box.Unsafe("Other private refs exist. Preserve that history before removing this worktree.")
+        _clean_private(at, branch, tip)
+
+
+def _clean_private(at, branch, tip):
+    if private(at, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--name-only", "-z", tip, "--"):
+        raise box.Unsafe("The private index has staged changes. Preserve them in the protected session before proceeding.")
+    if private(at, "for-each-ref", "--format=%(refname)") != (branch + "\n").encode():
+        raise box.Unsafe("Other private refs exist. Preserve branches and tags in isolated storage and review them before removal.")
+
+
+def _follow(at, action):
+    branch, _, tip, _ = action
+    root = git_state.locate(at)
+    token = secrets.token_hex(16)
+    pending = root / (".initializing-" + token)
+    generation = root / ("generation-" + token)
+    _build(at, pending, branch, tip)
+    if plan(at) != action:
+        raise box.Unsafe(_CHANGED)
+    # The former private directory stays intact, including its index and reflogs.
+    if not git_state.exists(root / "current"):
+        _save(root / "current", "initial")
+    pending.rename(generation)
+    _save(root / "current", generation.name)
 
 
 def _verify(at, old, tip):
@@ -206,7 +243,7 @@ def _verify(at, old, tip):
                           (["index-pack", "--stdin", "--strict"], pack),
                           (["merge-base", "--is-ancestor", old, tip], b"")):
         if box.execute(options, [box.GIT, "--git-dir=/check", *args], env=env, data=content, timeout=60)[0]:
-            raise box.Unsafe("Invalid or divergent agent history. No branch was moved.")
+            raise box.Unsafe("Invalid or divergent agent history. No branch was moved. Keep both copies. Recover amended work as a new descendant commit in isolation.")
     saved, = (incoming / "objects/pack").glob("pack-*.pack")
     with saved.open("rb") as file:
         os.fsync(file.fileno())
@@ -224,6 +261,10 @@ def sync(at, *, expected=None):
         if expected is not None and action != expected:
             raise box.Unsafe("The pending Git work changed. Review it again.")
         branch, old, tip, recovering = action
+        if recovering == "owner":
+            if expected is None:
+                raise box.Unsafe("The owner advanced the branch. " + _RETRY)
+            return _follow(at, action)
         if recovering:
             if expected is None:
                 raise box.Unsafe("An earlier publication was interrupted. " + _RETRY)
@@ -231,6 +272,8 @@ def sync(at, *, expected=None):
         else:
             if tip == old:
                 return
+            if git_state.exists(at.own / "index.lock"):
+                raise box.Unsafe("The linked index.lock is busy. Wait for Git to finish, then retry with abel git-sync.")
             original = _index(at.own / "index")
             _unstaged(at, old)
             name, digest = _verify(at, old, tip)
@@ -250,10 +293,10 @@ def _candidate(at, job):
     # link proves whose index.lock survived an abrupt process exit.
     if job.candidate:
         path = at.own / job.candidate
-        if _index(path) != job.replacement:
+        if not equivalent(_index(path), job.replacement, exact_bytes=True):
             raise box.Unsafe(_INDEX)
         return path
-    if _current(at, job.branch) != job.old or _index(at.own / "index") != job.original:
+    if _current(at, job.branch) != job.old or not equivalent(_index(at.own / "index"), job.original):
         raise box.Unsafe("The owner branch or index changed before publication.")
     with (state(at) / job.pack).open("rb") as file:
         pack = file.read(MAX_PACK + 1)
@@ -272,9 +315,16 @@ def _candidate(at, job):
 
 def _install(at, job, candidate):
     index, lock = at.own / "index", at.own / "index.lock"
-    if _index(index) == job.replacement:
-        return  # already installed, never touch a subsequent Git writer's lock
+    if _current(at, job.branch) == job.tip and equivalent(_index(index), job.replacement):
+        # A stat refresh can replace an installed index. A leftover lock from
+        # an empty commit may still belong to this candidate.
+        if box.owns(lock, candidate.lstat()):
+            lock.unlink()
+        return
     identity = candidate.lstat()
+    if job.installing and not box.owns(lock, identity):
+        # The rename may have completed and a later writer staged the old tree.
+        raise box.Unsafe(_INDEX)
     try:
         os.link(candidate, lock)
     except FileExistsError:
@@ -282,18 +332,28 @@ def _install(at, job, candidate):
             raise box.Unsafe("Another Git operation owns index.lock. Wait for it to finish and retry.") from None
     installed = False
     try:
-        if _index(index) != job.original or _index(lock) != job.replacement:
+        # Only relax identity *between* attempts. Pin both files while
+        # holding Git's lock, including across the branch compare-and-swap.
+        before, locked = _index(index), _index(lock)
+        if (not equivalent(before, job.original) or not box.owns(lock, identity)
+                or not equivalent(locked, job.replacement, exact_bytes=True)):
             raise box.Unsafe(_INDEX)
         _unstaged(at, job.old)
         current = _current(at, job.branch)
+        if _index(index) != before or _index(lock) != locked:
+            raise box.Unsafe(_INDEX)
         if current == job.old and not job.advanced:
             owner(at, "update-ref", "--no-deref", job.branch, job.tip, job.old, writing=True)
             job.advanced = True
             _save(state(at) / "publishing", asdict(job))
         elif current != job.tip:
             raise box.Unsafe(_CHANGED)
-        if _current(at, job.branch) != job.tip or _index(index) != job.original or _index(lock) != job.replacement:
+        if _current(at, job.branch) != job.tip or _index(index) != before or _index(lock) != locked:
             raise box.Unsafe("Checkout or index changed during publication. Preserve both copies.")
+        job.installing = True
+        _save(state(at) / "publishing", asdict(job))
+        if _index(index) != before or _index(lock) != locked or _current(at, job.branch) != job.tip:
+            raise box.Unsafe(_INDEX)
         lock.replace(index)
         installed = True
         _flush(at.own)
@@ -306,7 +366,7 @@ def publish(at, job):
     root = state(at)
     candidate = _candidate(at, job)
     _install(at, job, candidate)
-    if _current(at, job.branch) != job.tip or _index(at.own / "index") != job.replacement:
+    if _current(at, job.branch) != job.tip or not equivalent(_index(at.own / "index"), job.replacement):
         raise box.Unsafe("Owner state changed. The publication journal was retained.")
     branch, recorded = _record(at)
     if branch != job.branch or recorded not in (job.old, job.tip):
@@ -326,25 +386,81 @@ def command(folder):
     try:
         at = box.layout(Path(folder))
         base = default_audit_path().parent / "worktrees"
-        if not at or at.own == at.common or at.top.parent != base or not state(at).is_dir():
+        if not at or at.own == at.common or at.top.parent != base:
             raise box.Unsafe("Choose an ABEL worktree with private Git state.")
-        action = plan(at)
-        branch, old, tip, recovering = action
-        if old == tip and not recovering:
-            print("No pending commits on the assigned branch.")
-            return 0
-        print(f"Worktree {str(at.top)!r}\nRepository {str(at.common.parent)!r}\nBranch {branch}\nFrom {old}\nTo   {tip}")
-        verb = "Finish interrupted publication" if recovering else "Import verified commits"
-        print("This updates the assigned branch and linked index. It leaves project files and private staging alone.")
-        if input(f"{verb}? Type yes to continue. ") != "yes":
-            return 1
-        if box.layout(Path(folder)) != at:
-            raise box.Unsafe(_CHANGED)
-        sync(at, expected=action)
-        print(f"Synchronization complete through {tip}. Later commits need a separate synchronization.")
-        return 0
+        with git_state.exclusive(at):
+            return _confirm(at)
     except box.Unsafe as exc:
         print(f"Git synchronization stopped. {exc}")
     except (EOFError, OSError, ValueError, TypeError, subprocess.SubprocessError):
         print("Cannot synchronize. Check Git locks, the worktree and its private state. Keep both copies.")
     return 1
+
+
+def _confirm(at):
+    root = git_state.locate(at, review=True)
+    if not root.is_dir():
+        raise box.Unsafe("No private state here. Check the worktree and backups.")
+    active = git_state.active(root)
+    if not git_state.exists(active / "record"):
+        # A previous release could leave an empty or partly built directory.
+        # Never assume that a missing record means that work can be discarded.
+        if (active != root or git_state.exists(root / "publishing") or git_state.exists(root / "bound")
+                or git_state.exists(at.own / "abel-private") or root != git_state.expected(at)):
+            raise box.Unsafe(git_state.UNCERTAIN)
+        _check_incomplete(root)
+        print(f"Incomplete initial setup at {str(root)!r}. Keep it separately and retry the launch.")
+        if input("Archive this unused setup? Type yes to continue. ") != "yes":
+            return 1
+        _check_incomplete(root)
+        root.rename(root.with_name("incomplete-" + secrets.token_hex(16)))
+        _flush(root.parent)
+        return 0
+    try:
+        git_state.locate(at)
+    except box.Unsafe:
+        branch, old = _record(at, active)
+        current = _current(at, branch)
+        if current != old and box.run(at.top, ["merge-base", "--is-ancestor", old, current])[0]:
+            raise box.Unsafe(_CHANGED)
+        print(f"Restored metadata for {str(at.top)!r}, repository {str(at.common.parent)!r}.")
+        print(f"Candidate {str(active)!r}, branch {branch}, recorded {old}, owner {current}.")
+        print("Confirm only if this backup belongs to this exact checkout. No commits will be imported.")
+        if input("Reconnect private state? Type yes to continue. ") != "yes":
+            return 1
+        if (git_state.locate(at, review=True) != root or git_state.active(root) != active
+                or _record(at, active) != (branch, old) or _current(at, branch) != current):
+            raise box.Unsafe(_CHANGED)
+        _bind(at, root)
+        print("Reconnected. Run abel git-sync again to inspect pending work.")
+        return 0
+    action = plan(at)
+    branch, old, tip, recovering = action
+    if old == tip and not recovering:
+        print("No pending commits on the assigned branch.")
+        return 0
+    print(f"Worktree {str(at.top)!r}\nRepository {str(at.common.parent)!r}\nBranch {branch}\nFrom {old}\nTo   {tip}")
+    if recovering == "owner":
+        verb = "Update the private checkout"
+        print("The owner advanced the branch. This creates a fresh private index and retains the old private history.")
+    else:
+        verb = "Finish interrupted publication" if recovering else "Import verified commits"
+        print("This updates the assigned branch and linked index. It leaves project files and private staging alone.")
+    if input(f"{verb}? Type yes to continue. ") != "yes":
+        return 1
+    if box.layout(at.top) != at or state(at) != active:
+        raise box.Unsafe(_CHANGED)
+    sync(at, expected=action)
+    print(f"Synchronization complete through {tip}. Later commits need a separate synchronization.")
+    return 0
+
+
+def _check_incomplete(root):
+    # Only a setup which never acquired a ref, object, log or index qualifies.
+    allowed = {"private/config", "private/HEAD", "private/objects/info/alternates"}
+    def stop(error):
+        raise error
+    for folder, dirs, names in os.walk(root, onerror=stop):
+        if (any((Path(folder) / name).is_symlink() for name in dirs + names)
+                or any(str((Path(folder) / name).relative_to(root)) not in allowed for name in names)):
+            raise box.Unsafe("This incomplete setup may contain private history or staging. Keep it and restore its matching record.")

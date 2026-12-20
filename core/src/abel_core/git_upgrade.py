@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 
 from abel_core import gitbox
+from abel_core.git_state import exists
 from abel_core.audit import default_audit_path
 from abel_core.desk_store import DeskError, DeskStore
 
@@ -16,13 +17,23 @@ def directory():
     return default_audit_path().parent / "git-review"
 
 
+def _places(row):
+    return {str(Path(path).resolve()) for path in (row.folder, row.repo) if path}
+
+
+def _overlap(first, second):
+    return first.is_relative_to(second) or second.is_relative_to(first)
+
+
 def inventory(store):
     root = directory()
     if store.path.parent != root.parent or (root / "previous").exists():
         return
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    folders = {row.folder for row in store.projects()}
-    folders.update(row.repo or row.folder for row in store.terminals() if row.kind == "agent" or row.repo)
+    folders = {str(Path(row.folder).resolve()) for row in store.projects()}
+    for row in store.terminals():
+        if row.kind == "agent" or row.repo:
+            folders.update(_places(row))
     pending = root / "previous.new"
     pending.write_text(json.dumps(sorted(folders)))
     pending.replace(root / "previous")
@@ -36,14 +47,17 @@ def receipt(at):
 
 def check(at):
     previous = directory() / "previous"
-    if not previous.exists():
-        if (previous.parent.parent / "desk.db").exists():
+    if not exists(previous):
+        if exists(previous.parent.parent / "desk.db"):
             raise gitbox.Unsafe("Start the new core once to inventory existing Git projects.")
         return
-    if receipt(at).is_file():
-        return
-    folders = json.loads(gitbox.regular(previous, 8 << 20))
-    if any(Path(folder).is_relative_to(at.common.parent) or at.common.parent.is_relative_to(folder) for folder in folders):
+    try:
+        folders = json.loads(gitbox.regular(previous, 8 << 20))
+    except (ValueError, OSError):
+        raise gitbox.Unsafe("Cannot read the Git review inventory. Check state storage and restore its backup.") from None
+    if not isinstance(folders, list) or not all(isinstance(item, str) and Path(item).is_absolute() for item in folders):
+        raise gitbox.Unsafe("Cannot validate the Git review inventory. Restore it from a trusted backup.")
+    if not receipt(at).is_file() and any(_overlap(Path(folder), at.common.parent) for folder in folders):
         raise gitbox.Unsafe("End older agents and review this repository with abel git-review FOLDER first.")
 
 
@@ -73,8 +87,9 @@ def review(folder):
         if input("All old agents stopped and metadata reviewed? Type yes to continue. ") != "yes":
             return 1
         db = directory().parent / "desk.db"
-        if db.exists() and any(row.kind == "agent" and row.ended is None and
-                               Path(row.repo or row.folder).is_relative_to(at.common.parent) for row in DeskStore(db).terminals()):
+        if exists(db) and any(row.kind == "agent" and row.ended is None and
+                               any(_overlap(Path(place), at.common.parent) for place in _places(row))
+                               for row in DeskStore(db).terminals()):
             print("An agent is still listed as running. End it and refresh the desk first.")
             return 1
         if at != gitbox.layout(Path(folder)) or report(at) != shown:
@@ -82,6 +97,9 @@ def review(folder):
         directory().mkdir(mode=0o700, parents=True, exist_ok=True)
         receipt(at).touch(mode=0o600)
         return 0
+    except gitbox.Unsafe as exc:
+        print(f"Git review stopped. {exc}")
+        return 1
     except (OSError, EOFError, ValueError, DeskError, subprocess.SubprocessError):
         print("Git review incomplete. Check the checkout, metadata and state directory.")
         return 1

@@ -5,6 +5,7 @@ endpoint in it is the agents' Wayland display. No fallback to a host process.
 """
 from __future__ import annotations
 
+from contextlib import nullcontext
 import fcntl
 from ipaddress import IPv4Network
 import json
@@ -20,7 +21,7 @@ import sys
 import threading
 import time
 
-from abel_core import agent_git, gitbox, git_upgrade, git_trust
+from abel_core import agent_git, gitbox, git_upgrade, git_trust, git_state
 
 
 # Keep guest paths independent of the host project's location under /home.
@@ -161,16 +162,16 @@ def protect_project(folder: Path) -> list[str]:
     mounts = []
 
     def refuse(error):
-        raise ValueError("Cannot check this project for Git directories.") from error
+        raise gitbox.Unsafe(f"Cannot inspect {error.filename!r} for Git directories. Check read and search permissions.") from error
 
     for directory, dirs, names in os.walk(folder, onerror=refuse):
         here = Path(directory)
         if "HEAD" in names and "objects" in dirs and "refs" in dirs:
-            raise ValueError("An agent cannot work inside a bare repository.")
+            raise gitbox.Unsafe(f"Bare repository at {str(here)!r}. Select a folder without bare repositories, including fixtures.")
         if ".git" in dirs or ".git" in names:
             mark = here / ".git"
             if mark.is_symlink() or not (mark.is_dir() or mark.is_file()):
-                raise ValueError("Unsupported Git link.")
+                raise gitbox.Unsafe(f"Unsupported Git link at {str(mark)!r}. Check the working folder.")
             if ".git" in dirs:
                 dirs.remove(".git")
             mounts += ["--ro-bind", str(mark), str(mark)]
@@ -182,6 +183,8 @@ def git_setup() -> tuple[list[str], str]:
     git config goes in (it may hold credentials), nor what a hook reads elsewhere, such as a list of private strings: an agent
     could send that out. The owner's own push runs the hooks again, with everything."""
     settings = git_trust.read(Path.home(), Path.cwd())
+    if settings.signing:
+        raise gitbox.Unsafe("Global commit.gpgSign requires signing. Use a trusted signing environment for commits.")
     lines, args = [settings.identity], []
     hooks = settings.hooks
     if hooks != git_trust.DISABLED:
@@ -281,11 +284,15 @@ def run(kind, slirp, repo, program, *args):
     if state.is_relative_to(folder) or folder == state / "worktrees" or (folder.is_relative_to(state) and not folder.is_relative_to(state / "worktrees")):
         raise ValueError("Do not expose ABEL state to agents.")
     trusted = [Path.home() / ".gitconfig", Path.home() / ".config/git"]
+    for key in ("GIT_CONFIG_GLOBAL", "XDG_CONFIG_HOME"):
+        if os.environ.get(key):
+            trusted.append(Path(os.environ[key]).resolve())
     if any(path.is_relative_to(folder) or folder.is_relative_to(path) for path in trusted):
         raise ValueError("The agent folder overlaps trusted Git configuration.")
     hook = runtime / "abel" / f"hook-{os.getpid()}"
     executable = Path(program).resolve(strict=True)
-    with socket.socket(socket.AF_UNIX) as listener:
+    lease = git_state.exclusive(checkout) if repo and checkout and checkout.own != checkout.common else nullcontext()
+    with lease, socket.socket(socket.AF_UNIX) as listener:
         listener.bind(str(hook))
         try:
             listener.listen(4)
@@ -306,8 +313,19 @@ def run(kind, slirp, repo, program, *args):
             hook.unlink(missing_ok=True)
 
 
+def _session_git(options):
+    if "/opt/abel/own-branch" in options or any(Path(arg).name == ".git" for arg in options):
+        shared, config = git_setup()
+    else:
+        # A plain file session does not get the owner's Git identity or hook files.
+        git_trust.read(Path.home(), Path.cwd(), file_only=True)
+        shared, config = [], ""
+        print("File-only session. No owner Git identity or global scanning hooks are available.", file=sys.stderr)
+    return shared, config
+
+
 def _sandbox(options, slirp, marker, command, display):
-    shared, config = git_setup()
+    shared, config = _session_git(options)
     identity = display.stat()
     env = {"GIT_DISCOVERY_ACROSS_FILESYSTEM": "1", "HOME": GUEST_HOME, "USER": "agent", "LANG": "C.UTF-8", "TERM": "tmux-256color",
            "PATH": "/opt/abel/bin:/usr/bin", "WAYLAND_DISPLAY": "wayland-0", "XDG_RUNTIME_DIR": "/run/guest",
