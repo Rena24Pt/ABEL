@@ -1050,4 +1050,12 @@ I left out worktrees that have no terminal: finding them would mean listing ever
 A new agent may go into a worktree whose agent has ended, which had no way before. Two at once stay refused, as in the project's folder.
 A worktree can now hold several terminals, so it is removed only when none of them runs.
 
+What was written down when a worktree was made is not what is there now: a shell in it can switch the branch, and a folder can be moved or
+replaced. So git is asked, for the card and again right before an agent runs, and the card's mark of the checkout has to fit. I refuse a start
+where no branch is out (its commits would be on none), and I refuse to open an agent again on another branch than the one it worked on:
+its conversation is about that one. A shell can still change the branch later, while the agent runs; nothing here prevents that.
+
+Which worktrees ABEL made is told by their folder, and whose they are by git, not by the row of the first agent. So that row can be closed and a
+shell there still does everything. The commit a worktree began at is not in git, so it is handed to the terminals that stay, in columns they had already.
+
 The database is as it was. The protocol is 28, so the core and the window have to be updated together.

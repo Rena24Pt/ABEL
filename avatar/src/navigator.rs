@@ -278,7 +278,7 @@ impl Scene<'_> {
     fn session(&self, project: &Project, one: &Terminal, depth: usize, said: Said) -> Row {
         let tree = tree_of(project, one);
         let main = tree.is_none_or(|tree| tree.main);
-        let branch = if one.branch.is_empty() { tree.map(branch_of).unwrap_or_default() } else { one.branch.clone() };
+        let branch = tree.map(branch_of).filter(|branch| !branch.is_empty()).unwrap_or_else(|| one.branch.clone()); // what is out now, not when it began
         let task = one.task.as_ref();
         let about = match task {
             Some(task) if said.task.map(|said| &said.key) != Some(&task.key) => format!("{} {}", task.key, task.title),
@@ -500,7 +500,7 @@ pub(crate) mod tests {
     use super::*;
 
     pub(crate) fn tree(id: &str, branch: &str, main: bool) -> Tree {
-        Tree { id: id.into(), branch: branch.into(), commit: String::new(), git: true, linked: !main, there: true, main }
+        Tree { id: id.into(), branch: branch.into(), commit: String::new(), git: true, linked: !main, there: true, main, made: !main }
     }
 
     pub(crate) fn plan(id: i64, name: &str, state: &str, done: i64, of: i64) -> Summary {

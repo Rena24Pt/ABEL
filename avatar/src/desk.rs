@@ -69,9 +69,9 @@ pub struct Terminal {
     pub code: Option<i32>,
     /// Which coding agent it is; empty for a shell.
     pub agent: String,
-    /// Its own branch, when it works in a folder of its own.
+    /// The branch it was started on, when it works in a folder of its own. Another may be out there by now: see `on`.
     pub branch: String,
-    /// The branch an agent works on, its own or the project's; empty when none is checked out.
+    /// The branch that is checked out where an agent works; empty when none is.
     pub on: String,
     /// When its state began.
     pub since: i64,
@@ -108,6 +108,8 @@ pub struct Tree {
     pub there: bool,
     /// The project's own folder is in it.
     pub main: bool,
+    /// ABEL made it for an agent, whether or not a terminal of one is still listed.
+    pub made: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
@@ -268,6 +270,8 @@ pub struct Card {
     /// A terminal in an agent's worktree: the new agent goes on there, on `branch`.
     pub beside: String,
     pub branch: String,
+    /// The core's mark of the folder and branch this card shows: sent back with the yes, so that nothing starts elsewhere.
+    pub seen: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
@@ -333,7 +337,7 @@ pub enum Ask {
     /// What can be started in this project? With a terminal: in the worktree that one is in.
     AgentCard(i64, String),
     /// `title`: what it is for, which names its branch.
-    AgentStart { project: i64, agent: String, own_branch: bool, prompt: String, title: String, beside: String },
+    AgentStart { project: i64, agent: String, own_branch: bool, prompt: String, title: String, beside: String, seen: String },
     WorktreeRemove { terminal: String, sure: bool },
     Files(String),
     /// One file of what Files listed: the terminal, the path, and its commit (None: all; "": not committed yet).
@@ -363,7 +367,7 @@ pub enum Ask {
     PlanAccept { scope: Scope },
     HandoffCard { scope: Scope, key: String },
     /// `terminal`: a running agent's; else a new `agent`.
-    HandoffStart { scope: Scope, key: String, text: String, agent: String, own_branch: bool, start: String, terminal: String, sure: bool },
+    HandoffStart { scope: Scope, key: String, text: String, agent: String, own_branch: bool, start: String, terminal: String, sure: bool, seen: String },
 }
 
 /// A picture pasted into an agent's terminal, as the parts that are sent. None when it is empty or too big.
@@ -390,7 +394,7 @@ pub fn line(ask: &Ask) -> String {
         Ask::Outside(terminal) => json!({ "type": "terminal_outside", "terminal": terminal }),
         Ask::Close { terminal, sure } => json!({ "type": "terminal_close", "terminal": terminal, "sure": sure }),
         Ask::AgentCard(project, beside) => json!({ "type": "agent_card", "project": project, "beside": beside }),
-        Ask::AgentStart { project, agent, own_branch, prompt, title, beside } => json!({ "type": "agent_start", "project": project, "agent": agent, "prompt": prompt, "title": title, "beside": beside,
+        Ask::AgentStart { project, agent, own_branch, prompt, title, beside, seen } => json!({ "type": "agent_start", "project": project, "agent": agent, "prompt": prompt, "title": title, "beside": beside, "seen": seen,
              "place": match (own_branch, beside.is_empty()) { (true, _) => "worktree", (_, true) => "folder", _ => "beside" } }),
         Ask::WorktreeRemove { terminal, sure } => json!({ "type": "worktree_remove", "terminal": terminal, "sure": sure }),
         Ask::Files(terminal) => json!({ "type": "desk_files", "terminal": terminal }),
@@ -416,8 +420,8 @@ pub fn line(ask: &Ask) -> String {
         Ask::PlanDraftStop(scope) => json!({ "type": "plan_draft_stop", "project": scope.project, "plan_id": scope.plan_id, "revision": scope.revision, "stamp": scope.stamp }),
         Ask::PlanAccept { scope } => json!({ "type": "plan_accept", "project": scope.project, "plan_id": scope.plan_id, "revision": scope.revision, "stamp": scope.stamp }),
         Ask::HandoffCard { scope, key } => json!({ "type": "handoff_card", "project": scope.project, "plan_id": scope.plan_id, "revision": scope.revision, "stamp": scope.stamp, "key": key }),
-        Ask::HandoffStart { scope, key, text, agent, own_branch, start, terminal, sure } => json!({ "type": "handoff_start", "project": scope.project, "plan_id": scope.plan_id, "revision": scope.revision, "stamp": scope.stamp, "key": key,
-             "text": text, "agent": agent, "place": if *own_branch { "worktree" } else { "folder" }, "start": start, "terminal": terminal, "sure": sure }),
+        Ask::HandoffStart { scope, key, text, agent, own_branch, start, terminal, sure, seen } => json!({ "type": "handoff_start", "project": scope.project, "plan_id": scope.plan_id, "revision": scope.revision, "stamp": scope.stamp, "key": key,
+             "text": text, "agent": agent, "place": if *own_branch { "worktree" } else { "folder" }, "start": start, "terminal": terminal, "sure": sure, "seen": seen }),
     }
     .to_string()
 }
@@ -488,9 +492,15 @@ pub fn after_close(desk: &Desk, closed: &str) -> Option<String> {
     beside.or_else(|| desk.projects.iter().flat_map(|project| &project.terminals).find(|one| one.id != closed)).map(|one| one.id.clone())
 }
 
+/// Its worktree can be removed from this terminal, once it has ended: from an agent's, else from a shell's where no agent is left.
+pub fn can_remove(project: &Project, one: &Terminal) -> bool {
+    project.trees.iter().any(|tree| tree.id == one.tree && tree.made && !tree.main)
+        && (!one.agent.is_empty() || !project.terminals.iter().any(|other| other.tree == one.tree && !other.agent.is_empty()))
+}
+
 /// The folders made for agents that nothing would show any more when this project is forgotten.
 pub fn left_behind(project: &Project) -> Vec<String> {
-    project.terminals.iter().filter(|one| !one.branch.is_empty()).map(|one| one.folder.clone()).collect()
+    project.trees.iter().filter(|tree| tree.made && tree.there && !tree.main).map(|tree| tree.id.clone()).collect()
 }
 
 /// The question before something that runs is closed. Plain text: a program may be called anything.
@@ -541,9 +551,20 @@ mod tests {
 
     #[test]
     fn a_forgotten_project_names_the_folders_it_leaves() {
-        let one = |folder: &str, branch: &str| Terminal { folder: folder.into(), branch: branch.into(), ..Default::default() };
-        let project = Project { terminals: vec![one("/srv/lab", ""), one("/w/lab-codex-1", "abel/lab-codex-1")], ..Default::default() };
+        let tree = |id: &str, made, there| Tree { id: id.into(), made, there, main: !made, ..Default::default() };
+        let project = Project { trees: vec![tree("/srv/lab", false, true), tree("/w/lab-codex-1", true, true), tree("/w/gone", true, false)], ..Default::default() };
         assert_eq!(left_behind(&project), ["/w/lab-codex-1"]);
+    }
+
+    #[test]
+    fn a_shell_offers_to_remove_the_folder_only_where_no_agent_is_left() {
+        let one = |id: &str, agent: &str, tree: &str| Terminal { id: id.into(), agent: agent.into(), tree: tree.into(), ..Default::default() };
+        let (shell, agent, own) = (one("t2", "", "/w/a"), one("t1", "codex", "/w/a"), one("t3", "", "/srv/lab"));
+        let trees = vec![Tree { id: "/srv/lab".into(), main: true, ..Default::default() }, Tree { id: "/w/a".into(), made: true, ..Default::default() }];
+        let mut project = Project { trees, terminals: vec![agent.clone(), shell.clone(), own.clone()], ..Default::default() };
+        assert_eq!([&agent, &shell, &own].map(|one| can_remove(&project, one)), [true, false, false]);
+        project.terminals.remove(0);
+        assert!(can_remove(&project, &shell) && !can_remove(&project, &own));
     }
 
     #[test]
@@ -596,8 +617,8 @@ mod tests {
             (Ask::Improve { terminal: t(), number: 4, text: "a".into() }, r#"{"type":"compose_improve","terminal":"t7","n":4,"text":"a"}"#),
             (Ask::Image { terminal: t(), index: 1, last: true, data: "aGk=".into() }, r#"{"type":"terminal_image","terminal":"t7","index":1,"last":true,"data":"aGk="}"#),
             (Ask::AgentCard(2, t()), r#"{"type":"agent_card","project":2,"beside":"t7"}"#), (Ask::WorktreeRemove { terminal: t(), sure: false }, r#"{"type":"worktree_remove","terminal":"t7","sure":false}"#),
-            (Ask::AgentStart { project: 2, agent: "codex".into(), own_branch: true, prompt: "a\nb".into(), title: "dark mode".into(), beside: String::new() }, r#"{"type":"agent_start","project":2,"agent":"codex","place":"worktree","prompt":"a\nb","title":"dark mode","beside":""}"#),
-            (Ask::AgentStart { project: 2, agent: "codex".into(), own_branch: false, prompt: String::new(), title: String::new(), beside: t() }, r#"{"type":"agent_start","project":2,"agent":"codex","place":"beside","prompt":"","title":"","beside":"t7"}"#),
+            (Ask::AgentStart { project: 2, agent: "codex".into(), own_branch: true, prompt: "a\nb".into(), title: "dark mode".into(), beside: String::new(), seen: "ab.cd".into() }, r#"{"type":"agent_start","project":2,"agent":"codex","place":"worktree","prompt":"a\nb","title":"dark mode","beside":"","seen":"ab.cd"}"#),
+            (Ask::AgentStart { project: 2, agent: "codex".into(), own_branch: false, prompt: String::new(), title: String::new(), beside: t(), seen: String::new() }, r#"{"type":"agent_start","project":2,"agent":"codex","place":"beside","prompt":"","title":"","beside":"t7","seen":""}"#),
             (Ask::WindowsGet, r#"{"type":"windows_get"}"#), (Ask::WindowGo("0x1".into()), r#"{"type":"window_go","window":"0x1"}"#),
             (Ask::WindowHere("0x1".into()), r#"{"type":"window_here","window":"0x1"}"#), (Ask::WorkspaceClose(9, "abcd".into()), r#"{"type":"workspace_close","window":9,"capture":"abcd"}"#),
             (Ask::PlanGet(1), r#"{"type":"plan_get","project":1}"#), (Ask::PlanClear { scope: Scope { project: 1, plan_id: 9, revision: 4, stamp: 6 } }, r#"{"type":"plan_clear","confirm":true,"project":1,"plan_id":9,"revision":4,"stamp":6}"#),
@@ -609,8 +630,8 @@ mod tests {
             (Ask::PlanDraft { scope: Scope { project: 1, plan_id: 9, revision: 4, stamp: 6 }, goal: "g".into(), notes: "".into() }, r#"{"type":"plan_draft","project":1,"plan_id":9,"revision":4,"stamp":6,"goal":"g","notes":""}"#),
             (Ask::PlanDraftStop(Scope { project: 1, plan_id: 9, revision: 4, stamp: 6 }), r#"{"type":"plan_draft_stop","project":1,"plan_id":9,"revision":4,"stamp":6}"#), (Ask::PlanAccept { scope: Scope { project: 1, plan_id: 9, revision: 4, stamp: 6 } }, r#"{"type":"plan_accept","project":1,"plan_id":9,"revision":4,"stamp":6}"#),
             (Ask::HandoffCard { scope: Scope { project: 1, plan_id: 9, revision: 4, stamp: 6 }, key: "O2".into() }, r#"{"type":"handoff_card","project":1,"plan_id":9,"revision":4,"stamp":6,"key":"O2"}"#),
-            (Ask::HandoffStart { scope: Scope { project: 1, plan_id: 9, revision: 4, stamp: 6 }, key: "O2".into(), text: "b".into(), agent: "codex".into(), own_branch: true, start: "".into(), terminal: "".into(), sure: false },
-             r#"{"type":"handoff_start","project":1,"plan_id":9,"revision":4,"stamp":6,"key":"O2","text":"b","agent":"codex","place":"worktree","start":"","terminal":"","sure":false}"#),
+            (Ask::HandoffStart { scope: Scope { project: 1, plan_id: 9, revision: 4, stamp: 6 }, key: "O2".into(), text: "b".into(), agent: "codex".into(), own_branch: true, start: "".into(), terminal: "".into(), sure: false, seen: "ab.cd".into() },
+             r#"{"type":"handoff_start","project":1,"plan_id":9,"revision":4,"stamp":6,"key":"O2","text":"b","agent":"codex","place":"worktree","start":"","terminal":"","sure":false,"seen":"ab.cd"}"#),
         ] {
             let same = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
             assert_eq!(same(&line(&ask)), same(wanted));

@@ -36,10 +36,12 @@ pub const CSS: &str = "
 ";
 
 /// What the page lists of a project: its agents, then one shell for each folder none of those is in (an agent may have been
-/// typed into it; what is not committed there is shown). An ended shell is left out.
+/// typed into it; what is not committed there is shown). An ended shell is left out, but not where it is the last to show a
+/// folder that was made for an agent.
 pub fn listed(project: &Project) -> Vec<&Terminal> {
+    let made = |one: &Terminal| project.trees.iter().any(|tree| tree.made && tree.there && tree.id == one.tree);
     let mut found: Vec<&Terminal> = project.terminals.iter().filter(|one| !one.agent.is_empty()).collect();
-    for one in project.terminals.iter().filter(|one| one.agent.is_empty() && one.state != State::Ended) {
+    for one in project.terminals.iter().filter(|one| one.agent.is_empty() && (one.state != State::Ended || made(one))) {
         if !found.iter().any(|known| known.folder == one.folder) {
             found.push(one);
         }
@@ -112,9 +114,12 @@ pub fn kind(line: &str) -> &'static str {
     }
 }
 
-/// `shell`: a terminal of the owner's, whose folder's changes since the last commit are told.
+/// `shell`: a terminal of the owner's, whose folder's changes since the last commit are told; with a branch, those of a
+/// worktree whose agent was closed, since it was made.
 pub fn summary(changes: &Changes, shell: bool) -> String {
-    let place = if shell {
+    let place = if shell && !changes.branch.is_empty() {
+        format!("On {} since its folder was made", changes.branch)
+    } else if shell {
         "Not committed in its folder, yours and any agent's".to_string()
     } else if changes.branch.is_empty() { "In your project's folder since it began, your own changes included".to_string() } else { format!("On {} since it began", changes.branch) };
     match (changes.count, changes.files.len()) {
@@ -499,6 +504,7 @@ mod tests {
         assert!(of(2, "").contains("your own changes included"));
         assert!(summary(&Changes::default(), false).ends_with("nothing has changed."));
         assert_eq!(summary(&Changes { count: 1, ..Changes::default() }, true), "Not committed in its folder, yours and any agent's: 1 file.");
+        assert_eq!(summary(&Changes { count: 1, branch: "abel/x".into(), ..Changes::default() }, true), "On abel/x since its folder was made: 1 file.");
         assert_eq!([change("a", Some(3), Some(0), false), change("b", None, None, false), change("c", None, None, true)].map(|one| says(&one).into_iter().map(|(text, _)| text).collect::<Vec<_>>().join(" ")), ["+3 −0", "not text", "new"]);
         assert_eq!(says(&change("a", Some(3), Some(1), false)).iter().map(|one| one.1).collect::<Vec<_>>(), ["more", "less"]);
     }

@@ -389,7 +389,9 @@ The button over the list says how it is grouped. The choice, what is folded and 
 - **Finding:** the magnifier, or `/` in the list. Enter opens the first match. Arrows go through the rows and fold them.
 - The sizes of the changes (±3) stand on a checkout only after the Files tab has asked for them: the list never starts git.
 
-A second agent may start in a worktree whose agent has ended, never beside one that works there.
+A second agent may start in a worktree whose agent has ended, never beside one that works there. The card names the branch that is out
+there now; if that changes before the start, nothing starts and the card has to be looked at again. A worktree stays in the list, with all
+that can be done with it, as long as any terminal is in it, also when the agent it was made for was closed. Closing the last one asks first.
 
 ### States
 

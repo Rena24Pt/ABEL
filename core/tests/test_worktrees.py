@@ -452,7 +452,7 @@ def test_a_folder_says_its_checkout_without_git(trees, repo, tmp_path, monkeypat
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("git was started"))
     own, inner, tree, plain = (trees.place(str(one)) for one in (repo, repo / "src", made, tmp_path / "plain"))
     assert (own.id, own.branch, own.linked, own.git, own.there) == (str(repo), "main", False, True, True) and inner == own
-    assert (tree.id, tree.branch, tree.linked) == (made, branch, True)
+    assert (tree.id, tree.branch, tree.linked, tree.made, own.made) == (made, branch, True, True, False)
     assert (plain.id, plain.branch, plain.git, plain.there) == (str(tmp_path / "plain"), "", False, True)
 
 
@@ -468,6 +468,32 @@ def test_a_checkout_keeps_its_identity(trees, repo):
         gone = trees.place(folder)
         assert (gone.id, gone.there, gone.git) == (made, False, False)
     assert trees.place(str(repo / "gone")).id == str(repo / "gone")
+
+
+def test_a_folder_made_here_stays_one_whatever_is_in_it(trees, repo):
+    """Else a terminal in a repository inside it would not count as one that runs there."""
+    made, *_ = trees.make(str(repo), "Lab", "names")
+    inner = Path(made, "vendor", "other")
+    inner.mkdir(parents=True)
+    git(inner, "init", "-q")
+    assert (trees.place(str(inner)).id, trees.place(str(inner)).branch) == (made, "abel/names")
+    git(trees.base, "init", "-q")  # and the folder of them all may be in a repository, as a home can be
+    Path(made, ".git").unlink()
+    place = trees.place(str(inner))
+    assert (place.id, place.git, place.made, place.there) == (made, False, True, True)
+    refused("bad_folder", trees.made, made, [str(repo)])
+
+
+def test_a_worktree_is_known_by_what_git_says(trees, repo, tmp_path):
+    git(repo, "config", "worktree.useRelativePaths", "true")  # git may write where it is from its own folder on
+    made, branch, since = trees.make(str(repo), "Lab", "names")
+    at, owner = trees.made(made, [str(tmp_path / "gone"), str(repo / ".")])
+    assert (at.top, at.branch, at.commit, owner) == (made, branch, since, str(repo)) and trees.made(made, [str(repo)])[0].seen == at.seen
+    refused("bad_folder", trees.made, made, [str(tmp_path / "gone")])
+    refused("bad_folder", trees.made, str(repo), [str(repo)])  # the owner's own checkout is no worktree
+    which, out = at.seen.split(".")
+    git(made, "switch", "-q", "-c", "other")
+    assert trees.checkout(made).seen.split(".")[0] == which and trees.checkout(made).seen.split(".")[1] != out
 
 
 @pytest.mark.parametrize("mark", ["", "gitdir: ", "gitdir: /nowhere", "gitdir: a\0b", "gitdir: ../repo", "not git's"])

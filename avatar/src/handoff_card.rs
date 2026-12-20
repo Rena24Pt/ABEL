@@ -312,10 +312,11 @@ impl HandoffCard {
         self.asked.set(false);
         self.looking.set(false);
         self.sure.set(code == "half_typed" && matches!(self.who.get(), Who::Running(_)));
-        self.again.set_visible(code == "old_plan");
+        let old = matches!(code, "old_plan" | "old_card");
+        self.again.set_visible(old);
         self.again.set_sensitive(true);
         self.draw();
-        if code == "old_plan" {
+        if old {
             self.yes.set_sensitive(false);
         }
         self.say(why);

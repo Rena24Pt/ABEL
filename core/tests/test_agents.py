@@ -791,7 +791,7 @@ def test_another_agent_in_the_same_worktree(desk, lab, log, home):
     end(desk, first.name)
     card = desk.agent_card(lab, shell.name)
     assert (card["taken"], card["branch"], card["beside"]) == ("", "abel/names", shell.name)
-    second = desk.agent_start(lab, "codex", "beside", beside=shell.name)
+    second = desk.agent_start(lab, "codex", "beside", beside=shell.name, seen=card["seen"])
     assert started(log, 2)["cwd"] == first.folder
     assert (second.folder, second.branch, second.repo) == (first.folder, "abel/names", first.repo) and second.since
     refused("busy_folder", desk.terminal_again, first.name)  # it would be the second one in there
@@ -815,7 +815,7 @@ def test_beside_is_only_a_terminal_of_this_project_in_an_agents_folder(desk, lab
     shutil.move(row.folder, row.folder + "-moved")
     refused("bad_folder", desk.terminal_new, lab, beside=row.name)
     refused("bad_folder", desk.agent_start, lab, "codex", "beside", beside=row.name)
-    assert lists(desk)[0][1] | {"branch": ""} == {"id": row.folder, "branch": "", "commit": "", "git": False, "linked": False, "there": False, "main": False}
+    assert lists(desk)[0][1] | {"branch": ""} == {"id": row.folder, "branch": "", "commit": "", "git": False, "linked": False, "there": False, "main": False, "made": True}
 
 
 def test_a_line_names_a_terminal_and_never_a_folder(desk, lab):
@@ -827,3 +827,246 @@ def test_a_line_names_a_terminal_and_never_a_folder(desk, lab):
     assert read(beside="t7").beside == "t7" and read().beside == ""
     for bad in ({"beside": "/etc"}, {"beside": "t0"}, {"beside": "t7\n"}, {"folder": "/etc"}):
         assert read(**bad) is None, bad
+
+
+# --- a worktree is what git says it is now, not what was written down when it was made -----------------
+
+
+@pytest.fixture
+def left(desk, lab, log):
+    """A worktree whose agent has ended, with a shell in it: (the agent's row, the shell's)."""
+    row = desk.agent_start(lab, "claude", "worktree", title="names")
+    started(log)
+    shell = desk.terminal_new(lab, beside=row.name)
+    end(desk, row.name)
+    return row, shell
+
+
+def agents_in(desk):
+    return [one.name for one in desk.store.terminals() if one.kind == "agent"]
+
+
+def test_the_card_shows_the_branch_that_is_there_now(desk, lab, log, left):
+    row, shell = left
+    git(row.folder, "switch", "-q", "-c", "feature/other")
+    card = desk.agent_card(lab, row.name)
+    assert (card["branch"], card["taken"]) == ("feature/other", "")
+    assert rows(desk)[row.name]["on"] == "feature/other"
+    second = desk.agent_start(lab, "codex", "beside", beside=shell.name, seen=card["seen"])
+    assert (second.branch, second.folder) == ("feature/other", row.folder)  # what is written down is what was shown
+    assert started(log, 2)["cwd"] == row.folder
+
+
+def test_a_branch_switched_after_the_card_stops_the_start(desk, lab, left):
+    row, shell = left
+    card = desk.agent_card(lab, shell.name)
+    git(row.folder, "switch", "-q", "-c", "feature/other")
+    said = refused("old_card", desk.agent_start, lab, "codex", "beside", beside=shell.name, seen=card["seen"])
+    assert "feature/other" in said and agents_in(desk) == [row.name]
+    assert desk.agent_start(lab, "codex", "beside", beside=shell.name, seen=desk.agent_card(lab, shell.name)["seen"]).branch == "feature/other"
+
+
+def test_a_branch_switched_while_it_is_being_started_stops_it(desk, lab, log, left, monkeypatch):
+    """After the first look, with the row made and the screen being got ready."""
+    row, shell = left
+    card, real = desk.agent_card(lab, shell.name), desk._launch_agent
+
+    def slow(*args):
+        git(row.folder, "switch", "-q", "-c", "feature/late")
+        return real(*args)
+
+    monkeypatch.setattr(desk, "_launch_agent", slow)
+    assert "feature/late" in refused("old_card", desk.agent_start, lab, "codex", "beside", beside=shell.name, seen=card["seen"])
+    assert agents_in(desk) == [row.name] and len([one for one in log() if isinstance(one, dict)]) == 1
+
+
+def test_a_commit_on_the_same_branch_is_no_other_place(desk, lab, left):
+    row, shell = left
+    card = desk.agent_card(lab, shell.name)
+    Path(row.folder, "more").write_text("x")
+    commit(row.folder)
+    second = desk.agent_start(lab, "codex", "beside", beside=shell.name, seen=card["seen"])
+    assert second.since == git(row.folder, "rev-parse", "HEAD") != row.since
+
+
+def test_nothing_starts_in_a_worktree_without_its_card(desk, lab, left):
+    refused("old_card", desk.agent_start, lab, "codex", "beside", beside=left[1].name)
+    refused("old_card", desk.agent_start, lab, "codex", "beside", beside=left[1].name, seen="x")
+
+
+def test_no_agent_starts_where_no_branch_is_checked_out(desk, lab, left):
+    row, shell = left
+    before = desk.agent_card(lab, shell.name)
+    git(row.folder, "switch", "-q", "--detach")
+    card = desk.agent_card(lab, shell.name)
+    assert row.since[:8] in card["taken"] and "No branch" in card["taken"] and card["branch"] == ""
+    for seen in (before["seen"], card["seen"]):
+        assert "No branch" in refused("no_branch", desk.agent_start, lab, "codex", "beside", beside=shell.name, seen=seen)
+    assert "No branch" in refused("no_branch", desk.terminal_again, row.name)
+    assert rows(desk)[row.name]["on"] == ""
+    git(row.folder, "switch", "-q", "abel/names")
+    desk.terminal_again(row.name)
+
+
+def test_open_again_is_for_the_branch_it_worked_on(desk, lab, left):
+    row, _ = left
+    git(row.folder, "switch", "-q", "-c", "feature/other")
+    said = refused("other_branch", desk.terminal_again, row.name)
+    assert "feature/other" in said and "abel/names" in said and rows(desk)[row.name]["state"] == "ended"
+    git(row.folder, "switch", "-q", "abel/names")
+    desk.terminal_again(row.name)
+
+
+def test_a_worktree_made_again_in_the_same_folder_is_another_one(desk, lab, home, left):
+    row, shell = left
+    card = desk.agent_card(lab, shell.name)
+    git(home / "lab", "worktree", "remove", row.folder)
+    git(home / "lab", "worktree", "add", "-q", row.folder, "abel/names")  # even on the same branch
+    assert "Another worktree" in refused("old_card", desk.agent_start, lab, "codex", "beside", beside=shell.name, seen=card["seen"])
+
+
+def test_another_repository_in_its_place_gets_no_agent(desk, lab, home, left):
+    row, shell = left
+    card = desk.agent_card(lab, shell.name)
+    git(home / "lab", "worktree", "remove", row.folder)
+    other = home / "other"
+    other.mkdir()
+    git(other, "init", "-q", "-b", "main")
+    (other / "a").write_text("x\n")
+    commit(other)
+    git(other, "worktree", "add", "-q", "-b", "abel/names", row.folder)
+    for work in (lambda: desk.agent_start(lab, "codex", "beside", beside=shell.name, seen=card["seen"]), lambda: desk.terminal_again(row.name),
+                 lambda: desk.worktree_remove(row.name, sure=True) if desk.terminal_close(shell.name, sure=True) is None else None):  # fmt: skip
+        assert "another repository" in refused("bad_folder", work)
+    assert "another repository" in desk.agent_card(lab, row.name)["taken"] and Path(row.folder, "a").exists()
+
+
+def test_a_moved_worktree_and_one_put_in_its_place(desk, lab, home, left, log):
+    row, shell = left
+    second = desk.agent_start(lab, "codex", "worktree", title="draw")
+    started(log, 2)
+    end(desk, second.name)
+    shutil.move(row.folder, row.folder + "-moved")
+    assert "not there" in desk.agent_card(lab, row.name)["taken"]
+    refused("bad_folder", desk.terminal_again, row.name)
+    shutil.move(second.folder, row.folder)  # of the same repository, but git has it elsewhere
+    assert "moved" in desk.agent_card(lab, shell.name)["taken"]
+    assert "moved" in refused("bad_folder", desk.agent_start, lab, "codex", "beside", beside=shell.name, seen="x")
+    said = refused("keeps_folder", desk.terminal_close, second.name) if Path(second.folder).exists() else ""
+    assert said == "" and desk.terminal_close(second.name) is None  # its folder is gone: nothing is left behind
+
+
+def test_a_folder_git_no_longer_knows_gets_no_agent(desk, lab, left):
+    row, shell = left
+    Path(row.folder, ".git").unlink()
+    assert "worktree" in desk.agent_card(lab, shell.name)["taken"]
+    refused("bad_folder", desk.agent_start, lab, "codex", "beside", beside=shell.name, seen="x")
+
+
+def test_the_projects_own_folder_is_held_to_its_card_too(desk, lab, home):
+    card = desk.agent_card(lab)
+    git(home / "lab", "switch", "-q", "-c", "other")
+    for place in ("worktree", "folder"):
+        assert "other" in refused("old_card", desk.agent_start, lab, "claude", place, seen=card["seen"])
+    assert agents_in(desk) == [] and "abel/" not in git(home / "lab", "branch", "--list")
+    assert desk.agent_start(lab, "claude", "worktree", seen=desk.agent_card(lab)["seen"]).branch == "abel/claude-code"
+    plain = home / "plain"
+    plain.mkdir()
+    project = desk.project_new(str(plain)).id
+    desk.agent_start(project, "claude", "folder", seen=desk.agent_card(project)["seen"])
+
+
+def test_a_handoff_is_held_to_its_card_too(desk, lab, home):
+    from abel_core.objectives import Objective
+
+    plan = desk.plans.accept(lab, 0, "First", [Objective("O1", "Find names", "g", ("ok",))])
+    card = desk.handoff_card(lab, "O1")
+    git(home / "lab", "switch", "-q", "-c", "other")
+    refused("old_card", desk.handoff, lab, "O1", plan.revision, "go", "claude", seen=card["seen"])
+    assert desk.plans.get(lab).objectives[0].status == "pending" and agents_in(desk) == []
+    desk.handoff(lab, "O1", plan.revision, "go", "claude", seen=desk.handoff_card(lab, "O1")["seen"])
+
+
+# --- a worktree outlives the row of the agent it was made for ------------------------------------------
+
+
+def test_after_its_agent_is_closed_a_shell_keeps_the_worktree(desk, lab, log, home, left):
+    row, shell = left
+    Path(row.folder, "done").write_text("x\n")
+    commit(row.folder)
+    desk.terminal_close(row.name)  # the shell still shows the folder: nothing to ask
+    assert changes(desk, shell.name) == ("abel/names", {"done": (1, 0, False)}, 1)  # what the closed one did, too
+    tree = lists(desk)[0][1]
+    assert (tree["made"], tree["main"], tree["branch"]) == (True, False, "abel/names")
+    refused("still_running", desk.worktree_remove, shell.name)
+    card = desk.agent_card(lab, shell.name)
+    assert (card["taken"], card["branch"]) == ("", "abel/names")
+    second = desk.agent_start(lab, "codex", "beside", beside=shell.name, seen=card["seen"])
+    assert (second.branch, second.repo, started(log, 2)["cwd"]) == ("abel/names", str(home / "lab"), row.folder)
+    refused("busy_folder", desk.agent_start, lab, "claude", "beside", beside=shell.name, seen=card["seen"])
+    refused("still_running", desk.worktree_remove, second.name)
+
+
+def test_the_last_terminal_of_a_worktree_never_goes_without_a_word(desk, lab, log, left):
+    row, shell = left
+    desk.terminal_close(row.name)
+    said = refused("keeps_folder", desk.terminal_close, shell.name)
+    assert "abel/names" in said and shell.name in rows(desk)
+    desk.terminal_close(shell.name, sure=True)
+    assert Path(row.folder).exists()
+
+
+def test_a_running_last_one_says_both(desk, lab, log):
+    row = desk.agent_start(lab, "claude", "worktree", title="names")
+    started(log)
+    said = refused("keeps_folder", desk.terminal_close, row.name)
+    assert said.startswith("Claude Code still runs in it") and "abel/names" in said
+    desk.terminal_new(lab, beside=row.name)
+    assert "folder" not in refused("still_running", desk.terminal_close, row.name)
+
+
+def test_a_worktree_is_removed_from_a_shell_when_no_agent_is_left(desk, lab, log, home, left):
+    row, shell = left
+    desk.terminal_close(row.name)
+    subprocess.run(desk.tmux.argv("send-keys", "-t", f"=abel-{shell.name}:", "exit", "Enter"), check=True)
+    wait_for(lambda: rows(desk)[shell.name]["state"] == "ended")
+    Path(row.folder, "new").write_text("x")
+    refused("unsaved", desk.worktree_remove, shell.name)
+    commit(row.folder)
+    assert "abel/names" in refused("not_sure", desk.worktree_remove, shell.name)
+    desk.worktree_remove(shell.name, sure=True)
+    assert not Path(row.folder).exists() and shell.name not in rows(desk) and "abel/names" in git(home / "lab", "branch", "--list")
+    refused("bad_message", desk.worktree_remove, desk.terminal_new(lab).name)  # never the project's own folder
+
+
+def test_agents_one_after_another_keep_the_worktrees_beginning(desk, lab, log, left):
+    row, shell = left
+    Path(row.folder, "first").write_text("x\n")
+    commit(row.folder)
+    second = desk.agent_start(lab, "codex", "beside", beside=shell.name, seen=desk.agent_card(lab, shell.name)["seen"])
+    started(log, 2)
+    Path(row.folder, "second").write_text("x\n")
+    commit(row.folder)
+    assert set(changes(desk, second.name)[1]) == {"second"}
+    end(desk, second.name)
+    desk.terminal_close(row.name)
+    assert set(changes(desk, second.name)[1]) == {"first", "second"}  # nobody else could show the first one's work
+    desk.terminal_close(second.name)
+    assert set(changes(desk, shell.name)[1]) == {"first", "second"}
+
+
+def test_an_agent_of_another_project_keeps_to_its_own_repository(desk, lab, home, left):
+    row, shell = left
+    desk.terminal_close(row.name)
+    web = home / "web"
+    web.mkdir()
+    git(web, "init", "-q", "-b", "main")
+    (web / "a").write_text("x\n")
+    commit(web)
+    project = desk.project_new(str(web)).id
+    moved = desk.terminal_new(lab, beside=shell.name)
+    desk.terminal_move(moved.name, project)
+    assert "another repository" in desk.agent_card(project, moved.name)["taken"]
+    desk.terminal_move(shell.name, project)  # this one has what is known of the worktree
+    card = desk.agent_card(project, shell.name)
+    assert card["taken"] == "" and desk.agent_start(project, "claude", "beside", beside=shell.name, seen=card["seen"]).repo == str(home / "lab")

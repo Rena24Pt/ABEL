@@ -133,7 +133,7 @@ def card(desk: Desk, project: int, key: str) -> dict[str, Any]:
 
 
 def hand(desk: Desk, project: int, key: str, revision: int, text: str, agent: str = "", place: str = "worktree", start: str = "", terminal: str = "",
-         sure: bool = False, plan_id: int | None = None, stamp: int | None = None) -> dict[str, Any]:  # fmt: skip
+         sure: bool = False, plan_id: int | None = None, stamp: int | None = None, seen: str = "") -> dict[str, Any]:  # fmt: skip
     """The owner's yes."""
     text = checked(text)
     if not terminal and len(text.encode()) > MAX_FIRST:
@@ -196,7 +196,7 @@ def hand(desk: Desk, project: int, key: str, revision: int, text: str, agent: st
                 plans.tie(project, key, row.name, row.branch, claim_id=claim_id)
                 tied.append(row.name)
 
-            terminal = desk.agent_start(project, kind.key, place, text, title=f"p{plan.id} {key} {o.title}", start=start, tie=tie).name
+            terminal = desk.agent_start(project, kind.key, place, text, title=f"p{plan.id} {key} {o.title}", start=start, tie=tie, seen=seen).name
     except Late:
         try:
             desk.audit.log("handoff", project=project, plan=plan.id, objective=key, terminal=terminal or (tied[0] if tied else ""), characters=len(text))

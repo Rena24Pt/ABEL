@@ -256,6 +256,11 @@ impl Pane {
     }
 }
 
+/// What is checked out where this agent works, in words.
+fn branch_now(one: &desk::Terminal) -> &str {
+    if one.on.is_empty() { "no branch" } else { &one.on }
+}
+
 impl AppWindow {
     pub fn new(app: &gtk::Application, chat: Rc<Chat>, orb: &Rc<Orb>, stage: &gtk::DrawingArea, kept: &Remembered, told: impl Fn(Told) + 'static) -> Rc<AppWindow> {
         let css = gtk::CssProvider::new();
@@ -868,8 +873,8 @@ impl AppWindow {
         let runs = if one.command.trim().is_empty() { one.program.trim() } else { one.command.trim() };
         let folder = desk::short(&one.folder, &glib::home_dir().to_string_lossy());
         desk_list::retext(&pane.says, &match (runs.is_empty(), one.branch.is_empty()) {
-            (true, false) => format!("on {}", one.branch),
-            (_, false) => format!("{runs}, on {}", one.branch),
+            (true, false) => format!("on {}", branch_now(&one)),
+            (_, false) => format!("{runs}, on {}", branch_now(&one)),
             (true, _) => folder,
             _ => format!("{runs}, in {folder}"),
         });
@@ -1137,10 +1142,13 @@ impl AppWindow {
 
     fn show_agent_card(&self, card: desk::Card) {
         self.note("", false);
-        let (project, beside) = (card.project, card.beside.clone());
+        let (project, beside, seen) = (card.project, card.beside.clone(), card.seen.clone());
+        let kept = self.starting().filter(|old| old.of() == (project, beside.as_str())).map(|old| old.kept()); // looked at again
+        let (again, of) = (self.link.clone(), beside.clone());
         let Some(name) = self.desk.borrow().projects.iter().find(|one| one.id == project).map(|one| one.name.clone()) else { return };
         let link = self.link.clone();
-        let shown = AgentCard::show(&self.sheet, &name, card, move |agent, own_branch, prompt, title| link.ask(&Ask::AgentStart { project, agent, own_branch, prompt, title, beside: beside.clone() }));
+        let shown = AgentCard::show(&self.sheet, &name, card, kept, move |agent, own_branch, prompt, title| link.ask(&Ask::AgentStart { project, agent, own_branch, prompt, title, beside: beside.clone(), seen: seen.clone() }),
+                                    move || again.ask(&Ask::AgentCard(project, of.clone()))); // fmt: skip
         self.starts.replace(Some(shown));
         self.handing.take();
     }
@@ -1150,12 +1158,12 @@ impl AppWindow {
         let old = self.handing().filter(|old| old.of() == (card.project, card.plan_id, card.key.as_str()));
         let (kept, stale) = (old.as_ref().and_then(|old| old.edited()), old.is_some_and(|old| old.brief() != card.brief));
         let scope = crate::plan::Scope { project: card.project, plan_id: card.plan_id, revision: card.revision, stamp: card.stamp };
-        let key = card.key.clone();
+        let (key, seen) = (card.key.clone(), card.seen.clone());
         let (link, again) = (self.link.clone(), self.link.clone());
         let asked = key.clone();
         let send = move |chosen: handoff_card::Chosen| {
             link.ask(&Ask::HandoffStart { scope, key: key.clone(), text: chosen.text, agent: chosen.agent, own_branch: chosen.own_branch, start: chosen.start,
-                                          terminal: chosen.terminal, sure: chosen.sure }) // fmt: skip
+                                          terminal: chosen.terminal, sure: chosen.sure, seen: seen.clone() }) // fmt: skip
         };
         let weak = self.me.clone();
         let shown = HandoffCard::show(&self.sheet, card, kept, stale, send, move || {
@@ -1379,12 +1387,11 @@ impl AppWindow {
         items.push(one_of("out", "Open in my own terminal", asks(Ask::Outside(name()))).able(!ended).into());
         items.push(one_of("folder", "Open its folder", asks(Ask::Folder(name()))).into());
         items.push(self.copy_item("Copy the folder's path", &one.folder));
-        let branch = if one.branch.is_empty() { &one.on } else { &one.branch };
-        if !branch.is_empty() {
-            items.push(self.copy_item("Copy the branch's name", branch));
+        if !one.on.is_empty() {
+            items.push(self.copy_item("Copy the branch's name", &one.on));
         }
         items.push(Item::Line);
-        if ended && !one.branch.is_empty() {
+        if ended && desk.project_of(id).is_some_and(|project| desk::can_remove(project, one)) {
             let of = name();
             items.push(one_of("bin", "Remove its folder", self.later(move |app| app.ask(&Ask::WorktreeRemove { terminal: of.clone(), sure: false }))).away().into());
         }
@@ -1409,7 +1416,7 @@ impl AppWindow {
         let mut items: Vec<Item> = vec![one_of("terminal-new", "New shell here", self.later(move |app| app.ask(&shell))).able(at.there).into()];
         if main {
             items.push(one_of("brain", "Start an agent", self.later(move |app| app.agent_asked(of, ""))).able(at.there).into());
-        } else if inside().any(|one| !one.branch.is_empty()) {
+        } else if at.made {
             let works = inside().find(|one| !one.agent.is_empty() && one.state != State::Ended);
             let words = works.map_or("Start an agent here".to_string(), |one| format!("Start an agent here ({} is in it)", one.title));
             items.push(one_of("brain", words, self.later(move |app| app.agent_asked(of, &beside))).able(at.there && works.is_none()).into());
@@ -1770,7 +1777,7 @@ impl AppWindow {
                 self.expects.take();
                 self.away.set(true);
                 if let Some(card) = self.starting() {
-                    card.failed(AWAY);
+                    card.failed("", AWAY);
                 }
                 self.composer.away();
                 self.files.away(AWAY);
@@ -1819,10 +1826,9 @@ impl AppWindow {
                     let program = if matches!(one.state, State::Prompt | State::Ended) { String::new() } else { one.program };
                     let (title, says) = match code.as_str() {
                         "keeps_folder" => (format!("Close {}?", one.title), message),
-                        _ if one.branch.is_empty() => (desk::close_question(&program), "What it has not saved is lost.".to_string()),
-                        _ => (desk::close_question(&program), "What it has not saved is lost. Its folder and its branch stay, but nothing here will show them any more.".to_string()),
+                        _ => (desk::close_question(&program), "What it has not saved is lost.".to_string()),
                     };
-                    let text = if one.branch.is_empty() { String::new() } else { one.folder };
+                    let text = if code == "keeps_folder" { one.folder } else { String::new() };
                     let weak = self.me.clone();
                     let ask = sheet::Ask { title, says, text, yes: "Close it".into(), no: "Keep it".into(), careful: true, ..Default::default() };
                     return self.sheet.ask(ask, move |_| {
@@ -1832,7 +1838,7 @@ impl AppWindow {
                     });
                 }
                 if let Some(card) = self.starting() {
-                    return card.failed(&message);
+                    return card.failed(&code, &message);
                 }
                 return self.note(&message, true);
             }
