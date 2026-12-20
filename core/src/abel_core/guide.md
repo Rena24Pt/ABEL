@@ -867,7 +867,7 @@ own browser or on another device, since a browser sign-in opens in the agents' d
     starts from your last commit, without changes you have not committed and without files git ignores; the card names both. `AGENTS.md` and `CLAUDE.md` are
     copied into it when git ignores them (and so can reach the agent's maker); `.env` and `.claude` never are. All three are told, as
     a session starts, that they are on a branch of their own and that merging is yours.
-  - **The project's folder:** the agent works in your real files. One at a time.
+  - **The project's folder:** the agent edits your real files. Git metadata is read-only here. You commit. One at a time.
   - A first prompt, if you like. The agent may ask first whether it can trust the folder: answer that in its terminal.
 - **What it is doing** stands under its name, and under that the branch it works on: starting, working, **needs you** (it asks you something), your turn, stopped with an error, ended. This comes
   from its hooks (see SESSIONS); without them its terminal works all the same, but she cannot tell and you cannot send from the composer. "Not known" comes after
@@ -883,8 +883,8 @@ own browser or on another device, since a browser sign-in opens in the agents' d
   takes it off the list: its folder stays, and she says where.
 - **Antigravity** tells her when it works and when it is done, not when it asks you something: it has no hook for that, so it reads "working" while it
   waits for your OK. Look at its terminal when it stays there for long. A first prompt, and so a hand-off to a new one, needs version 1.5.32 or newer (`agy update`).
-- **What it may do is up to its own permission questions.** It runs as you, with your files and your network; ABEL only hides her own sockets from it, so that it does not type into
-  another terminal or answer a card by accident. Because of how that is done, `sudo` does not work in an agent's terminal. A project in a folder you keep
+- **Git isolation.** A branch of its own has private Git metadata. Open Files to import verified commits, also imported when the agent ends. Use the protected shell in the desk for that worktree. End older agents before upgrading and run `abel git-review FOLDER` for existing projects.
+- **What it may do** also depends on the CLI's permission questions. A protected agent sees the project and has network access. Because of how that is done, `sudo` does not work in an agent's terminal. A project in a folder you keep
   local (see PRIVACY) cannot be given to one, unless that brain's profile opens the folder.
 - **Its commits** carry your git name and e-mail and go through your global git hooks (`core.hooksPath`), both read-only. What a hook reads outside
   its own folder is not there, so push from your own terminal: the hooks run again there, with everything.

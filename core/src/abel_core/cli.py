@@ -27,6 +27,7 @@ usage: abel notify [--title TITLE] [--no-fallback] TEXT...
        abel panel [open|close]
        abel term [FOLDER]
        abel agent KIND [ARG...]
+       abel git-review FOLDER
        abel screen
        abel session working|waiting|done|error|gone [--source claude-code|codex] [--project NAME]
 
@@ -220,6 +221,9 @@ def main(argv: list[str] | None = None) -> int:
         return panel(args[1] if len(args) == 2 else "toggle")
     if args[:1] == ["term"] and len(args) <= 2 and args[1:] not in (["-h"], ["--help"]):
         return term(args[1] if len(args) == 2 else ".")
+    if args[:1] == ["git-review"] and len(args) == 2:
+        from abel_core.git_upgrade import review
+        return review(args[1])
     if args[:1] == ["agent"] and len(args) > 1:
         return agent_command(args[1:])
     if args == ["screen"]:

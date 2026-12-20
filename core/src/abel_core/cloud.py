@@ -174,6 +174,16 @@ class CloudBackend(Protocol):
     def run(self, request: CloudRequest) -> CloudResult: ...
 
 
+def _without_git(folder: Path) -> None:
+    """Headless writable modes have no private Git mount. Keep them out of checkouts."""
+    from abel_core import gitbox, guest
+    try:
+        if ".git" in folder.parts or (folder.is_dir() and (gitbox.layout(folder) or guest.protect_project(folder))):
+            raise ValueError
+    except (OSError, ValueError):
+        raise ToolError("cannot_protect", "Use a protected desk agent for Git projects, or a separate folder without Git metadata.") from None
+
+
 def workspace_folder(policy: Policy, config: CloudConfig) -> Path:
     """The workspace folder's real path: inside the home folder, not the home folder, not denied."""
     if config.workspace is None:
@@ -184,6 +194,7 @@ def workspace_folder(policy: Policy, config: CloudConfig) -> Path:
         raise ToolError("bad_workspace", "The configured workspace folder is not an allowed place.") from None
     if real == policy.home or not real.is_relative_to(policy.home):
         raise ToolError("bad_workspace", "The workspace must be a folder inside your home folder.")
+    _without_git(real)
     return real
 
 
@@ -413,6 +424,7 @@ class ClaudeCodeBackend:
         """Read-only runs get a private empty folder; workspace runs happen in the workspace; full
         mode works in the folder the user chose."""
         if request.mode == FULL:
+            _without_git(request.workdir)
             return request.workdir
         if request.mode == WORKSPACE:
             folder = self._workspace()
@@ -499,6 +511,7 @@ class CloudService:
                 raise ToolError("invalid_arguments", "Full mode works in your current folder only. Share other folders in read-only mode.")
             try:
                 work = fullmode.check_workdir(workdir, self.policy, local_only=profile is not None and profile.local_only)
+                _without_git(work)
             except ValueError as exc:
                 raise ToolError("bad_workdir", str(exc)) from None
         if mode == WORKSPACE and folders:

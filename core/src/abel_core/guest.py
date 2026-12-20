@@ -20,6 +20,8 @@ import sys
 import threading
 import time
 
+from abel_core import agent_git, gitbox, git_upgrade
+
 
 # Keep guest paths independent of the host project's location under /home.
 GUEST_HOME = "/var/lib/abel-agent"
@@ -143,15 +145,44 @@ def mounts(program: Path, folder: Path, home: Path, display: Path, hook: Path, r
                      or (p / "package.json").is_file() and p.parent.name.startswith("@")), program)
         args += ["--ro-bind", str(base), str(base)]
     if repo:
-        git = Path(repo) / ".git"
-        if not git.is_dir() or git.is_symlink():
-            raise ValueError("Cannot isolate this Git layout.")
-        args += ["--bind", str(git), str(git), "--dir", "/opt/abel/own-branch"]  # guest_hook.py looks for it
+        if ".git" in folder.parts:
+            raise ValueError("Cannot start inside Git metadata.")
+        at = agent_git.prepare(folder, repo, os.environ.get("ABEL_GIT_BRANCH", ""))
+        args += agent_git.mounts(at)
+    else:
+        args += protect_project(folder)
     return args
 
 
+def protect_project(folder: Path) -> list[str]:
+    """Protect the project's metadata, including initialized nested checkouts."""
+    if ".git" in folder.parts or folder.resolve() != folder:
+        raise ValueError("An agent cannot work inside Git metadata.")
+    mounts = []
+
+    def refuse(error):
+        raise ValueError("Cannot check this project for Git directories.") from error
+
+    for directory, dirs, names in os.walk(folder, onerror=refuse):
+        here = Path(directory)
+        if "HEAD" in names and "objects" in dirs and "refs" in dirs:
+            raise ValueError("An agent cannot work inside a bare repository.")
+        if ".git" in dirs or ".git" in names:
+            mark = here / ".git"
+            if mark.is_symlink() or not (mark.is_dir() or mark.is_file()):
+                raise ValueError("Unsupported Git link.")
+            if ".git" in dirs:
+                dirs.remove(".git")
+            mounts += ["--ro-bind", str(mark), str(mark)]
+    return mounts
+
+
 def _global_git(key: str) -> str:
-    done = subprocess.run(["/usr/bin/git", "config", "--global", "--includes", "--type=path", "--get", key], capture_output=True, text=True, timeout=5, check=False)
+    done = subprocess.run(["/usr/bin/git", "config", "--global", "--no-includes", "--type=path", "--get", key],
+                          cwd="/", env={k: os.environ[k] for k in ("HOME", "GIT_CONFIG_GLOBAL") if k in os.environ},
+                          capture_output=True, text=True, timeout=5, check=False)
+    if done.returncode not in (0, 1):
+        raise ValueError("Cannot read global Git configuration.")
     return done.stdout.removesuffix("\n") if done.returncode == 0 else ""
 
 
@@ -164,7 +195,9 @@ def git_setup() -> tuple[list[str], str]:
         if (value := _global_git(f"user.{key}")).isprintable() and value:
             lines += ["[user]", f"\t{key} = " + '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"']
     hooks = Path(_global_git("core.hooksPath") or "-")
-    if hooks.is_absolute() and hooks.is_dir():
+    if hooks not in (Path("-"), Path("/dev/null")):
+        if not hooks.is_absolute() or not hooks.is_dir() or hooks.resolve() != hooks or hooks.is_relative_to(Path.cwd()):
+            raise ValueError("Unsafe global hooks directory.")
         lines += ["[core]", "\thooksPath = /etc/abel/git/hooks"]
         args += ["--ro-bind", str(hooks), "/etc/abel/git/hooks"]
         # shortcut: of what hooks need outside their folder, only programs beside it, called as ../NAME; a setting when others are needed
@@ -253,6 +286,16 @@ def run(kind, slirp, repo, program, *args):
     elif kind == "agy":
         agy_hooks(home)
     folder = Path.cwd()
+    if checkout := gitbox.layout(folder):
+        git_upgrade.check(checkout)
+    state = home.parent.parent.resolve()
+    if state.is_relative_to(folder) or folder == state / "worktrees" or (folder.is_relative_to(state) and not folder.is_relative_to(state / "worktrees")):
+        raise ValueError("Do not expose ABEL state to agents.")
+    trusted = [Path.home() / ".gitconfig", Path.home() / ".config/git"]
+    if global_hooks := _global_git("core.hooksPath"):
+        trusted.append(Path(global_hooks).resolve())
+    if any(path.is_relative_to(folder) or folder.is_relative_to(path) for path in trusted):
+        raise ValueError("The agent folder overlaps trusted Git configuration.")
     hook = runtime / "abel" / f"hook-{os.getpid()}"
     executable = Path(program).resolve(strict=True)
     with socket.socket(socket.AF_UNIX) as listener:
@@ -262,14 +305,17 @@ def run(kind, slirp, repo, program, *args):
             threading.Thread(target=_relay, args=(listener, runtime / "abel-notify.sock", marker,
                              os.environ.get("ABEL_LAUNCH", "")), daemon=True).start()
             options = mounts(executable, folder, home, display, hook, repo)
-            return _sandbox(options, slirp, marker, [str(executable), *args], display)
+            code = _sandbox(options, slirp, marker, [str(executable), *args], display)
+            if repo:
+                agent_git.sync(gitbox.layout(folder))
+            return code
         finally:
             hook.unlink(missing_ok=True)
 
 
 def _sandbox(options, slirp, marker, command, display):
     identity = display.stat()
-    env = {"HOME": GUEST_HOME, "USER": "agent", "LANG": "C.UTF-8", "TERM": "tmux-256color",
+    env = {"GIT_DISCOVERY_ACROSS_FILESYSTEM": "1", "HOME": GUEST_HOME, "USER": "agent", "LANG": "C.UTF-8", "TERM": "tmux-256color",
            "PATH": "/opt/abel/bin:/usr/bin", "WAYLAND_DISPLAY": "wayland-0", "XDG_RUNTIME_DIR": "/run/guest",
            "XDG_SESSION_TYPE": "wayland", "MOZ_ENABLE_WAYLAND": "1", "ABEL_AGENT": marker}
     if marker.startswith("t"):
@@ -347,6 +393,9 @@ if __name__ == "__main__":
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     try:
         sys.exit(run(*sys.argv[1:]))
+    except gitbox.Unsafe as error:
+        print(f"Protected Git stopped. {error}", file=sys.stderr)
+        sys.exit(1)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         print(f"ABEL could not start or maintain the isolated agent ({type(error).__name__}).", file=sys.stderr)
         sys.exit(1)

@@ -12,6 +12,7 @@ import pwd
 import secrets
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable, Sequence
@@ -19,7 +20,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from abel_core import agents, agents_screen, fullmode, guest
+from abel_core import agents, agents_screen, fullmode, guest, gitbox, git_upgrade
 from abel_core.workspace import Workspace
 from abel_core.agents import AgentKind, States
 from abel_core.attachments import Attachment
@@ -78,6 +79,10 @@ class Desk:
                  run: Callable[[list[str]], None] = _run, kinds: Callable[[], dict[str, AgentKind]] | None = None,
                  screen: agents_screen.Screen | None = None) -> None:  # fmt: skip
         self.store, self.tmux, self.audit = store, tmux, audit
+        try:
+            git_upgrade.inventory(store)
+        except (OSError, DeskError):
+            pass  # Git remains closed without the inventory. Plans stay accessible.
         self._shell = shell
         self._terminal = tuple(terminal) if terminal else None
         self._run = run
@@ -310,7 +315,7 @@ class Desk:
         command = agents.protected(row.agent, row.repo, program)
         env = self.screen.need()
         return command, {"WAYLAND_DISPLAY": env["WAYLAND_DISPLAY"], "XDG_RUNTIME_DIR": str(self.screen.folder.parent),
-                         "ABEL_GUEST_HOME": str(self.homes)}
+                         "ABEL_GUEST_HOME": str(self.homes), "ABEL_GIT_BRANCH": row.branch}
 
     def accepts_report(self, name, token):
         try:
@@ -336,6 +341,20 @@ class Desk:
             kind = self._kinds().get(row.agent)
             if kind is None or kind.source is None:
                 self.states.silent(row.name)
+        elif self.trees.place(row.folder).made:
+            # Even an interactive prompt can run Git. Keep shells here in a
+            # private namespace, with no owner home, startup files or metadata writes.
+            try:
+                at = gitbox.layout(Path(row.folder))
+                if not at or at.own == at.common:
+                    raise gitbox.Unsafe("Cannot protect this worktree shell.")
+                git_upgrade.check(at)
+                shell = [sys.executable, "-I", "-m", "abel_core.gitbox", "--clearenv", "--setenv", "PATH", "/usr/bin:/bin",
+                         "--setenv", "TERM", "tmux-256color", "--setenv", "HOME", "/tmp",
+                         "--bind", str(at.top), str(at.top), "--ro-bind", str(at.top / ".git"), str(at.top / ".git"),
+                         "--ro-bind", str(at.common), str(at.common), "--chdir", row.folder, "--", *shell]
+            except (OSError, ValueError):
+                raise DeskError("bad_folder", "Cannot protect a shell in this worktree.") from None
         if still is not None:
             still()
         self.tmux.start(row.name, row.folder, program or shell, path=path, env=env)

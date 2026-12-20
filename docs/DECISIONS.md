@@ -1059,3 +1059,7 @@ Which worktrees ABEL made is told by their folder, and whose they are by git, no
 shell there still does everything. The commit a worktree began at is not in git, so it is handed to the terminals that stay, in columns they had already.
 
 The database is as it was. The protocol is 28, so the core and the window have to be updated together.
+
+## 2026-12-20 · Private Git metadata before Workflow 2.0
+
+I kept linked worktrees and gave each protected agent a private Git directory. Git reads the agent side in an offline sandbox. Only a strictly verified pack and a checked move of the assigned branch connect it to the project. In the project's own folder I commit. ABEL uses a fresh Git configuration and keeps the global hooks for owner commits and pushes. The desk database and protocol stay as they were. [Git isolation and recovery](workflow/git-security.md) records the boundaries and the one-time check of older projects.

@@ -362,7 +362,11 @@ def remote(repo: Path, home: Path, tmp_path: Path) -> Path:
 
 
 def hook(repo: Path, name: str, body: str) -> None:
-    path = repo / ".git/hooks" / name
+    home = repo.parents[1]
+    folder = home / ".config/git/hooks"
+    folder.mkdir(parents=True)
+    git(repo, home, "config", "--global", "core.hooksPath", str(folder))
+    path = folder / name
     path.write_text("#!/bin/sh\n" + body)
     path.chmod(0o755)
 
@@ -553,9 +557,9 @@ def test_repo_config_cannot_swap_the_program_that_receives_a_push(registry, repo
     git(repo, home, "config", "remote.origin.receivepack", str(script))
     (repo / "app.py").write_text("print('two')\n")
     git(repo, home, "commit", "-q", "-am", "second commit")
-    change(registry, "git_push", Recorder(True))
+    assert refused(registry, "git_push", Recorder(True)).code == "git_failed"
     assert not marker.exists()
-    assert commits(remote, home, "main")[0] == "second commit"
+    assert commits(remote, home, "main")[0] == "first commit"
 
 
 # --- through the agent and the terminal ----------------------------------------------
@@ -585,3 +589,27 @@ def test_commit_from_the_terminal_declined(policy, tmp_path, context, repo, home
     llm = FakeLLM(calls(("git_commit", {"message": "Print two", "files": ["app.py"]})), text("Okay, not committed."))
     run_cli(make_agent(llm, policy, tmp_path, context), "commit my change to app.py", "n")
     assert commits(repo, home) == ["first commit"]
+
+
+def test_repository_hooks_are_never_owner_hooks(registry, repo, home, remote):
+    for name in ("pre-commit", "pre-push"):
+        path = repo / ".git/hooks" / name
+        path.write_text("#!/bin/sh\nexit 1\n")
+        path.chmod(0o755)
+    (repo / "app.py").write_text("two\n")
+    for action, args in (("git_commit", {"message": "second", "files": ["app.py"]}), ("git_push", {})):
+        approve = Recorder(True)
+        change(registry, action, approve, **args)
+        assert shown(approve)["Hooks"] == "none"
+    assert commits(remote, home, "main")[0] == "second"
+
+
+def test_a_remote_swapped_at_confirmation_is_not_used(registry, repo, home, remote):
+    class Switch:
+        def confirm(self, request):
+            git(repo, home, "remote", "set-url", "origin", "https://example.invalid/elsewhere")
+            return True
+
+    git(repo, home, "commit", "--allow-empty", "-qm", "second")
+    assert refused(registry, "git_push", Switch()).code == "git_failed"
+    assert commits(remote, home, "main") == ["first commit"]

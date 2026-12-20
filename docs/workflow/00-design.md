@@ -1,6 +1,6 @@
 # Workflow 2.0: design
 
-**Status: the design is decided, nothing is built (2026-12-20).** Written from ABEL's code (protocol 28, `desk.db` version 1), from experiments with git 2.56.1 in throwaway
+**Status (2026-12-20)** The [Git security prerequisite](git-security.md) is implemented. The workflow steps below remain design work. The descriptions of earlier behaviour record the starting point. Written from ABEL's code (protocol 28, `desk.db` version 1), from experiments with git 2.56.1 in throwaway
 repositories, and from the documentation of the three agents' command lines. What I decided stands in the next section; what is the builder's call is marked as such. Revised the same day after an independent review, which left the decisions as they are.
 
 Workflow 2.0 takes a plan the whole way: written or brought in from a file, worked through in an order, handed to the right agent at the right strength, reviewed, merged, tidied up, and

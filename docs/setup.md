@@ -48,8 +48,8 @@ Every agent ABEL starts runs in a sandbox of its own (bubblewrap, its own networ
   releases it. That desktop has no clipboard connection to yours.
 - **From your own shell:** source the file in `contrib/shell` that matches your shell (`.sh` for bash, `.fish` for fish),
   or run `abel agent KIND`. An agent started any other way, or already running, is not protected.
-- **Limits:** agents have network access and can change project files and Git metadata. Review their changes before
-  running them. See [security and reporting](../SECURITY.md) and [the Workspace design](agents-workspace-design.md).
+- **Upgrading Git protection** requires stopping old agents and reviewing existing repositories. Follow [Git isolation and recovery](workflow/git-security.md).
+- **Limits** apply even with private Git metadata. Agents have network access and can change project files. Review their changes before running them. See [security and reporting](../SECURITY.md) and [the Workspace design](agents-workspace-design.md).
 
 ## Commands and environment
 

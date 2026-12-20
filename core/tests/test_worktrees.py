@@ -75,8 +75,9 @@ def test_the_repositorys_hooks_do_not_run(trees, repo, tmp_path):
     hook.parent.mkdir(exist_ok=True)
     hook.write_text(f"#!/bin/sh\ntouch {tmp_path}/ran\n")
     hook.chmod(0o755)
-    git(repo, "config", "core.hooksPath", str(hook.parent))  # this repository's own, whatever the machine's is
     trees.make(str(repo), "p", "a")
+    git(repo, "config", "core.hooksPath", str(hook.parent))
+    refused("git", trees.make, str(repo), "p", "b")
     assert not (tmp_path / "ran").exists()
 
 
@@ -356,7 +357,7 @@ def test_a_branch_that_took_too_long_leaves_nothing_behind(trees, repo, monkeypa
     assert not any(trees.base.iterdir())
 
 
-def test_a_cleanup_that_is_slow_too_still_drops_the_branch(trees, repo, monkeypatch):
+def test_refused_filter_never_attempts_destructive_cleanup(trees, repo, monkeypatch):
     import abel_core.worktrees as worktrees
 
     (repo / ".gitattributes").write_text("a filter=slow\n")
@@ -377,7 +378,7 @@ def test_a_cleanup_that_is_slow_too_still_drops_the_branch(trees, repo, monkeypa
     with pytest.raises(DeskError) as info:
         trees.make(str(repo), "p", "a")
     assert "cleanup" not in str(info.value), "the first trouble is the one said"
-    assert ("worktree", "prune") in asked, "the other steps are still tried (a branch checked out in a folder git still lists stays: its name is not taken again)"
+    assert ("worktree", "remove") not in asked and ("worktree", "prune") not in asked
 
 
 @pytest.mark.parametrize("place", ["build", "fresh"])

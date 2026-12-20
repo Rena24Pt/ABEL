@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import statistics
 import subprocess
@@ -266,8 +267,11 @@ def _git_fixture(root: Path, repo: Path) -> None:
     """Make the demo project a git repository with a remote, one unpushed commit and one uncommitted change."""
     env = {"HOME": str(root / "home"), "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "GIT_CONFIG_NOSYSTEM": "1"}
 
+    if os.path.lexists(repo / ".git") or os.path.lexists(root / "remote.git"):
+        raise ValueError("The evaluation needs fresh Git fixtures.")
+
     def git(cwd: Path, *args: str) -> None:
-        subprocess.run(["git", "-C", str(cwd), *args], env=env, check=True, capture_output=True, timeout=30)
+        subprocess.run(["/usr/bin/git", "-C", str(cwd), "-c", "core.hooksPath=/dev/null", *args], env=env, check=True, capture_output=True, timeout=30)
 
     try:
         git(root, "init", "-q", "--bare", "-b", "main", str(root / "remote.git"))
