@@ -57,6 +57,40 @@ def _path(value: str, home: Path) -> Path:
     return home / value[2:] if value.startswith("~/") else Path(value)
 
 
+def dedicated_parent(hooks, home):
+    parent = hooks.parent
+    return not home.is_relative_to(parent) and parent not in (Path("/tmp"), Path("/usr"), Path("/etc"))
+
+
+def _helpers(hooks, home, names, check):
+    # Only direct regular executables are shared. Validate sibling data
+    # separately, even when a hook constructs a rule filename at runtime.
+    remaining = 512
+    for name in sorted(names):
+        path = hooks.parent / name.decode()
+        info = check(path)
+        if stat.S_ISREG(info.st_mode):
+            if os.access(path, os.X_OK):
+                yield path
+            continue
+        if not stat.S_ISDIR(info.st_mode) or not dedicated_parent(hooks, home):
+            raise Unsafe(f"Use a dedicated scanner folder for hooks, helpers and private data at {str(path)!r}.")
+        pending = [path]
+        while pending:
+            children = []
+            for entry in pending.pop().iterdir():
+                remaining -= 1
+                if remaining < 0:
+                    raise Unsafe("Keep scanner data directories small. ABEL checks up to 512 entries.")
+                children.append(entry)
+            for entry in sorted(children):
+                info = check(entry)
+                if stat.S_ISDIR(info.st_mode):
+                    pending.append(entry)
+                elif not stat.S_ISREG(info.st_mode):
+                    raise Unsafe(f"Use regular files for private scanner data at {str(entry)!r}.")
+
+
 def read(home: Path, repo: Path, *, ignores_only=False, file_only=False) -> Settings:
     """Honor XDG then ~/.gitconfig, or the owner's explicit global file."""
     values = {}
@@ -114,7 +148,12 @@ def read(home: Path, repo: Path, *, ignores_only=False, file_only=False) -> Sett
             explicit = _path(env["GIT_CONFIG_GLOBAL"], home)
             if not explicit.is_absolute():
                 raise Unsafe("Set GIT_CONFIG_GLOBAL to an absolute, trusted file.")
-            load(explicit)
+            if explicit == DISABLED:
+                if not ignores_only:
+                    raise Unsafe("GIT_CONFIG_GLOBAL=/dev/null hides trusted hook and signing settings. "
+                                 "Use the owner's trusted global configuration for protected sessions and writes.")
+            else:
+                load(explicit)
         else:
             if not xdg.is_absolute():
                 raise Unsafe("Use an absolute XDG_CONFIG_HOME for Git.")
@@ -127,7 +166,7 @@ def read(home: Path, repo: Path, *, ignores_only=False, file_only=False) -> Sett
 
         if file_only:
             return Settings("", DISABLED, (), (), False, b"", tuple(stamps))
-        hooks, helpers, events = DISABLED, set(), []
+        hooks, helpers, events = DISABLED, (), []
         ignore = xdg / "git/ignore"
         if "core.excludesfile" in values:
             ignore = _path(values["core.excludesfile"], home)
@@ -139,8 +178,12 @@ def read(home: Path, repo: Path, *, ignores_only=False, file_only=False) -> Sett
         signing = values.get("commit.gpgsign", "false").lower() not in ("no", "false", "off", "0", "")
         if "core.hookspath" in values and not ignores_only:
             hooks = _path(values["core.hookspath"], home)
+            if hooks == DISABLED:
+                raise Unsafe("Global core.hooksPath=/dev/null explicitly disables scanning. "
+                             "Configure a trusted global hook directory before protected Git sessions or writes.")
             if not stat.S_ISDIR(check(hooks).st_mode):
                 raise Unsafe("Set global core.hooksPath to a trusted directory of executable hooks.")
+            siblings = set()
             for entry in sorted(hooks.iterdir()):
                 info = check(entry)
                 if entry.name not in _CHECKS:
@@ -154,16 +197,12 @@ def read(home: Path, repo: Path, *, ignores_only=False, file_only=False) -> Sett
                 if body.startswith(b"#!"):
                     if len(body) > 1_048_576:
                         raise Unsafe("Use a smaller global Git hook script.")
-                    for name in re.findall(rb"/\.\./([A-Za-z0-9_][\w.-]*)", body):
-                        helper = hooks.parent / name.decode()
-                        if not stat.S_ISREG(check(helper).st_mode):
-                            raise Unsafe("Check the helper beside the global Git hooks directory.")
-                        if os.access(helper, os.X_OK):
-                            helpers.add(helper)
+                    siblings.update(re.findall(rb"/\.\./([A-Za-z0-9_][\w.-]*)", body))
+            helpers = tuple(_helpers(hooks, home, siblings, check))
             if not events:
                 raise Unsafe("No executable commit or push hooks found. Check global core.hooksPath and scanner installation.")
         identity = "".join(setting(key, values[key]) for key in ("user.name", "user.email") if key in values)
-        return Settings(identity, hooks, tuple(sorted(helpers)), tuple(events), signing, ignores, tuple(stamps))
+        return Settings(identity, hooks, helpers, tuple(events), signing, ignores, tuple(stamps))
     except Unsafe:
         raise
     except (ValueError, OSError, subprocess.SubprocessError) as exc:

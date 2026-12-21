@@ -7,6 +7,7 @@ import stat
 from pathlib import Path
 
 from abel_core.gitbox import Unsafe, regular
+from abel_core.git_trust import dedicated_parent
 
 
 def account(home):
@@ -43,7 +44,7 @@ def hooks(settings, home, options, files):
         return directory
     options += ["--proc", "/proc"]
     parent = directory.parent
-    if home.is_relative_to(parent) or parent in (Path("/tmp"), Path("/usr"), Path("/etc")):
+    if not dedicated_parent(directory, home):
         options += ["--ro-bind", directory, directory]
         for helper in settings.helpers:
             options += ["--ro-bind", helper, helper]

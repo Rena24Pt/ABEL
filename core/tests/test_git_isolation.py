@@ -160,6 +160,59 @@ def test_agent_commit_uses_the_global_scanner(checkout, tmp_path, monkeypatch):
     assert git(at.top, "show", "HEAD:a") == "one"
 
 
+def test_private_scanner_directory_stays_out_of_guest(checkout, monkeypatch, tmp_path):
+    root = tmp_path / "scanner"
+    hooks = root / "hooks"
+    hooks.mkdir(parents=True)
+    rules = root / "patterns/rules.txt"
+    rules.parent.mkdir()
+    rules.write_text("owner-only-match\n")
+    rules.chmod(0o700)  # Even executable descendants are private.
+    hook = hooks / "pre-commit"
+    hook.write_text('#!/bin/sh\nexec "$(dirname "$0")/../scan" "$(dirname "$0")/../patterns/rules.txt"\n')
+    hook.chmod(0o755)
+    helper = root / "scan"
+    helper.write_text("""#!/bin/sh
+        echo checked >&2
+        case "$0" in
+            /etc/abel/git/*) test ! -e "$1" || exit 5 ;;
+            *) test -r "$1" || exit 6
+               git diff --cached | grep -qFf "$1" && { echo private-rejection >&2; exit 1; } ;;
+        esac
+        ! git diff --cached | grep -q shared-match
+    """)
+    helper.chmod(0o755)
+    config = tmp_path / "global"
+    config.write_text(f"[core]\nhooksPath={hooks}\n[user]\nname=Synthetic\nemail=fixture\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    mounts, settings = guest.git_setup()
+    at = checkout
+    script = """
+        test ! -e /etc/abel/git/patterns
+        echo allowed > a
+        git commit -qam allowed
+        echo shared-match > a
+        git commit -qam blocked
+    """
+    code, result = gitbox.execute(["--bind", at.top, at.top, *agent_git.mounts(at), *mounts, "--chdir", at.top],
+        ["/bin/sh", "-ec", script], files=[("/etc/abel/git/config", settings.encode())], env=guest.git_env(mounts), errors=True)
+    assert code == 1 and result.count(b"checked") == 2, result
+    assert agent_git.private(at, "show", "HEAD:a") == b"allowed\n"
+    repo = at.common.parent
+    (repo / "a").write_text("owner-only-match\n")
+    code, result = gitbox.run(repo, ["--literal-pathspecs", "commit", "-am", "blocked"],
+                              home=Path.home(), writing=True, errors=True)
+    assert code and b"private-rejection" in result, result
+    assert git(repo, "show", "HEAD:a") == "one"
+    rules.chmod(0o666)
+    with pytest.raises(gitbox.Unsafe, match="rules.txt.*shared write"):
+        guest.git_setup()
+    rules.unlink()
+    rules.symlink_to(helper)
+    with pytest.raises(gitbox.Unsafe, match="rules.txt.*symlinks"):
+        guest.git_setup()
+
+
 def test_upgrade_keeps_plans_and_requires_explicit_review(repo, tmp_path, monkeypatch, capsys):
     from abel_core import git_upgrade
     from abel_core.desk_store import DeskStore

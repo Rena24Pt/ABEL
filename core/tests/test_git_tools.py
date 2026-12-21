@@ -742,6 +742,46 @@ def test_scanner_runtime_and_diagnostics(event, method, registry, repo, home, re
         assert commits(remote if push else repo, home) == ["first commit"]
 
 
+@pytest.mark.parametrize("setting", ["core.hooksPath", "GIT_CONFIG_GLOBAL"])
+def test_explicit_scanner_disable_is_visible_before_writes(registry, repo, home, remote, monkeypatch, setting):
+    from abel_core import gitbox, guest
+
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.chdir(repo)
+    monkeypatch.delenv("GIT_CONFIG_GLOBAL")
+    if setting == "GIT_CONFIG_GLOBAL":
+        (home / ".gitconfig").write_text("[commit]\ngpgSign = true\n")
+        monkeypatch.setenv(setting, "/dev/null")
+    else:
+        (home / ".gitconfig").write_text("[core]\nhooksPath = /dev/null\n")
+    (repo / "app.py").write_text("changed\n")
+    assert "app.py" in str(call(registry, "git_status"))
+    with pytest.raises(gitbox.Unsafe, match=setting + "=/dev/null"):
+        guest.git_setup()
+    for tool, args in (("git_commit", {"files": ["app.py"], "message": "blocked"}), ("git_push", {})):
+        confirm = Recorder(True)
+        error = refused(registry, tool, confirm, **args)
+        assert setting + "=/dev/null" in str(error) and not confirm.asked
+    assert commits(repo, home) == ["first commit"] and not staged_files(repo, home)
+
+
+def test_scanner_rules_changed_during_confirmation(registry, home, repo):
+    hook(repo, "pre-commit", 'test -s "$(dirname "$0")/../patterns/rules.txt"\n')
+    rules = home / ".config/git/patterns/rules.txt"
+    rules.parent.mkdir()
+    rules.write_text("synthetic\n")
+    (repo / "app.py").write_text("changed\n")
+
+    class Switch:
+        def confirm(self, request):
+            rules.write_text("replacement\n")
+            return True
+
+    error = refused(registry, "git_commit", Switch(), files=["app.py"], message="changed")
+    assert "changed" in str(error).lower()
+    assert commits(repo, home) == ["first commit"] and not staged_files(repo, home)
+
+
 def test_required_global_signing_refuses_before_staging(registry, home, repo):
     (home / ".gitconfig").write_text("[include]\npath=rules\n")
     (home / "rules").write_text("[commit]\ngpgSign=true\n")
