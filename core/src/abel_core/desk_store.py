@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from abel_core.private import private_file
 
@@ -93,105 +94,175 @@ def _now() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
+def _v1(db: sqlite3.Connection) -> None:
+    # Bring pre-hand-off desks to the last unversioned schema first.
+    for table in _TABLES:
+        db.execute(table)
+    have = {row[1] for row in db.execute("PRAGMA table_info(terminals)")}
+    for column in (*_AGENTS, "launch"):
+        if column not in have:
+            db.execute(f"ALTER TABLE terminals ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+    if "claim_id" not in {row[1] for row in db.execute("PRAGMA table_info(objectives)")}:
+        db.execute("ALTER TABLE objectives ADD COLUMN claim_id INTEGER NOT NULL DEFAULT 0")
+    if "wants" not in {row[1] for row in db.execute("PRAGMA table_info(plans)")}:
+        db.execute("ALTER TABLE plans ADD COLUMN wants TEXT NOT NULL DEFAULT ''")
+
+    db.execute("ALTER TABLE plans RENAME TO old_plans")
+    db.execute("ALTER TABLE objectives RENAME TO old_objectives")
+    db.execute("""CREATE TABLE plans (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, project INTEGER NOT NULL REFERENCES projects(id),
+        name TEXT NOT NULL COLLATE NOCASE, state TEXT NOT NULL DEFAULT 'active'
+            CHECK(state IN ('active','paused','completed','archived')),
+        selected INTEGER NOT NULL DEFAULT 0 CHECK(selected IN (0,1)),
+        created TEXT NOT NULL, modified TEXT NOT NULL,
+        goal TEXT NOT NULL DEFAULT '', wants TEXT NOT NULL DEFAULT '', revision INTEGER NOT NULL DEFAULT 0,
+        next INTEGER NOT NULL DEFAULT 1, stamp INTEGER NOT NULL DEFAULT 0,
+        UNIQUE(project,id), UNIQUE(project,name))""")
+    db.execute("CREATE UNIQUE INDEX selection ON plans(project) WHERE selected=1")
+    db.execute("""CREATE TABLE objectives (
+        project INTEGER NOT NULL, plan INTEGER NOT NULL, key TEXT NOT NULL, place INTEGER NOT NULL,
+        parent TEXT NOT NULL, title TEXT NOT NULL, goal TEXT NOT NULL, done_when TEXT NOT NULL,
+        needs TEXT NOT NULL, kind TEXT NOT NULL, agent TEXT NOT NULL, status TEXT NOT NULL,
+        note TEXT NOT NULL, terminal TEXT NOT NULL, branch TEXT NOT NULL, handed INTEGER NOT NULL,
+        changed INTEGER NOT NULL, claim_id INTEGER NOT NULL, PRIMARY KEY(plan,key),
+        FOREIGN KEY(project,plan) REFERENCES plans(project,id) ON DELETE CASCADE)""")
+    # Materialise local references so even forward links must resolve by commit.
+    db.execute("""CREATE TABLE objective_links (
+        plan INTEGER NOT NULL, source TEXT NOT NULL, target TEXT NOT NULL,
+        FOREIGN KEY(plan,source) REFERENCES objectives(plan,key) ON DELETE CASCADE,
+        FOREIGN KEY(plan,target) REFERENCES objectives(plan,key) DEFERRABLE INITIALLY DEFERRED)""")
+    for event in ("INSERT", "UPDATE"):
+        db.execute(f"""CREATE TRIGGER links_{event} AFTER {event} ON objectives BEGIN
+            DELETE FROM objective_links WHERE plan=new.plan AND source=new.key;
+            INSERT INTO objective_links SELECT new.plan,new.key,value FROM json_each(new.needs)
+                UNION SELECT new.plan,new.key,new.parent WHERE new.parent!='';
+            END""")
+    # Keep a conversation bound even after its objective is reopened or dropped.
+    db.execute("ALTER TABLE terminals ADD COLUMN plan INTEGER")
+    db.execute("""CREATE TABLE progress (
+        plan INTEGER NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+        stamp INTEGER NOT NULL, key TEXT NOT NULL, status TEXT NOT NULL, note TEXT NOT NULL,
+        terminal TEXT NOT NULL, branch TEXT NOT NULL, recorded TEXT NOT NULL, PRIMARY KEY(plan,stamp,key))""")
+    now = _now()
+    db.execute("""INSERT INTO plans(id,project,name,selected,created,modified,goal,wants,revision,next,stamp)
+        SELECT p.id,p.id,'Main',1,?,?,coalesce(o.goal,''),coalesce(o.wants,''),coalesce(o.revision,0),
+               coalesce(o.next,1),coalesce(o.stamp,0) FROM projects p LEFT JOIN old_plans o ON o.project=p.id""", (now, now))
+    columns = "project,key,place,parent,title,goal,done_when,needs,kind,agent,status,note,terminal,branch,handed,changed,claim_id"
+    db.execute(f"INSERT INTO objectives(plan,{columns}) SELECT project,{columns} FROM old_objectives")
+    db.execute("""UPDATE terminals SET plan=(SELECT plan FROM objectives WHERE terminal='t'||terminals.id LIMIT 1)
+                  WHERE kind='agent'""")
+    db.execute("""INSERT INTO progress SELECT plan,stamp,key,status,note,terminal,branch,?
+                  FROM objectives JOIN plans ON plans.id=objectives.plan WHERE status!='pending'""", (now,))
+    if db.execute("SELECT project FROM old_plans EXCEPT SELECT project FROM plans").fetchone():
+        raise sqlite3.IntegrityError("Missing project")
+    db.execute("DROP TABLE old_objectives")
+    db.execute("DROP TABLE old_plans")
+
+
+def _v2(db: sqlite3.Connection) -> None:
+    for table, columns in (
+        ("plans", ("uid",)),
+        ("objectives", ("model", "effort", "chosen", "file_id")),
+        ("terminals", ("model", "effort", "says")),
+    ):
+        for column in columns:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+    for (plan,) in db.execute("SELECT id FROM plans").fetchall():
+        db.execute("UPDATE plans SET uid=? WHERE id=?", (str(uuid4()), plan))
+
+    db.execute("CREATE UNIQUE INDEX file_ids ON objectives(plan, file_id) WHERE file_id != ''")
+    db.execute("""CREATE TABLE plan_revisions (
+        plan INTEGER NOT NULL REFERENCES plans(id) ON DELETE CASCADE, revision INTEGER NOT NULL,
+        mark TEXT NOT NULL, made TEXT NOT NULL, what TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(plan, revision))""")
+    db.execute("""CREATE TABLE presets (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL COLLATE NOCASE UNIQUE, agent TEXT NOT NULL,
+        model TEXT NOT NULL, effort TEXT NOT NULL, kinds TEXT NOT NULL)""")
+    db.execute("""CREATE TABLE agent_models (
+        agent TEXT PRIMARY KEY, found TEXT NOT NULL, program TEXT NOT NULL, data TEXT NOT NULL)""")
+    db.execute("""CREATE TABLE model_acks (
+        agent TEXT NOT NULL, model TEXT NOT NULL, effort TEXT NOT NULL, program TEXT NOT NULL, given TEXT NOT NULL,
+        PRIMARY KEY(agent, model, effort))""")
+    db.execute("""CREATE TABLE merges (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, project INTEGER NOT NULL REFERENCES projects(id),
+        kind TEXT NOT NULL CHECK(kind IN ('merge','undo','again')), of INTEGER REFERENCES merges(id),
+        state TEXT NOT NULL CHECK(state IN ('writing','settled','dropped')),
+        target TEXT NOT NULL, before TEXT NOT NULL, result TEXT NOT NULL,
+        branch TEXT NOT NULL, tip TEXT NOT NULL, since TEXT NOT NULL,
+        folder_gone INTEGER NOT NULL DEFAULT 0, branch_gone INTEGER NOT NULL DEFAULT 0, recorded TEXT NOT NULL)""")
+    # The record of a merge must survive deletion of its plan.
+    db.execute("""CREATE TABLE merge_objectives (
+        merge INTEGER NOT NULL REFERENCES merges(id) ON DELETE CASCADE, plan INTEGER NOT NULL, key TEXT NOT NULL,
+        becomes TEXT NOT NULL CHECK(becomes IN ('','done','pending')), PRIMARY KEY(merge, plan, key))""")
+
+
+# Entry n upgrades version n to n+1. Append only. Steps must leave the transaction
+# to the caller (in particular, executescript would commit before running the SQL).
+_MIGRATIONS = (_v1, _v2)
+
+
+def _new_plan(db: sqlite3.Connection, project: int, name: str, now: str, *, selected: bool = False) -> int:
+    return db.execute("INSERT INTO plans(project,name,selected,created,modified,uid) VALUES (?,?,?,?,?,?)",
+                      (project, name, selected, now, now, str(uuid4()))).lastrowid
+
+
 class DeskStore:
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
 
     def _do(self, work: Callable[[sqlite3.Connection], Any]) -> Any:
-        """Run ``work(db)`` as one transaction that holds the file from its start."""
+        """Reserve the writer before checking the version, including after each committed step."""
         try:
             private_file(self.path)
             with closing(sqlite3.connect(self.path, timeout=5)) as db:
                 db.execute("PRAGMA secure_delete = ON")
                 db.execute("PRAGMA foreign_keys = ON")
-                with db:
-                    db.execute("BEGIN IMMEDIATE")
-                    version = db.execute("PRAGMA user_version").fetchone()[0]
-                    if version == 0:
-                        self._upgrade(db)
-                    elif version != 1:
-                        raise DeskError("io_error", "This desk needs a newer ABEL.")
-                    return work(db)
+                while True:
+                    with db:
+                        db.execute("BEGIN IMMEDIATE")
+                        version = db.execute("PRAGMA user_version").fetchone()[0]
+                        if version == len(_MIGRATIONS):
+                            return work(db)
+                        if not 0 <= version < len(_MIGRATIONS):
+                            raise DeskError("io_error", "This desk needs a newer ABEL.")
+                        try:
+                            self._upgrade(db, version)
+                        except (OSError, sqlite3.Error):
+                            raise DeskError("io_error", "The desk could not be backed up or upgraded. Check state storage.") from None
         except (OSError, sqlite3.Error):
             raise DeskError("io_error", "The file of projects could not be read or written.") from None
 
-    def _upgrade(self, db: sqlite3.Connection) -> None:
-        # The writer reservation excludes changes while a second connection backs up the committed file.
-        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table'").fetchone():
-            fd, path = tempfile.mkstemp(prefix=self.path.name + ".before-plans-", suffix=".partial", dir=self.path.parent)
-            os.close(fd)
-            with closing(sqlite3.connect(self.path)) as source, closing(sqlite3.connect(path)) as backup:
-                source.backup(backup)
-                if backup.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
-                    raise sqlite3.DatabaseError("Invalid desk backup")
-            # Publish only complete snapshots, without replacing an earlier backup.
-            os.link(path, Path(path).with_suffix(".bak"))
-            os.unlink(path)
-        # Bring pre-hand-off desks to the last unversioned schema first.
-        for table in _TABLES:
-            db.execute(table)
-        have = {row[1] for row in db.execute("PRAGMA table_info(terminals)")}
-        for column in (*_AGENTS, "launch"):
-            if column not in have:
-                db.execute(f"ALTER TABLE terminals ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
-        if "claim_id" not in {row[1] for row in db.execute("PRAGMA table_info(objectives)")}:
-            db.execute("ALTER TABLE objectives ADD COLUMN claim_id INTEGER NOT NULL DEFAULT 0")
-        if "wants" not in {row[1] for row in db.execute("PRAGMA table_info(plans)")}:
-            db.execute("ALTER TABLE plans ADD COLUMN wants TEXT NOT NULL DEFAULT ''")
+    def _upgrade(self, db: sqlite3.Connection, version: int) -> None:
+        # A fresh file has no previous state. Build it in a single transaction.
+        fresh = version == 0 and not db.execute("SELECT 1 FROM sqlite_schema").fetchone()
+        if not fresh:
+            self._backup(version)
+        stop = len(_MIGRATIONS) if fresh else version + 1
+        for current in range(version, stop):
+            _MIGRATIONS[current](db)
+            if db.execute("PRAGMA foreign_key_check").fetchone():
+                raise sqlite3.IntegrityError("Broken desk references")
+            db.execute(f"PRAGMA user_version={current + 1}")
 
-        db.execute("ALTER TABLE plans RENAME TO old_plans")
-        db.execute("ALTER TABLE objectives RENAME TO old_objectives")
-        db.execute("""CREATE TABLE plans (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, project INTEGER NOT NULL REFERENCES projects(id),
-            name TEXT NOT NULL COLLATE NOCASE, state TEXT NOT NULL DEFAULT 'active'
-                CHECK(state IN ('active','paused','completed','archived')),
-            selected INTEGER NOT NULL DEFAULT 0 CHECK(selected IN (0,1)),
-            created TEXT NOT NULL, modified TEXT NOT NULL,
-            goal TEXT NOT NULL DEFAULT '', wants TEXT NOT NULL DEFAULT '', revision INTEGER NOT NULL DEFAULT 0,
-            next INTEGER NOT NULL DEFAULT 1, stamp INTEGER NOT NULL DEFAULT 0,
-            UNIQUE(project,id), UNIQUE(project,name))""")
-        db.execute("CREATE UNIQUE INDEX selection ON plans(project) WHERE selected=1")
-        db.execute("""CREATE TABLE objectives (
-            project INTEGER NOT NULL, plan INTEGER NOT NULL, key TEXT NOT NULL, place INTEGER NOT NULL,
-            parent TEXT NOT NULL, title TEXT NOT NULL, goal TEXT NOT NULL, done_when TEXT NOT NULL,
-            needs TEXT NOT NULL, kind TEXT NOT NULL, agent TEXT NOT NULL, status TEXT NOT NULL,
-            note TEXT NOT NULL, terminal TEXT NOT NULL, branch TEXT NOT NULL, handed INTEGER NOT NULL,
-            changed INTEGER NOT NULL, claim_id INTEGER NOT NULL, PRIMARY KEY(plan,key),
-            FOREIGN KEY(project,plan) REFERENCES plans(project,id) ON DELETE CASCADE)""")
-        # Materialise local references so even forward links must resolve by commit.
-        db.execute("""CREATE TABLE objective_links (
-            plan INTEGER NOT NULL, source TEXT NOT NULL, target TEXT NOT NULL,
-            FOREIGN KEY(plan,source) REFERENCES objectives(plan,key) ON DELETE CASCADE,
-            FOREIGN KEY(plan,target) REFERENCES objectives(plan,key) DEFERRABLE INITIALLY DEFERRED)""")
-        for event in ("INSERT", "UPDATE"):
-            db.execute(f"""CREATE TRIGGER links_{event} AFTER {event} ON objectives BEGIN
-                DELETE FROM objective_links WHERE plan=new.plan AND source=new.key;
-                INSERT INTO objective_links SELECT new.plan,new.key,value FROM json_each(new.needs)
-                    UNION SELECT new.plan,new.key,new.parent WHERE new.parent!='';
-                END""")
-        # Keep a conversation bound even after its objective is reopened or dropped.
-        db.execute("ALTER TABLE terminals ADD COLUMN plan INTEGER")
-        db.execute("""CREATE TABLE progress (
-            plan INTEGER NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
-            stamp INTEGER NOT NULL, key TEXT NOT NULL, status TEXT NOT NULL, note TEXT NOT NULL,
-            terminal TEXT NOT NULL, branch TEXT NOT NULL, recorded TEXT NOT NULL, PRIMARY KEY(plan,stamp,key))""")
-        now = _now()
-        db.execute("""INSERT INTO plans(id,project,name,selected,created,modified,goal,wants,revision,next,stamp)
-            SELECT p.id,p.id,'Main',1,?,?,coalesce(o.goal,''),coalesce(o.wants,''),coalesce(o.revision,0),
-                   coalesce(o.next,1),coalesce(o.stamp,0) FROM projects p LEFT JOIN old_plans o ON o.project=p.id""", (now, now))
-        columns = "project,key,place,parent,title,goal,done_when,needs,kind,agent,status,note,terminal,branch,handed,changed,claim_id"
-        db.execute(f"INSERT INTO objectives(plan,{columns}) SELECT project,{columns} FROM old_objectives")
-        db.execute("""UPDATE terminals SET plan=(SELECT plan FROM objectives WHERE terminal='t'||terminals.id LIMIT 1)
-                      WHERE kind='agent'""")
-        db.execute("""INSERT INTO progress SELECT plan,stamp,key,status,note,terminal,branch,?
-                      FROM objectives JOIN plans ON plans.id=objectives.plan WHERE status!='pending'""", (now,))
-        if db.execute("SELECT project FROM old_plans EXCEPT SELECT project FROM plans").fetchone():
-            raise sqlite3.IntegrityError("Missing project")
-        if db.execute("PRAGMA foreign_key_check").fetchone():
-            raise sqlite3.IntegrityError("Broken desk references")
-        db.execute("DROP TABLE old_objectives")
-        db.execute("DROP TABLE old_plans")
-        db.execute("PRAGMA user_version=1")
+    def _backup(self, version: int) -> None:
+        # The writer reservation excludes changes while a second connection copies committed pages, including WAL.
+        label = "plans" if version == 0 else f"v{version + 1}"
+        fd, path = tempfile.mkstemp(prefix=f"{self.path.name}.before-{label}-", suffix=".partial", dir=self.path.parent)
+        os.close(fd)
+        with closing(sqlite3.connect(self.path)) as source, closing(sqlite3.connect(path)) as backup:
+            source.backup(backup)
+            if (backup.execute("PRAGMA user_version").fetchone()[0] != version
+                    or backup.execute("PRAGMA page_count").fetchone() != source.execute("PRAGMA page_count").fetchone()
+                    or backup.execute("PRAGMA integrity_check").fetchall() != [("ok",)]):
+                raise sqlite3.DatabaseError("Invalid desk backup")
+        # Publish only complete snapshots, without replacing an earlier backup.
+        os.link(path, Path(path).with_suffix(".bak"))
+        os.unlink(path)
+        # SQLite synced the copy. Persist its recovery name before touching the source.
+        directory = os.open(self.path.parent, os.O_DIRECTORY | os.O_RDONLY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
 
     # --- projects -----------------------------------------------------------------------------
 
@@ -211,8 +282,7 @@ class DeskStore:
             if db.execute("SELECT count(*) FROM projects").fetchone()[0] >= MAX_PROJECTS:
                 raise DeskError("full", f"There are {MAX_PROJECTS} projects already: forget one first.")
             project = db.execute("INSERT INTO projects (name, folder) VALUES (?, ?)", (name, folder)).lastrowid
-            now = _now()
-            db.execute("INSERT INTO plans(project,name,selected,created,modified) VALUES (?,'Main',1,?,?)", (project, now, now))
+            _new_plan(db, project, "Main", _now(), selected=True)
             return Project(project, name, folder)
 
         return self._do(work)
