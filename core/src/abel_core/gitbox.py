@@ -196,6 +196,16 @@ def execute(options, command, *, env=None, data=b"", files=(), network=False, ti
         if not network:
             argv += ["--seccomp", feed(offline())]
         for target, content, *mode in files:
+            if isinstance(content, dict):
+                # Replace a whole include directory, including its membership.
+                # Never bind over a host symlink or leave a writable overlay.
+                argv += ["--tmpfs", str(target)]
+                for name, body in content.items():
+                    if Path(name).name != name or name in ("", ".", ".."):
+                        raise Unsafe("Invalid sandbox file name.")
+                    argv += ["--ro-bind-data", feed(body), str(target / name)]
+                argv += ["--remount-ro", str(target)]
+                continue
             if mode:
                 argv += ["--perms", format(mode[0], "o")]
             argv += ["--ro-bind-data", feed(content), str(target)]

@@ -22,14 +22,22 @@ def test_private_shell_runtime():
 
 
 @pytest.mark.parametrize("ssh", [True, False])
-def test_transport_config_offline(tmp_path, monkeypatch, ssh):
+@pytest.mark.parametrize("layout", ["regular", "packaged", "relative"])
+def test_transport_config_offline(tmp_path, monkeypatch, ssh, layout):
     monkeypatch.delenv("SSH_AUTH_SOCK", raising=False)
     etc, home = tmp_path / "etc", tmp_path / "home"
     snippets = etc / "ssh/ssh_config.d"
     snippets.mkdir(parents=True)
     (etc / "passwd").write_bytes(git_runtime.account(home))
     (etc / "ssh/ssh_config").write_text("Include /etc/ssh/ssh_config.d/*.conf\n")
-    (snippets / "20-systemd-ssh-proxy.conf").write_text("Host fixture\n  Port 2222\n")
+    snippet = snippets / "20-systemd-ssh-proxy.conf"
+    source = snippet
+    if layout != "regular":
+        package = Path("/usr/lib/systemd/ssh_config.d") / snippet.name
+        source = tmp_path / package.relative_to("/")
+        source.parent.mkdir(parents=True)
+        snippet.symlink_to(package if layout == "packaged" else os.path.relpath(source, snippets))
+    source.write_text("Host fixture\n  Port 2222\n  StrictHostKeyChecking no\n")
     (home / ".ssh").mkdir(parents=True)
     (home / ".ssh/config").write_text("Host fixture\n  User synthetic\n")
     (tmp_path / "run").mkdir()
@@ -39,15 +47,86 @@ def test_transport_config_offline(tmp_path, monkeypatch, ssh):
     opts, files, env = [], [], {"HOME": str(home)}
     git_runtime.network(home, ssh, opts, files, env, etc=etc)
     command = 'grep -q 192.0.2.1 /etc/resolv.conf; test ! -e /run/other; '
-    command += '$GIT_SSH_COMMAND -G fixture' if ssh else 'test ! -e "$HOME/.ssh"'
+    if ssh:
+        source.write_text("Host fixture\n  Port 9999\n")
+        (snippets / "10-later.conf").write_text("Host fixture\n  Port 8888\n")
+        command += """
+            d=/etc/ssh/ssh_config.d
+            test ! -L "$d/20-systemd-ssh-proxy.conf"
+            test ! -e "$d/10-later.conf"
+            if touch "$d/extra.conf" 2>/dev/null; then exit 9; fi
+            if echo changed > "$d/20-systemd-ssh-proxy.conf"; then exit 10; fi
+            $GIT_SSH_COMMAND -G fixture
+        """
+    else:
+        command += 'test ! -e "$HOME/.ssh"'
     code, out = gitbox.execute(opts, ["/bin/sh", "-ec", command], files=files, env=env, errors=True)
     assert code == 0, out
     if ssh:
         assert b"port 2222" in out and b"user synthetic" in out
         assert b"stricthostkeychecking true" in out or b"stricthostkeychecking yes" in out
-        (snippets / "20-systemd-ssh-proxy.conf").chmod(0o666)
+        source.chmod(0o666)
         with pytest.raises(gitbox.Unsafe, match="ownership"):
             git_runtime.network(home, True, [], [], {}, etc=etc)
+
+
+@pytest.mark.parametrize("link", [None, "/run/systemd/resolve/stub-resolv.conf",
+                                  "/var/run/systemd/resolve/stub-resolv.conf", "../var/run/resolver", "resolv.local"])
+def test_offline_resolver_snapshot(tmp_path, link):
+    etc = tmp_path / "etc"
+    etc.mkdir()
+    (tmp_path / "var").mkdir()
+    (tmp_path / "var/run").symlink_to("../run")
+    resolver = etc / "resolv.conf"
+    source = resolver
+    if link:
+        resolver.symlink_to(link)
+        source = tmp_path / link[1:] if link.startswith("/") else etc / link
+        (tmp_path / "run").mkdir()
+        source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text("nameserver 192.0.2.1\n")
+    (tmp_path / "run").mkdir(exist_ok=True)
+    (tmp_path / "run/other").touch()
+    opts, files = [], []
+    git_runtime.network(tmp_path, False, opts, files, {}, etc=etc)
+    source.write_text("changed\n")
+    code, out = gitbox.execute(opts, ["/bin/sh", "-ec", """
+        test ! -e /run/other && test ! -e /var/run/other || exit 3
+        cat /etc/resolv.conf
+        if echo changed > /etc/resolv.conf 2>/dev/null; then exit 4; fi
+    """], files=files)
+    assert (code, out) == (0, b"nameserver 192.0.2.1\n")
+
+
+@pytest.mark.parametrize("case", ["other-link", "chain", "writable-parent", "wrong-alias", "escape", "shared", "missing"])
+def test_reject_ambiguous_system_files(tmp_path, case):
+    etc = tmp_path / "etc"
+    snippets = etc / "ssh/ssh_config.d"
+    snippets.mkdir(parents=True)
+    package = Path("/usr/lib/systemd/ssh_config.d/20-systemd-ssh-proxy.conf")
+    source = tmp_path / package.relative_to("/")
+    source.parent.mkdir(parents=True)
+    (snippets / package.name).symlink_to("/etc/other" if case == "other-link" else package)
+    (etc / "other").touch()
+    if case == "chain":
+        source.symlink_to(etc / "other")
+    else:
+        source.touch()
+    if case == "writable-parent":
+        source.parent.chmod(0o775)
+    (tmp_path / "var").mkdir()
+    (tmp_path / "var/run").symlink_to("../etc" if case == "wrong-alias" else "/run")
+    (tmp_path / "run").mkdir()
+    target = tmp_path / "run/resolver"
+    if case == "escape":
+        target.symlink_to(etc / "other")
+    elif case != "missing":
+        target.touch()
+        if case == "shared":
+            target.chmod(0o666)
+    (etc / "resolv.conf").symlink_to("/var/run/resolver")
+    with pytest.raises(gitbox.Unsafe, match="system|resolver"):
+        git_runtime.network(tmp_path / "home", True, [], [], {}, etc=etc)
 
 
 def test_symlink_project_and_unknown_worktree_operation(repo, tmp_path):

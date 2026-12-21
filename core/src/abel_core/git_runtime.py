@@ -57,35 +57,100 @@ def hooks(settings, home, options, files):
     return gate
 
 
+def _checked(path, kind):
+    info = path.lstat()
+    if (not kind(info.st_mode) or info.st_uid not in (0, os.getuid())
+            or not stat.S_ISLNK(info.st_mode) and info.st_mode & 0o022):
+        raise Unsafe(f"Check system configuration ownership, type and permissions on {str(path)!r}.")
+    return info.st_dev, info.st_ino, info.st_ctime_ns
+
+
+def _snapshot(path):
+    stamp = _checked(path, stat.S_ISREG)
+    data = regular(path)
+    if _checked(path, stat.S_ISREG) != stamp:
+        raise Unsafe("System configuration changed while reading it. Retry the push.")
+    return data
+
+
+def _system_file(root, destination):
+    # Only the named link may redirect a lookup. Check the real directories
+    # from the system root down, including packaged and runtime parents.
+    path = root
+    for part in destination.parts[1:-1]:
+        path /= part
+        _checked(path, stat.S_ISDIR)
+    return _snapshot(path / destination.name)
+
+
+def _link(path, origin):
+    stamp = _checked(path, stat.S_ISLNK)
+    raw = os.readlink(path)
+    dest = Path(os.path.normpath(origin.parent / raw))
+    if (raw not in (str(dest), os.path.relpath(dest, origin.parent))
+            or _checked(path, stat.S_ISLNK) != stamp):
+        raise Unsafe(f"Ambiguous system configuration link at {str(origin)!r}.")
+    return dest
+
+
+def _resolver(etc, options, files):
+    origin = Path("/etc/resolv.conf")
+    resolver = etc / origin.name
+    if not resolver.is_symlink():
+        files.append((origin, _snapshot(resolver)))
+        return
+    dest = _link(resolver, origin)
+    if dest.is_relative_to("/var/run"):
+        # The sandbox has a private /var. Recreate just this system alias.
+        _checked(etc.parent / "var", stat.S_ISDIR)
+        if _link(etc.parent / "var/run", Path("/var/run")) != Path("/run"):
+            raise Unsafe("The resolver needs a trusted /var/run link to /run.")
+        options += ["--symlink", "/run", "/var/run"]
+        dest = Path("/run") / dest.relative_to("/var/run")
+    if not dest.is_relative_to("/run") and not dest.is_relative_to("/etc"):
+        raise Unsafe("Unsupported resolver link. Use a regular resolv.conf or a target under /run or /etc.")
+    files.append((dest, _system_file(etc.parent, dest)))
+
+
+def _ssh_config(etc, files):
+    # OpenSSH may see the packaged owner as unmapped in a user namespace.
+    # Snapshot the main config and snippets with a mapped uid.
+    ssh = etc / "ssh"
+    if not os.path.lexists(ssh):
+        return
+    _checked(ssh, stat.S_ISDIR)
+    if os.path.lexists(ssh / "ssh_config"):
+        files.append((Path("/etc/ssh/ssh_config"), _snapshot(ssh / "ssh_config")))
+    directory = Path("/etc/ssh/ssh_config.d")
+    snippets = ssh / directory.name
+    if not os.path.lexists(snippets):
+        return
+    stamp = _checked(snippets, stat.S_ISDIR)
+    contents = {}
+    for path in sorted(snippets.iterdir()):
+        if path.is_symlink():
+            dest = _link(path, directory / path.name)
+            if (path.name != "20-systemd-ssh-proxy.conf"
+                    or dest != Path("/usr/lib/systemd/ssh_config.d") / path.name):
+                raise Unsafe(f"Unsupported system SSH include link {path.name!r}. Check the packaged configuration.")
+            contents[path.name] = _system_file(etc.parent, dest)
+        else:
+            contents[path.name] = _snapshot(path)
+    if _checked(snippets, stat.S_ISDIR) != stamp:
+        raise Unsafe("System SSH includes changed during setup. Retry the push.")
+    files.append((directory, contents))
+
+
 def network(home, ssh, options, files, env, *, etc=Path("/etc")):
     options += ["--ro-bind", etc, "/etc"]
-    resolver = etc / "resolv.conf"
-    if resolver.is_symlink():
-        try:
-            target = resolver.resolve(strict=True)
-            if not target.is_file():
-                raise Unsafe("Check the resolver configuration file.")
-            if not target.is_relative_to(etc):
-                # Bind only the file named by the link. Never mount all of /run.
-                dest = Path(os.path.normpath(os.path.join("/etc", os.readlink(resolver))))
-                if not dest.is_relative_to("/run"):
-                    raise Unsafe("Unsupported resolver link. Use a regular resolv.conf or a target under /run.")
-                files.append((dest, regular(target)))
-        except OSError as exc:
-            raise Unsafe("Cannot read the target of /etc/resolv.conf. Check resolver setup.") from exc
-    if not ssh:
-        return
-
-    # Root may be unmapped in the new user namespace. Validate the system
-    # snippets on the outside, then present immutable copies with a mapped uid.
-    snippets = etc / "ssh/ssh_config.d"
-    if os.path.lexists(snippets):
-        for path in (etc / "ssh", snippets, *sorted(snippets.glob("*.conf"))):
-            info = path.lstat()
-            if (info.st_uid not in (0, os.getuid()) or info.st_mode & 0o022 or stat.S_ISLNK(info.st_mode)):
-                raise Unsafe(f"Check system SSH ownership and permissions on {path.name!r}.")
-            if path.parent == snippets:
-                files.append((Path("/etc/ssh/ssh_config.d") / path.name, regular(path)))
+    try:
+        _checked(etc, stat.S_ISDIR)
+        _resolver(etc, options, files)
+        if not ssh:
+            return
+        _ssh_config(etc, files)
+    except OSError as exc:
+        raise Unsafe("Cannot verify system resolver or SSH files. Check links and permissions.") from exc
     if (home / ".ssh").is_dir():
         options += ["--ro-bind", home / ".ssh", home / ".ssh"]
     if sock := os.environ.get("SSH_AUTH_SOCK"):
