@@ -11,7 +11,7 @@ import re
 import sqlite3
 import tempfile
 from collections.abc import Callable, Sequence
-from contextlib import closing
+from contextlib import closing, suppress
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -211,6 +211,7 @@ class DeskStore:
 
     def _do(self, work: Callable[[sqlite3.Connection], Any]) -> Any:
         """Reserve the writer before checking the version, including after each committed step."""
+        upgrading = False
         try:
             private_file(self.path)
             with closing(sqlite3.connect(self.path, timeout=5)) as db:
@@ -224,11 +225,12 @@ class DeskStore:
                             return work(db)
                         if not 0 <= version < len(_MIGRATIONS):
                             raise DeskError("io_error", "This desk needs a newer ABEL.")
-                        try:
-                            self._upgrade(db, version)
-                        except (OSError, sqlite3.Error):
-                            raise DeskError("io_error", "The desk could not be backed up or upgraded. Check state storage.") from None
+                        upgrading = True
+                        self._upgrade(db, version)
+                    upgrading = False  # The connection context has committed the new version.
         except (OSError, sqlite3.Error):
+            if upgrading:
+                raise DeskError("io_error", "The desk could not be backed up or upgraded. Check state storage.") from None
             raise DeskError("io_error", "The file of projects could not be read or written.") from None
 
     def _upgrade(self, db: sqlite3.Connection, version: int) -> None:
@@ -247,16 +249,24 @@ class DeskStore:
         # The writer reservation excludes changes while a second connection copies committed pages, including WAL.
         label = "plans" if version == 0 else f"v{version + 1}"
         fd, path = tempfile.mkstemp(prefix=f"{self.path.name}.before-{label}-", suffix=".partial", dir=self.path.parent)
-        os.close(fd)
-        with closing(sqlite3.connect(self.path)) as source, closing(sqlite3.connect(path)) as backup:
-            source.backup(backup)
-            if (backup.execute("PRAGMA user_version").fetchone()[0] != version
-                    or backup.execute("PRAGMA page_count").fetchone() != source.execute("PRAGMA page_count").fetchone()
-                    or backup.execute("PRAGMA integrity_check").fetchall() != [("ok",)]):
-                raise sqlite3.DatabaseError("Invalid desk backup")
-        # Publish only complete snapshots, without replacing an earlier backup.
-        os.link(path, Path(path).with_suffix(".bak"))
-        os.unlink(path)
+        # Keep the original file open so a replacement at this name can be distinguished.
+        with os.fdopen(fd, "rb") as partial:
+            created = os.fstat(partial.fileno())
+            try:
+                with closing(sqlite3.connect(self.path)) as source, closing(sqlite3.connect(path)) as backup:
+                    source.backup(backup)
+                    if (backup.execute("PRAGMA user_version").fetchone()[0] != version
+                            or backup.execute("PRAGMA page_count").fetchone() != source.execute("PRAGMA page_count").fetchone()
+                            or backup.execute("PRAGMA integrity_check").fetchall() != [("ok",)]):
+                        raise sqlite3.DatabaseError("Invalid desk backup")
+                if not os.path.samestat(created, os.lstat(path)):
+                    raise OSError("Desk backup replaced")
+                # Publish only complete snapshots, without replacing an earlier backup.
+                os.link(path, Path(path).with_suffix(".bak"))
+            finally:
+                with suppress(OSError):
+                    if os.path.samestat(created, os.lstat(path)):
+                        os.unlink(path)
         # SQLite synced the copy. Persist its recovery name before touching the source.
         directory = os.open(self.path.parent, os.O_DIRECTORY | os.O_RDONLY)
         try:
@@ -295,6 +305,8 @@ class DeskStore:
             db.execute("DELETE FROM terminals WHERE project = ?", (project,))
             db.execute("DELETE FROM objectives WHERE project = ?", (project,))
             db.execute("DELETE FROM plans WHERE project = ?", (project,))
+            # Delete each merge and its undo/again chain together. The objective records cascade.
+            db.execute("DELETE FROM merges WHERE project = ?", (project,))
             db.execute("DELETE FROM projects WHERE id = ?", (project,))
 
         self._do(work)

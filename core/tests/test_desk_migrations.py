@@ -106,14 +106,100 @@ def test_schema_matches_design_on_fresh_and_upgraded_desks(tmp_path):
         desk_store._v1(db)
         db.executescript("\n".join(line.partition("--")[0] for line in ddl.splitlines()))
         expected = schema(db)
-    for name in ("fresh", "upgraded"):
+    for name in ("fresh", "unversioned", "upgraded"):
         path = tmp_path / name
-        if name == "upgraded":
+        if name == "unversioned":
+            with closing(sqlite3.connect(path)) as db, db:
+                for table in desk_store._TABLES:
+                    db.execute(table)
+                db.execute("INSERT INTO projects VALUES(4,'Lab','/lab')")
+                db.execute("INSERT INTO plans VALUES(4,'Legacy',3,7,5,'Keep')")
+        elif name == "upgraded":
             version_one(path)
         DeskStore(path).projects()
         with closing(sqlite3.connect(path)) as db:
             assert schema(db) == expected
             assert db.execute("PRAGMA user_version").fetchone() == (2,)
+
+
+@pytest.fixture
+def history(tmp_path):
+    path = tmp_path / "desk.db"
+    version_one(path)
+    store = DeskStore(path)
+    store.ended("t6", 0)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("""INSERT INTO plan_revisions
+                      SELECT id,revision,'mark','today','saved','{}' FROM plans""")
+        db.execute("""INSERT INTO merges(id,project,kind,of,state,target,before,result,branch,tip,since,recorded)
+                      VALUES (1,4,'merge',NULL,'settled','main','a','b','work','x','a','first'),
+                             (2,9,'merge',NULL,'writing','main','d','e','other','y','d','second'),
+                             (3,4,'undo',1,'settled','main','b','c','work','x','a','third'),
+                             (4,4,'again',3,'dropped','main','c','f','work','x','a','last')""")
+        db.execute("""INSERT INTO merge_objectives VALUES
+                      (1,17,'O2','done'),(1,8,'O2',''),(2,21,'O2','done'),
+                      (3,17,'O2','pending'),(4,17,'O2','done')""")
+        db.execute("INSERT INTO presets VALUES(1,'Quick','agent','m','low','[]')")
+        db.execute("INSERT INTO agent_models VALUES('agent','today','program','[]')")
+        db.execute("INSERT INTO model_acks VALUES('agent','m','low','program','today')")
+    return store
+
+
+def test_forget_project_removes_whole_merge_chain_and_only_its_history(history):
+    _, before = snapshot(history.path)
+    history.forget_project(4)
+    _, after = snapshot(history.path)
+    for table, index, keep in (("projects", 0, 9), ("plans", 1, 9), ("plan_revisions", 0, 21),
+                               ("merges", 1, 9), ("merge_objectives", 0, 2)):
+        assert after[table] == [row for row in before[table] if row[index] == keep]
+    for table in ("terminals", "objectives", "objective_links", "progress"):
+        assert before[table] and not after[table]
+    for table in ("presets", "agent_models", "model_acks"):
+        assert after[table] == before[table]
+
+
+def test_forget_rolls_back_if_another_project_references_the_chain(history):
+    with closing(sqlite3.connect(history.path)) as db, db:
+        db.execute("UPDATE merges SET of=1 WHERE id=2")
+    before = snapshot(history.path)
+    with pytest.raises(DeskError):
+        history.forget_project(4)
+    assert snapshot(history.path) == before
+
+
+def test_deleting_plan_removes_its_revisions_but_preserves_merge_history(history):
+    _, before = snapshot(history.path)
+    Objectives(history).at(21, 1).manage(9, 1, "delete", confirm=True)
+    _, after = snapshot(history.path)
+    assert all(row[0] != 21 for row in after["plans"])
+    assert after["plan_revisions"] == [row for row in before["plan_revisions"] if row[0] != 21]
+    assert after["merges"] == before["merges"]
+    assert after["merge_objectives"] == before["merge_objectives"]
+
+
+@pytest.mark.parametrize("statement, constraint", [
+    ("UPDATE merges SET kind='other'", "CHECK"),
+    ("UPDATE merges SET state='other'", "CHECK"),
+    ("UPDATE merge_objectives SET becomes='other'", "CHECK"),
+    ("INSERT INTO plan_revisions VALUES(17,12,'other','now','new','[]')", "PRIMARYKEY"),
+    ("INSERT INTO presets VALUES(1,'Other','a','m','low','[]')", "PRIMARYKEY"),
+    ("INSERT INTO presets VALUES(2,'QUICK','a','m','low','[]')", "UNIQUE"),
+    ("INSERT INTO agent_models VALUES('agent','now','other','[]')", "PRIMARYKEY"),
+    ("INSERT INTO model_acks VALUES('agent','m','low','other','now')", "PRIMARYKEY"),
+    ("UPDATE merges SET id=2 WHERE id=1", "PRIMARYKEY"),
+    ("INSERT INTO merge_objectives VALUES(1,17,'O2','pending')", "PRIMARYKEY"),
+    ("UPDATE plan_revisions SET plan=999 WHERE plan=17", "FOREIGNKEY"),
+    ("UPDATE merges SET project=999", "FOREIGNKEY"),
+    ("UPDATE merges SET of=999", "FOREIGNKEY"),
+    ("UPDATE merge_objectives SET merge=999 WHERE merge=2", "FOREIGNKEY"),
+])
+def test_version_two_constraints(history, statement, constraint):
+    with closing(sqlite3.connect(history.path)) as db:
+        db.execute("PRAGMA foreign_keys=ON")
+        with pytest.raises(sqlite3.IntegrityError) as error:
+            db.execute(statement)
+        assert error.value.sqlite_errorname == "SQLITE_CONSTRAINT_" + constraint
 
 
 def test_fresh_desk_and_each_way_to_create_a_plan(tmp_path):
@@ -183,6 +269,9 @@ def test_failed_backup_never_starts_step(tmp_path, monkeypatch, failure):
     path = tmp_path / "desk.db"
     version_one(path)
     before = snapshot(path)
+    unrelated = tmp_path / "desk.db.before-v2-unrelated.partial"
+    with unrelated.open("xb") as file:
+        file.write(b"untouched")
     connect = sqlite3.connect
 
     class Fault(sqlite3.Connection):
@@ -209,6 +298,8 @@ def test_failed_backup_never_starts_step(tmp_path, monkeypatch, failure):
         with pytest.raises(DeskError, match="backed up or upgraded"):
             DeskStore(path).projects()
     assert snapshot(path) == before
+    assert list(tmp_path.glob("*.partial")) == [unrelated]
+    assert unrelated.read_bytes() == b"untouched"
     if failure == "sync":
         published, = tmp_path.glob("*.bak")
         assert snapshot(published) == before
@@ -216,6 +307,53 @@ def test_failed_backup_never_starts_step(tmp_path, monkeypatch, failure):
         assert not list(tmp_path.glob("*.bak"))
     DeskStore(path).projects()
     assert snapshot(path)[0] == 2
+
+
+def test_backup_cleanup_spares_replaced_partial_and_prior_backup(tmp_path, monkeypatch):
+    path = tmp_path / "desk.db"
+    version_one(path)
+    before = snapshot(path)
+    prior = tmp_path / "desk.db.before-v2-prior.bak"
+    shutil.copy(path, prior)
+
+    def replace_before_publication(source, destination):
+        partial = Path(source)
+        partial.unlink()
+        partial.symlink_to(prior)
+        raise OSError("publication failed")
+
+    monkeypatch.setattr(desk_store.os, "link", replace_before_publication)
+    with pytest.raises(DeskError, match="backed up or upgraded"):
+        DeskStore(path).projects()
+    replacement, = tmp_path.glob("*.partial")
+    assert replacement.readlink() == prior
+    assert snapshot(prior) == snapshot(path) == before
+
+
+def test_migration_commit_failure_reports_upgrade_and_keeps_version_one(tmp_path, monkeypatch):
+    path = tmp_path / "desk.db"
+    version_one(path)
+    before = snapshot(path)
+    store = DeskStore(path)
+    upgrade = store._upgrade
+
+    def deny_commit(action, arg, *unused):
+        if action == sqlite3.SQLITE_TRANSACTION and arg == "COMMIT":
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    def fail_at_commit(db, version):
+        upgrade(db, version)
+        assert db.execute("PRAGMA user_version").fetchone() == (2,)
+        db.set_authorizer(deny_commit)
+
+    monkeypatch.setattr(store, "_upgrade", fail_at_commit)
+    with pytest.raises(DeskError, match="backed up or upgraded") as error:
+        store.projects()
+    assert error.value.code == "io_error"
+    backup, = tmp_path.glob("*.bak")
+    assert snapshot(backup) == snapshot(path) == before
+    assert Objectives(DeskStore(path)).get(4).id == 17
 
 
 def test_fresh_installation_is_atomic_even_if_last_step_fails(tmp_path, monkeypatch):
