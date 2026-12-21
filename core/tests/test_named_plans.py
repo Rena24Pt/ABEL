@@ -33,11 +33,15 @@ def test_upgrade(tmp_path):
     assert (one.name, one.revision, one.stamp, one.wants) == ("Main", 31, 55, "x"*4000)
     assert plans.bindings() == {"t9": one.id} and store.terminal("t9").folder == "/tree"
     assert plans.summaries(4)[0]["running"] == 1
-    backup, = tmp_path.glob("*.bak")
-    assert backup.stat().st_mode & 0o777 == 0o600
-    for file in (backup, path):
+    original, = tmp_path.glob("desk.db.before-plans-*.bak")
+    named, = tmp_path.glob("desk.db.before-v2-*.bak")
+    with sqlite3.connect(original) as db:
+        cols = ",".join(r[1] for r in db.execute("PRAGMA table_info(objectives)"))
+    for version, file in enumerate((original, named, path)):
+        assert file.stat().st_mode & 0o777 == 0o600
         with sqlite3.connect(file) as db:
-            cols = ",".join(r[1] for r in db.execute("PRAGMA table_info(objectives)") if r[1] != "plan")
+            assert db.execute("PRAGMA user_version").fetchone() == (version,)
+            assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
             assert db.execute(f"SELECT {cols} FROM objectives ORDER BY place").fetchall() == before
     assert plans.save(4, 31, Objective("", "More", "Goal", ("ok",))).objectives[-1].key == "O28"
 
@@ -48,8 +52,8 @@ def test_interrupted_upgrade(tmp_path, monkeypatch):
     store = DeskStore(path)
     upgrade = store._upgrade
 
-    def interrupt(db):
-        upgrade(db)
+    def interrupt(db, version):
+        upgrade(db, version)
         raise KeyboardInterrupt
 
     monkeypatch.setattr(store, "_upgrade", interrupt)

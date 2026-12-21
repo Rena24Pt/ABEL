@@ -219,24 +219,64 @@ resumed conversation from receiving another plan’s brief.
 
 ### Desk database upgrade and recovery
 
-On first desk access the core reserves the SQLite writer with `BEGIN IMMEDIATE`. Before changing an existing
-unversioned database it uses SQLite backup on a second connection, checks integrity and publishes a private
-`desk.db.before-plans-*.bak` beside `desk.db`. An interrupted copy may leave a `.partial` file. Only a
-`.bak` is a recovery copy. Keep it private. A fresh database needs no backup.
+The core upgrades `desk.db` on first access, which may be the Git inventory at startup.
+The database lives in `${XDG_STATE_HOME:-$HOME/.local/state}/abel`. Before deploying, allow
+space there for a full copy per step plus SQLite's transaction files. Install the matching
+core and CLI together and restart the core. Step 0 keeps protocol 28, the current
+`agents.toml`, avatar and voice. When upgrading from before Git isolation, follow the
+[Git upgrade and review procedure](workflow/git-security.md#upgrading) as well.
 
-The upgrade adds missing legacy columns, gives each project a selected **Main**, and copies objective
-columns directly, including ordering, claims and revision markers. It preserves the next objective number.
-Creation and modification times begin at migration because the previous schema did not record them.
-Progress begins with the recorded states. Earlier transitions cannot be reconstructed. The core checks
-foreign keys, retires the old tables and sets `user_version=1` in the same transaction. An error rolls back
-that transaction. A newer unknown version is refused.
+| Starting file | Result | Private recovery copies beside the database |
+|---|---|---|
+| Missing or empty | Build version 2 in one transaction | None |
+| Supported unversioned desk | Convert to named plans, then upgrade to 2 | `desk.db.before-plans-*.bak` (original) and `desk.db.before-v2-*.bak` (version 1) |
+| Version 1 | Upgrade in place to 2 | `desk.db.before-v2-*.bak` (version 1) |
+| Version 2 | Open normally | None |
+| Newer version | “This desk needs a newer ABEL.” | None |
 
-For rollback after a successful upgrade, stop the avatar, voice and core first. Finish running agents
-before reverting desk records. In `${XDG_STATE_HOME:-$HOME/.local/state}/abel` keep the upgraded
-`desk.db` and any `-wal`, `-shm` or `-journal` sidecars together in a fresh private directory. Copy
-the verified pre-upgrade `.bak` to `desk.db` with mode 0600. Restore the matching previous builds before
-starting services. Never point an older core at the upgraded file. Rollback reverts all desk records to
-backup time. Files, Git branches and worktrees are independent and may need reconciliation.
+Each step takes the SQLite writer lock with `BEGIN IMMEDIATE` and reads `user_version`
+under that lock. A second connection copies the committed database with SQLite's backup
+API, including committed pages in the write-ahead log. Before any change, the core checks
+the copy's version, page count and `integrity_check`, publishes it under a new private
+`.bak` name and syncs the directory. An interrupted attempt can leave a `.partial` file.
+Only use a verified `.bak` for recovery. Keep these files private like the desk itself.
+
+The first step adds missing legacy columns and a selected **Main** per project.
+It keeps objective order, claims, revision markers and the next objective number.
+Creation and modification times begin at migration. Progress starts with the recorded
+states because the old desk had no transition history.
+
+The [version 2 additions](workflow/00-design.md#storage) give each plan a persistent
+UUID alongside its numeric id. Every new plan, including a duplicate, gets its own UUID.
+The new objective and terminal fields start empty. Hand-offs use the same arguments as
+before. The six new tables start empty. No plan, dependency, progress record, terminal,
+session or worktree needs to be reconnected. Git metadata and review receipts stay separate.
+
+**After a failure.** The schema change, data changes, foreign key check and new version
+commit together. If a backup or step fails, the requested desk operation stops. Preserve
+the database, its sidecars and any backups. Check free space, permissions and filesystem
+support for hard links and directory sync. Retry after fixing the cause. The core resumes
+from the last committed version and creates a new backup for each retried step. If the
+file is newer, use a matching core. Never lower `user_version` by hand.
+
+**To restore an earlier desk**
+
+1. Finish running agents and stop all desk writers, including the core and CLI. Stop
+   the avatar and voice for rollback. Preserve the current `desk.db` and any `-wal`,
+   `-shm` and `-journal` sidecars together in a fresh private directory. Keep the
+   worktrees, repositories, `agent-git` and `git-review` state safe too.
+2. Choose a backup for the desired point in time and version using the table above.
+   Inspect a private copy with SQLite. Require `PRAGMA integrity_check` to return
+   only `ok`, `PRAGMA foreign_key_check` to return no rows and `PRAGMA user_version`
+   to match the intended version. Keep the original backup intact.
+3. With the old sidecars out of the way, copy the verified backup to `desk.db` with
+   mode 0600. Install a matching build before restarting. A core that supports version
+   2 will upgrade a restored version 1 file again and generate fresh UUIDs. An older
+   core refuses version 2.
+4. Check the selected plans, progress, terminals and worktree associations before
+   resuming work. Rollback loses desk changes since the snapshot. It cannot rewind
+   files, commits or running processes. Resolve discrepancies using the
+   [Git recovery instructions](workflow/git-security.md) before resuming agents.
 
 ### Objective fields
 

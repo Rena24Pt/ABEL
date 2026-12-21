@@ -1077,3 +1077,9 @@ I compare index entries across retries and pin exact files while Git locks are h
 I keep the candidate's hard link across failures once installation starts. Without that proof an old-looking index could be work staged after a successful rename. Only a confirmed retry can finish an interrupted publication. Project aliases resolve to the checked repository, including during branch rollback.
 
 I also snapshot the system SSH snippets and resolver file for a push. I allow the packaged systemd SSH link and the standard runtime directory alias after checking their destinations. Scanner data directories stay with the owner. An explicit setting that disables global checks stops protected Git writes. [Git isolation and recovery](workflow/git-security.md) lists the supported layouts and the checks to make before upgrading.
+
+## 2026-12-21 · Workflow storage
+
+I kept the named-plan conversion as the first migration and added [version 2](workflow/00-design.md#storage) as the second. Each step on an existing desk starts with its own verified snapshot. I commit its version with its changes so a retry can start at the last successful step. A fresh desk has nothing to recover, so I build it in one transaction. [Upgrade and recovery](app-mode-design.md#desk-database-upgrade-and-recovery) lists the backup names and rollback procedure.
+
+I kept numeric ids for existing links and gave every plan a separate random UUID for future file exchange. A duplicate gets a new identity. Objective edits update only the fields the editor knows, so a change of status preserves the other stored fields. The new data stays inside the core.

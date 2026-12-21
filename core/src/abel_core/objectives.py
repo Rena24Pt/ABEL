@@ -15,7 +15,7 @@ import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
-from abel_core.desk_store import DeskError, DeskStore, _line, _now
+from abel_core.desk_store import DeskError, DeskStore, _line, _new_plan, _now
 
 KINDS = ("build", "fix", "review", "research", "write")
 STATUSES = ("pending", "in-progress", "done", "blocked", "cancelled")
@@ -287,7 +287,14 @@ class Objectives:
                     raise DeskError("not_ready", "That agent belongs to another plan.")
                 db.execute("UPDATE terminals SET plan=? WHERE 't'||id=?", (plan.id, o.terminal))
         db.execute(
-            f"INSERT OR REPLACE INTO objectives (project, plan, place, {_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            # Update only the fields this editor owns. REPLACE would erase the other stored fields.
+            f"""INSERT INTO objectives (project, plan, place, {_COLUMNS})
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(plan,key) DO UPDATE SET
+                    place=excluded.place, parent=excluded.parent, title=excluded.title, goal=excluded.goal,
+                    done_when=excluded.done_when, needs=excluded.needs, kind=excluded.kind, agent=excluded.agent,
+                    status=excluded.status, note=excluded.note, terminal=excluded.terminal, branch=excluded.branch,
+                    handed=excluded.handed, claim_id=excluded.claim_id, changed=excluded.changed""",
             (plan.project, plan.id, place, o.key, o.parent, o.title.strip(), o.goal.strip(), json.dumps(list(o.done_when)), json.dumps(list(o.needs)), o.kind, o.agent, o.status, o.note, o.terminal, o.branch, o.handed, o.claim_id, o.changed),
         )
 
@@ -485,7 +492,7 @@ class Objectives:
             if action in ("archive", "delete") and confirm is not True:
                 raise _bad("Confirm this action first.")
             if action in ("create", "duplicate"):
-                chosen = db.execute("INSERT INTO plans(project,name,created,modified) VALUES (?,?,?,?)", (project, title, now, now)).lastrowid
+                chosen = _new_plan(db, project, title, now)
                 if action == "duplicate":
                     db.execute("UPDATE plans SET goal=?,wants=?,revision=1,next=(SELECT next FROM plans WHERE id=?) WHERE id=?",
                                (plan.goal, plan.wants, plan.id, chosen))
@@ -502,8 +509,7 @@ class Objectives:
                     raise DeskError("still_running", "Finish the work and close this plan’s agents first.")
                 db.execute("DELETE FROM plans WHERE id=?", (plan.id,))
                 other = db.execute("SELECT id FROM plans WHERE project=? ORDER BY state='archived',id", (project,)).fetchone()
-                chosen = other[0] if other else db.execute(
-                    "INSERT INTO plans(project,name,created,modified) VALUES (?,'Main',?,?)", (project, now, now)).lastrowid
+                chosen = other[0] if other else _new_plan(db, project, "Main", now)
             else:
                 if action == "rename":
                     db.execute("UPDATE plans SET name=? WHERE id=?", (title, plan.id))
