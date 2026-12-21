@@ -35,7 +35,7 @@ def _trusted(path: Path, repo: Path, home: Path):
     if (not path.is_absolute() or path.is_relative_to(repo) or repo.is_relative_to(path)
             or ".git" in path.parts or ".." in path.parts):
         raise Unsafe("Keep global Git config, includes and hooks outside the project. Use absolute paths.")
-    if path.is_relative_to(default_audit_path().parent):
+    if path.is_relative_to(default_audit_path().parent.resolve()):
         raise Unsafe("Keep global Git settings and hooks outside ABEL state and guest homes.")
     for part in (*reversed(path.parents), path):
         info = part.lstat()

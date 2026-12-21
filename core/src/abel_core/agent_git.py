@@ -42,7 +42,7 @@ def private(at, *args, initialize=False, inspect=False, root=None, **kwargs):
 
 def prepare(folder, repo, expected=""):
     at = box.layout(folder)
-    if not at or at.own == at.common or at.common != Path(repo) / ".git":
+    if not at or at.own == at.common or at.common != Path(repo).resolve(strict=True) / ".git":
         raise box.Unsafe("Cannot identify the agent worktree.")
     box.require_full(at)
     branch = owner(at, "symbolic-ref", "HEAD")
@@ -322,15 +322,16 @@ def _install(at, job, candidate):
             lock.unlink()
         return
     identity = candidate.lstat()
-    if job.installing and not box.owns(lock, identity):
+    if job.installing:
         # The rename may have completed and a later writer staged the old tree.
-        raise box.Unsafe(_INDEX)
-    try:
-        os.link(candidate, lock)
-    except FileExistsError:
         if not box.owns(lock, identity):
-            raise box.Unsafe("Another Git operation owns index.lock. Wait for it to finish and retry.") from None
-    installed = False
+            raise box.Unsafe(_INDEX + " The installation lock is missing or belongs to another writer.")
+    else:
+        try:
+            os.link(candidate, lock)
+        except FileExistsError:
+            if not box.owns(lock, identity):
+                raise box.Unsafe("Another Git operation owns index.lock. Wait for it to finish and retry.") from None
     try:
         # Only relax identity *between* attempts. Pin both files while
         # holding Git's lock, including across the branch compare-and-swap.
@@ -350,15 +351,22 @@ def _install(at, job, candidate):
             raise box.Unsafe(_CHANGED)
         if _current(at, job.branch) != job.tip or _index(index) != before or _index(lock) != locked:
             raise box.Unsafe("Checkout or index changed during publication. Preserve both copies.")
+        # Persist the hard link before the checkpoint. From here on only
+        # rename consumes it, even if saving the journal fails after replace.
+        _flush(at.own)
         job.installing = True
         _save(state(at) / "publishing", asdict(job))
         if _index(index) != before or _index(lock) != locked or _current(at, job.branch) != job.tip:
             raise box.Unsafe(_INDEX)
         lock.replace(index)
-        installed = True
         _flush(at.own)
+    except OSError as exc:
+        if job.installing:
+            raise box.Unsafe("Index installation interrupted. Keep index.lock and the candidate. "
+                             "Check disk space and permissions, then retry with abel git-sync.") from exc
+        raise
     finally:
-        if not installed and box.owns(lock, identity):
+        if not job.installing and box.owns(lock, identity):
             lock.unlink()
 
 
@@ -385,7 +393,9 @@ def command(folder):
 
     try:
         at = box.layout(Path(folder))
-        base = default_audit_path().parent / "worktrees"
+        # Allow an alias for the state root, but keep worktrees and agent-git
+        # siblings. A redirected worktrees directory would select other state.
+        base = default_audit_path().parent.resolve(strict=True) / "worktrees"
         if not at or at.own == at.common or at.top.parent != base:
             raise box.Unsafe("Choose an ABEL worktree with private Git state.")
         with git_state.exclusive(at):

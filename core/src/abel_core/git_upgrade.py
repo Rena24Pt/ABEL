@@ -27,7 +27,7 @@ def _overlap(first, second):
 
 def inventory(store):
     root = directory()
-    if store.path.parent != root.parent or (root / "previous").exists():
+    if store.path.parent.resolve() != root.parent.resolve() or (root / "previous").exists():
         return
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     folders = {str(Path(row.folder).resolve()) for row in store.projects()}

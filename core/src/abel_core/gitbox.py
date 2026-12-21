@@ -380,6 +380,7 @@ def rollback_packed(repo, ref, since):
     a single, unchanged, fully packed ABEL branch under both Git lock files."""
     if not re.fullmatch(r"refs/heads/abel[/-][a-z0-9-]+", ref) or not OID.fullmatch(since):
         raise Unsafe("Unexpected rollback target.")
+    repo = Path(repo).resolve(strict=True)
     at = layout(repo)
     if not at or at.own != at.common or at.top != repo:
         raise Unsafe("Cannot verify the original repository.")

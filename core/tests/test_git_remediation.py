@@ -58,6 +58,86 @@ def test_symlink_project_and_unknown_worktree_operation(repo, tmp_path):
         gitbox.run(repo, ["worktree", "prune"], writing=True)
 
 
+def test_aliases_keep_the_same_private_state(repo, trees, tmp_path, monkeypatch):
+    from abel_core import audit
+
+    project, state = tmp_path / "project-link", tmp_path / "state-link"
+    project.symlink_to(repo)
+    folder, branch, _ = trees.make(str(project), "Example", "Task")
+    state.symlink_to(trees.base.parent)
+    linked = state / "worktrees" / Path(folder).name
+    monkeypatch.setattr(audit, "default_audit_path", lambda: state / "audit.jsonl")
+    at = agent_git.prepare(linked, project, branch)
+    assert at == agent_git.prepare(Path(folder), repo, branch)
+    inside(at.top, agent_git.mounts(at), "echo aliased > a; git commit -qam agent")
+    monkeypatch.setattr("builtins.input", lambda _: "yes")
+    other = tmp_path / "other-state"
+    other.mkdir()
+    (other / "worktrees").symlink_to(trees.base)
+    with monkeypatch.context() as m:
+        m.setattr(audit, "default_audit_path", lambda: other / "audit.jsonl")
+        assert agent_git.command(linked) == 1
+    with pytest.raises(gitbox.Unsafe, match="identify"):
+        agent_git.prepare(linked, other, branch)
+    assert git(at.top, "show", ":a") == "one"
+    assert agent_git.command(linked) == 0
+    assert git(at.top, "show", ":a") == "aliased"
+
+
+@pytest.mark.parametrize("prefix", ["abel/", "abel-"])
+def test_packed_rollback_via_project_alias(repo, trees, tmp_path, prefix):
+    alias = tmp_path / "alias"
+    alias.symlink_to(repo)
+    if prefix == "abel-":
+        git(repo, "branch", "abel")
+    git(repo, "branch", prefix + "task-1")
+    folder, branch, tip = trees.make(str(alias), "Example", "Task 1")
+    assert branch == prefix + "task-1-2"
+    git(repo, "pack-refs", "--all", "--prune")
+    trees.undo(folder, str(alias), branch, tip)
+    assert not git(repo, "branch", "--list", branch)
+    assert git(repo, "rev-parse", prefix + "task-1") == tip
+
+
+def test_rollback_cannot_follow_retargeted_alias(repo, trees, tmp_path, monkeypatch):
+    alias = tmp_path / "alias"
+    alias.symlink_to(repo)
+    folder, branch, tip = trees.make(str(alias), "Project", "Task")
+    other = tmp_path / "other"
+    git(tmp_path, "clone", "-q", str(repo), str(other))
+    git(other, "branch", branch, tip)
+    git(repo, "pack-refs", "--all", "--prune")
+    remove = trees.remove
+
+    def redirect(path, project):
+        remove(path, project)
+        alias.unlink()
+        alias.symlink_to(other)
+
+    monkeypatch.setattr(trees, "remove", redirect)
+    trees.undo(folder, str(alias), branch, tip)
+    assert not git(repo, "branch", "--list", branch)
+    assert git(other, "rev-parse", branch) == tip
+
+
+def test_state_alias_keeps_inventory_and_trust_boundary(repo, tmp_path, monkeypatch):
+    state = tmp_path / "private"
+    state.mkdir()
+    alias = tmp_path / "alias"
+    alias.symlink_to(state)
+    monkeypatch.setenv("XDG_STATE_HOME", str(alias))
+    store = DeskStore(state / "abel/desk.db")
+    store.add_project(str(repo), "Example")
+    git_upgrade.inventory(store)
+    with pytest.raises(gitbox.Unsafe, match="git-review"):
+        git_upgrade.check(gitbox.layout(repo))
+    config = state / "abel/config"
+    config.touch()
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    with pytest.raises(gitbox.Unsafe, match="ABEL state"):
+        git_trust.read(Path.home(), repo)
+
+
 def test_packed_branch_rollback_only_for_unchanged_creation(repo, trees):
     folder, branch, tip = trees.make(str(repo), "Example", "Task")
     git(repo, "tag", "keep")

@@ -391,8 +391,9 @@ class Worktrees:
     def remove(self, worktree: str, repo: str) -> None:
         top = self.check(worktree)
         try:
+            repo = str(Path(repo).resolve(strict=True))
             at = gitbox.layout(Path(top))
-            if not at or at.own == at.common or at.common != Path(repo).resolve() / ".git":
+            if not at or at.own == at.common or at.common != Path(repo) / ".git":
                 raise DeskError("bad_folder", "This worktree does not belong to the selected repository.")
             with git_state.exclusive(at):
                 self.check(top)
@@ -444,7 +445,8 @@ class Worktrees:
         except OSError:
             raise DeskError("git", "Cannot check ignored files during rollback.") from None
         self.remove(worktree, repo)
-        self._drop_branch(repo, branch, since)
+        # A caller's project alias could point elsewhere by now.
+        self._drop_branch(str(Path(made.common).parent), branch, since)
 
     def changed(self, worktree: str, since: str) -> tuple[list[Changed], int]:
         """What is different from the commit it began at, committed or not: at most MAX_FILES, and how many there are."""

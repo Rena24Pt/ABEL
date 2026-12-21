@@ -85,6 +85,8 @@ def interrupt(at, stage, monkeypatch):
         if path.name == "record":
             stop("record")
         elif path.name == "publishing":
+            if data["installing"]:
+                stop("installing")
             stop("advanced" if data["advanced"] else "candidate" if data["candidate"] else "intent")
 
     def running(where, command, *args, **kwargs):
@@ -113,7 +115,7 @@ def interrupt(at, stage, monkeypatch):
 
 
 @pytest.mark.parametrize("stage", [
-    "intent", "index-pack", "read-tree", "candidate", "lock", "update-ref", "advanced", "installed", "record",
+    "intent", "index-pack", "read-tree", "candidate", "lock", "update-ref", "advanced", "installing", "installed", "record",
 ])
 def test_interrupted_publication_recovers_exact_tip(pending, stage, monkeypatch, trees):
     at = pending
@@ -132,6 +134,62 @@ def test_interrupted_publication_recovers_exact_tip(pending, stage, monkeypatch,
     assert git(at.top, "show", ":a") == "committed"
     assert (at.top / "a").read_text() == "edited\n"
     assert saved(agent_git.state(at) / "private") == private
+
+
+@pytest.mark.parametrize("failure", ["checkpoint", "rename"])
+def test_installation_io_error_retains_proof_until_retry(pending, monkeypatch, failure, capsys):
+    at = pending
+    lock = at.own / "index.lock"
+    private = saved(agent_git.state(at) / "private")
+    tip = agent_git.plan(at)[2]
+    replace, save = Path.replace, agent_git._save
+
+    def fail_rename(path, target):
+        if path == lock:
+            raise PermissionError
+        return replace(path, target)
+
+    def fail_checkpoint(path, data):
+        save(path, data)
+        if path.name == "publishing" and data["installing"]:
+            raise OSError
+
+    monkeypatch.setattr("builtins.input", lambda _: "yes")
+    with monkeypatch.context() as m:
+        if failure == "rename":
+            m.setattr(Path, "replace", fail_rename)
+        else:
+            m.setattr(agent_git, "_save", fail_checkpoint)
+        with pytest.raises(gitbox.Unsafe, match="Keep index.lock"):
+            agent_git.sync(at)
+        job = agent_git._journal(at)
+        assert job.installing and lock.samefile(at.own / job.candidate)
+        held = lock.lstat()
+        assert agent_git.command(at.top) == 1
+        assert "Keep index.lock" in capsys.readouterr().out
+        assert gitbox.owns(lock, held)
+        assert git(at.top, "rev-parse", "HEAD") == tip
+        assert git(at.top, "show", ":a") == "one"
+    assert agent_git.command(at.top) == 0
+    assert agent_git.command(at.top) == 0
+    assert not lock.exists() and agent_git._journal(at) is None
+    assert git(at.top, "show", ":a") == "committed"
+    assert (at.top / "a").read_text() == "edited\n"
+    assert saved(agent_git.state(at) / "private") == private
+
+
+@pytest.mark.parametrize("other_writer", [False, True])
+def test_installation_cannot_recreate_lost_proof(pending, monkeypatch, other_writer):
+    at = pending
+    interrupt(at, "installing", monkeypatch)
+    lock = at.own / "index.lock"
+    lock.unlink()
+    if other_writer:
+        lock.write_bytes(b"other")
+    before = saved(at.common)
+    with pytest.raises(gitbox.Unsafe, match="installation lock"):
+        agent_git.sync(at, expected=agent_git.plan(at))
+    assert before == saved(at.common)
 
 
 def test_recovery_keeps_later_private_commits(pending, monkeypatch):
