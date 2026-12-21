@@ -1,31 +1,7 @@
 """Git tools. Reading (status, diff, log) runs without asking; changing (commit, push) asks first.
 
-How git is run:
-
-- argument lists only, an absolute binary path, ``git -C <repo>`` with a path the permission
-  engine checked, ``--`` before anything that came from the model;
-- a small environment (HOME for the user's identity, hooks and SSH; no credentials prompt);
-- **no programs from the repository's own config during reads.** A repository can name
-  programs for git to run (``core.fsmonitor`` on every status, external diff drivers, textconv,
-  ``filter.*`` on each changed file), so those are switched off, and submodules, which have a
-  config of their own, are not looked into: looking at a repository must not execute it;
-- **denied files stay out.** A tracked ``.env`` would otherwise reach the model through a diff:
-  denied names and folders are excluded from diffs and hidden from status lists;
-- output is capped and every call has a timeout.
-
-Changing tools:
-
-- ``git_commit`` commits only the files that were named (never "everything"), with the message
-  on stdin and the identity git already has. No ``--no-verify``, ``--amend`` or ``--author``.
-- ``git_push`` pushes only the current branch, to its upstream or to the repository's existing
-  remote, with an explicit refspec and no ``+``: it can never force. Credentials in the remote
-  URL are masked in the confirmation. The program that receives the push and the ssh command
-  are pinned, because a repository's config could otherwise point them at any program.
-- Hooks stay on for both (they are the user's own checks), and the confirmation lists which
-  ones will run. Running a repository's hooks is running its code: commit and push only in
-  repositories you trust, which is what the confirmation is for.
-- Everything that can be refused is refused in ``describe``, before the user is asked.
-
+All operations use gitbox. Only trusted global hooks run on owner changes.
+A confirmation binds the checkout, config snapshot and HEAD to this request.
 Commit messages, file names and diffs are data from the repository: like every tool result
 they go back to the model marked as untrusted.
 """
@@ -34,45 +10,19 @@ from __future__ import annotations
 
 import os
 import re
-import selectors
-import shutil
-import signal
 import subprocess
-import time
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
+from abel_core import gitbox, git_trust
 from abel_core.context import Context
+from abel_core.outgoing import blank_secrets
 from abel_core.permissions import MAX_PATH_CHARS, PathDenied, Policy
 from abel_core.tools.base import PermissionLevel, Tool, ToolError, ToolResult
 
-SAFE_PATH = "/usr/bin:/bin"
-_PASS_THROUGH = ("SSH_AUTH_SOCK", "XDG_RUNTIME_DIR", "WAYLAND_DISPLAY", "DISPLAY")  # ssh agent, signing prompts
-_HARDENING = [
-    "--no-pager",
-    "-c", "core.fsmonitor=false",  # a repo config could name a program to run on every status
-    "-c", "core.pager=cat",
-    "-c", "protocol.ext.allow=never",  # ext:: remotes run arbitrary commands
-    "-c", "color.ui=false",
-    "-c", "core.quotepath=false",
-]  # fmt: skip
 _BRANCH_RE = re.compile(r"^## (?P<branch>.+?)(?:\.\.\.(?P<upstream>\S+))?(?: \[(?P<track>[^\]]+)\])?$")
 _REPO_HELP = "Folder of the repository, e.g. '~/Projects/demo'. Leave empty for the current folder."
-
-
-LIST_FILTERS = ("config", "--show-scope", "--name-only", "-z", "--get-regexp", r"^filter\.")
-
-
-def filters_off(listed: str) -> dict[str, str]:
-    """What ``LIST_FILTERS`` printed, as an environment in which those programs do not run. Only the repository's
-    own: the ones in the user's global config are theirs."""
-    told = listed.split("\0")
-    names = [name for scope, name in zip(told[::2], told[1::2]) if scope not in ("global", "system")]
-    off = {"GIT_CONFIG_COUNT": str(len(names))}  # not with -c: a name may hold a "="
-    for n, name in enumerate(names):
-        off |= {f"GIT_CONFIG_KEY_{n}": name, f"GIT_CONFIG_VALUE_{n}": "false" if name.endswith(".required") else ""}
-    return off
 
 
 class GitRunner:
@@ -100,75 +50,51 @@ class GitRunner:
             raise ToolError("not_a_repo", "That folder is not inside a git repository.")
         return self._allowed(out.strip())
 
-    def run(
-        self,
-        repo: Path,
-        args: list[str],
-        *,
-        read_only: bool = True,
-        stdin: str | None = None,
-        max_bytes: int | None = None,
-        timeout_s: float | None = None,
-        env_extra: dict[str, str] | None = None,
-    ) -> tuple[int, str]:
-        """Run ``git <args>`` in ``repo``. Returns (exit code, output); stderr is included for changes."""
-        binary = str(self._binary) if self._binary else shutil.which("git", path=SAFE_PATH)
-        if not binary:
-            raise ToolError("tool_unavailable", "git is not installed.")
-        env = {"HOME": str(self.policy.home), "PATH": SAFE_PATH, "LANG": "C.UTF-8", "GIT_TERMINAL_PROMPT": "0"}
-        env.update({k: os.environ[k] for k in _PASS_THROUGH if k in os.environ})
-        if read_only:
-            env["GIT_OPTIONAL_LOCKS"] = "0"  # do not even refresh the index
-            if args[0] in ("status", "diff"):  # these read the files themselves
-                env.update(filters_off(self.run(repo, list(LIST_FILTERS))[1]))
-                args = [args[0], "--ignore-submodules=dirty", *args[1:]]
-        env.update(env_extra or {})
-        limit = max_bytes if max_bytes is not None else 1024 * 1024
+    def run(self, repo, args, *, read_only=True, stdin=None, max_bytes=None, timeout_s=None,
+            snapshot=None, local=None, network=False, ssh=False):
+        if self._binary and str(self._binary) != gitbox.GIT:
+            raise ToolError("tool_unavailable", "Protected Git requires the system Git.")
+        if args[0] in ("status", "diff"):
+            args = [args[0], "--ignore-submodules=dirty", *args[1:]]
+        if args[0] == "log":
+            args = ["log", "--no-show-signature", *args[1:]]
         try:
-            proc = subprocess.Popen(
-                [binary, "-C", str(repo), *_HARDENING, *args],
-                env=env,
-                stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL if read_only else subprocess.STDOUT,
-                start_new_session=True,
-                close_fds=True,
-            )
-        except OSError:
-            raise ToolError("tool_unavailable", "git could not be started.") from None
-        if stdin is not None:
-            try:
-                proc.stdin.write(stdin.encode("utf-8"))
-                proc.stdin.close()
-            except BrokenPipeError:
-                pass
-        deadline = time.monotonic() + (timeout_s or self.policy.subprocess_timeout_s)
-        chunks: list[bytes] = []
-        total = 0
-        fd = proc.stdout.fileno()
-        with selectors.DefaultSelector() as sel:
-            sel.register(fd, selectors.EVENT_READ)
-            while True:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0 or not sel.select(remaining):
-                    _kill(proc)
-                    raise ToolError("timeout", "git took too long and was stopped.")
-                chunk = os.read(fd, 65536)
-                if not chunk:
-                    break
-                chunks.append(chunk)
-                total += len(chunk)
-                if total > limit:  # enough: stop git instead of reading a huge diff into memory
-                    _kill(proc)
-                    return 0, b"".join(chunks)[:limit].decode("utf-8", errors="replace")
+            code, out = gitbox.run(repo, args, writing=not read_only, home=self.policy.home,
+                                   snapshot=snapshot, local=local, network=network, ssh=ssh, data=(stdin or "").encode(),
+                                   limit=max_bytes or 1024 * 1024, truncate=args[0] == "diff",
+                                   timeout=timeout_s or self.policy.subprocess_timeout_s, errors=not read_only)
+            return code, out.decode("utf-8", "replace")
+        except gitbox.Unsafe as exc:
+            raise ToolError("git_failed", str(exc)) from None
+        except (OSError, ValueError, subprocess.SubprocessError):
+            raise ToolError("git_failed", "Cannot establish Git isolation. Check the repository and bubblewrap.") from None
+
+    def snapshot(self, repo):
         try:
-            code = proc.wait(timeout=max(0.1, deadline - time.monotonic()))
-        except subprocess.TimeoutExpired:
-            _kill(proc)
-            raise ToolError("timeout", "git took too long and was stopped.") from None
-        finally:
-            proc.stdout.close()
-        return code, b"".join(chunks).decode("utf-8", errors="replace")
+            at = gitbox.layout(repo)
+            if not at or at.own != at.common:
+                raise gitbox.Unsafe("Commit and push from the main checkout only.")
+            raw = gitbox.regular(at.common / "config")
+            gitbox.config(raw, writing=True)
+            head = self.run(repo, ["rev-parse", "--verify", "HEAD"])[1].strip()
+            branch = self.branch(repo)
+            if not branch:
+                raise gitbox.Unsafe("Switch to a branch in the main checkout first.")
+            return repo, raw, head, branch, git_trust.read(self.policy.home, repo)
+        except gitbox.Unsafe as exc:
+            raise ToolError("git_failed", str(exc)) from None
+        except (OSError, ValueError, subprocess.SubprocessError):
+            raise ToolError("git_failed", "Cannot check this Git configuration.") from None
+
+    def checked(self, params, plan):
+        current = self.snapshot(plan["repo"])
+        if params._shown != (plan, current) or current[3] != plan["branch"]:
+            raise ToolError("git_failed", "The repository changed after confirmation. Look again.")
+        if "remote" in plan:
+            urls = [value for key, value in gitbox.fields(current[1]) if key == f"remote.{plan['remote']}.url"]
+            if urls != [plan["destination"]]:
+                raise ToolError("git_failed", "The remote changed. Look again.")
+        return current[1], current[4]
 
     def shields(self, repo: Path) -> list[str]:
         """Pathspecs that keep denied names and folders out of a diff."""
@@ -183,7 +109,7 @@ class GitRunner:
     def inside(self, repo: Path, path: str) -> str:
         """Validate a path the model gave, relative to the repository, and return it."""
         parts = Path(path).parts
-        if not path or "\x00" in path or path.startswith("-") or os.path.isabs(path) or ".." in parts or parts[0] == ".git":
+        if not parts or "\x00" in path or path.startswith(("-", ":")) or os.path.isabs(path) or ".." in parts or parts[0] == ".git":
             raise ToolError("invalid_arguments", "The path must be an ordinary path inside the repository.")
         self._allowed(repo / path)
         return path
@@ -193,10 +119,8 @@ class GitRunner:
         code, out = self.run(repo, ["symbolic-ref", "--short", "-q", "HEAD"])
         return out.strip() if code == 0 and out.strip() else None
 
-    def hooks(self, repo: Path, names: tuple[str, ...]) -> str:
+    def hooks(self, folder: Path, names: tuple[str, ...]) -> str:
         """Which of these hooks will run, for the confirmation: hooks stay on, so the user should see them."""
-        code, out = self.run(repo, ["rev-parse", "--git-path", "hooks"])
-        folder = (repo / out.strip()) if code == 0 and out.strip() else repo / ".git/hooks"
         found = [n for n in names if (folder / n).is_file() and os.access(folder / n, os.X_OK)]
         return f"{', '.join(found)} (in {self.short(folder)})" if found else "none"
 
@@ -211,20 +135,11 @@ class GitRunner:
             raise ToolError(exc.code, str(exc)) from None
 
 
-def _kill(proc: subprocess.Popen) -> None:
-    try:
-        os.killpg(proc.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
-    proc.wait()
-    if proc.stdout:
-        proc.stdout.close()
-
-
 # --- read tools ----------------------------------------------------------------------
 
 
 class RepoParams(BaseModel):
+    _shown: tuple | None = PrivateAttr(None)
     model_config = ConfigDict(extra="forbid", strict=True)
     repo: str = Field(default="", max_length=MAX_PATH_CHARS, description=_REPO_HELP)
 
@@ -364,17 +279,19 @@ class GitLog(Tool):
 # --- changing tools: commit and push ask first ----------------------------------------
 
 _STATE_WORDS = {"?": "new", "A": "new", "M": "modified", "D": "deleted", "R": "renamed", "T": "type changed"}
-_COMMIT_HOOKS = ("pre-commit", "prepare-commit-msg", "commit-msg", "post-commit")
-_PUSH_HOOKS = ("pre-push",)
+_COMMIT_HOOKS = ("pre-commit", "prepare-commit-msg", "commit-msg", "post-commit", "post-index-change", "reference-transaction")
+_PUSH_HOOKS = ("pre-push", "reference-transaction")
 _CHANGE_TIMEOUT_S = 120.0  # hooks and the network take longer than a status
 
 
 def _tail(output: str, limit: int = 1500) -> str:
-    output = output.strip()
+    output = blank_secrets(re.sub(r"(?<=://)[^/@\s]+@", "***@", output.strip()))
+    output = "".join(c for c in output if c.isprintable() or c == "\n")
     return output if len(output) <= limit else "[…] " + output[-limit:]
 
 
 class GitCommitParams(BaseModel):
+    _shown: tuple | None = PrivateAttr(None)
     model_config = ConfigDict(extra="forbid", strict=True)
     repo: str = Field(default="", max_length=MAX_PATH_CHARS, description=_REPO_HELP)
     message: str = Field(min_length=1, max_length=2000, description="The commit message: a short summary line, optionally a blank line and more detail.")
@@ -401,6 +318,9 @@ class GitCommit(Tool):
 
     def describe(self, params: GitCommitParams) -> tuple[str, list[tuple[str, str]]]:
         plan = self._plan(params)
+        params._shown = (plan, self.git.snapshot(plan["repo"]))
+        if params._shown[1][4].signing:
+            raise ToolError("git_failed", "Global commit.gpgSign requires signing. Commit in a trusted signing environment.")
         files = "\n".join(f"{word}: {path}" for word, path in plan["changes"])
         return "Commit these files?", [
             ("Repository", self.git.short(plan["repo"])),
@@ -408,23 +328,26 @@ class GitCommit(Tool):
             ("Files", files),
             ("Message", plan["message"]),
             ("Author", f"{plan['author']} (the identity git has for this repository)"),
-            ("Hooks", self.git.hooks(plan["repo"], _COMMIT_HOOKS)),
+            ("Hooks", self.git.hooks(params._shown[1][4].hooks, _COMMIT_HOOKS)),
         ]
 
     def run(self, params: GitCommitParams) -> ToolResult:
         plan = self._plan(params)
+        snapshot = self.git.checked(params, plan)
         repo, files = plan["repo"], plan["files"]
-        code, out = self.git.run(repo, ["add", "--", *files], read_only=False, timeout_s=_CHANGE_TIMEOUT_S)
+        code, out = self.git.run(repo, ["--literal-pathspecs", "add", "--", *files], snapshot=snapshot, read_only=False, timeout_s=_CHANGE_TIMEOUT_S)
         if code != 0:
             raise ToolError("git_failed", f"git could not stage those files:\n{_tail(out)}")
-        code, out = self.git.run(repo, ["commit", "--only", "-F", "-", "--", *files], read_only=False,
+        staged_output = out
+        code, out = self.git.run(repo, ["--literal-pathspecs", "commit", "--quiet", "--only", "-F", "-", "--", *files], snapshot=snapshot, read_only=False,
                                  stdin=plan["message"], timeout_s=_CHANGE_TIMEOUT_S)  # fmt: skip
         if code != 0:
             raise ToolError("git_failed", f"The commit did not go through (the files are still staged). git said:\n{_tail(out)}")
         _, commit = self.git.run(repo, ["rev-parse", "--short", "HEAD"])
         subject = plan["message"].splitlines()[0]
         return ToolResult(
-            data={"repo": str(repo), "commit": commit.strip(), "branch": plan["branch"], "files": files, "subject": subject},
+            data={"repo": str(repo), "commit": commit.strip(), "branch": plan["branch"], "files": files, "subject": subject,
+                  "git_output": _tail(staged_output + out)},
             audit={"repo": str(repo), "commit": commit.strip(), "branch": plan["branch"], "files": len(files)},
         )
 
@@ -480,6 +403,7 @@ class GitPush(Tool):
 
     def describe(self, params: RepoParams) -> tuple[str, list[tuple[str, str]]]:
         plan = self._plan(params)
+        params._shown = (plan, self.git.snapshot(plan["repo"]))
         target = f"{plan['branch']} → {plan['remote']}/{plan['target'].removeprefix('refs/heads/')}"
         commits = plan["commits"][:20] + (["… and more"] if len(plan["commits"]) > 20 else [])
         return "Push these commits?", [
@@ -487,31 +411,51 @@ class GitPush(Tool):
             ("Remote", f"{plan['remote']} ({plan['url']})"),
             ("Branch", target + (" (new branch on the remote)" if plan["new_branch"] else "")),
             ("Commits", "\n".join(commits) or "none that the remote lacks"),
-            ("Hooks", self.git.hooks(plan["repo"], _PUSH_HOOKS)),
+            ("Hooks", self.git.hooks(params._shown[1][4].hooks, _PUSH_HOOKS)),
             ("Note", "never a force-push: if the remote has commits you lack, this fails"),
         ]
 
     def run(self, params: RepoParams) -> ToolResult:
         plan = self._plan(params)
         repo, remote, branch = plan["repo"], plan["remote"], plan["branch"]
-        args = [
-            # A repository's config could point these at any program: pin them. For the receiving
-            # program only the --receive-pack option works: git keeps the first configured value of
-            # remote.<name>.receivepack, and the repository's config is read before "-c" (tested).
-            "-c", "core.sshCommand=ssh -o BatchMode=yes",
-            "push",
-            "--receive-pack=git-receive-pack",
-            *(["--set-upstream"] if plan["new_branch"] else []),
-            remote,
-            f"refs/heads/{branch}:{plan['target']}",  # explicit, and no leading "+": never a force-push
-        ]  # fmt: skip
+        snapshot = self.git.checked(params, plan)
+        oid = params._shown[1][2]
+        if not gitbox.OID.fullmatch(oid):
+            raise ToolError("git_failed", "Cannot verify the commit to push.")
+        args = ["push", "--receive-pack=git-receive-pack", "--", remote, f"{oid}:{plan['target']}"]
         code, out = self.git.run(repo, args, read_only=False, timeout_s=_CHANGE_TIMEOUT_S,
-                                 env_extra={"GIT_SSH_COMMAND": "ssh -o BatchMode=yes"})  # fmt: skip
+                                 snapshot=snapshot, local=plan["local"], network=not plan["local"],
+                                 ssh=not plan["local"] and not plan["destination"].startswith("https://"))
         if code != 0:
             raise ToolError("git_failed", f"The push did not go through. git said:\n{_tail(out)}")
+        if plan["new_branch"]:
+            # The sandbox sees only an immutable config. Set tracking separately under Git's lock.
+            config = repo / ".git/config"
+            lock = config.with_name("config.lock")
+            try:
+                with lock.open("xb") as file:
+                    # Keep the inode open through cleanup so its number cannot be reused.
+                    created = os.fstat(file.fileno())
+                    installed = False
+                    try:
+                        os.fchmod(file.fileno(), 0o600)
+                        if gitbox.regular(config) != snapshot[0]:
+                            raise gitbox.Unsafe("Config changed.")
+                        extra = gitbox.setting(f"branch.{branch}.remote", remote) + gitbox.setting(f"branch.{branch}.merge", plan["target"])
+                        file.write(snapshot[0] + b"\n" + extra.encode())
+                        file.flush()
+                        if not gitbox.owns(lock, created):
+                            raise gitbox.Unsafe("Config lock changed.")
+                        lock.replace(config)
+                        installed = True
+                    finally:
+                        if not installed and gitbox.owns(lock, created):
+                            lock.unlink(missing_ok=True)
+            except (OSError, ValueError):
+                raise ToolError("git_failed", "Pushed, but could not set tracking. Check Git configuration.") from None
         return ToolResult(
             data={"repo": str(repo), "remote": remote, "branch": branch, "commits": len(plan["commits"]),
-                  "new_branch": plan["new_branch"]},
+                  "new_branch": plan["new_branch"], "git_output": _tail(out)},
             audit={"repo": str(repo), "remote": remote, "branch": branch, "commits": len(plan["commits"])},
         )  # fmt: skip
 
@@ -533,10 +477,21 @@ class GitPush(Tool):
             log_range = ["HEAD", "--not", f"--remotes={remote}"]
         if not remote or remote == "." or not target:
             raise ToolError("no_remote", "That repository has no remote to push to.")
+        if not all(re.fullmatch(gitbox.NAME, name) for name in (remote, branch, target)) or not target.startswith("refs/heads/"):
+            raise ToolError("git_failed", "Unsupported Git branch or remote.")
         url = git.run(repo, ["remote", "get-url", "--push", remote])[1].strip()
-        _, log = git.run(repo, ["log", "-n21", "--no-color", "--pretty=format:%h %s", *log_range])
+        local = None
+        if url.startswith("/"):
+            local = Path(url)
+            if local.resolve() != local or not (local / "HEAD").is_file() or not (local / "objects").is_dir():
+                raise ToolError("git_failed", "A local push needs an absolute path to a bare repository.")
+        elif not re.fullmatch(r"(?:https://|ssh://|[\w.-]+@[\w.-]+:)[^\s]+", url):
+            raise ToolError("git_failed", "Unsupported Git transport.")
+        code, log = git.run(repo, ["log", "-n21", "--no-color", "--pretty=format:%h %s", *log_range])
+        if code:
+            raise ToolError("git_failed", "Git could not list the commits to push.")
         commits = [line for line in log.splitlines() if line.strip()]
         if has_upstream and not commits:
             raise ToolError("nothing_to_push", "Everything on this branch is already on the remote.")
         return {"repo": repo, "branch": branch, "remote": remote, "target": target, "new_branch": not has_upstream,
-                "url": re.sub(r"(?<=://)[^/@\s]+@", "***@", url), "commits": commits}  # fmt: skip
+                "local": local, "destination": url, "url": re.sub(r"(?<=://)[^/@\s]+@", "***@", url), "commits": commits}  # fmt: skip

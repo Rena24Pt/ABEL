@@ -5,6 +5,7 @@ endpoint in it is the agents' Wayland display. No fallback to a host process.
 """
 from __future__ import annotations
 
+from contextlib import nullcontext
 import fcntl
 from ipaddress import IPv4Network
 import json
@@ -19,6 +20,8 @@ import subprocess
 import sys
 import threading
 import time
+
+from abel_core import agent_git, gitbox, git_upgrade, git_trust, git_state
 
 
 # Keep guest paths independent of the host project's location under /home.
@@ -143,37 +146,59 @@ def mounts(program: Path, folder: Path, home: Path, display: Path, hook: Path, r
                      or (p / "package.json").is_file() and p.parent.name.startswith("@")), program)
         args += ["--ro-bind", str(base), str(base)]
     if repo:
-        git = Path(repo) / ".git"
-        if not git.is_dir() or git.is_symlink():
-            raise ValueError("Cannot isolate this Git layout.")
-        args += ["--bind", str(git), str(git), "--dir", "/opt/abel/own-branch"]  # guest_hook.py looks for it
+        if ".git" in folder.parts:
+            raise ValueError("Cannot start inside Git metadata.")
+        at = agent_git.prepare(folder, repo, os.environ.get("ABEL_GIT_BRANCH", ""))
+        args += agent_git.mounts(at)
+    else:
+        args += protect_project(folder)
     return args
 
 
-def _global_git(key: str) -> str:
-    done = subprocess.run(["/usr/bin/git", "config", "--global", "--includes", "--type=path", "--get", key], capture_output=True, text=True, timeout=5, check=False)
-    return done.stdout.removesuffix("\n") if done.returncode == 0 else ""
+def protect_project(folder: Path) -> list[str]:
+    """Protect the project's metadata, including initialized nested checkouts."""
+    if ".git" in folder.parts or folder.resolve() != folder:
+        raise ValueError("An agent cannot work inside Git metadata.")
+    mounts = []
+
+    def refuse(error):
+        raise gitbox.Unsafe(f"Cannot inspect {error.filename!r} for Git directories. Check read and search permissions.") from error
+
+    for directory, dirs, names in os.walk(folder, onerror=refuse):
+        here = Path(directory)
+        if "HEAD" in names and "objects" in dirs and "refs" in dirs:
+            raise gitbox.Unsafe(f"Bare repository at {str(here)!r}. Select a folder without bare repositories, including fixtures.")
+        if ".git" in dirs or ".git" in names:
+            mark = here / ".git"
+            if mark.is_symlink() or not (mark.is_dir() or mark.is_file()):
+                raise gitbox.Unsafe(f"Unsupported Git link at {str(mark)!r}. Check the working folder.")
+            if ".git" in dirs:
+                dirs.remove(".git")
+            mounts += ["--ro-bind", str(mark), str(mark)]
+    return mounts
 
 
 def git_setup() -> tuple[list[str], str]:
     """The owner's commit identity and global hooks, read-only: mounts, and a git config that names them. Nothing else of their
     git config goes in (it may hold credentials), nor what a hook reads elsewhere, such as a list of private strings: an agent
     could send that out. The owner's own push runs the hooks again, with everything."""
-    lines, args = [], []
-    for key in ("name", "email"):
-        if (value := _global_git(f"user.{key}")).isprintable() and value:
-            lines += ["[user]", f"\t{key} = " + '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"']
-    hooks = Path(_global_git("core.hooksPath") or "-")
-    if hooks.is_absolute() and hooks.is_dir():
+    settings = git_trust.read(Path.home(), Path.cwd())
+    if settings.signing:
+        raise gitbox.Unsafe("Global commit.gpgSign requires signing. Use a trusted signing environment for commits.")
+    lines, args = [settings.identity], []
+    hooks = settings.hooks
+    if hooks != git_trust.DISABLED:
         lines += ["[core]", "\thooksPath = /etc/abel/git/hooks"]
         args += ["--ro-bind", str(hooks), "/etc/abel/git/hooks"]
-        # shortcut: of what hooks need outside their folder, only programs beside it, called as ../NAME; a setting when others are needed
-        texts = [one.read_text(errors="replace") for one in hooks.iterdir() if one.is_file()]
-        for name in sorted({name for text in texts for name in re.findall(r"/\.\./([A-Za-z0-9_][\w.-]*)", text)}):
-            beside = hooks.parent / name
-            if beside.is_file() and not beside.is_symlink() and os.access(beside, os.X_OK):
-                args += ["--ro-bind", str(beside), f"/etc/abel/git/{name}"]
-    return args, "\n".join(lines) + "\n" if lines else ""
+        for helper in settings.helpers:
+            args += ["--ro-bind", str(helper), f"/etc/abel/git/{helper.name}"]
+    return args, "\n".join(lines) + "\n"
+
+
+def git_env(shared):
+    # Command scope takes precedence over a previously modified private config.
+    return {"GIT_CONFIG_GLOBAL": "/etc/abel/git/config", "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "core.hooksPath", "GIT_CONFIG_VALUE_0": "/etc/abel/git/hooks" if shared else "/dev/null"}
 
 
 def _relay(listener, notify, marker, launch):
@@ -253,23 +278,56 @@ def run(kind, slirp, repo, program, *args):
     elif kind == "agy":
         agy_hooks(home)
     folder = Path.cwd()
+    if checkout := gitbox.layout(folder):
+        git_upgrade.check(checkout)
+    state = home.parent.parent.resolve()
+    if state.is_relative_to(folder) or folder == state / "worktrees" or (folder.is_relative_to(state) and not folder.is_relative_to(state / "worktrees")):
+        raise ValueError("Do not expose ABEL state to agents.")
+    trusted = [Path.home() / ".gitconfig", Path.home() / ".config/git"]
+    for key in ("GIT_CONFIG_GLOBAL", "XDG_CONFIG_HOME"):
+        if os.environ.get(key):
+            trusted.append(Path(os.environ[key]).resolve())
+    if any(path.is_relative_to(folder) or folder.is_relative_to(path) for path in trusted):
+        raise ValueError("The agent folder overlaps trusted Git configuration.")
     hook = runtime / "abel" / f"hook-{os.getpid()}"
     executable = Path(program).resolve(strict=True)
-    with socket.socket(socket.AF_UNIX) as listener:
+    lease = git_state.exclusive(checkout) if repo and checkout and checkout.own != checkout.common else nullcontext()
+    with lease, socket.socket(socket.AF_UNIX) as listener:
         listener.bind(str(hook))
         try:
             listener.listen(4)
             threading.Thread(target=_relay, args=(listener, runtime / "abel-notify.sock", marker,
                              os.environ.get("ABEL_LAUNCH", "")), daemon=True).start()
             options = mounts(executable, folder, home, display, hook, repo)
-            return _sandbox(options, slirp, marker, [str(executable), *args], display)
+            code = _sandbox(options, slirp, marker, [str(executable), *args], display)
+            if repo:
+                try:
+                    if not checkout or gitbox.layout(folder) != checkout:
+                        raise gitbox.Unsafe("The agent checkout changed. Keep both copies.")
+                    agent_git.sync(checkout)
+                except (OSError, ValueError, TypeError, subprocess.SubprocessError) as exc:
+                    reason = str(exc) if isinstance(exc, gitbox.Unsafe) else "Check Git locks and private state."
+                    raise gitbox.Unsafe(f"{reason} From a trusted terminal run abel git-sync with {str(folder)!r}.") from None
+            return code
         finally:
             hook.unlink(missing_ok=True)
 
 
+def _session_git(options):
+    if "/opt/abel/own-branch" in options or any(Path(arg).name == ".git" for arg in options):
+        shared, config = git_setup()
+    else:
+        # A plain file session does not get the owner's Git identity or hook files.
+        git_trust.read(Path.home(), Path.cwd(), file_only=True)
+        shared, config = [], ""
+        print("File-only session. No owner Git identity or global scanning hooks are available.", file=sys.stderr)
+    return shared, config
+
+
 def _sandbox(options, slirp, marker, command, display):
+    shared, config = _session_git(options)
     identity = display.stat()
-    env = {"HOME": GUEST_HOME, "USER": "agent", "LANG": "C.UTF-8", "TERM": "tmux-256color",
+    env = {"GIT_DISCOVERY_ACROSS_FILESYSTEM": "1", "HOME": GUEST_HOME, "USER": "agent", "LANG": "C.UTF-8", "TERM": "tmux-256color",
            "PATH": "/opt/abel/bin:/usr/bin", "WAYLAND_DISPLAY": "wayland-0", "XDG_RUNTIME_DIR": "/run/guest",
            "XDG_SESSION_TYPE": "wayland", "MOZ_ENABLE_WAYLAND": "1", "ABEL_AGENT": marker}
     if marker.startswith("t"):
@@ -280,13 +338,11 @@ def _sandbox(options, slirp, marker, command, display):
     passwd = os.memfd_create("passwd")
     os.write(passwd, f"agent:x:{os.getuid()}:{os.getgid()}:Agent:{GUEST_HOME}:/bin/sh\n".encode())
     os.lseek(passwd, 0, 0)
-    shared, config = git_setup()
     gitconfig = os.memfd_create("gitconfig")
     os.write(gitconfig, config.encode())
     os.lseek(gitconfig, 0, 0)
-    if config:
-        env["GIT_CONFIG_GLOBAL"] = "/etc/abel/git/config"  # under /etc: Antigravity runs commands in a sandbox of its own, which hides /opt
-        options = [*options, *shared, "--ro-bind-data", str(gitconfig), "/etc/abel/git/config"]
+    env.update(git_env(shared))
+    options = [*options, *shared, "--ro-bind-data", str(gitconfig), "/etc/abel/git/config"]
     exit_read, lifetime = os.pipe()
     info, publish = os.pipe()
     block, release = os.pipe()
@@ -347,6 +403,9 @@ if __name__ == "__main__":
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     try:
         sys.exit(run(*sys.argv[1:]))
+    except gitbox.Unsafe as error:
+        print(f"Protected Git stopped. {error}", file=sys.stderr)
+        sys.exit(1)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         print(f"ABEL could not start or maintain the isolated agent ({type(error).__name__}).", file=sys.stderr)
         sys.exit(1)

@@ -27,6 +27,8 @@ usage: abel notify [--title TITLE] [--no-fallback] TEXT...
        abel panel [open|close]
        abel term [FOLDER]
        abel agent KIND [ARG...]
+       abel git-review FOLDER
+       abel git-sync WORKTREE
        abel screen
        abel session working|waiting|done|error|gone [--source claude-code|codex] [--project NAME]
 
@@ -42,6 +44,8 @@ usage: abel notify [--title TITLE] [--no-fallback] TEXT...
   app      her window, with your projects and terminals; again, and you are back where you were.
   term     a shell in this folder (or in FOLDER) that ABEL keeps: close the window and it goes on,
            listed with the project. "exit" ends it.
+  git-sync  review and confirm pending commits from a stopped agent, or finish an interrupted
+            import into its assigned branch. Run in a trusted terminal outside the worktree.
   screen   for the shell functions in contrib/shell: starts the agents' screen if it does not run
            and prints the settings that send an agent's windows there, as lines a shell runs.
   session  for a coding agent's hooks: tells ABEL that a session is working, waits for you, is
@@ -220,6 +224,12 @@ def main(argv: list[str] | None = None) -> int:
         return panel(args[1] if len(args) == 2 else "toggle")
     if args[:1] == ["term"] and len(args) <= 2 and args[1:] not in (["-h"], ["--help"]):
         return term(args[1] if len(args) == 2 else ".")
+    if args[:1] == ["git-sync"] and len(args) == 2:
+        from abel_core.agent_git import command
+        return command(args[1])
+    if args[:1] == ["git-review"] and len(args) == 2:
+        from abel_core.git_upgrade import review
+        return review(args[1])
     if args[:1] == ["agent"] and len(args) > 1:
         return agent_command(args[1:])
     if args == ["screen"]:

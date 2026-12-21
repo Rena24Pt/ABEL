@@ -9,6 +9,10 @@ import pytest
 def isolated_xdg_dirs(tmp_path_factory, monkeypatch):
     """Point the audit log and the policy file at a temporary folder for every test."""
     base = tmp_path_factory.mktemp("xdg")
+    # Worktree status reads trusted global ignores. Never inherit real Git settings.
+    config = base / "gitconfig"
+    config.touch(exist_ok=False)
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
     monkeypatch.setenv("XDG_STATE_HOME", str(base / "state"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(base / "config"))
 

@@ -23,8 +23,7 @@ from pathlib import Path
 from abel_core.desk_store import DeskError
 from abel_core.pages import clean
 from abel_core.permissions import DEFAULT_DENY_NAMES
-from abel_core.tmux import plain_env
-from abel_core.tools.git import LIST_FILTERS, filters_off
+from abel_core import agent_git, gitbox, git_state
 
 MAX_FILES = 300
 MAX_COMMITS = 30  # the newest, each with its files
@@ -33,7 +32,7 @@ MAX_NEW_BYTES = 2_000_000  # a new file larger than this is not read
 INSTRUCTIONS = ("AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", "GEMINI.md", ".claude", ".codex", ".env")
 CARRIED = ("AGENTS.md", "CLAUDE.md")  # of these, copied into a new worktree: how to work here. Never settings or secrets
 QUICK_S, SLOW_S = 10.0, 60.0  # slow: every file of the repository is written
-_COMMIT = re.compile(r"[0-9a-f]{40,64}")
+_COMMIT = gitbox.OID
 _BRANCH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]{0,199}")  # never an option, never a range
 
 
@@ -91,22 +90,20 @@ class Checkout:
     seen: str  # changes when this is another checkout than it was, or another branch is out; a commit does not change it
 
 
-def _git(folder: str, *args: str, wait: float = QUICK_S, more: dict[str, str] | None = None) -> tuple[int, str]:
-    env = {key: value for key, value in plain_env().items() if not key.startswith("GIT_")}
-    env |= {"GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0", "LC_ALL": "C.UTF-8"} | (more or {})
-    hardened = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.quotepath=false")
+def _git(folder: str, *args: str, wait: float = QUICK_S) -> tuple[int, str]:
     try:
-        done = subprocess.run(["git", "-C", folder, *hardened, *args], capture_output=True, stdin=subprocess.DEVNULL, timeout=wait, env=env, check=False)
-    except subprocess.TimeoutExpired:
-        raise DeskError("git", "git took too long and was stopped.") from None
-    except OSError:
-        raise DeskError("git", "git could not be started.") from None
-    return done.returncode, done.stdout.decode("utf-8", "replace")
+        code, out = gitbox.run(folder, args, writing=args[0] in ("worktree", "update-ref"), timeout=wait)
+        return code, out.decode("utf-8", "replace")
+    except gitbox.Moved as exc:
+        raise DeskError("bad_folder", str(exc)) from None
+    except gitbox.Unsafe as exc:
+        raise DeskError("git", str(exc)) from None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        raise DeskError("git", "Cannot establish Git isolation. Check the repository and bubblewrap.") from None
 
 
-def _ask(folder: str, *args: str, more: dict[str, str] | None = None) -> str:
-    """Its answer, or "" when it has none."""
-    code, out = _git(folder, *args, more=more)
+def _ask(folder: str, *args: str) -> str:
+    code, out = _git(folder, *args)
     return out.removesuffix("\n") if code == 0 else ""
 
 
@@ -114,24 +111,25 @@ def _ignores(folder: str, path: str) -> bool:
     return _git(folder, "check-ignore", "-q", "--", path)[0] == 0
 
 
-def _no_filters(folder: str) -> dict[str, str]:
-    """For a look at the files themselves: no program runs that the repository's own config names for them."""
-    return filters_off(_ask(folder, *LIST_FILTERS))
-
-
-def _numstat(top: str, *between: str) -> list[Changed]:
-    code, lines = _git(top, "diff", "--numstat", "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", "-z", *between, "--", more=_no_filters(top))
+def _numstat(read, top: str, *between: str) -> list[Changed]:
+    code, lines = read(top, "diff", "--numstat", "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", "-z", *between, "--")
     if code:
         raise DeskError("git", "git could not say what changed there.")
     found = []
     for line in filter(None, lines.split("\0")):
-        added, removed, path = line.split("\t", 2)
+        fields = line.split("\t", 2)
+        if len(fields) != 3 or not fields[2] or not all(re.fullmatch(r"[0-9]{1,16}|-", n) for n in fields[:2]):
+            raise DeskError("git", "Malformed file counts from Git.")
+        added, removed, path = fields
         found.append(Changed(clean(path), int(added) if added.isdigit() else None, int(removed) if removed.isdigit() else None, False))
     return found
 
 
-def _untracked(top: str) -> list[Changed]:
-    new = sorted(path for path in _ask(top, "ls-files", "-o", "--exclude-standard", "-z").split("\0") if path)
+def _untracked(read, top: str) -> list[Changed]:
+    code, names = read(top, "ls-files", "-o", "--exclude-standard", "-z")
+    if code:
+        raise DeskError("git", "Git could not list new files.")
+    new = sorted(path for path in names.split("\0") if path)
     found = []
     for n, path in enumerate(new):
         lines = _new_lines(top, path) if n < MAX_FILES else None
@@ -141,8 +139,18 @@ def _untracked(top: str) -> list[Changed]:
 
 def _new_lines(top: str, path: str) -> list[str] | None:
     """A new file's lines; None when it is a link, not text or too large. A link is never followed."""
+    parts = path.split("/")
+    if any(part in ("", ".", "..", ".git") for part in parts):
+        return None
     try:
-        handle = os.open(os.path.join(top, path), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        # Pin every parent too. A directory can turn into a symlink after ls-files.
+        with contextlib.ExitStack() as stack:
+            parent = os.open(top, os.O_DIRECTORY | os.O_NOFOLLOW)
+            stack.callback(os.close, parent)
+            for part in parts[:-1]:
+                parent = os.open(part, os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+                stack.callback(os.close, parent)
+            handle = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
     except OSError:
         return None
     with os.fdopen(handle, "rb") as file:
@@ -158,7 +166,7 @@ def _first_line(path: str) -> str:
     """Of one of git's own small files; "" when it is not one. An agent can write them, so nothing there is believed: the
     callers take only what reads as a branch or a commit."""
     try:
-        handle = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+        handle = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     except (OSError, ValueError):  # ValueError: a path with a NUL in it
         return ""
     try:
@@ -191,7 +199,34 @@ def _slug(text: str, limit: int) -> str:
 
 class Worktrees:
     def __init__(self, base: Path) -> None:
-        self.base = Path(base)
+        self.base = Path(base).resolve()
+        self._created = {}
+
+    def _private(self, folder):
+        if Path(folder).parent == self.base:
+            at = gitbox.layout(Path(folder))
+            if at and at.top == Path(folder) and at.own != at.common and agent_git.state(at).exists():
+                return at
+        return None
+
+    def _read(self, top, *args):
+        """Files looks at private commits without making them owner commits."""
+        try:
+            if at := self._private(top):
+                data = agent_git.private(at, *args, inspect=True)
+                if data and args[0] == "ls-files" and "-o" in args:
+                    # Keep owner ignore patterns out of the private Git process.
+                    code, ignored = gitbox.run(top, ["check-ignore", "--no-index", "-z", "--stdin"], data=data)
+                    if code not in (0, 1):
+                        raise DeskError("git", "Cannot verify the owner ignore rules.")
+                    hidden = set(ignored.split(b"\0"))
+                    data = b"".join(name + b"\0" for name in data.split(b"\0") if name and name not in hidden)
+                return 0, data.decode("utf-8", "replace")
+            return _git(top, *args)
+        except gitbox.Unsafe as exc:
+            raise DeskError("git", str(exc)) from None
+        except (OSError, ValueError, subprocess.SubprocessError):
+            raise DeskError("git", "Cannot read the private Git history. Keep both copies.") from None
 
     def ground(self, folder: str) -> Ground:
         repo = _ask(folder, "rev-parse", "--show-toplevel")
@@ -201,7 +236,7 @@ class Worktrees:
         places = {"", os.path.relpath(os.path.realpath(folder), os.path.realpath(repo)).removeprefix(".")}
         names = {os.path.basename(path.rstrip("/")) for path in ignored if os.path.dirname(path.rstrip("/")) in places}
         try:
-            unsaved = _ask(repo, "status", "--porcelain", "--no-renames", "--ignore-submodules=dirty", "-z", more=_no_filters(repo)).count("\0")
+            unsaved = _ask(repo, "status", "--porcelain", "--no-renames", "--ignore-submodules=dirty", "-z").count("\0")
         except DeskError:
             unsaved = -1  # git took too long: not known, and the card still comes
         # read from the commit, as a worktree gets it; `config --blob` runs nothing the file could name
@@ -271,13 +306,17 @@ class Worktrees:
         paths = [os.path.normpath(os.path.join(sub, name)) for sub in dict.fromkeys((".", inside)) for name in CARRIED]
         return [path for path in paths if os.path.isfile(full := os.path.join(repo, path)) and not os.path.islink(full) and _ignores(repo, path)]
 
-    def _carry(self, folder: str, repo: str, place: Path) -> None:
+    def _carry(self, folder: str, repo: str, place: Path) -> dict:
         """Copy them. Only where the new branch ignores them too: else a private file could be committed with the work."""
+        copied = {}
         for path in self._carried(folder, repo):
             target = place / path
             if target.parent.resolve() == place.resolve() / Path(path).parent and _ignores(str(place), path):
                 with contextlib.suppress(OSError), open(os.path.join(repo, path), "rb") as source, open(target, "xb") as copy:
                     shutil.copyfileobj(source, copy)
+                    copy.flush()
+                    copied[path] = os.fstat(copy.fileno()).st_ctime_ns
+        return copied
 
     def commit(self, folder: str) -> str:
         """What is checked out there; "" when nothing is."""
@@ -307,20 +346,19 @@ class Worktrees:
         else:
             raise DeskError("git", "There are too many branches of that name already.")
         branch = under + name
-        try:
-            code, _ = _git(ground.repo, "worktree", "add", "-q", "-b", branch, str(place), ground.commit, wait=SLOW_S)
-        except DeskError:  # stopped half way: git leaves the folder locked and the branch checked out there
-            for step in (lambda: _git(ground.repo, "worktree", "remove", "--force", "--force", str(place), wait=SLOW_S),
-                         lambda: _git(ground.repo, "worktree", "prune"), lambda: self._drop_branch(ground.repo, branch, ground.commit)):  # fmt: skip
-                with contextlib.suppress(DeskError):  # each step on its own: one that fails does not stop the others
-                    step()
-            raise
+        if not _COMMIT.fullmatch(ground.commit):
+            raise DeskError("git", "Invalid starting commit.")
+        code, _ = _git(ground.repo, "worktree", "add", "-q", "-b", branch, str(place), ground.commit, wait=SLOW_S)
         if code:
-            self._drop_branch(ground.repo, branch, ground.commit)
-            raise DeskError("git", "git could not make the branch and its folder.")
-        self._carry(folder, ground.repo, place)
+            raise DeskError("git", "Git could not make the branch and its folder. Check for an incomplete worktree.")
+        copied = self._carry(folder, ground.repo, place)
+        made = self.checkout(str(place))
+        if made and made.branch == branch and made.commit == ground.commit:
+            self._created[str(place)] = (made, copied)
         inside = place / os.path.relpath(os.path.realpath(folder), os.path.realpath(ground.repo))
-        return str(inside.resolve() if inside.is_dir() else place), branch, ground.commit
+        if inside.is_dir() and inside.resolve() != inside:
+            raise DeskError("bad_folder", "The project path on that branch contains a symbolic link.")
+        return str(inside if inside.is_dir() else place), branch, ground.commit
 
     def merged(self, folder: str, branch: str) -> bool:
         """Is all of that branch in what the folder has checked out? A branch that is gone counts as merged."""
@@ -334,16 +372,39 @@ class Worktrees:
         top = _ask(worktree, "rev-parse", "--show-toplevel") if os.path.isdir(worktree) else ""
         if not top or Path(top).resolve().parent != self.base.resolve():
             raise DeskError("bad_folder", "That is not a folder made for an agent, or it is gone already.")
-        if _ask(top, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=dirty", more=_no_filters(top)):  # named: the repository's config can hide new files
-            raise DeskError("unsaved", "There are changes in it that are not committed. Commit them, or throw them away yourself, first.")
+        try:
+            if at := self._private(top):
+                agent_git.require_current(at, removing=True)
+        except gitbox.Unsafe as exc:
+            raise DeskError("git", str(exc)) from None
+        except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+            raise DeskError("git", "Cannot verify the private Git history. Keep both copies.") from None
+        code, status = _git(top, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=dirty")
+        if code:
+            raise DeskError("git", "Git could not check for unsaved work.")
+        if status:
+            raise DeskError("unsaved", "Uncommitted work remains. Preserve it in the protected session or save a reviewed copy before removal.")
         if not _ask(top, "for-each-ref", "--count=1", "--contains", "HEAD", "--format=%(refname)", "refs/heads", "refs/tags", "refs/remotes"):
             raise DeskError("unsaved", "Its last commits are on no branch and would be lost. Give them a branch first.")
         return top
 
     def remove(self, worktree: str, repo: str) -> None:
         top = self.check(worktree)
-        if _git(repo, "worktree", "remove", top, wait=SLOW_S)[0]:
-            raise DeskError("git", "git did not remove the folder.")
+        try:
+            repo = str(Path(repo).resolve(strict=True))
+            at = gitbox.layout(Path(top))
+            if not at or at.own == at.common or at.common != Path(repo) / ".git":
+                raise DeskError("bad_folder", "This worktree does not belong to the selected repository.")
+            with git_state.exclusive(at):
+                self.check(top)
+                root = git_state.locate(at)
+                if _git(repo, "worktree", "remove", top, wait=SLOW_S)[0]:
+                    raise DeskError("git", "git did not remove the folder.")
+                self._created.pop(top, None)
+                if root.is_dir():
+                    root.rename(root.with_name(".retired-" + root.name))
+        except (ValueError, OSError) as exc:
+            raise DeskError("git", str(exc) if isinstance(exc, gitbox.Unsafe) else "Check worktree and private state.") from None
 
     def holds(self, worktree: str, commit: str) -> bool:
         """Is that commit in what is checked out there?"""
@@ -352,25 +413,47 @@ class Worktrees:
     def ignored(self, worktree: str) -> list[str]:
         """What git ignores in it, so that it would go without a word: files, and whole folders with a / at the end."""
         top = _ask(worktree, "rev-parse", "--show-toplevel") if os.path.isdir(worktree) else ""
-        found = _ask(top, "ls-files", "-oi", "--exclude-standard", "--directory", "-z") if top else ""
+        if not top:
+            raise DeskError("git", "Cannot find the worktree.")
+        code, found = _git(top, "ls-files", "-oi", "--exclude-standard", "--directory", "-z")
+        if code:
+            raise DeskError("git", "Cannot check ignored files.")
         return [clean(path) for path in found.split("\0") if path]
 
     def _drop_branch(self, repo: str, branch: str, since: str) -> None:
         """A branch nothing was added to."""
-        if _ask(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}") == since:
-            _git(repo, "branch", "-q", "-D", branch)
+        if _BRANCH.fullmatch(branch) and _COMMIT.fullmatch(since):
+            ref = f"refs/heads/{branch}"
+            if _git(repo, "update-ref", "--no-deref", "-d", ref, since)[0]:
+                try:
+                    gitbox.rollback_packed(Path(repo), ref, since)
+                except (ValueError, OSError):
+                    raise DeskError("git", "Branch rollback stopped. Inspect the assigned branch and Git locks.") from None
 
     def undo(self, worktree: str, repo: str, branch: str, since: str) -> None:
         """Take back one that was just made and never used: its branch goes too, if nothing was added to it."""
+        now = self.checkout(worktree)
+        if not now or now.top not in self._created:
+            raise DeskError("git", "Cannot verify the newly created worktree.")
+        made, copied = self._created[now.top]
+        if now != made or now.branch != branch or now.commit != since:
+            raise DeskError("git", "This checkout changed. Keep its branch and review it.")
+        try:
+            if any(path not in copied or (Path(now.top) / path).lstat().st_ctime_ns != copied[path]
+                   for path in self.ignored(now.top)):
+                raise DeskError("unsaved", "Ignored files changed after creation. Review them before removing the worktree.")
+        except OSError:
+            raise DeskError("git", "Cannot check ignored files during rollback.") from None
         self.remove(worktree, repo)
-        self._drop_branch(repo, branch, since)
+        # A caller's project alias could point elsewhere by now.
+        self._drop_branch(str(Path(made.common).parent), branch, since)
 
     def changed(self, worktree: str, since: str) -> tuple[list[Changed], int]:
         """What is different from the commit it began at, committed or not: at most MAX_FILES, and how many there are."""
         if not _COMMIT.fullmatch(since):
             raise DeskError("git", "It is not known what this agent began with.")
         top = self._top(worktree)
-        found = _numstat(top, since) + _untracked(top)
+        found = _numstat(self._read, top, since) + _untracked(self._read, top)
         return sorted(found, key=lambda one: one.path)[:MAX_FILES], len(found)
 
     def commits(self, worktree: str, since: str) -> list[Commit]:
@@ -378,11 +461,11 @@ class Worktrees:
         the commits, newest first, at most MAX_COMMITS."""
         top = self._top(worktree)
         groups = []
-        now = sorted(_numstat(top, "HEAD") + _untracked(top), key=lambda one: one.path)
+        now = sorted(_numstat(self._read, top, "HEAD") + _untracked(self._read, top), key=lambda one: one.path)
         if now:
             groups.append(Commit("", "", now[:MAX_FILES], len(now)))
         for commit, subject in self._log(top, since):
-            files = sorted(_numstat(top, f"{commit}^1", commit), key=lambda one: one.path)
+            files = sorted(_numstat(self._read, top, f"{commit}^1", commit), key=lambda one: one.path)
             groups.append(Commit(commit, clean(subject), files[:MAX_FILES], len(files)))
         return groups
 
@@ -395,10 +478,16 @@ class Worktrees:
     def _log(self, top: str, since: str) -> list[tuple[str, str]]:
         if not _COMMIT.fullmatch(since):
             raise DeskError("git", "It is not known what this agent began with.")
-        code, text = _git(top, "log", "-z", "--format=%H%x1f%s", f"--max-count={MAX_COMMITS}", f"{since}..HEAD", "--", more=_no_filters(top))
+        code, text = self._read(top, "log", "--no-show-signature", "-z", "--format=%H%x1f%s", f"--max-count={MAX_COMMITS}", f"{since}..HEAD", "--")
         if code:
             raise DeskError("git", "git could not list the commits there.")
-        return [tuple(entry.split("\x1f", 1)) for entry in text.split("\0") if "\x1f" in entry]  # type: ignore[misc]
+        result = []
+        for entry in text.removesuffix("\0").split("\0") if text else ():
+            oid, sep, subject = entry.partition("\x1f")
+            if not sep or not _COMMIT.fullmatch(oid):
+                raise DeskError("git", "Git returned an invalid commit.")
+            result.append((oid, subject))
+        return result
 
     def diff(self, worktree: str, since: str, path: str, commit: str | None = None) -> tuple[list[str], bool]:
         """One file's change, as git shows it without its head ("@@", "+", "-", " " lines), and whether it was cut. ``commit``:
@@ -412,8 +501,11 @@ class Worktrees:
                 raise DeskError("unknown", "That commit is not among what changed there.")
             between, new = [f"{commit}^1", commit], [""]
         else:
-            between, new = ["HEAD" if commit == "" else since], _ask(top, "ls-files", "-o", "--exclude-standard", "-z").split("\0")
-        code, listed = _git(top, "diff", "--name-only", "--no-renames", "--ignore-submodules=dirty", "-z", *between, "--", more=_no_filters(top))
+            code, names = self._read(top, "ls-files", "-o", "--exclude-standard", "-z")
+            if code:
+                raise DeskError("git", "Cannot list untracked files.")
+            between, new = ["HEAD" if commit == "" else since], names.split("\0")
+        code, listed = self._read(top, "diff", "--name-only", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=dirty", "-z", *between, "--")
         if code:
             raise DeskError("git", "git could not say what changed there.")
         if not path or (path not in listed.split("\0") and path not in new):
@@ -426,8 +518,8 @@ class Worktrees:
                 raise DeskError("not_text", "Not shown: it is not text, or too large.")
             shown = ["+" + line for line in lines]
         else:
-            code, text = _git(top, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--ignore-submodules=dirty", *between, "--",
-                              f":(literal){path}", more=_no_filters(top))  # fmt: skip
+            code, text = self._read(top, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--ignore-submodules=dirty", *between, "--",
+                              f":(literal){path}")  # fmt: skip
             if code:
                 raise DeskError("git", "git could not show that file's change.")
             body = text.split("\n")

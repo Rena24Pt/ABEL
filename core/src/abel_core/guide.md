@@ -342,17 +342,18 @@ Options for `/cloud`, all before the task text:
 | `--folder PATH` | a folder it may read; repeat it for more folders (read-only mode) |
 | `--new` | start a new cloud conversation instead of continuing the last one |
 
-The two modes:
+Choose a mode. **Writable cloud modes require a folder outside Git repositories with no nested Git metadata.**
+This applies to the configured workspace for Claude Code and Codex and to the current folder for Claude Code full mode.
+Use read-only mode for analysis, a separate non-Git workspace for scratch files, or a protected desk agent for project edits.
 
 - **read-only**: it can read the folders you share and nothing else. It changes nothing.
 - **workspace**: it can write files, run code and use the web, inside a sandbox. Its commands see and write
   only your workspace folder (`~/AbelWorkspace` by default); the rest of your home folder does not exist
   for them. Copy what it needs into the workspace first. Only you can choose this mode.
-- **full mode**: a brain you trust works in your real folder, the one you are in (`/cd FOLDER` first). Only you
+- **full mode**: a brain you trust works in your current non-Git folder (`/cd FOLDER` first). Only you
   can start it, and only with a brain whose profile lists it (`modes = ["read_only", "full"]`).
   - Every step that changes or runs something comes to you as a card with the exact command or file. Yes or
-    no; no answer is a no; there is no "yes to everything". Commands that only read (`ls`, `cat`,
-    `git status`) run without a card.
+    no; no answer is a no; there is no "yes to everything". Commands that only read (`ls`, `cat`) run without a card.
   - Refused without asking, whatever you would say: root (`sudo`), system settings, disks and power, forced
     pushes, anything under the privacy rules, and writing outside that folder.
   - Its commands also run inside a sandbox: they cannot read the private places, cannot write outside the
@@ -867,7 +868,7 @@ own browser or on another device, since a browser sign-in opens in the agents' d
     starts from your last commit, without changes you have not committed and without files git ignores; the card names both. `AGENTS.md` and `CLAUDE.md` are
     copied into it when git ignores them (and so can reach the agent's maker); `.env` and `.claude` never are. All three are told, as
     a session starts, that they are on a branch of their own and that merging is yours.
-  - **The project's folder:** the agent works in your real files. One at a time.
+  - **The project's folder:** the agent edits your real files. Git metadata is read-only here. You commit. One at a time.
   - A first prompt, if you like. The agent may ask first whether it can trust the folder: answer that in its terminal.
 - **What it is doing** stands under its name, and under that the branch it works on: starting, working, **needs you** (it asks you something), your turn, stopped with an error, ended. This comes
   from its hooks (see SESSIONS); without them its terminal works all the same, but she cannot tell and you cannot send from the composer. "Not known" comes after
@@ -883,11 +884,14 @@ own browser or on another device, since a browser sign-in opens in the agents' d
   takes it off the list: its folder stays, and she says where.
 - **Antigravity** tells her when it works and when it is done, not when it asks you something: it has no hook for that, so it reads "working" while it
   waits for your OK. Look at its terminal when it stays there for long. A first prompt, and so a hand-off to a new one, needs version 1.5.32 or newer (`agy update`).
-- **What it may do is up to its own permission questions.** It runs as you, with your files and your network; ABEL only hides her own sockets from it, so that it does not type into
-  another terminal or answer a card by accident. Because of how that is done, `sudo` does not work in an agent's terminal. A project in a folder you keep
+- **Git isolation.** A branch of its own has private Git metadata. Files shows private commits without importing them. Normal agent exit imports verified commits. For pending work, stop the agent and run `abel git-sync WORKTREE` from a trusted terminal. Check the branch and both commit IDs before typing `yes`. Use the protected shell in the desk for that worktree. End older agents before upgrading and run `abel git-review FOLDER` for existing projects.
+- **After interruption** keep the folder and ABEL state. Wait for other Git jobs to finish. `abel git-sync WORKTREE` can finish an interrupted update, reconnect matching restored state, or follow a clean owner fast-forward. Check which action it offers. After reconnecting, run it again. A new agent must wait until private commits are synchronized. If staging, extra branches or tags, or diverging histories block the action, save both histories and all edits before resolving them.
+  Leave `index.lock` and the index candidate in place. ABEL may need both to finish an interrupted import. Fix any disk space or permission problem and retry. If the lock is missing and ABEL cannot verify the index, preserve all copies for manual review.
+- **What it may do** also depends on the CLI's permission questions. A protected agent sees the project and has network access. Because of how that is done, `sudo` does not work in an agent's terminal. A project in a folder you keep
   local (see PRIVACY) cannot be given to one, unless that brain's profile opens the folder.
 - **Its commits** carry your git name and e-mail and go through your global git hooks (`core.hooksPath`), both read-only. What a hook reads outside
-  its own folder is not there, so push from your own terminal: the hooks run again there, with everything.
+  its own folder may be unavailable in the guest. Keep private patterns beside the hooks directory in a dedicated scanner folder. Keep the final scan on your own push. ABEL accepts unconditional global includes. Conditional settings, required signing or setting `core.hooksPath` or `GIT_CONFIG_GLOBAL` to `/dev/null` can block a Git session.
+  A file-only session gets no owner identity or Git hooks. A successful Git command alone cannot certify a scan.
 - No model can start, see or write to an agent: there is no tool and no slash command for it. The log says that one was started and that a prompt was sent, with its length, never the text.
 - **Windows an agent opens** (a browser, an app it is trying) appear on a screen of the agents' own that no monitor shows, never on yours and never with your
   keyboard. It is a `sway` with no monitor (install `sway`), started when an agent needs it and stopped a minute after the last one ended. The **Workspace** tab (beside

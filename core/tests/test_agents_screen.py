@@ -6,6 +6,7 @@ import sys
 import textwrap
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -279,3 +280,112 @@ def test_outside_only_recovers_after_death(tmp_path, screens):
     screen._process.wait(timeout=2)
     screen.settle(False)
     assert screen.alive() and len(calls) == 2
+
+
+def recording_sway(creators):
+    start = fake_sway(GOOD)
+
+    def observe(folder, config):
+        creators.append(threading.current_thread())
+        return start(folder, config)
+
+    return observe
+
+
+def test_concurrent_requests_and_settle_share_one_live_creator(tmp_path, screens):
+    creators = []
+    screen = screens(tmp_path / "agents", recording_sway(creators))
+    barrier = threading.Barrier(8, timeout=5)
+
+    def request(index):
+        barrier.wait()
+        if index % 2:
+            screen.settle(True)
+        return screen.need()
+
+    with ThreadPoolExecutor(max_workers=8) as clients:
+        replies = list(clients.map(request, range(8)))
+    assert all(reply == replies[0] for reply in replies)
+    assert len(creators) == 1 and creators[0].is_alive()
+    process = screen._process
+    screen.stop()
+    assert process.returncode is not None and not creators[0].is_alive()
+    screen.settle(True)
+    with pytest.raises(DeskError, match="shutting down"):
+        screen.need()
+    assert len(creators) == 1 and screen.display() is screen.socket() is None
+
+
+def test_idle_releases_the_creator_and_allows_a_fresh_launch(tmp_path, screens):
+    clock = [0.0]
+    creators = []
+    screen = screens(tmp_path / "agents", recording_sway(creators), now=lambda: clock[0])
+    screen.need()
+    first = screen._process
+    screen.settle(False)
+    clock[0] = 60.0
+    screen.settle(False)
+    assert first.returncode is not None and not creators[0].is_alive()
+    screen.need()
+    assert screen.alive() and len(creators) == 2 and creators[1].is_alive()
+
+
+def test_rapid_post_ready_crashes_share_one_retry_limit(tmp_path, screens, caplog):
+    clock, calls = [0.0], []
+    screen = screens(tmp_path / "agents", fake_sway(GOOD, calls), now=lambda: clock[0])
+    for _ in range(2):
+        screen.need()
+        screen._process.kill()
+        screen._process.wait(timeout=3)
+    assert "exited with status" in caplog.text
+    for now in (0.0, 15.0, 59.9):
+        clock[0] = now
+        screen.settle(True)
+        assert screen.for_agents()["WAYLAND_DISPLAY"] == ""
+        assert not screen.alive() and len(calls) == 2
+    clock[0] = 60.0
+    screen.settle(True)
+    assert screen.alive() and len(calls) == 3
+
+
+def test_watch_recovers_after_a_failed_restart_with_the_window_closed(tmp_path, screens, caplog):
+    clock, attempts = [0.0], []
+    start = fake_sway(GOOD)
+
+    def fail_once(folder, config):
+        attempts.append(folder)
+        if len(attempts) == 2:
+            return subprocess.Popen([sys.executable, "-c", "raise SystemExit(17)"])
+        return start(folder, config)
+
+    screen = screens(tmp_path / "agents", fail_once, now=lambda: clock[0], every=0.02)
+    screen.tick = lambda: screen.settle(True)
+    screen.need()
+    first = screen._process
+    first.kill()
+    first.wait(timeout=3)
+    wait_for(lambda: "exit status 17" in caplog.text)
+    assert screen.display() is None and len(attempts) == 2
+    clock[0] = 60.0
+    wait_for(screen.display)
+    assert screen.alive() and len(attempts) == 3
+
+
+def test_stop_during_a_desk_tick_cannot_resurrect_sway(tmp_path, screens):
+    calls = []
+    screen = screens(tmp_path / "agents", fake_sway(GOOD, calls), every=0.02)
+    started, release, done = threading.Event(), threading.Event(), threading.Event()
+
+    def tick():
+        started.set()
+        release.wait(5)
+        screen.settle(True)
+        done.set()
+
+    screen.tick = tick
+    screen.need()
+    assert started.wait(3)
+    screen.stop()
+    release.set()
+    assert done.wait(3)
+    assert len(calls) == 1 and not screen.alive()

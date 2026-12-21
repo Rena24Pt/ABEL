@@ -154,6 +154,8 @@ def judge(tool_name: object, tool_input: object, workdir: Path, policy: Policy, 
             real = _real(tool_input.get("file_path"), workdir, policy)
             if real is None:
                 return _refuse("That file is closed by the privacy rules, or is not a path.")
+            if ".git" in real.parts:
+                return _refuse("Git metadata is protected.")
             if not _inside(real, workdir):
                 return _refuse("In full mode files are written only inside the folder you gave it.")
             if policy.is_local_only(real) and not local_only:

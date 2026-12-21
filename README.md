@@ -40,10 +40,11 @@ The screenshots show a test instance with made-up figures, made-up courses and s
 - **Answers with typed tools.** Ask in plain words; a local model finds files, searches text, reads git, shows what
   uses the disk or memory, opens apps and links, keeps notes and reminders. Reading runs freely; anything that changes
   something asks first and shows exactly what will happen.
-- **Git with a yes.** Commits only the files you mean, with your identity and your hooks; pushes only the current
-  branch, never forced.
+- **Git with a yes.** Commits only the files you mean, with your identity and trusted global hooks. Pushes only the current
+  branch, never forced. See [Git isolation and upgrade instructions](docs/workflow/git-security.md).
 - **Cloud brains when needed.** Claude Code or Codex take the hard tasks, read-only by default, inside a sandbox when
   they may write, with a budget, and only after a card that shows what leaves the machine. Trust is set per brain.
+  Writable headless modes need a separate non-Git folder. Use a protected desk agent for project edits.
 - **Teaching.** A course from your own notes and PDFs: a plan, lessons that ask, explain and check, practice, plain
   records of what you know, and a knowledge map.
 - **Her window.** Projects, their shells, and coding agents (Claude Code, Codex) running sandboxed beside them, with
