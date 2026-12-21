@@ -1,5 +1,6 @@
 """Offline O2 checks. Use synthetic account, resolver and OpenSSH fixtures."""
 from pathlib import Path
+from types import SimpleNamespace
 import os
 import subprocess
 import sys
@@ -96,6 +97,144 @@ def test_offline_resolver_snapshot(tmp_path, link):
         if echo changed > /etc/resolv.conf 2>/dev/null; then exit 4; fi
     """], files=files)
     assert (code, out) == (0, b"nameserver 192.0.2.1\n")
+
+
+@pytest.fixture
+def resolved(tmp_path, monkeypatch):
+    """Keep actual files and permissions. Substitute only account and owner IDs."""
+    etc = tmp_path / "etc"
+    etc.mkdir()
+    (tmp_path / "var").mkdir()
+    (tmp_path / "var/run").symlink_to("../run")
+    directory = tmp_path / "run/systemd/resolve"
+    directory.mkdir(parents=True)
+    for name in ("stub-resolv.conf", "resolv.conf", "other"):
+        (directory / name).write_text("nameserver 192.0.2.1\n")
+    monkeypatch.delenv("SSH_AUTH_SOCK", raising=False)
+    uid = os.getuid() + 100
+    owners = {}
+    lstat = Path.lstat
+
+    def ownership(path):
+        info = lstat(path)
+        if path not in owners:
+            return info
+        return SimpleNamespace(st_uid=owners[path], st_mode=info.st_mode, st_dev=info.st_dev,
+                               st_ino=info.st_ino, st_ctime_ns=info.st_ctime_ns)
+
+    def lookup(name):
+        assert name == "systemd-resolve"
+        return SimpleNamespace(pw_name=name, pw_uid=uid)
+
+    monkeypatch.setattr(Path, "lstat", ownership)
+    monkeypatch.setattr(git_runtime, "pwd", SimpleNamespace(getpwnam=lookup))
+    return etc, directory, owners, uid
+
+
+@pytest.mark.parametrize("owned", ["directory", "file", "both"])
+@pytest.mark.parametrize("name", ["stub-resolv.conf", "resolv.conf"])
+@pytest.mark.parametrize("ssh", [False, True])
+def test_systemd_resolved_ownership(resolved, owned, name, ssh):
+    etc, directory, owners, uid = resolved
+    source = directory / name
+    if owned != "file":
+        owners[directory] = uid
+    if owned != "directory":
+        owners[source] = uid
+    base = "/var/run" if ssh else "../run"
+    (etc / "resolv.conf").symlink_to(f"{base}/systemd/resolve/{name}")
+    opts, files, env = [], [], {}
+    git_runtime.network(etc.parent / "home", ssh, opts, files, env, etc=etc)
+    assert ("GIT_SSH_COMMAND" in env) == ssh
+    source.write_text("changed after snapshot\n")
+    code, out = gitbox.execute(opts, ["/bin/sh", "-ec", """
+        test ! -e /run/systemd/resolve/other
+        cat /etc/resolv.conf
+        if echo changed > /etc/resolv.conf 2>/dev/null; then exit 4; fi
+    """], files=files)
+    assert (code, out) == (0, b"nameserver 192.0.2.1\n")
+
+
+@pytest.mark.parametrize("failure", [KeyError, OSError])
+def test_unavailable_resolver_account_grants_no_ownership(resolved, monkeypatch, failure):
+    etc, directory, owners, uid = resolved
+
+    def unavailable(name):
+        raise failure
+
+    monkeypatch.setattr(git_runtime.pwd, "getpwnam", unavailable)
+    resolver = etc / "resolv.conf"
+    resolver.write_text("nameserver 192.0.2.1\n")
+    git_runtime.network(etc.parent / "home", False, [], [], {}, etc=etc)
+    resolver.unlink()
+    resolver.symlink_to("../run/systemd/resolve/resolv.conf")
+    git_runtime.network(etc.parent / "home", False, [], [], {}, etc=etc)
+    owners[directory] = uid
+    with pytest.raises(gitbox.Unsafe, match="ownership"):
+        git_runtime.network(etc.parent / "home", False, [], [], {}, etc=etc)
+
+
+@pytest.mark.parametrize("path", ["run", "run/systemd", "etc/resolv.conf", "var/run", "etc/ssh/ssh_config.d/fixture.conf"])
+def test_resolver_account_cannot_own_ancestors_links_or_ssh(resolved, path):
+    etc, directory, owners, uid = resolved
+    (etc / "resolv.conf").symlink_to("/var/run/systemd/resolve/stub-resolv.conf")
+    snippet = etc / "ssh/ssh_config.d/fixture.conf"
+    snippet.parent.mkdir(parents=True)
+    snippet.touch()
+    owners[directory] = owners[directory / "stub-resolv.conf"] = uid
+    owners[etc.parent / path] = uid
+    with pytest.raises(gitbox.Unsafe, match="ownership"):
+        git_runtime.network(etc.parent / "home", True, [], [], {}, etc=etc)
+
+
+@pytest.mark.parametrize("path", ["run/systemd/resolve/other", "run/stub-resolv.conf", "etc/resolv.conf"])
+def test_resolver_account_cannot_own_other_files(resolved, path):
+    etc, _, owners, uid = resolved
+    target = etc.parent / path
+    target.touch()
+    if target != etc / "resolv.conf":
+        (etc / "resolv.conf").symlink_to("/" + path)
+    owners[target] = uid
+    with pytest.raises(gitbox.Unsafe, match="ownership"):
+        git_runtime.network(etc.parent / "home", False, [], [], {}, etc=etc)
+
+
+@pytest.mark.parametrize("case", ["foreign-directory", "foreign-file", "writable-directory", "writable-file", "linked-file"])
+def test_systemd_resolver_still_requires_safe_files(resolved, case):
+    etc, directory, owners, uid = resolved
+    target = directory / "stub-resolv.conf"
+    owners[directory] = owners[target] = uid
+    (etc / "resolv.conf").symlink_to("../run/systemd/resolve/stub-resolv.conf")
+    if case == "foreign-directory":
+        owners[directory] = uid + 1
+    elif case == "foreign-file":
+        owners[target] = uid + 1
+    elif case == "writable-directory":
+        directory.chmod(0o775)
+    elif case == "writable-file":
+        target.chmod(0o666)
+    else:
+        target.unlink()
+        target.symlink_to("other")
+    with pytest.raises(gitbox.Unsafe, match="ownership"):
+        git_runtime.network(etc.parent / "home", False, [], [], {}, etc=etc)
+
+
+def test_service_resolver_changed_during_read(resolved, monkeypatch):
+    etc, directory, owners, uid = resolved
+    source = directory / "resolv.conf"
+    owners[directory] = owners[source] = uid
+    (etc / "resolv.conf").symlink_to("../run/systemd/resolve/resolv.conf")
+    read = git_runtime.regular
+
+    def replace(path):
+        data = read(path)
+        (directory / "other").replace(path)
+        return data
+
+    monkeypatch.setattr(git_runtime, "regular", replace)
+    with pytest.raises(gitbox.Unsafe, match="changed"):
+        git_runtime.network(etc.parent / "home", False, [], [], {}, etc=etc)
 
 
 @pytest.mark.parametrize("case", ["other-link", "chain", "writable-parent", "wrong-alias", "escape", "shared", "missing"])

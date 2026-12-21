@@ -58,30 +58,40 @@ def hooks(settings, home, options, files):
     return gate
 
 
-def _checked(path, kind):
+def _checked(path, kind, *, resolved_uid=None):
     info = path.lstat()
-    if (not kind(info.st_mode) or info.st_uid not in (0, os.getuid())
+    if (not kind(info.st_mode) or info.st_uid not in (0, os.getuid(), resolved_uid)
             or not stat.S_ISLNK(info.st_mode) and info.st_mode & 0o022):
         raise Unsafe(f"Check system configuration ownership, type and permissions on {str(path)!r}.")
     return info.st_dev, info.st_ino, info.st_ctime_ns
 
 
-def _snapshot(path):
-    stamp = _checked(path, stat.S_ISREG)
+def _snapshot(path, *, resolved_uid=None):
+    stamp = _checked(path, stat.S_ISREG, resolved_uid=resolved_uid)
     data = regular(path)
-    if _checked(path, stat.S_ISREG) != stamp:
+    if _checked(path, stat.S_ISREG, resolved_uid=resolved_uid) != stamp:
         raise Unsafe("System configuration changed while reading it. Retry the push.")
     return data
 
 
 def _system_file(root, destination):
+    # Pin the OS account once for the generated file and its immediate
+    # directory only. A missing account grants no additional ownership.
+    resolved_uid = None
+    if destination in (Path("/run/systemd/resolve/stub-resolv.conf"), Path("/run/systemd/resolve/resolv.conf")):
+        try:
+            resolved_uid = pwd.getpwnam("systemd-resolve").pw_uid
+        except (KeyError, OSError):
+            pass
+
     # Only the named link may redirect a lookup. Check the real directories
     # from the system root down, including packaged and runtime parents.
+    source = root / destination.relative_to("/")
     path = root
     for part in destination.parts[1:-1]:
         path /= part
-        _checked(path, stat.S_ISDIR)
-    return _snapshot(path / destination.name)
+        _checked(path, stat.S_ISDIR, resolved_uid=resolved_uid if path == source.parent else None)
+    return _snapshot(source, resolved_uid=resolved_uid)
 
 
 def _link(path, origin):
