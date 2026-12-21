@@ -163,6 +163,7 @@ def serve(agent: Agent, out: TextIO) -> int:
         watching.set()
         signal.signal(signal.SIGTERM, previous)
         server.close()  # removes the socket file
+        desk.close()  # stop the private display before the core finishes its conversation
         agent.end_conversation()  # what the last conversation was about, if a model is there to say
     return 0
 
