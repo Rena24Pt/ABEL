@@ -1071,3 +1071,9 @@ I separated Files from publication. It can show private commits while the agent 
 ### Git recovery after an editor refresh or an owner commit
 
 I compare index entries across retries and pin exact files while Git locks are held. If I advance the assigned branch myself and the private copy has no pending work, I can explicitly follow that fast-forward with `abel git-sync`. An interrupted first launch leaves only an unpublished build. A trusted association guards later reuse after a restore. I kept the global hook checks, added a private process filesystem for Bash hooks and chose to stop when required signing is unavailable. [Git recovery and compatibility](workflow/git-security.md) covers the operating limits.
+
+### Keeping proof of an interrupted index installation
+
+I keep the candidate's hard link across failures once installation starts. Without that proof an old-looking index could be work staged after a successful rename. Only a confirmed retry can finish an interrupted publication. Project aliases resolve to the checked repository, including during branch rollback.
+
+I also snapshot the system SSH snippets and resolver file for a push. I allow the packaged systemd SSH link and the standard runtime directory alias after checking their destinations. Scanner data directories stay with the owner. An explicit setting that disables global checks stops protected Git writes. [Git isolation and recovery](workflow/git-security.md) lists the supported layouts and the checks to make before upgrading.
