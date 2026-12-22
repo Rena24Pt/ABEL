@@ -432,3 +432,108 @@ def test_git_inventory_keeps_old_agent_paths_and_review_gate(tmp_path, monkeypat
     with pytest.raises(gitbox.Unsafe, match="git-review"):
         git_upgrade.check(gitbox.layout(repo))
     assert list(root.iterdir()) == [root / "previous"]
+
+
+def test_synthetic_v3_preserves_every_workflow_row_and_trigger(history):
+    from abel_core.run_store import SyntheticDesk
+
+    with closing(sqlite3.connect(history.path)) as db, db:
+        db.execute("UPDATE terminals SET ended=NULL WHERE id=6")
+        db.execute("UPDATE objectives SET model='test',file_id='word' WHERE plan=17 AND key='O2'")
+    original = snapshot(history.path)
+    assert original[0] == 2
+    with SyntheticDesk(history.path.parent) as desk:
+        assert desk.epoch == 1
+        assert Objectives(desk).bindings() == {"t6": 17, "t7": 8}
+        assert desk.launch("t6") == "launch"
+    version, after = snapshot(history.path)
+    assert version == 3
+    assert {name: after[name] for name in original[1]} == original[1]
+    assert set(after) - set(original[1]) == {
+        "runs", "run_attempts", "run_events", "run_requests", "run_effects", "run_reservations", "run_executor"}
+    assert sorted(after["objective_links"]) == [(17, "O2", "O5"), (17, "O2", "O9")]
+    backup, = history.path.parent.glob("desk.db.before-v3-*.bak")
+    assert snapshot(backup) == original
+    assert backup.stat().st_mode & 0o777 == 0o600
+    with pytest.raises(DeskError, match="newer ABEL"):
+        history.projects()
+    with SyntheticDesk(history.path.parent) as desk:
+        assert desk.epoch == 2
+    assert snapshot(backup) == original
+
+
+@pytest.mark.parametrize("old", [None, 0, 1, 2, 4])
+def test_synthetic_open_from_each_version(tmp_path, old):
+    from test_named_plans import legacy
+    from abel_core.run_store import SyntheticDesk
+
+    path = tmp_path / "desk.db"
+    if old == 0:
+        legacy(path)
+    if old == 1:
+        version_one(path)
+    if old == 2:
+        DeskStore(path).add_project("/lab")
+    if old == 4:
+        with closing(sqlite3.connect(path)) as db:
+            db.execute("PRAGMA user_version=4")
+        before = path.read_bytes()
+        with pytest.raises(DeskError, match="newer ABEL"):
+            SyntheticDesk(tmp_path)
+        assert before == path.read_bytes()
+        return
+    with SyntheticDesk(tmp_path) as desk:
+        assert desk.epoch == 1
+        assert bool(desk.projects()) == (old is not None)
+    v, rows = snapshot(path)
+    assert v == 3 and not rows["runs"]
+    assert len(list(tmp_path.glob("*.bak"))) == (0 if old is None else 3 - old)
+    if old == 0:
+        assert len(rows["objectives"]) == 22
+        assert rows["objectives"][-1][17] == 14
+
+
+@pytest.mark.parametrize("failure", ["backup", "disk", "deferred"])
+def test_failed_v3_never_admits_executor(history, monkeypatch, failure):
+    from abel_core.run_store import SyntheticDesk
+
+    before = snapshot(history.path)
+    v3 = desk_store._v3
+
+    def broken(db):
+        v3(db)
+        if failure == "disk":
+            raise sqlite3.OperationalError("database or disk is full")
+        db.execute("INSERT INTO objective_links VALUES(17,'O2','missing')")
+
+    with monkeypatch.context() as patch:
+        if failure == "backup":
+            def full(*args):
+                raise OSError("no space")
+            patch.setattr(DeskStore, "_backup", full)
+        else:
+            patch.setattr(desk_store, "_v3", broken)
+        with pytest.raises(DeskError, match="backed up or upgraded"):
+            SyntheticDesk(history.path.parent)
+    assert snapshot(history.path) == before
+    with SyntheticDesk(history.path.parent) as desk:
+        assert desk.epoch == 1
+
+
+def test_synthetic_deferred_constraint_at_commit_is_atomic(history, monkeypatch):
+    from abel_core.run_store import SyntheticDesk
+
+    before = snapshot(history.path)
+    upgrade = DeskStore._upgrade
+
+    def late_failure(self, db, version):
+        upgrade(self, db, version)
+        # After foreign_key_check, before the connection context commits.
+        db.execute("INSERT INTO objective_links VALUES(17,'O2','missing')")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(DeskStore, "_upgrade", late_failure)
+        with pytest.raises(DeskError, match="backed up or upgraded"):
+            SyntheticDesk(history.path.parent)
+    saved, = history.path.parent.glob("desk.db.before-v3-*.bak")
+    assert snapshot(history.path) == snapshot(saved) == before

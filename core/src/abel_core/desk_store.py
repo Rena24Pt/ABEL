@@ -195,6 +195,53 @@ def _v2(db: sqlite3.Connection) -> None:
         becomes TEXT NOT NULL CHECK(becomes IN ('','done','pending')), PRIMARY KEY(merge, plan, key))""")
 
 
+def _v3(db: sqlite3.Connection) -> None:
+    """Standalone synthetic Runs. Leave every Workflow table and trigger alone."""
+    db.execute("""CREATE TABLE run_executor (
+        singleton INTEGER PRIMARY KEY CHECK(singleton=1), epoch INTEGER NOT NULL CHECK(epoch>=0),
+        lock_identity TEXT, last_ms INTEGER NOT NULL DEFAULT 0)""")
+    db.execute("INSERT INTO run_executor(singleton,epoch) VALUES(1,0)")
+    db.execute("""CREATE TABLE runs (
+        id TEXT PRIMARY KEY NOT NULL, project INTEGER NOT NULL REFERENCES projects(id),
+        owner TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 0, exported INTEGER NOT NULL DEFAULT 0,
+        phase TEXT NOT NULL, hold TEXT, return_phase TEXT,
+        scope TEXT NOT NULL, scope_version INTEGER NOT NULL, grant_digest TEXT, policy_version INTEGER NOT NULL,
+        issued INTEGER, expires INTEGER NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL,
+        cancel_requested INTEGER NOT NULL DEFAULT 0 CHECK(cancel_requested IN (0,1)),
+        corrections INTEGER NOT NULL DEFAULT 0 CHECK(corrections BETWEEN 0 AND 2),
+        challenge TEXT, attempt INTEGER NOT NULL DEFAULT 0)""")
+    db.execute("""CREATE TABLE run_attempts (
+        run TEXT NOT NULL REFERENCES runs(id), ordinal INTEGER NOT NULL,
+        role TEXT NOT NULL, identity TEXT NOT NULL, generation INTEGER NOT NULL, input_digest TEXT NOT NULL,
+        launch TEXT NOT NULL UNIQUE, connection TEXT, thread TEXT, turn TEXT, process TEXT,
+        state TEXT NOT NULL, started INTEGER NOT NULL, ended INTEGER, outcome TEXT,
+        PRIMARY KEY(run,ordinal))""")
+    db.execute("""CREATE TABLE run_events (
+        run TEXT NOT NULL REFERENCES runs(id), sequence INTEGER NOT NULL,
+        id TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, at INTEGER NOT NULL, actor TEXT NOT NULL,
+        cause TEXT NOT NULL, metadata TEXT NOT NULL, audit TEXT NOT NULL,
+        PRIMARY KEY(run,sequence))""")
+    for action in ("UPDATE", "DELETE"):
+        db.execute(f"""CREATE TRIGGER immutable_events_{action} BEFORE {action} ON run_events
+                       BEGIN SELECT RAISE(ABORT,'Run history is immutable'); END""")
+    db.execute("""CREATE TABLE run_requests (
+        actor TEXT NOT NULL, request TEXT NOT NULL, digest TEXT NOT NULL, run TEXT NOT NULL REFERENCES runs(id),
+        reply TEXT NOT NULL, challenge TEXT UNIQUE, PRIMARY KEY(actor,request))""")
+    db.execute("""CREATE TABLE run_effects (
+        id TEXT PRIMARY KEY NOT NULL, run TEXT NOT NULL, attempt INTEGER NOT NULL,
+        operation TEXT NOT NULL, ordinal INTEGER NOT NULL, expected INTEGER NOT NULL, epoch INTEGER NOT NULL,
+        connection TEXT NOT NULL, binding TEXT, state TEXT NOT NULL
+            CHECK(state IN ('pending','sending','submission_uncertain','received','withdrawn')),
+        ticket TEXT, receipt TEXT, audit_state TEXT NOT NULL DEFAULT 'pending',
+        UNIQUE(run,attempt,operation,ordinal), FOREIGN KEY(run,attempt) REFERENCES run_attempts(run,ordinal))""")
+    db.execute("""CREATE TABLE run_reservations (
+        run TEXT NOT NULL, attempt INTEGER NOT NULL, kind TEXT NOT NULL, resource TEXT NOT NULL,
+        state TEXT NOT NULL, proof TEXT, maximum INTEGER, charged INTEGER, day INTEGER,
+        PRIMARY KEY(run,attempt,kind,resource), FOREIGN KEY(run,attempt) REFERENCES run_attempts(run,ordinal))""")
+    db.execute("""CREATE UNIQUE INDEX live_resource ON run_reservations(kind,resource)
+                  WHERE kind IN ('slot','checkout') AND state!='released'""")
+
+
 # Entry n upgrades version n to n+1. Append only. Steps must leave the transaction
 # to the caller (in particular, executescript would commit before running the SQL).
 _MIGRATIONS = (_v1, _v2)
@@ -209,6 +256,10 @@ class DeskStore:
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
 
+    def _steps(self):
+        # Only the locked SyntheticDesk opts into the next migration.
+        return _MIGRATIONS
+
     def _do(self, work: Callable[[sqlite3.Connection], Any]) -> Any:
         """Reserve the writer before checking the version, including after each committed step."""
         upgrading = False
@@ -221,9 +272,9 @@ class DeskStore:
                     with db:
                         db.execute("BEGIN IMMEDIATE")
                         version = db.execute("PRAGMA user_version").fetchone()[0]
-                        if version == len(_MIGRATIONS):
+                        if version == len(self._steps()):
                             return work(db)
-                        if not 0 <= version < len(_MIGRATIONS):
+                        if not 0 <= version < len(self._steps()):
                             raise DeskError("io_error", "This desk needs a newer ABEL.")
                         upgrading = True
                         self._upgrade(db, version)
@@ -238,9 +289,10 @@ class DeskStore:
         fresh = version == 0 and not db.execute("SELECT 1 FROM sqlite_schema").fetchone()
         if not fresh:
             self._backup(version)
-        stop = len(_MIGRATIONS) if fresh else version + 1
+        steps = self._steps()
+        stop = len(steps) if fresh else version + 1
         for current in range(version, stop):
-            _MIGRATIONS[current](db)
+            steps[current](db)
             if db.execute("PRAGMA foreign_key_check").fetchone():
                 raise sqlite3.IntegrityError("Broken desk references")
             db.execute(f"PRAGMA user_version={current + 1}")
