@@ -132,6 +132,8 @@ def test_duplicates_are_removed(policy: Policy, home: Path) -> None:
     "folder, code",
     [
         ("~/.ssh", "denied_path"),
+        ("~/.gemini", "denied_path"),
+        ("~/.gemini/antigravity-cli", "denied_path"),
         ("~/.cache", "denied_path"),
         ("/usr/share", "outside_allowed_folders"),
         ("~/../outside", "outside_allowed_folders"),
@@ -146,6 +148,17 @@ def test_bad_folders_are_refused(policy: Policy, folder: str, code: str) -> None
 def test_symlink_to_a_denied_folder_is_refused(policy: Policy, home: Path) -> None:
     (home / "keys").symlink_to(home / ".ssh", target_is_directory=True)
     assert folder_error(policy, ["~/keys"]).code == "denied_path"
+
+
+def test_gemini_folders_and_symlinks_are_refused_while_unrelated_folder_is_allowed(policy: Policy, home: Path) -> None:
+    (home / ".gemini/antigravity-cli").mkdir(parents=True)
+    (home / ".gemini/oauth_creds.json").write_text('{"kind": "synthetic-fixture"}\n')
+    (home / "gemini-link").symlink_to(home / ".gemini", target_is_directory=True)
+    (home / "gemini-docs").mkdir()
+    assert folder_error(policy, ["~/.gemini"]).code == "denied_path"
+    assert folder_error(policy, ["~/.gemini/antigravity-cli"]).code == "denied_path"
+    assert folder_error(policy, ["~/gemini-link"]).code == "denied_path"
+    assert check_folders(policy, ["~/gemini-docs"]) == [(home / "gemini-docs").resolve()]
 
 
 def test_the_whole_home_folder_is_too_broad(policy: Policy) -> None:

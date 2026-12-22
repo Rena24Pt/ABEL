@@ -253,6 +253,30 @@ def test_search_does_not_follow_symlinks_into_denied_places(registry: ToolRegist
     assert "PRIVATE KEY" not in str(search(registry, "PRIVATE KEY"))
 
 
+def test_search_and_find_exclude_gemini_and_symlinks_but_keep_unrelated(registry: ToolRegistry, policy: Policy, fs) -> None:
+    home = fs["home"]
+    creds = home / ".gemini/oauth_creds.json"
+    nested = home / ".gemini/antigravity-cli/settings.json"
+    unrelated = home / "Documents/gemini_notes.md"
+    for f, text in [
+        (creds, '{"kind": "synthetic-fixture", "marker": "SYNTHETIC_GEMINI_MARKER_001"}\n'),
+        (nested, '{"cfg": "SYNTHETIC_GEMINI_MARKER_001"}\n'),
+        (unrelated, "SYNTHETIC_GEMINI_MARKER_001 in unrelated doc\n"),
+    ]:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text)
+    (home / "Documents/gemini-dir").symlink_to(home / ".gemini", target_is_directory=True)
+    (home / "Documents/creds-link.json").symlink_to(creds)
+
+    assert "/.gemini" in exclude_globs(policy, home.resolve())["paths"]
+    assert error(registry, "find_files", {"name": "creds", "folder": "~/.gemini"}).code == "denied_path"
+    assert error(registry, "search_text", {"text": "SYNTHETIC", "folder": "~/.gemini"}).code == "denied_path"
+    assert find(registry, "oauth_creds")["matches"] == []
+    assert find(registry, "creds-link")["matches"] == []
+    assert paths(find(registry, "gemini_notes"), home) == ["Documents/gemini_notes.md"]
+    assert paths(search(registry, "SYNTHETIC_GEMINI_MARKER_001"), home) == ["Documents/gemini_notes.md"]
+
+
 def test_search_uses_literal_text_not_regex(registry: ToolRegistry, fs) -> None:
     (fs["home"] / "re.txt").write_text("abc\na.c\n")
     assert [m["line"] for m in search(registry, "a.c")["matches"]] == ["a.c"]
