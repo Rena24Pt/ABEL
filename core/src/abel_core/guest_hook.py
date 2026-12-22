@@ -37,10 +37,17 @@ elif sys.argv[1:2] == ["context"] and os.path.isdir("/opt/abel/own-branch"):  # 
         branch = subprocess.run(["/usr/bin/git", "branch", "--show-current"], cwd=where, capture_output=True, text=True, check=False).stdout.strip()
     except (ValueError, KeyError, TypeError, OSError):
         branch = ""
-    told = (f"You work on a branch of your own{f', {branch}' if branch else ''}, in a git worktree that ABEL made for this work: a separate copy of the "
-          "project, apart from the owner's folder and their branch. Commit your work on this branch. Do not switch to, merge into, rebase or delete "
-          "another branch, and do not push: the owner looks at your work and merges it. Files that git ignores (dependencies, build output, .env) are "
-          "not here. An AGENTS.md or CLAUDE.md that git ignores is a copy: if it should change, tell the owner, since the copy goes with this folder.")
+    told = (
+        f"ABEL gave you a branch of your own{f', {branch},' if branch else ''} in a Git worktree separate from the owner's checkout. "
+        "Work only on this branch in this worktree. Follow the owner's requested delivery state. "
+        "If the owner requests independent review before committing, stop for review with your changes unstaged and uncommitted. "
+        "If the delivery state is unspecified, leave your changes unstaged and uncommitted for inspection. "
+        "Commit only when explicitly authorised by the owner or an applicable owner-approved workflow policy. "
+        "Do not switch branches, merge, rebase, delete branches or push without explicit authorisation for that action. "
+        "Report changed files, test commands and results, and what is staged, unstaged or committed. "
+        "Files that git ignores (dependencies, build output, .env) are not here. "
+        "An AGENTS.md or CLAUDE.md that git ignores is a copy. If it should change, tell the owner, since the copy goes with this folder."
+    )
     if AGY:
         answer = {"injectSteps": [{"systemMessage": {"systemMessage": told}}]}
     else:

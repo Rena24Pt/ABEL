@@ -866,8 +866,11 @@ own browser or on another device, since a browser sign-in opens in the agents' d
 - **Start one:** the **+** beside a project, "Start an agent". The card asks which one and where:
   - **A branch of its own:** a second folder of the repository (a git worktree) under `~/.local/state/abel/worktrees`, on a new branch. **What is it for?** names it: "dark mode" makes `abel/dark-mode`; left empty it is `abel/codex`, then `abel/codex-2` (`abel-...` where a branch is called `abel` already). Your folder stays as it is. It
     starts from your last commit, without changes you have not committed and without files git ignores; the card names both. `AGENTS.md` and `CLAUDE.md` are
-    copied into it when git ignores them (and so can reach the agent's maker); `.env` and `.claude` never are. All three are told, as
-    a session starts, that they are on a branch of their own and that merging is yours.
+    copied into it when git ignores them (and so can reach the agent's maker). ABEL never copies an ignored `.env` or `.claude`.
+    At session start ABEL tells the agent to stay in that worktree on its assigned branch. If you ask for independent review first or
+    give no delivery instructions, the agent should leave changes unstaged and uncommitted. A commit needs explicit authorisation
+    from you or an applicable workflow policy you approved. Merging and pushing each need separate permission.
+    These instructions cannot prevent a commit. Check **Files** before accepting the work.
   - **The project's folder:** the agent edits your real files. Git metadata is read-only here. You commit. One at a time.
   - A first prompt, if you like. The agent may ask first whether it can trust the folder: answer that in its terminal.
 - **What it is doing** stands under its name, and under that the branch it works on: starting, working, **needs you** (it asks you something), your turn, stopped with an error, ended. This comes

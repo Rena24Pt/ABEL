@@ -96,6 +96,35 @@ The protected shell also gets private process information, a single local accoun
 
 A global `commit.gpgSign` requirement blocks protected commits and Git agent setup. Use your own trusted signing environment. Owner status, untracked lists and removal checks apply a validated `core.excludesFile` or the XDG Git ignore file. The guest receives no mount for either ignore file. Check the ignored files named on removal. Changes to the listed selection require another confirmation. Keep backups of ignored directories, including their contents. A global ignore alone never authorizes copying private instructions to an agent.
 
+## Worktree instructions
+
+For the three built-in agents, [the supervisor](../../core/src/abel_core/guest.py) installs a synchronous `SessionStart` command.
+[The command](../../core/src/abel_core/guest_hook.py) gives worktree instructions only when the private Git mounts include `/opt/abel/own-branch`.
+It reads the branch with `git branch --show-current`. If the name is unavailable, the same rules still apply. Project-folder sessions and
+`abel agent` receive no worktree message.
+
+| Agent | How the message arrives |
+|---|---|
+| Codex | The private home's `.codex/hooks.json` calls `abel context`. Trust the hook in `/hooks`. It returns plain text. |
+| Claude Code | The launcher's `--settings` supplies the same command. It returns plain text. |
+| Antigravity | The `abel` entry in the private home's `.gemini/config/hooks.json` calls `abel context --source antigravity`. It uses the event's `cwd` and returns JSON under `injectSteps[0].systemMessage.systemMessage`. |
+
+I ask the agent to stay in its assigned worktree and branch and report changed files, test commands, results and Git status.
+If I request independent review first or give no delivery instructions, it should leave changes unstaged and uncommitted.
+A commit needs explicit authorisation from me or an applicable workflow policy I approved. Switching branches, merging, rebasing,
+deleting branches and pushing each need their own explicit authorisation.
+
+These are instructions. The agent can still write its private index and history. Check the first prompt, plan brief and project instructions
+(including copied `AGENTS.md` and `CLAUDE.md`) for conflicting directions. A resumed conversation may still contain the old instruction.
+The [normal import on exit](#viewing-and-importing-commits) still applies even if I asked for review first.
+
+### Future enforcement
+
+To enforce review before staging or committing, I would keep the editor away from writable Git metadata and have a trusted process
+check explicit authority against the exact reviewed changes, base and assigned branch before writing the index or creating a commit.
+Preventing publication would also require a durable hold across exit, sync, reopen and recovery until separately authorised.
+The [orchestration design](01-orchestration.md#from-private-work-to-an-isolated-commit) describes this future work.
+
 ## Viewing and importing commits
 
 Files reads private commits and diffs in a read-only, offline sandbox. Ancestry and checkout checks on the owner side describe the published history. Inspection, reopening and removal never import commits. The supervisor synchronizes when the agent returns normally. To import pending commits or finish an interruption, stop the agent and run the following command in a trusted terminal outside the checkout.
