@@ -1,0 +1,1691 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
+<title>ABEL · Workflow 2.0 · Offline prototype</title>
+<style>
+[hidden]{display:none!important}
+:root{color-scheme:dark;--bg:#07090c;--side:#0b0e13;--lift:#10141b;--on:#1a1f28;--dim:#9ca6b7;--soft:#bec5d0;--ink:#eceff4;--line:#232831;--accent:#48e494;--red:#ff9d95;--amber:#f0bd6a;--blue:#93caff;font:13.5px/1.45 'Adwaita Sans',Inter,sans-serif;font-variant-numeric:tabular-nums;color:var(--ink);background:var(--bg);caret-color:var(--accent);scrollbar-color:#434d5d transparent;scrollbar-width:thin}
+*{box-sizing:border-box;min-width:0;scrollbar-width:thin}
+body,h2,h3,p,ul{margin:0}body{display:flex;flex-direction:column;height:100dvh}
+::selection{background:#215943;color:white}
+button,input,textarea,select{font:inherit;color:inherit}
+button,select{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:30px;padding:4px 9px;border:0;border-radius:8px;background:transparent;color:var(--soft);cursor:pointer;transition:background .15s ease-out;text-align:left}
+button svg,svg.i{flex:none;vertical-align:middle}button:hover,select:hover,.on{background:var(--on);color:var(--ink)}button:active{background:#303846}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
+.primary{background:var(--accent);color:#04170e;font-weight:650;padding-inline:14px}
+.primary:focus-visible{outline-color:#052519}.primary:hover,.primary:active{background:#88f5bd;color:#04170e}
+.soft,select{background:var(--lift)}option{background:var(--on);color:var(--ink)}
+.dim,small,.minor{color:var(--dim);font-size:12.5px}
+.green,.active svg{color:var(--accent)}.warn{color:var(--amber)}.bad{color:var(--red)}.blue{color:var(--blue)}
+.row,.bar,.suggest,.line,.group,.tabs{display:flex;align-items:center;gap:8px}
+.grow{flex:1}.clip{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wrap{flex-wrap:wrap}.scroll{overflow:auto;min-height:0}.column,main,aside,article,.surface,.board{display:flex;flex-direction:column;min-height:0}
+#app{display:flex;flex:1;min-height:0}
+aside,.chat{background:var(--side);width:clamp(222px,17vw,274px);border-right:1px solid var(--line);flex:none}
+aside{padding:0 10px 10px;overflow:auto;gap:4px}
+.orb{width:142px;display:block;margin:auto}.seat{text-align:center;padding:8px 0 15px}
+.rings{display:flex;justify-content:space-around;font-size:11.5px;color:var(--dim);margin-top:12px}
+.rings svg{display:block;margin:0 auto 4px}
+.sideitem{display:flex;align-items:center;gap:8px;padding:6px 9px;color:var(--soft)}
+.term{flex:none;width:100%;justify-content:flex-start;padding:6px 10px 6px 20px}
+.navfoot{margin:auto -6px 0;display:grid;grid-template-columns:1fr 1.15fr 1.2fr 1.34fr .85fr;padding-top:12px;color:var(--dim);font-size:12px}
+.navfoot button{flex:1;flex-direction:column;gap:3px;font-size:11.5px;padding:4px 0}
+.navfoot svg{display:block;margin:0 auto 4px}
+.bar,.suggest,.group,.tabs,.foot,.meta{border-bottom:1px solid var(--line);padding:7px 16px}
+.tabs{gap:4px;min-height:42px;color:var(--dim)}
+.tab{padding:6px 11px;border-radius:8px;display:flex;align-items:center;gap:7px}
+.path{overflow-wrap:anywhere;user-select:all;white-space:pre-wrap;color:var(--ink)}
+.bar{min-height:49px}.planName{font-size:15px}.meter{height:5px;width:86px;background:#282c32;border-radius:5px}
+.meter div{height:100%;border-radius:5px;background:var(--accent)}
+.switch{background:#101318;padding:3px;border-radius:10px;display:flex;gap:2px}
+.switch button{padding:3px 12px;min-height:28px}
+.switch .on{background:#143026;color:var(--accent)}
+.body{display:flex;flex:1;min-height:0}
+article{width:clamp(342px,30%,405px);border-left:1px solid var(--line);flex:none}
+.meta,.copy{padding:18px 20px}.meta{padding-bottom:14px}
+h2{font-size:17px;font-weight:600;line-height:1.35;overflow-wrap:anywhere;margin:8px 0}
+h3,.section{font-size:13px;color:var(--dim);font-weight:550;margin:19px 0 7px}
+h3:first-child{margin-top:0}
+.copy{max-width:76ch;color:var(--soft);line-height:1.58;overflow-wrap:anywhere}
+ul{padding-left:18px}li{margin-bottom:6px}li::marker{color:#8794a7}
+.foot{flex-shrink:0;border-top:1px solid var(--line);border-bottom:0;padding:10px 14px;flex-wrap:wrap;display:flex;align-items:center;gap:6px}
+.rel{justify-content:start;text-align:left;width:100%;font-size:13px;padding:7px 8px;background:#101318;margin-bottom:4px}
+.rel .clip{flex:1}.recovery{margin-bottom:14px}.recovery button{margin:6px 4px 0 0}
+.rows{padding:3px 10px 8px;scrollbar-gutter:stable}.line{position:relative;gap:2px;border-radius:8px;margin:2px 0}
+.line:hover{background:#12171f}.chosen,.chosen:hover{background:var(--on)}
+.chosen .key{color:var(--accent);font-weight:650}
+.line button:hover{background:#ffffff09}
+.key{color:var(--dim);font-size:13px;flex:none}
+.grip{min-height:28px;cursor:grab;color:#909bad;touch-action:none;padding:5px;width:28px;display:grid;place-items:center;align-self:stretch}
+.line .title{flex:1}.dots{padding:6px}.quiet{color:#a5adbb}
+.before:before,.after:after{content:"";position:absolute;inset:auto 0 100%;height:2px;background:var(--accent)}
+.after:after{top:100%}.invalid{outline:1px dashed var(--red)}
+#ghost{position:fixed;z-index:5;pointer-events:none;background:var(--on);padding:6px 10px;border-radius:7px;max-width:260px}
+.editor{width:min(680px,100%);margin:0 auto;padding:18px 24px}
+label{display:block;color:var(--soft);margin:14px 0 6px}
+input,textarea{width:100%;padding:8px 10px;background:var(--lift);border:1px solid #414a59;border-radius:8px;resize:vertical;line-height:1.5}
+.chat{border-left:1px solid var(--line);border-right:none;width:clamp(260px,19vw,350px)}
+.chat p{padding:16px;color:var(--soft)}
+dialog{background:#151a22;color:var(--ink);border:0;border-radius:13px;padding:18px;width:min(470px,94vw);max-height:86dvh;box-shadow:0 14px 42px #0009;overflow:auto}
+dialog::backdrop{background:#020304a8}dialog.menu{padding:6px;width:228px;margin:0}
+.menu button{width:100%;justify-content:space-between}.menu::backdrop{background:transparent}
+#status{padding:5px 14px;font-size:12.5px;color:var(--soft);background:var(--lift);min-height:29px;overflow-wrap:anywhere}
+#status.live{color:var(--accent)}
+main,.surface,.board{flex:1;container-type:inline-size}
+main{overflow:auto}.surface{min-height:220px}
+h1{font-size:15px;margin:0;display:flex}
+.tabs,.bar,.tools,.brief,.notice,.meta,.foot{flex-shrink:0}
+.tabs,.bar,.tools,.brief,.notice{display:flex;align-items:center;padding:5px 12px;gap:5px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.tabs{background:var(--side)}.tabs button{padding-inline:10px}
+.bar{font-size:13px;gap:4px;min-height:47px}
+.bar button{padding-inline:7px}.bar h1{max-width:24%}.bar h1 button{color:var(--ink);font-weight:620;font-size:15px}
+.bar .loc,.bar .branch{flex:none}.bar .compact{display:none}
+@container(max-width:985px){.bar .compact{display:inline}.bar .long{display:none}}
+.bar .switch button{padding-inline:13px}
+.bar .meter{width:62px;margin-left:10px}
+.brief{color:var(--soft);font-size:13px;padding-block:3px}
+.brief .goal{justify-content:start;padding-inline:7px}
+.notice{background:#101b18;padding-block:6px}
+.tools{gap:4px;padding-block:6px}.tools button{font-size:13px}
+.tools button.on{color:var(--accent)}
+.tools input{width:clamp(102px,23%,270px);padding:4px 9px;font-size:13px}
+.tools .search{position:relative;display:flex;flex:1;max-width:250px;min-width:110px}
+.search input{width:100%;padding-right:30px}
+.search button,.search kbd{position:absolute;right:2px;top:1px}
+kbd{font:12px 'Adwaita Sans',sans-serif;color:var(--dim);padding:5px 8px}
+input::placeholder{color:var(--dim)}
+.line{gap:0;margin:0;padding:1px 0}
+.grip{flex:none}
+.pick{flex:1;display:grid;align-items:center;gap:10px;grid-template-columns:minmax(0,1fr) 80px 160px;min-height:38px;text-align:left;padding:6px 5px;color:var(--ink)}
+.name{display:flex;align-items:center;gap:7px}
+.name .key{width:29px}.name .title,.qtitle{overflow-wrap:anywhere;line-height:1.35}
+.part{margin-left:21px;position:relative}.part:before{content:"";position:absolute;left:-18px;top:-3px;height:15px;width:10px;border-left:1px solid #596576;border-bottom:1px solid #596576;border-bottom-left-radius:3px}
+.req{font-size:12px;color:var(--soft);overflow-wrap:anywhere}
+.ok{color:var(--dim)}.ok:after{content:' ✓';font-size:11px}.req{color:var(--ink)}
+.state{font-size:12.5px;line-height:1.4;overflow-wrap:anywhere}
+.colhead{display:grid;grid-template-columns:minmax(0,1fr) 80px 160px;gap:10px;padding:8px 52px 4px 43px;font-size:12px;color:var(--dim)}
+.grip{color:#8794a7}.line .disclosure{padding:5px;flex-shrink:0}
+.session{font-size:13px;flex-wrap:wrap;display:flex;align-items:center;padding:6px 13px;border-bottom:1px solid var(--line);gap:4px 12px}
+.bucket{font-weight:600;justify-content:start;width:100%;padding:5px 6px;margin:6px 0 2px;color:var(--ink)}
+.bucket small{font-weight:400}
+.queue .pick{grid-template-columns:minmax(0,1fr) 155px;gap:5px;padding:6px 9px}
+.qdesc{display:block;color:var(--dim);font-size:12px;margin:2px 0 0 23px}
+.qtitle{flex:1}.qact{font-size:12.5px;min-width:86px}.queue .line{margin-bottom:2px}
+.explain{padding:5px 14px;border-bottom:1px solid var(--line);font-size:13px}
+.meta{padding:12px 17px}.meta .row{flex-wrap:wrap}.meta h2{margin-bottom:4px;font-size:19px}.copy li,.copy p{text-wrap:pretty}
+.copy{white-space:normal;padding:15px 18px;line-height:1.55}.copy p,.prose{white-space:pre-wrap;overflow-wrap:anywhere}
+.full{width:100%;border:0}.full .copy{margin-inline:auto;width:min(760px,100%)}.full .meta,.full .foot{padding-inline:max(16px,calc((100% - 724px)/2))}
+article{overflow:auto}.foot{background:var(--side);padding-inline:18px}.foot button{font-size:13px}
+button.dots{min-width:28px}.bottom{display:flex;align-items:center;gap:4px;background:var(--lift);border-top:1px solid var(--line);padding-right:8px}
+.bottom button{padding-block:3px;white-space:nowrap}
+.popfoot{display:flex;justify-content:flex-end;align-items:center;gap:8px;margin-top:18px;flex-wrap:wrap}
+dialog{width:min(550px,94vw);overflow-wrap:anywhere}dialog h2{margin-top:0}
+dialog p{margin-block:8px;color:var(--soft)}
+@media(max-height:680px){dialog #text{height:104px}}dialog select{width:100%;padding:8px}
+.menu button{font-size:13px}.menu hr{border:0;border-bottom:1px solid #343943;margin:5px}
+fieldset{border:1px solid #424856;max-height:168px;overflow:auto;border-radius:8px;margin:12px 0}
+fieldset label{display:flex;align-items:center;gap:7px;margin:2px 0;min-height:28px}input[type=checkbox]{width:auto;accent-color:var(--accent)}
+.opt{width:100%;justify-content:start;overflow-wrap:anywhere}.term span{overflow-wrap:anywhere}
+.chart>.tracks{position:absolute;inset:0}.chart{flex:none}
+#status{padding-block:6px}.bottom .grow{min-width:0}
+@container (min-width:1000px){.pick,.colhead{grid-template-columns:minmax(0,1fr) 16% 21%}.queue .pick{grid-template-columns:minmax(0,1fr) 23%}}
+@container (max-width:1160px){.meter,.addword{display:none}}
+@container (max-width:985px){.bar .count,.brief .optional{display:none}.bar .switch button{padding-inline:9px}.bar h1{max-width:21%}.tabs .secondary{display:none}}
+@container (max-width:795px){.bar h1{max-width:31%}.bar .switch{order:6}.bar .spacer{display:none}.brief .goal{max-width:40%}}
+@container (max-width:665px){.pick,.colhead{grid-template-columns:minmax(0,1fr) 150px}.req,.needhead{display:none}.tools button{padding-inline:6px}}
+@container (max-width:585px){.tabs .secondary,.tabs .optional,.brief .goal,.colhead{display:none}.tools{flex-wrap:wrap}.pick,.queue .pick{display:block}.state{display:block;margin-left:23px;margin-top:3px}.name .key{width:auto}.queue .qact{display:none}.rows{padding-inline:5px}.line .title{font-size:13px}.qdesc{margin-left:0}.bar h1{max-width:47%}.part{margin-left:14px}.bar{gap:1px}.brief{flex-wrap:wrap}.term{padding-left:6px}}
+@media(max-height:800px){.orb{width:96px}.seat{padding:3px}.rings{margin-top:6px}.meta,.copy{padding:11px 15px}.foot{padding-inline:15px}.pick{min-height:36px}}
+@media(max-width:980px){aside,.chat{position:absolute;z-index:3;top:43px;bottom:40px;box-shadow:0 12px 28px #0009}aside{left:0}.chat{right:0}}
+@media(max-height:680px){article .copy{overflow:visible;flex:none}article .foot{position:sticky;bottom:0;margin-top:auto}article{scroll-padding-bottom:62px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+/* Dependency map */
+.canvasfoot,.toolsMap,.nhead,.nfoot,.nlink{display:flex;align-items:center}
+#status{max-height:55px;overflow:auto}
+body.wide aside,body.wide .chat,body.wide main>.bar,body.wide main>.tabs,body.wide main>.brief{display:none}
+body.ismap main>.brief{display:none}
+body.ismap main>.bar [data-a=add]{display:none}
+body.ismap .surface{position:relative}
+.toolsMap,.canvasfoot{padding:6px 12px;gap:4px;flex-wrap:wrap;font-size:13px;border-bottom:1px solid var(--line)}
+.toolsMap button,.canvasfoot button{border-radius:6px}
+.toolsMap .on,.canvasfoot .on{background:#19262c;color:#8ee4d0}
+.toolsMap .split{height:18px;border-left:1px solid #333b48;margin:0 6px}
+.toolsMap .warning.on{color:#ffa79e;background:#301c20}
+.canvasfoot{padding-block:5px;flex-shrink:0;border-top:1px solid var(--line);border-bottom:none;gap:3px}
+.canvasfoot .legend{display:flex;gap:13px;flex-wrap:wrap;align-items:center;color:#b1bbcb;font-size:12px;padding-inline:5px}
+.legend span{display:inline-flex;align-items:center;gap:4px}
+.canvasfoot #ratio{min-width:54px}
+.work{display:flex;min-height:0;flex:1}
+.canvas{position:relative;overflow:hidden;flex:1;cursor:grab;background:#090c10;touch-action:none;user-select:none;isolation:isolate;outline-offset:-3px}
+.canvas.moving{cursor:grabbing}
+.plane{position:absolute;inset:0 auto auto 0;transform-origin:0 0;will-change:transform}
+.roads{position:absolute;inset:0;fill:none;overflow:visible;pointer-events:none}
+.node{display:flex;flex-direction:column;justify-content:center;align-items:stretch;position:absolute;border-radius:9px;gap:3px;padding:7px 11px;background:#131922;border:1.4px solid #3c485a;color:var(--ink);font-size:14px;line-height:1.25;cursor:pointer;transition:background .12s}
+.node.done{background:#10141a;border-color:#343d4a;color:#c4cbd7}
+.node.problem{background:#201619;border-color:#834c4a}
+.node.request{background:#201c16;border-color:#826536}
+.node.wholeNode{border-color:#77638c;background:#1a1723;color:#e3daf2}
+.node:hover{background:#222d39;border-color:#91a5bc}
+.node.raised{border-color:#54b797}
+.node.picked{background:#16222b;border-color:#6debba;box-shadow:inset 0 0 0 1px #6debba;color:#f5fff9}
+.node.picked.problem{background:#2b1d20}
+.node.picked.request{background:#2c2313}
+.node:focus-visible{outline:2.5px solid white;outline-offset:3px}
+.node .nhead{min-height:18px}
+.node .nhead .foldmark svg{display:block}
+.plane:not(.tiny) .pivot{display:grid;grid-template-columns:1fr minmax(0,39%);grid-template-rows:auto auto auto;align-content:center}
+.pivot .pivotNote{grid-column:2;grid-row:1/4;align-self:center;line-height:18px;font-size:13px;font-weight:450;color:#c7e4dc;padding-left:12px;border-left:1px solid #508374;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.pivot.problem .pivotNote,.pivot.request .pivotNote{color:#e2dce0;border-color:#886874}
+.tiny .pivotNote{display:none}
+.node.faint:not(:hover,:focus-visible,.picked){background:#0e1218;border-color:#26303c;color:#a5afbe}.node.faint .nfoot{color:#949faf}
+.nhead,.nfoot{gap:6px;font-size:12.5px;line-height:17px}
+.nhead strong{font-size:13px;font-weight:650}
+.nhead .parent{color:#c6b0ec;font-size:12px}
+.nhead .tip{color:var(--accent);font-weight:600}
+.nhead .foldmark{margin-left:auto;padding-inline:5px;line-height:16px;border-radius:4px}.nhead .foldmark:hover{background:#ffffff24}
+.nname{font-weight:560;line-height:19px;display:-webkit-box;overflow:hidden;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
+.nfoot{font-weight:500;min-height:17px}
+.nfoot .clip{flex:1}
+.nextra{display:none;font-size:12px;color:#b9c9de;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.deep .node:not(.pivot){gap:1px;padding-block:2px}
+.deep .node:not(.pivot) .nextra{display:block}
+.deep .node:not(.pivot) .nextra{line-height:15px;flex:none}
+.nfoot .minor{font-size:12px}
+
+.Explore .node{padding:7px 12px;gap:4px}
+.Explore .node.pivot{padding-inline:19px}
+.Explore .pivot .nname{font-size:16px;line-height:21px}
+.Explore .pivot .nfoot{font-size:13px}
+.terminus{position:absolute;transform:translate(-50%,-50%);font-size:12px;color:#bec6d2;font-weight:520;background:#090c10;padding:4px;white-space:nowrap;pointer-events:none}
+.terminus.source{transform:translate(-50%,calc(-100% - 9px))}
+.terminus.finish{transform:translate(-50%,9px)}
+.Explore .terminus{transform:translate(-50%,-50%);font-size:13px}
+.overview .node{gap:4px;padding:5px 8px}
+.overview .nhead strong{font-size:17px}
+.overview .node .nname{font-size:15px;line-height:20px}
+.overview .node .nfoot{font-size:15px;line-height:17px}
+.overview .node .nhead .parent{font-size:14px}
+.overview .nfoot{font-size:14px}.overview .nhead{gap:4px}.overview .nhead strong{font-size:15px}
+
+.Explore.overview .node{gap:3px}
+.Explore.overview .node .nname{font-size:16px;line-height:21px}
+.Explore.overview .node .nfoot{font-size:15px;line-height:19px}
+.Explore .pivot .nname{-webkit-line-clamp:2}
+.Explore .pivot{gap:3px;padding-block:5px}
+.tiny .nname,.tiny .nfoot,.tiny .nhead .parent,.tiny .nhead .tip{display:none}
+.tiny .node .nhead{justify-content:center;gap:8px;line-height:1}
+.tiny .node .nhead strong{font-size:32px}
+.tiny .nhead svg{width:30px;height:30px}
+#mini{z-index:2;position:absolute;right:12px;bottom:12px;border:1px solid #394453;background:#111720;cursor:crosshair;touch-action:none;border-radius:5px}
+#mini[hidden]{display:none}
+.mapboard{flex:1;display:flex;min-height:0;flex-direction:column;container-type:inline-size}
+.mapDetail{width:clamp(314px,24%,363px)}
+.mapDetail .copy{padding-top:10px}
+.mapDetail .copy h3{margin-top:13px}
+.mapDetail .meta{padding-block:12px}
+.mapDetail .meta .row{position:relative;padding-inline-end:34px;min-height:30px}
+.mapDetail .meta .dots{position:absolute;inset-block-start:0;inset-inline-end:0}
+.mapDetail .summaryState{display:inline-flex;align-items:center;gap:5px;max-width:100%;overflow-wrap:anywhere}
+.mapDetail .impact{font-size:13px;color:#b9c9da}
+.mapDetail .foot{padding:8px;gap:3px}
+.mapDetail .foot button{padding-inline:7px}
+.mapDetail .row{gap:5px}
+.mapDetail .copy p{font-size:13px}
+.mapDetail .rel{margin-bottom:3px}
+.mapDetail .rel .clip{white-space:normal;overflow-wrap:anywhere}
+.mapDetail .rel .key{flex:none}
+.index{width:224px;border-right:1px solid var(--line);background:#0b0f14;display:flex;flex-direction:column;padding:7px}
+.index .item{flex:none;overflow-wrap:anywhere;display:flex;justify-content:flex-start;align-items:flex-start;gap:7px;width:100%;padding:8px 5px;font-size:13px}
+.index .item.indent{padding-left:17px}
+.index .item span:last-child{flex:1}
+.index .item.on{background:#18342d;color:#ddfff2}
+.index b{font-size:13px;font-weight:550;color:var(--dim);padding:8px}
+.index .item .key{font-size:12px}
+.index .item svg{margin-top:2px}
+#peek{position:absolute;z-index:4;pointer-events:none;width:max-content;max-width:min(310px,95%);white-space:normal;overflow-wrap:anywhere;padding:8px 11px;border:1px solid #42546a;background:#17202c;border-radius:6px;color:#f4f6fb;font-size:13px}
+#peek small{display:block;color:#bbc7d7;margin-top:3px}
+#mapHint{font-size:12px;color:#adb8c7;line-height:18px;padding:5px 13px;border-bottom:1px solid #202630;display:flex;align-items:center;gap:7px}
+#mapHint button{padding:2px 6px;min-height:28px}
+#mapHint .clip{flex:1}
+#mapHint .bad{font-size:12.5px}
+#emptyMap{margin:auto;max-width:450px;padding:15px}
+#emptyMap p{color:var(--soft);margin:10px 0}
+@container(max-width:980px){.index{width:186px}.toolsMap .extra{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}}
+@container(max-width:860px){.toolsMap{gap:2px;padding:4px}.toolsMap button{min-width:30px;padding-inline:7px}.toolsMap .split{margin:0 1px}}
+@container(max-width:760px){.toolsMap .minLabel{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}}
+@container(max-width:790px){.mapDetail{position:absolute;right:0;top:0;bottom:0;background:var(--bg);z-index:4;max-width:93%}.index{display:none}}
+@container(max-width:840px){.canvasfoot .legend{display:none}.canvasfoot{padding-inline:5px}}
+@container(max-width:600px){.canvasfoot button{padding-inline:6px}}
+@media(max-width:980px){aside,.chat{z-index:6}#status{font-size:12px}}
+@media(max-width:760px){#status{max-height:38px;line-height:14px;padding:4px 6px}.bottom button{font-size:12px}}
+@media(prefers-reduced-motion:reduce){.node{transition:none}}
+
+
+</style>
+<body>
+<!-- Offline design reference. All sessions, objectives and handoffs are simulated. -->
+<div id="app"></div>
+<footer class="bottom"><div class="grow" role="status" id="status"></div><button data-a="help">Shortcuts</button></footer>
+<dialog></dialog><div id="ghost" hidden></div>
+<script>
+'use strict'
+const $=q=>document.querySelector(q), $$=q=>[...document.querySelectorAll(q)]
+const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const icons={
+ folder:'M2 6q0-2 2-2h6l2 3h8q2 0 2 2v10H2Z',branch:'M6 3v12m0 0c0-6 12 0 12-8 M18 7a2.5 2.5 0 1 1 .01 0M6 21a3 3 0 1 1 .01 0',
+ copy:'M9 9h12v12H9zM15 5V3H3v12h2',list:'M9 6h12M9 12h12M9 18h12M3 6h1m-1 6h1m-1 6h1',
+ plan:'M3 6h7v5H3zM14 14h7v5h-7zM6 11v5h8',term:'M2 4h20v16H2zM6 9l3 3-3 3m6 0h5',chat:'M3 4h18v13H9l-5 4v-4H3z',
+ dots:'M4 12h.2M12 12h.2M20 12h.2',grip:'M9 5h.1M15 5h.1M9 12h.1M15 12h.1M9 19h.1M15 19h.1',
+ plus:'M4 12h16M12 4v16',close:'M5 5l14 14M5 19L19 5',pen:'M4 16L17 3l4 4L8 20l-5 1Z M14 6l4 4',
+ left:'M15 5l-7 7 7 7',right:'M9 5l7 7-7 7',down:'M5 9l7 7 7-7',pulse:'M2 12h6l3-9 4 18 2-9h5',
+ book:'M4 4v16M9 4v16m5-15 6 14',settings:'M2 7h3m5 0h12M2 17h12m5 0h3M5 7a2.5 2.5 0 1 0 .01-.1M14 17a2.5 2.5 0 1 0 .01-.1',
+ teach:'M2 9l10-5 10 5-10 5ZM6 12v5l6 3 6-3v-5',side:'M2 4h20v16H2zM9 4v16',agent:'M12 2v4m0 12v4M2 12h4m12 0h4M6 12a6 6 0 1 0 .01-.1',
+ Ready:'M9 7l7 5-7 5Z',Done:'M7 12l3 3 7-7',Cancelled:'M5 19L19 5',Blocked:'M7 12h10',Waits:'M12 6v6l4 2',Parts:'M8 9h8m-8 6h8'
+}
+function i(k,n=16){return '<svg class="i" aria-hidden="true" width="'+n+'" height="'+n+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="'+(['grip','dots'].includes(k)?3.6:1.8)+'">'+(/^[A-Z]/.test(k)?'<circle cx="12" cy="12" r="10"/>':'')+'<path d="'+(icons[k]||'')+'"/></svg>'}
+function btn(a,t,c='',tip='',extra=''){
+ const named=String(t).replace(/<[^>]*>/g,'').trim()
+ const hint=tip?'title="'+esc(tip)+'" '+(named?'aria-description':'aria-label')+'="'+esc(tip)+'"':''
+ return `<button type="button" class="${c}" data-a="${a}" ${hint} ${extra}>${t}</button>`
+}
+const icon=(a,k,tip,c='dots')=>btn(a,i(k),c,tip)
+const toggle=(a,t,on)=>btn(a,t,on?'on':'','',`aria-pressed="${on}"`)
+function obj(id,title,status='Pending',needs=[],parent=0,desc='',checks=[],agent=''){
+ return {id,title,status,needs,parent,kind:'build',desc:desc||'Use the agreed synthetic examples. Record the expected result and the evidence a second reviewer will need.',checks:checks.length?checks:['The sample capture gives the expected result.','The existing checks still pass.'],agent}
+}
+function seat(){
+ let seed=71
+ const rand=()=>((seed=seed*16807%2147483647)/2147483647)
+ const points=Array.from({length:372},()=>{let a=rand()*6.283,r=rand()**.6*59
+ return `<circle cx="${70+r*Math.cos(a)}" cy="${70+r*Math.sin(a)}" r="${.4+rand()*1.25}" opacity="${.16+rand()*.84}" fill="${rand()<.8?'#48e494':'#dffff1'}"/>`}).join('')
+ return `<div class="seat"><svg class="orb" viewBox="0 0 140 140" aria-hidden="true">${points}</svg>Here when you need me<div class="minor"><span class="green">Local</span> · qwen4</div><div class="rings">${['Context','CPU','RAM','GPU','VRAM'].map((t,j)=>`<div><svg width="35" height="35"><circle cx="17.5" cy="17.5" r="15" stroke="#262b31" stroke-width="2.5" fill="none"/><circle cx="17.5" cy="17.5" r="15" stroke="var(--accent)" stroke-width="2.5" fill="none" stroke-dasharray="${[0,6,36,3,7][j]} 100" transform="rotate(-90 17.5 17.5)"/><text x="50%" y="60%" text-anchor="middle" fill="#eceff4" font-size="10">${['–','6%','11.4','3%','1.1'][j]}</text></svg>${t}</div>`).join('')}</div></div>`
+}
+const crown=seat()
+const dialog=$('dialog')
+Object.assign(icons,{
+ Working:'M8 12a4 4 0 1 0 8 0 4 4 0 1 0-8 0 M10 12h4',
+ Check:'M7 11l3 3 6-7M8 17h8', Needs:'M12 6v7m0 4h.1',
+ Stuck:'M6 9h4v6H6M18 9h-4v6h4M12 7l1-2m-1 12-1 2',
+ Mine:'M9 10a3 3 0 1 0 6 0 3 3 0 1 0-6 0M6 18q6-7 12 0', Idle:'M9 12h6',
+ search:'M3 10a7 7 0 1 0 14 0 7 7 0 1 0-14 0M15 15l6 6',
+ expand:'M3 10V3h7M14 3h7v7M3 14v7h7m4 0h7v-7',
+ jump:'M3 6h11a5 5 0 0 1 0 10H6m4-4-4 4 4 4',
+ warn:'M12 2L2 21h20ZM12 9v5m0 3h.1'
+})
+const samples={normal:'ABEL · Workflow 2.0',cyber:'Cyber Lab · Lab validation',idle:'Working and idle agents',busy:'Three busy agents',unbound:'Unbound idle agent · all slots occupied',chain:'Linear release',weave:'Branch and converge',teams:'Parallel workstreams',reopened:'Reopened prerequisite',inherited:'Cancelled group prerequisite',detached:'Detached · long titles',none:'No available work',empty:'Empty plan',small:'Small plan',one:'One objective',long:'56 objectives · stress only',limit:'40 objectives · grouped release',large:'60 objectives · stress only'}
+
+const groups=['Needs your attention','Ready for review','Ready to start','In progress','Blocked','Waiting','Finished and cancelled']
+const modes=['List','Queue','Map']
+let plans,P,data,sel,scenario,view,chat=false,side=innerWidth>980,folded=false,drag,showDetail,full,notice
+let filter,query,collapsed,closed,positions
+const idText=o=>'O'+o.id
+const get=id=>data.find(o=>o.id===+id), kids=id=>data.filter(o=>o.parent===id)
+const ordered=()=>kids(0).flatMap(o=>[o,...kids(o.id)])
+const leaf=o=>!kids(o.id).length
+const depend=o=>data.filter(p=>needs(p).includes(o))
+const active=()=>P.state==='Active'
+const filtered=()=>filter!=='All'||!!query.trim()
+const canMove=()=>active()&&view==='List'&&!filtered()
+const counts=os=>[os.filter(x=>x.status==='Done').length,os.filter(x=>x.status!=='Cancelled').length]
+function status(o){
+ if(leaf(o))return o.status
+ const [done,total]=counts(kids(o.id))
+ return !total?'Cancelled':done===total?'Done':'Parts'
+}
+function needs(o){
+ const ns=[...new Set([...o.needs,...(get(o.parent)?.needs||[])])].map(get)
+ return ns.sort((a,b)=>Number(status(a)==='Done')-Number(status(b)==='Done'))
+}
+const waits=o=>needs(o).filter(x=>status(x)!=='Done')
+const stuck=o=>waits(o).filter(x=>status(x)==='Cancelled')
+const affected=o=>leaf(o)&&['Working','Done'].includes(o.status)&&waits(o).length>0
+const session=o=>P.sessions.find(t=>t.key===o.id)
+const idle=()=>P.sessions.filter(t=>t.mode==='Idle'&&!t.key)
+let unbound=[]
+const pool=()=>[...idle(),...unbound.filter(t=>t.project===P.project&&t.mode==='Idle'&&!t.key)]
+const room=()=>3-unbound.length-plans.reduce((sum,p)=>sum+p.sessions.length,0)
+const agents=['Codex','Claude Code']
+const eligible=(o,t)=>!o.agent||o.agent===t.name.replace(/ \d+$/,'')
+const reuse=o=>pool().filter(t=>eligible(o,t))
+const available=o=>room()>0||reuse(o).length>0
+const unavailable=o=>o.agent?'No '+o.agent+' free':'No agent free'
+function state(o){
+ if(!leaf(o))return status(o)
+ if(o.status==='Working')return session(o)?.mode||'Mine'
+ if(o.status!=='Pending')return o.status
+ return stuck(o).length?'Stuck':waits(o).length||!active()?'Waits':'Ready'
+}
+const ready=()=>ordered().filter(o=>state(o)==='Ready')
+const tone=s=>({Ready:'green',Check:'green',Mine:'green',Working:'green',Needs:'warn',Stuck:'bad',Blocked:'bad'}[s]||'dim')
+const modeName=s=>({Check:'Review',Needs:'Needs you',Mine:'You · Working'}[s]||s)
+const mark=o=>`<span class="${tone(state(o))}">${i(state(o))}</span>`
+function reason(o){
+ const s=state(o)
+ if(!leaf(o)){
+ const [n,m]=counts(kids(o.id))
+ return !m?'All cancelled':(n===m?'Done · ':'')+n+' of '+m+' parts'
+ }
+ if(s==='Stuck')return 'Needs O'+stuck(o)[0].id+' (cancelled)'
+ if(s==='Waits')return waits(o).length?'Waits for '+waits(o).map(idText).join(', '):P.state
+ return (session(o)?session(o).name+' · ':o.reopened&&o.status==='Pending'?'Reopened · ':'')+modeName(s)
+}
+const summary=o=>idText(o)+' '+o.title+', '+reason(o)+(o.parent?', part of O'+o.parent:'')+(needs(o).length?', needs '+needs(o).map(idText).join(', '):'')+(affected(o)?', check prerequisites':'')
+const groupOf=o=>state(o)==='Needs'?0:state(o)==='Check'?1:affected(o)?0:({Ready:2,Working:3,Mine:3,Blocked:4,Stuck:4,Waits:5}[state(o)]??6)
+const filters={All:o=>true,Ready:o=>state(o)==='Ready',Review:o=>state(o)==='Check',Active:o=>leaf(o)&&o.status==='Working',Attention:o=>leaf(o)&&(affected(o)||['Needs','Stuck','Blocked'].includes(state(o)))}
+const matches=(o,q)=>(idText(o)+' '+o.title).toLowerCase().includes(q.trim().toLowerCase())
+function visible(){
+ const list=ordered()
+ if(!filtered())return list.filter(o=>!collapsed.has(o.parent))
+ const hits=list.filter(o=>filters[filter](o)&&matches(o,query))
+ return list.filter(o=>hits.includes(o)||hits.some(p=>p.parent===o.id))
+}
+function plan(name,items=[],project='ABEL'){
+ return {name,project,data:items,folder:'/projects/demo/'+project,branch:project==='ABEL'?'master':'main',state:'Active',
+ goal:'Organise the workflow upgrade, verify each change independently and prepare a local release.',
+ wants:'Use synthetic fixtures. Keep existing plans and hand-offs intact. Report checks and any remaining uncertainty before deployment.',
+ sessions:[],next:Math.max(0,...items.map(x=>x.id))+1}
+}
+function fixture(s){
+ let items=[
+ obj(1,'Agree on the workflow scope','Done',[],0,'Record the delivery order, project ownership and approval rules.',['Each step has an explicit review gate.']),
+ obj(2,'Protect the desk upgrade','Pending',[1],0,'Separate the storage changes from the independent migration checks.',['Both parts have been reviewed.']),
+ obj(3,'Validate the storage migration','Working',[],2,'Compare a version 1 desk with its upgraded copy. Include an interrupted migration, duplicate plan names across projects and two live claims.',['All original objective keys and terminal bindings match.','Retry keeps the verified snapshot.']),
+ obj(4,'Deploy the storage upgrade','Pending',[3],2,'Publish the checked build only after a recovery rehearsal.',['Reopening the sample desk preserves the selected plan.']),
+ obj(5,'Audit hand-off permissions','Working',[1],0,'Inspect how an existing session is matched to its project, plan and objective.',['A stale card cannot send a prompt.']),
+ obj(6,'Generate release notes automatically','Cancelled',[1],0,'The release notes need a manual privacy check.',['All examples are synthetic.']),
+ obj(7,'Refine the Plan interface','Pending',[1],0,'Make the next available objective easy to find while several agents work in parallel. Keep the project folder and current branch visible when editing the plan.',['Reordering preserves dependencies and moves groups intact.','Review and input have distinct icons.','A suggestion opens a card only when asked.']),
+ obj(8,'Review the generated release notes','Pending',[6],0,'Check the release notes against the accepted changes.',['No private project data appears.']),
+ obj(9,'Write the independent review and deployment checklist for the desktop release','Pending',[1],0,'Walk through the upgrade on a synthetic desk. Record the initial branch, selected plan, objective order and ownership of each terminal. Keep deployment instructions separate from the independent findings. Include a recovery exercise for a stale selection during a hand-over. Explain the decision to continue, pause or restore the original state.',['The checklist covers active, paused and archived plans with overlapping objective numbers.','A reviewer can reproduce the stale hand-over refusal without contacting an agent.','The deployment section lists the required backup and verifies that the application reopens the intended plan.','Every migration step has an explicit stop condition.']),
+ obj(10,'Rehearse release and rollback','Blocked',[2,7],0,'Waiting for the recovery fixture from the release team.',['Restore the original copy and compare the selected project.'])]
+ items[8].reopened=!['busy','reopened'].includes(s)
+ if(s==='cyber')items=[
+ obj(1,'Prepare the isolated lab','Done'),obj(2,'Validate log ingestion','Pending',[1]),
+ obj(3,'Check timestamps across sources','Working',[],2),obj(4,'Validate event counts','Pending',[3],2),
+ obj(5,'Review the dashboard independently','Working',[1]),obj(6,'Use live production logs','Cancelled',[],0,'Use anonymised examples only.'),
+ obj(7,'Document the lab topology','Pending',[1]),obj(8,'Compare with live events','Pending',[6]),obj(9,'Check retention settings','Working',[1]),obj(10,'Deploy the training dashboard','Pending',[2,5,9])]
+ if(s==='inherited'){items[1].needs=[1,6];items[2].status='Pending'}
+ if(s==='busy')items[8].status='Working'
+ if(s==='idle')items[2].status='Done'
+ if(s==='reopened'){items[0].status='Pending';items[0].reopened=true;items[8].status='Done'}
+ if(s==='none'){items=[items[5],items[7],items[9]];items[0].needs=[];items[2].needs=[8]}
+ if(s==='empty')items=[]
+ if(s==='small')items=[items[0],obj(2,'Review the scope','Pending',[1])]
+ if(s==='long')for(let n=11;n<=56;n++){
+ const k=(n-11)%5
+ items.push(obj(n,['Document','Implement','Test','Review','Deploy'][k]+' '+['plan order','sidebar navigation','worktree identity','agent selection','session recovery','approval cards','map layout','command shortcuts','revision history','migration reports'][Math.floor((n-11)/5)],'Pending',k?[n-1]:[1]))}
+ const p=plan(s==='cyber'?'Parallel validation':'Workflow 2.0',items,s==='cyber'?'Cyber Lab':'ABEL')
+ if(s==='cyber')p.goal='Validate the training dashboard on synthetic lab events before deployment.'
+ if(s==='detached'){p.branch='9fc281a';p.detached=true;p.folder='/projects/demo/Desktop research/Équipe/2026/workflow/validation/snapshots/branch-comparison/isolated-workspaces/ABEL'}
+ for(const o of items.filter(x=>x.status==='Working')){
+ const name={3:'Claude Code',5:'Codex',9:'Codex 2'}[o.id]
+ p.sessions.push({name,key:o.id,mode:s==='busy'?'Working':o.id===3?'Check':o.id===9?'Needs':'Working',place:'abel/p2-o'+o.id})
+ }
+ if(s==='idle')p.sessions.push({name:'Claude Code',mode:'Idle',place:'abel/p2-o3'})
+ return p
+}
+function reset(s){
+ scenario=s
+ const p=example(s),other=plan('Documentation',[obj(1,'Review the installation guide')],p.project)
+ other.goal='Prepare the installation notes.';other.folder=p.folder;other.branch=p.branch;other.detached=p.detached
+ plans=[p,other,plan('Field notes',[obj(1,'Prepare the sample report')],p.project==='ABEL'?'Cyber Lab':'ABEL')]
+ unbound=s==='unbound'?[{project:p.project,name:'Claude Code 2',mode:'Idle',place:'abel/review'}]:[]
+ side=innerWidth>980;chat=folded=false;loadPlan(p)
+}
+function loadPlan(p){
+ P=p;data=p.data;sel=p.selected||get(7)?.id||data[0]?.id
+ view='List';resetCanvas();filter='All';query='';positions={};collapsed=new Set();closed=new Set()
+ full=showDetail=false;notice=null;draw('','',true)
+}
+const keyList=os=>os.map(idText).join(', ')
+function info(msg=''){
+ $('#status').textContent=msg||(view==='Map'?'Arrows follow connections · E explores neighbours':view==='Queue'?'Queue follows plan order within sections · Reveal in List to reorder':filtered()?'Filtered results · Clear search and filters to reorder':'Drag a grip or use Alt + ↑ / ↓ to reorder · / to search')
+}
+const checkoutLabel=()=>esc((P.detached?'Detached · ':'')+P.branch)
+function sidebar(){
+ return `<aside aria-label="Projects">${crown}
+ <div class="sideitem minor">By worktree</div>
+ ${btn('fold',i(folded?'right':'down',13)+'<b class="grow">'+P.project+'</b>'+i('folder'),'on','Toggle '+P.project)}
+ ${folded?'':`<div class="sideitem">${i('branch')} ${checkoutLabel()}</div>
+ <div class="sideitem minor">${i('term')} notes · at the prompt</div>
+ ${P.sessions.map((t,j)=>btn(t.key?'go:'+t.key:'terminal:'+j,i('agent')+`<span class="grow">${t.name}${t.key?' · O'+t.key:''}<br><small class="${t.key&&affected(get(t.key))?'bad':tone(t.mode)}">${modeName(t.mode)}${t.key&&affected(get(t.key))?' · Check '+keyList(waits(get(t.key))):''}</small></span>`+i(t.mode),'term')).join('')}`}
+ ${btn('projects',i('right',13)+'Other projects','opt')}
+ <nav class="navfoot" aria-label="Other pages">${['Teach','Library','Models','Settings','Log'].map((x,j)=>btn('preview',i(['teach','book','agent','settings','list'][j],16)+x,'minor')).join('')}</nav></aside>`
+}
+function locationRow(){
+ return btn('path',i('folder')+'<bdi class="long">'+(P.detached?'/projects/…/ABEL':P.folder)+'</bdi><bdi class="compact">/…/'+P.folder.split('/').at(-1)+'</bdi>','loc','Reveal absolute path '+P.folder)+icon('copy','copy','Copy absolute path')+`<span class="row branch">${i('branch',14)}<bdi class="clip">${checkoutLabel()}</bdi></span>`
+}
+function header(){
+ const [done,total]=counts(data.filter(leaf)),rs=ready(),n=rs[0]
+ return `<nav class="tabs" aria-label="Workspace">${icon('side','side','Toggle projects')}${btn('preview',i('term')+'Terminals','optional')}${btn('workspace',i('plan')+'Plan','on active','','aria-current="page"')}${btn('preview',i('folder')+'Files','secondary')}${btn('preview',i('pulse')+'Activity','secondary')}
+ <span class="grow"></span>${btn('demo','Offline demo '+i('down',12),'minor')}${toggle('chat',i('chat')+'Chat',chat)}</nav>
+ <div class="bar">${btn('projects',P.project+i('down',12))}<span class="dim">/</span><h1>${btn('plans','<span class="clip">'+esc(P.name)+'</span>'+i('down',12),'',P.name+' · Switch plan')}</h1>
+ ${active()?'':'<strong>'+P.state+'</strong>'}${locationRow()}
+ <span class="spacer grow"></span>
+ ${total?`<span class="meter"><div style="width:${100*done/total}%"></div></span><span class="count minor">${done} of ${total} done</span>`:''}
+ <nav class="switch" aria-label="Plan views">${modes.map(m=>toggle('view:'+m,m,view===m)).join('')}</nav>
+ ${data.length>=38?'<small>'+data.length+(data.length>40?' · Stress only':' / 40')+'</small>':''}
+ ${btn('add',i('plus')+'<span class="addword">Add objective</span>','',data.length>=40?'40 objective limit reached':'Add objective',active()&&data.length<40?'':'disabled')}${icon('planmenu','dots','Plan options')}</div>
+ <div class="brief">${btn('goal','<span class="clip">'+esc(P.goal||'No goal yet')+'</span>','goal grow','Show goal and instructions')}${btn('goal','Instructions','minor optional')}${active()?icon('editplan','pen','Edit goal and instructions'):''}
+ ${btn('sessions',i('term')+(3-room())+'/3 open','minor','Open agent sessions and capacity')}
+ ${notice?'':n?btn('next','Next ready · O'+n.id+(available(n)?'':' · '+unavailable(n))+i('right',13),'green soft','Next · '+summary(n)+' · First ready in plan order'):data.length?btn('why',active()?'Nothing ready':P.state,'minor'):''}
+ ${icon('jump','search','Jump to objective')}${sel?icon('details','expand',full?'Restore split view':'Expand objective details'):''}</div>
+ ${notice?`<div class="notice"><b>O${notice} is done.</b>${n?btn('go:'+n.id,'<span class="clip">Next · O'+n.id+' '+esc(n.title)+'</span>','',summary(n)):'Nothing ready yet.'}${rs.length>1?btn('others','Also ready · '+(rs.length-1),'green'):''}<span class="grow"></span>${n&&available(n)?btn('card:'+n.id,'Hand over O'+n.id,'primary'):n?unavailable(n):''}${icon('dismiss','close','Dismiss suggestion')}</div>`:''}`
+}
+
+const grip=o=>`<span class="grip" data-drag="${o.id}" title="Drag O${o.id} within ${o.parent?'O'+o.parent:'the plan'}" aria-hidden="true">${i('grip')}</span>`
+const attr=o=>'data-id="'+o.id+'" tabindex="'+(sel===o.id?0:-1)+'" aria-current="'+(sel===o.id)+'"'
+const link=o=>btn('go:'+o.id,mark(o)+'<span class="key">O'+o.id+'</span><span class="clip">'+esc(o.title)+'</span>'+i('right',12),'rel',summary(o))
+function relations(label,os,empty=''){
+ return os.length||empty?`<h3>${label}</h3>${os.map(link).join('')||'<p class="minor">'+empty+'</p>'}`:''
+}
+function needLabels(o){
+ return needs(o).map(n=>`<span class="${status(n)==='Done'?'ok':status(n)==='Cancelled'?'bad':''}">${idText(n)}</span>`).join(' ')
+}
+function line(o,q=false){
+ const parent=!leaf(o),s=state(o),chosen=sel===o.id,nu=needLabels(o)
+ const label=`<span class="name ${o.parent&&!q?'part':''}">${mark(o)}<span class="key">O${o.id}</span><span class="title ${['Done','Cancelled'].includes(s)?'quiet':''}">${parent?'<b>'+esc(o.title)+'</b>':esc(o.title)}</span></span>`
+ const secondary=[o.parent?'Part of O'+o.parent+' · '+esc(get(o.parent).title):'',nu?(waits(o).length?'Needs ':'Done ')+nu:''].filter(Boolean).join('　')
+ const word=`<span class="state ${tone(s)}">${reason(o)}${affected(o)?'<br><span class="bad">'+i('warn',14)+' Check '+keyList(waits(o))+'</span>':''}</span>`
+ const face=q?'<span>'+label+(secondary?'<span class="qdesc">'+secondary+'</span>':'')+'</span>'+word:label+'<span class="req">'+nu+'</span>'+word
+ const quick=s==='Ready'&&available(o)?['card','Hand over']:session(o)?['term','Terminal']:['go',s==='Stuck'?'Resolve':'Inspect']
+ const extra=chosen?'':'tabindex="-1"'
+ return `<div class="line ${chosen?'chosen':''}" role="listitem" data-row="${o.id}">
+ ${canMove()?grip(o):''}${parent&&!filtered()?btn('collapse:'+o.id,i(collapsed.has(o.id)?'right':'down',14),'disclosure','Toggle parts of O'+o.id,'aria-expanded="'+!collapsed.has(o.id)+'"'):''}
+ ${btn('pick:'+o.id,face,'obj pick',summary(o),attr(o))}
+ ${q?btn(quick[0]+':'+o.id,quick[1],'qact soft','O'+o.id+' · '+quick[1],extra)+btn('order:'+o.id,i('list'),'dots','Reveal O'+o.id+' in List to reorder',extra):''}
+ ${btn('menu:'+o.id,i('dots'),'dots','Actions for O'+o.id,extra)}</div>`
+}
+function list(){
+ const rows=visible()
+ return `<section class="board" aria-label="Plan order">
+ <div class="tools">${Object.keys(filters).map(k=>toggle('filter:'+k,k+' '+data.filter(filters[k]).length,k===filter)).join('')}
+ <span class="grow"></span><span class="search"><input id="find" aria-label="Search objectives" placeholder="Search" value="${esc(query)}">${query?icon('clear','close','Clear search and filters'):'<kbd>/</kbd>'}</span></div>
+ ${filtered()?'<div class="explain">'+btn('clear','Clear filters to reorder','green')+' · Showing matching work with its parents</div>':''}
+ <div class="colhead"><span>Objective · plan order</span><span class="needhead">Needs</span><span>Status and agent</span></div>
+ <div role="list" aria-label="Objectives" class="rows scroll">${rows.map(o=>line(o)).join('')||'<p class="copy">No matches. Try a shorter title or clear filters.</p>'}</div></section>`
+}
+function capacity(inDialog=false){
+ const target=get(sel)&&state(get(sel))==='Ready'?get(sel):ready()[0]
+ const count=s=>P.sessions.filter(t=>t.mode===s).length
+ return `<div class="session">${inDialog?'<b>In this plan</b>':btn('sessions',i('agent')+'This plan · '+P.sessions.length+' open','soft','Inspect sessions across plans')} <span>${count('Working')} working</span><span>${idle().length} idle</span><span class="${count('Needs')?'warn':''}">${count('Needs')} need${count('Needs')===1?'s':''} input</span><span>${count('Check')} for review</span><span class="grow"></span>${target?btn('sessions',reuse(target).length+' reusable for O'+target.id+(reuse(target).some(t=>unbound.includes(t))?' · 1 unbound':''),'minor','Idle and eligible in this plan or unbound in this project'):''}<b>${room()}/3 free globally</b></div>`
+}
+function queue(){
+ return `<section class="board" aria-label="Execution queue">${capacity()}
+ <div class="rows scroll queue">${groups.map((g,k)=>{
+ const rows=ordered().filter(o=>leaf(o)&&groupOf(o)===k)
+ return !rows.length?'':btn('bucket:'+k,i(closed.has(k)?'right':'down',14)+g+' <small>'+rows.length+'</small>','bucket','','aria-expanded="'+!closed.has(k)+'"')+(closed.has(k)?'':'<div role="list" aria-label="'+g+'">'+rows.map(o=>line(o,true)).join('')+'</div>')
+ }).join('')}</div></section>`
+}
+function detail(o,alone){
+ const s=state(o),canFinish=active()||P.state==='Paused'
+ const stateLabel=mark(o)+'<span class="'+tone(s)+'">'+reason(o)+'</span>'
+ const action=(a,t,c='soft')=>btn(a+':'+o.id,t,c)
+ const primary=s==='Ready'?(available(o)?action('card','Hand over','primary'):'<small>'+unavailable(o)+'</small>')+action('mine','I do this myself',''):
+ leaf(o)&&o.status==='Working'?(session(o)?action('term','Show terminal'):'')+(canFinish?action('done','Mark done','primary'):''):
+ leaf(o)&&active()&&['Done','Blocked','Cancelled'].includes(s)?action('open','Open again'):''
+ const recovery=stuck(o).map(n=>{
+ const owner=o.needs.includes(n.id)?o:get(o.parent)
+ return `<div class="recovery"><strong class="bad">O${n.id} was cancelled.</strong> O${o.id} still needs it${owner===o?'':' through O'+owner.id}.
+ ${active()?'<br>'+btn((leaf(n)?'open:':'go:')+n.id,leaf(n)?'Open O'+n.id+' again':'Review cancelled parts','soft')+btn('remove:'+owner.id+':'+n.id,'Remove need for O'+n.id,'soft'):''}</div>`
+ }).join('')
+ return `<article aria-labelledby="selected" class="${alone?'full':view==='Map'?'mapDetail':''}"><div class="meta">
+ <div class="row">${alone?btn('back',i('left')+view):''}<span class="key">O${o.id}</span>${o.parent?btn('go:'+o.parent,'Part of O'+o.parent,'minor'):''}<span class="grow"></span>${view==='Map'?'<span class="summaryState">'+stateLabel+'</span>'+icon('mxDetails','close','Close details'):stateLabel}</div>
+ <h2 tabindex="-1" id="selected">${esc(o.title)}</h2></div>
+ <div class="scroll copy grow" tabindex="0">
+ ${!active()?'<p>'+P.state+' plan. Use Plan options to continue.</p>':''}
+ ${affected(o)?'<div class="recovery bad">'+i('warn')+' '+keyList(waits(o))+' no longer complete. Check the impact. '+(o.status==='Done'?'This remains done.':'Work continues.')+(s==='Check'?'<br>'+action('tell','Tell the agent'):'')+'</div>':''}
+ ${o.changed&&session(o)?'<p>Changed since it was handed over.</p>'+(s==='Check'&&!affected(o)?action('tell','Tell the agent'):''):''}
+ ${recovery}
+ ${session(o)?'<p class="minor">The terminal stays open when you finish or take back this work.</p>':''}
+ ${s==='Ready'&&ready()[0]===o?'<p class="green">Next · First ready in plan order</p>':''}
+ ${s==='Waits'&&waits(o).length?'<p>Can begin after '+keyList(waits(o))+'.</p>':''}
+ ${o.note?'<h3>Reason</h3><p>'+esc(o.note)+'</p>':''}
+ ${view==='Map'?mapFacts(o,scene):''}
+ <h3>Description</h3><p>${esc(o.desc)}</p>${o.agent?'<p class="minor">Agent · '+esc(o.agent)+'</p>':''}
+ <h3>Done when</h3><ul>${o.checks.map(t=>'<li>'+esc(t)+'</li>').join('')}</ul>
+ ${relations('Parts',kids(o.id))}${relations('Needs',needs(o),'No prerequisites.')}${relations('Needed by',depend(o))}
+ ${o.parent?relations('Part of',[get(o.parent)]):''}</div>
+ <div class="foot">${primary}<span class="grow"></span>${view!=='List'?btn('order:'+o.id,i('list'),'dots','Reveal in List to reorder'):''}${icon('menu:'+o.id,'dots','Actions for O'+o.id)}</div></article>`
+}
+const params=new URLSearchParams(location.search)
+let mapMode,views,wide,details,folds,trail,layer,scene,cam,lens,memory,mini,selectedPlan
+function example(s){
+ const p=fixture(s)
+ if(s==='one')p.data=[obj(1,'Prepare the release checklist')]
+ if(s==='none'){p.data[2].note='An audit fixture is still missing.';p.selected=8}
+ if(s==='chain'||s==='weave'){
+ const names=['Freeze inputs','Build packages','Audit permissions','Check migration','Run smoke tests','Verify rollback','Review evidence','Sign release','Deploy locally']
+ const deps=[[],[1],[1],[1],[2,3],[3,4],[5,6],[7],[8]]
+ p.data=names.map((t,k)=>obj(k+1,t,k===0?'Done':'Pending',s==='weave'?deps[k]:k?[k]:[]))
+ p.name=s==='chain'?'Local release':'Release checks';p.selected=5
+ }
+ if(['teams','large','limit'].includes(s)){
+ const count={teams:3,limit:8,large:12}[s],many=s==='large'
+ const areas=['Storage','Desktop','Documentation','Sessions','Packaging','Import','Navigation','Recovery','Activity','Accessibility','Settings','Rendering']
+ p.data=[];p.name=many?'Integration stress test':'Release workstreams'
+ for(let k=0;k<count;k++){
+ const b=k*5+1,title=areas[k]
+ const links=k<3?[]:many?[b-15,b-9,...(k%2?[b-4]:[])]:[b-15]
+ p.data.push(obj(b,title,'Pending',links),obj(b+1,'Collect '+title.toLowerCase()+' fixtures',k<2?'Done':'Pending',[],b),obj(b+2,'Implement changes',k===0?'Working':k===2?'Cancelled':'Pending',[b+1],b),obj(b+3,'Review independently',k===1?'Working':k===4?'Blocked':'Pending',[b+1],b),obj(b+4,'Validate '+title.toLowerCase(), 'Pending',[b+2,b+3],b))
+ }
+ p.name=s==='teams'?'Parallel workstreams':p.name
+ p.sessions=[{name:'Codex',mode:'Working',key:3,place:'abel/p2-o3'},{name:'Claude Code',mode:'Check',key:9,place:'abel/p2-o9'}]
+ p.selected=s==='teams'?8:15
+ }
+ p.sessions=p.sessions.filter(t=>t.mode==='Idle'||p.data.some(o=>o.id===t.key&&o.status==='Working'))
+ p.next=Math.max(0,...p.data.map(o=>o.id))+1
+ return p
+}
+function resetCanvas(){
+ mapMode='Flow';views={};folds=new Set();trail=[];wide=false;details=null;mini=null
+ lens='all';memory=null;selectedPlan=P
+}
+function scenarioView(){
+ if(selectedPlan!==P)resetCanvas()
+ if(!views[mapMode])views[mapMode]={}
+ return views[mapMode]
+}
+function members(o){return kids(o.id)}
+function from(o){
+ return Array.from(new Set([...needs(o),...members(o)]))
+}
+function to(o){return data.filter(x=>from(x).includes(o))}
+function reach(id,edges,reverse=false){
+ const set=new Set([id])
+ for(const n of set)for(const e of edges)if((reverse?e.b:e.a)===n)set.add(reverse?e.a:e.b)
+ return set
+}
+function graph(){
+ const raw=[]
+ for(const o of data){
+ for(const p of needs(o))raw.push({a:p.id,b:o.id,part:false})
+ for(const p of members(o))raw.push({a:p.id,b:o.id,part:true})
+ }
+ const up=reach(sel,raw,true),down=reach(sel,raw)
+ // A changed prerequisite calls for inspection on this leaf. Only hard stops spread.
+ const warnings=data.filter(affected).map(o=>o.id)
+ const bad=new Set(data.filter(o=>['Stuck','Cancelled','Blocked'].includes(state(o))).map(o=>o.id))
+ for(const o of bad)for(const e of raw)if(e.a===o&&status(get(o))!=='Done'&&(!e.part||status(get(o))!=='Cancelled'))bad.add(e.b)
+ const foldId=n=>mapMode==='Flow'&&folds.has(get(n)?.parent)?get(n).parent:n
+ let edges=[],ids=ordered().filter(o=>foldId(o.id)===o.id).map(o=>o.id)
+ for(const edge of raw){
+ const a=foldId(edge.a),b=foldId(edge.b)
+ if(a!==b&&!edges.some(e=>e.a===a&&e.b===b))edges.push({...edge,a,b})
+ }
+ // A fold can create a cycle when a sibling waits for an external dependant.
+ const ranks=new Map(),layers=[]
+ for(let i=0;i<ids.length;i++){
+ const todo=ids.filter(id=>!ranks.has(id)&&edges.every(e=>e.b!==id||ranks.has(e.a)))
+ if(!todo.length)break
+ for(const id of todo)ranks.set(id,i)
+ layers.push(todo)
+ }
+ if(ranks.size<ids.length&&folds.size){folds.clear();return graph()}
+ if(mapMode==='Flow'){
+ // Distribute independent nodes across spare columns without reversing any link.
+ for(let d=0;d<layers.length-2;d++){
+ const a=layers[d],b=layers[d+1]
+ for(const id of [...a].reverse()){
+ if(a.length<=b.length+1)break
+ if(!edges.some(e=>e.a===id&&b.includes(e.b))&&leaf(get(id))&& !get(id).parent){
+ a.splice(a.indexOf(id),1);b.push(id)
+ }
+ }
+ }
+ }
+ const choices=new Set(ready().map(o=>foldId(o.id)))
+ const show=new Set([...up,...down].map(foldId))
+ const highlights=lens==='ready'?choices:lens==='blocked'?new Set([...bad,...warnings].map(foldId)):lens==='up'?up:lens==='down'?down:show
+ const local=mapMode==='Explore'&&lens==='all'
+ if(local)edges=edges.filter(e=>e.a===sel||e.b===sel)
+ const near=new Set([sel,...edges.filter(e=>e.b===sel||e.a===sel).flatMap(e=>[e.a,e.b])])
+ const subset=local?near:lens==='path'?show:null
+ if(subset){ids=ids.filter(n=>subset.has(n));edges=edges.filter(e=>subset.has(e.a)&&subset.has(e.b))}
+ let cols=local?[ids.filter(n=>n!==sel&&up.has(n)),[sel],ids.filter(n=>n!==sel&&!up.has(n))].filter(l=>l.length):layers.map(l=>l.filter(n=>ids.includes(n))).filter(l=>l.length)
+ // Remove implied paths from the drawing only. Keep explicit links in inspection.
+ if(!local)edges=edges.filter(e=>e.part||!reach(e.a,edges.filter(p=>p!==e)).has(e.b))
+ return {raw,ids,edges,cols,up,down,choices,show,highlights,bad,local}
+}
+
+// Work in progression and cross-axis coordinates. Explore turns the axes through 90°.
+function layout(g){
+ const book=mapMode==='Explore',local=g.local
+ const w=book?222:data.length<=10?196:202,h=book?100:99
+ const span=book?h:w, cross=book?w:h, gap=book?64:data.length<=10?46:64,step=cross+(book?30:28)
+ const head=book?56:60, tail=book?70:62, pad=book?22:16
+ let nodes=[],links=[],col=g.cols,offset=pad
+ const place=(id,d,r,thick=span,length=cross)=>{
+ const u=head+d*(span+gap),v=r-length/2
+ nodes.push({id,d,r,u,v,thick,length,x:book?v:u,y:book?u:v,w:book?length:thick,h:book?thick:length})
+ }
+ {
+ let n=Math.max(...col.map(c=>c.length),1)
+ if(local)n=Math.max(n,2)
+ // Order each layer by its neighbours, breaking ties in plan order.
+ const rank=new Map()
+ col.forEach(c=>c.forEach((id,j)=>rank.set(id,(j+.5)/c.length)))
+ for(let pass=0;pass<4;pass++){
+ const rev=pass%2===1
+ for(const c of rev?[...col].reverse():col){
+ const score=id=>{
+ const adj=g.edges.filter(e=>(rev?e.a:e.b)===id).map(e=>rank.get(rev?e.b:e.a))
+ return adj.length?adj.reduce((x,y)=>x+y)/adj.length:rank.get(id)
+ }
+ c.sort((a,b)=>score(a)-score(b))
+ c.forEach((id,j)=>rank.set(id,(j+.5)/c.length))
+ }
+ }
+ col.forEach((c,d)=>c.forEach((id,j)=>{
+ if(local&&id===sel)place(id,d,pad+n*step/2,span,Math.min(3,n)*step-30)
+ else place(id,d,pad+step*((local?(n-c.length)/2:Math.floor((n-c.length)/2))+j+.5))
+ }))
+ offset+=step*n
+ }
+ const L=head+col.length*(span+gap)-gap+tail,T=offset+pad
+ const point=(u,v)=>book?[v,u]:[u,v]
+ const find=n=>nodes.find(b=>b.id===n)
+ const routes=new Map()
+ const channels=Array.from({length:Math.round((offset-pad)/step)+1},(_,i)=>pad+i*step)
+ const edges=[...g.edges]
+ if(!local&&lens!=='path'){
+ for(const n of nodes){
+ if(!g.edges.some(e=>e.b===n.id))edges.push({a:0,b:n.id,end:true})
+ if(!g.edges.some(e=>e.a===n.id))edges.push({a:n.id,b:-1,end:true})
+ }
+ }
+ // Reserve distinct bends for runs in each inter-column gutter, even for long edges.
+ const turns=new Map()
+ const bend=(column,lo,hi,y,v)=>{
+ const used=turns.get(column)||[]
+ const low=Math.min(y,v),high=Math.max(y,v)
+ const lanes=used.filter(r=>r.low<high+5&&r.high>low-5).map(r=>r.at)
+ const options=Array.from({length:15},(_,j)=>lo+(hi-lo)*j/14)
+ const value=t=>Math.min(11,...lanes.map(p=>Math.abs(p-t)))-Math.abs(t-(lo+hi)/2)*.1
+ const at=options.sort((a,b)=>value(b)-value(a))[0]
+ used.push({low,high,at});turns.set(column,used)
+ return at
+ }
+ const port=(box,items,e)=>box.r+(items.indexOf(e)-(items.length-1)/2)*Math.min(13,(box.length-22)/items.length)
+ for(const e of edges){
+ const a=find(e.a),b=find(e.b),end=e.end
+ const starts=edges.filter(x=>x.a===e.a).sort((x,y)=>(find(x.b)?.r||0)-(find(y.b)?.r||0))
+ const ends=edges.filter(x=>x.b===e.b).sort((x,y)=>(find(x.a)?.r||0)-(find(y.a)?.r||0))
+ const x=a?a.u+a.thick:head-35, y=a?port(a,starts,e):T/2,
+       u=b?b.u:L-34,v=b?port(b,ends,e):T/2
+ // Separate ports sharing a row across a gap when they serve different routes.
+ const collision=a&&b&&b.d>a.d+1
+ const pts=[[x,collision&&starts.length===1?y+9:y]]
+ if(Math.abs(x-u)<=gap+1){
+ const mid=bend(a?.d??-1,x+10,u-12,y,v)
+ if(Math.abs(y-v)>.05)pts.push([mid,y],[mid,v])
+ }else{
+ const dist=r=>Math.abs(y-r)+Math.abs(v-r)+(routes.get(r)||0)*46
+ const r=[...channels].sort((a,b)=>dist(a)-dist(b))[0]
+ const use=routes.get(r)||0
+ routes.set(r,use+1)
+ const route=r+[0,-4,4,-7,7][use%5]
+ const out=bend(a.d,x+11,x+gap-11,pts[0][1],route)
+ const into=b?bend(b.d-1,u-gap+11,u-13,route,v):bend(col.length-1,L-tail+9,u-10,route,v)
+ const arrival=collision&&ends.length===1?v-9:v
+ pts.push([out,pts[0][1]],[out,route],[into,route],[into,arrival])
+ }
+ pts.push([u,collision&&ends.length===1?v-9:v])
+ const points=pts.map(([x,y])=>point(x,y))
+ const selected=(lens==='all'||lens==='path')?(g.up.has(e.a)&&g.up.has(e.b)||g.down.has(e.a)&&g.down.has(e.b)):g.highlights.has(e.a)&&g.highlights.has(e.b)
+ const blocked=g.bad.has(e.a)&&status(get(e.a))!=='Done'&&!e.part
+ links.push({...e,points,selected,blocked})
+ }
+ return {...g,nodes,links,book,cardWidth:w,cardHeight:h,w:book?T:L,h:book?L:T,L,T,point,head,tail}
+}
+function route(pts){
+ let str='M'+pts[0]
+ for(let j=1;j<pts.length-1;j++){
+ const p=pts[j],pre=pts[j-1],post=pts[j+1]
+ const r=Math.min(8,Math.hypot(pre[0]-p[0],pre[1]-p[1])/2,Math.hypot(post[0]-p[0],post[1]-p[1])/2)
+ const mid=q=>p.map((x,k)=>x+Math.sign(q[k]-x)*r)
+ str+=' L'+mid(pre)+' Q'+p+' '+mid(post)
+ }
+ return str+' L'+pts.at(-1)
+}
+function paths(s){
+ const colours={active:'#64daba',ordinary:'#748caf',block:'#f5948e',member:'#c1a6f2',end:'#637386'}
+ const marks=Object.entries(colours).map(([k,c])=>`<marker id="tip${k}" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="${k==='member'?'M1 5L5 1L9 5L5 9Z':'M0 0L10 5 0 10 2 5Z'}" fill="${c}"/></marker>`).join('')
+ return `<svg class="roads" width="${s.w}" height="${s.h}" aria-hidden="true"><defs>${marks}</defs>`+
+ [...s.links].sort((a,b)=>Number(a.selected)-Number(b.selected)).map(e=>{
+ const k=e.end?'end':e.part?'member':e.blocked?'block':e.selected?'active':'ordinary'
+ const d=route(e.points),fade=lens!=='all'&&!e.selected
+ return `<g opacity="${fade?.23:e.end?.6:e.part&&!e.selected?.49:1}"><path d="${d}" stroke="#090c10" stroke-width="5"/><path d="${d}" stroke="${colours[k]}" stroke-width="${e.selected?2.6:1.75}" stroke-dasharray="${e.part?'3 4':e.blocked?'8 4':'none'}" marker-end="url(#tip${k})"/></g>`
+ }).join('')+'</svg>'
+}
+
+Object.assign(icons,{
+ fit:'M4 10V4h6M14 4h6v6M20 14v6h-6M10 20H4v-6 M8 8h8v8H8z',
+ centre:'M3 12h5m8 0h5M12 3v5m0 8v5M5 12a7 7 0 1 0 14 0 7 7 0 1 0-14 0',
+ undo:'M3 11a9 9 0 1 1 2 7M3 4v7h7',minus:'M5 12h14',panel:'M3 4h18v16H3zM14 4v16',
+ group:'M3 5h8v5H3zM13 14h8v5h-8zM7 10v7h6',
+ nodes:'M4 5h6v5H4zM14 14h6v5h-6zM10 7h7v7',
+ traced:'M4 7h6v6H4zM14 3h6v6h-6zM14 15h6v6h-6zM10 10h2V6h2M12 10v8h2',
+ mini:'M3 5h18v14H3zM6 9h6v6H6zM15 8h3m-3 4h3'
+})
+function chip(a,k,t,on,tip,more=''){
+ return btn(a,(k?i(k):'')+t,(on?'on ':'')+more,tip||'',on===null?'':'aria-pressed="'+!!on+'"')
+}
+function mapTools(panel){
+ const readyNow=ready()
+ const groups=data.filter(o=>!leaf(o)),canBack=trail.length
+ return `<nav class="toolsMap" aria-label="Map controls">
+ ${btn('mxBack',i('left'),'dots','Previous objective · Backspace',canBack?'':'disabled')}
+ ${chip('jump','search','Jump',null,'Jump to objective · J')}
+ <span class="split"></span>
+ ${chip('mxFlow','','Flow',mapMode==='Flow'&&lens==='all','Return to the plan graph')}
+ ${chip('mxExplore','nodes','Explore',mapMode==='Explore','Explore direct connections · E')}
+  ${chip('mxLens:ready','', 'Ready '+readyNow.length,lens==='ready','Highlight ready objectives')}
+ ${chip('mxLens:blocked','', 'Blocks',lens==='blocked','Trace blocked paths and warnings','warning')}
+ ${chip('mxLens:path','traced','Chain',lens==='path','Isolate prerequisites and downstream work')}
+ ${btn('mxTraceMenu',i('down',13),'dots','Trace upstream or downstream')}
+ ${groups.length?chip('mxGroups','group','<span class="minLabel">Groups</span>',null,'Expand or collapse groups'):''}
+ <span class="grow"></span>
+ ${readyNow.length?btn('mxNext','Next · O'+readyNow[0].id+i('right',12),'green soft','Show the first ready objective in manual order'):btn('why','Nothing ready','minor')}
+ ${chip('mxDetails','panel','<span class="extra">Details</span>',panel,'Toggle objective details · I')}
+ ${chip('mxWide','expand','',wide,wide?'Restore workspace · F':'Full canvas · F')}
+ </nav>`
+}
+function foot(){
+ const key=(stroke,dash,cap,label)=>`<span><svg width="29" height="14" aria-hidden="true"><path d="M1 7h21" stroke="${stroke}" stroke-width="2" stroke-dasharray="${dash}"/><path d="${cap}" fill="${stroke}"/></svg>${label}</span>`
+ return `<div class="canvasfoot">
+ <div class="legend">${key('#64daba','none','M20 2l9 5-9 5Z','Selected')+key('#8aa8ce','none','M20 2l9 5-9 5Z','Dependency')+key('#c1a6f2','3 3','M19 7l5-5 5 5-5 5Z','Part of')+key('#f5948e','7 3','M20 2l9 5-9 5Z','Blocked')}</div>
+ <span class="grow"></span>
+ ${icon('mxMinus','minus','Zoom out · −')+btn('mxActual','100%','','Actual size · 1','id="ratio"')+icon('mxPlus','plus','Zoom in · +')}
+ ${btn('mxFit',i('fit')+'Fit','','Fit visible work')}${btn('mxPlan','Fit plan','','Fit entire plan · 0')}
+ ${btn('mxCentre',i('centre')+'Read O'+sel,'soft','Restore readable size and centre · C')}
+ ${chip('mxMini','mini','',mini??false,'Toggle minimap · M')}
+ ${icon('mxReset','undo','Reset layout · R')}
+ </div>`
+}
+function unmet(o){
+ if(waits(o).length)return 'Outstanding · '+keyList(waits(o))
+ if(affected(o))return 'Check prerequisites'
+ if(state(o)==='Ready')return o===ready()[0]?'First ready in plan order':'May start independently'
+ return o.checks[0]
+}
+function node(b,s){
+ const o=get(b.id),k=state(o),chosen=sel===o.id,group=!leaf(o),next=o===ready()[0],hot=s.highlights.has(o.id)
+ const closed=mapMode==='Flow'&&folds.has(o.id),warnings=affected(o)||closed&&members(o).some(affected)
+ const groupReady=closed&&members(o).filter(x=>state(x)==='Ready').length
+ const bad=warnings||s.bad.has(o.id)&&!['Cancelled','Done'].includes(k)
+ let label=reason(o)
+ if(k==='Stuck')label='Needs '+keyList(stuck(o))+' · cancelled'
+ if(closed&&members(o).some(p=>affected(p)||s.bad.has(p.id)))label='Check parts · '+counts(members(o)).join('/')
+ if(!group&&state(o)==='Waits'&&s.bad.has(o.id))label='Blocked via '+keyList(waits(o).filter(x=>s.bad.has(x.id)))
+ const classes=['node',chosen?'picked':'',group?'wholeNode':'',bad?'problem':'',k==='Needs'?'request':'',['Done','Cancelled'].includes(k)?'done':'',
+ hot&&lens!=='all'?'raised':'',!hot&&lens!=='all'?'faint':'',s.local&&chosen?'pivot':''].join(' ')
+ let header=`<span class="nhead">${mark(o)}<strong>O${b.id}</strong>${o.parent?'<span class="parent">in O'+o.parent+'</span>':group?'<span class="parent">'+(closed?'Folded':'Group')+'</span>':''}<span class="grow"></span>
+ ${next?'<span class="tip">Next</span>':group?(groupReady?'<span class="tip">'+groupReady+' ready</span>':'')+'<span class="foldmark">'+i(closed?'right':'down',14)+'</span>':warnings?i('warn',14):''}</span>`
+ const pivot=s.local&&chosen?'<span class="pivotNote">'+esc(group?members(o).map(n=>idText(n)+' · '+modeName(state(n))).join('   /   '):unmet(o))+'</span>':''
+ const extraLine=group?members(o).length+' parts':needs(o).length?'Needs '+keyList(needs(o)):'No prerequisites'
+ return btn('mxPick:'+o.id,header+pivot+'<span class="nname">'+esc(o.title)+'</span><span class="nfoot '+(bad?'bad':tone(k))+'"><span class="clip">'+esc(warnings&&!group?modeName(k)+' · Check '+keyList(waits(o)):label)+'</span></span><span class="nextra">'+extraLine+'</span>',classes,'',attr(o)+` aria-label="${esc(summary(o)+(next?', next':'')+(closed?', collapsed':''))}" style="left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px"`)
+}
+function drawing(s){
+ let html=paths(s)
+ const end=(pos,t,c)=>`<span class="terminus ${c}" style="left:${pos[0]}px;top:${pos[1]}px">${t}</span>`
+ if(s.local){
+ const before=s.edges.filter(e=>e.b===sel),parts=before.filter(e=>e.part).length
+ html+=end(s.point(22,s.T/2),before.length?[before.length>parts?'Prerequisites · '+(before.length-parts):'',parts?'Parts · '+parts:''].filter(Boolean).join('     /     '):'Start · No prerequisites','')
+ html+=end(s.point(s.L-22,s.T/2),s.edges.some(e=>e.a===sel)?[s.edges.some(e=>e.a===sel&&!e.part)?'Dependants · '+s.edges.filter(e=>e.a===sel&&!e.part).length:'',s.edges.some(e=>e.a===sel&&e.part)?'Parent group':''].filter(Boolean).join('    /    '):'Goal · No dependants','')
+ }else{
+ const path=lens==='path'
+ html+=end(s.point(s.book?11:s.head-35,s.T/2),path?'Earlier':'Start','source')+end(s.point(s.L-(s.book?11:34),s.T/2),path?'Later':'Goal','finish')
+ }
+ return html+s.nodes.map(b=>node(b,s)).join('')
+}
+function indexView(){
+ return `<nav class="index scroll" aria-label="Objective index"><b>Plan order · ${data.length}</b>`+ordered().map(o=>btn('go:'+o.id,mark(o)+'<span class="key">O'+o.id+'</span><span>'+esc(o.title)+'</span>','item '+(sel===o.id?'on ':'')+(o.parent?'indent':''),'',sel===o.id?'aria-current="true"':'tabindex="-1"')).join('')+'</nav>'
+}
+function roots(o,s){
+ const seen=new Set([o.id]),causes=[]
+ for(const id of seen){
+ const n=get(id)
+ if(n!==o&&(['Blocked','Cancelled'].includes(status(n))||n.reopened&&n.status==='Pending'))causes.push(n)
+ else if(status(n)!=='Done'){
+ for(const p of waits(n))seen.add(p.id)
+ for(const p of kids(id))if(!['Cancelled','Done'].includes(status(p)))seen.add(p.id)
+ }
+ }
+ return causes.filter(n=>!needs(o).includes(n))
+}
+function mapFacts(o,s){
+ const n=[...s.down].filter(id=>id!==o.id&&leaf(get(id))).length
+ return relations('Unfinished prerequisites upstream',roots(o,s))+
+ '<div class="row wrap">'+(leaf(o)?'':btn('mxFold:'+o.id,(folds.has(o.id)?'Expand':'Collapse')+' group','soft'))+
+ btn('mxImpact:'+o.id,i('traced')+(status(o)==='Done'?'If reopened':'Downstream')+' · '+n,'impact soft','Preview possible impact without changing status')+'</div>'
+}
+function hint(s){
+ const o=get(sel)
+ const related=s.local?[[true,'↑ Incoming','Prerequisites and parts'],[false,'↓ Outgoing','Dependants and parent']].map(([incoming,text,tip])=>{
+ const count=s.edges.filter(e=>(incoming?e.b:e.a)===sel).length
+ return count?btn(incoming?'mxIncoming':'mxOutgoing',text+' '+count,'soft',tip):''
+ }).join(''):''
+ const explain={all:mapMode==='Explore'?'Select a neighbour to follow its connections.':s.book?'Read from top to bottom.':'Read from left to right. Arrows lead to dependants.',
+ up:'Prerequisites of O'+sel+' · '+(s.up.size-1)+' upstream',down:'From O'+sel+' · '+(s.down.size-1)+' downstream, including groups',
+ ready:ready().length?'Can start independently · '+keyList(ready()):'No ready objectives. Inspect blocks and work in progress.',
+ path:'O'+sel+' · '+(s.up.size-1)+' upstream · '+(s.down.size-1)+' downstream',blocked:'Dashed routes show blocked work. Select a warning to inspect it.'}
+ return `<div id="mapHint">${btn('mxCentre','O'+sel,'soft','Centre O'+sel)}<span class="clip" title="${esc(explain[lens])}">${esc(o.title)}　·　${esc(explain[lens])}</span>${related}${lens!=='all'?btn('mxLens:all','Clear','soft'):''}${icon('menu:'+sel,'dots','Actions for O'+sel)}</div>`
+}
+function renderMap(msg='',focus='',scroll=false){
+ trail=trail.filter(id=>get(id))
+ const saved=scenarioView(),prev=document.activeElement.dataset.a
+ const returning=!$('.canvas')||!$('.plane.'+mapMode)
+ if(returning&&sel===saved.sel&&!memory)scroll=false
+ let o=get(sel)
+ if(!o&&data.length)o=get(sel=data[0].id)
+ P.selected=sel;P.data=data
+ if(mapMode==='Flow'&&o?.parent)folds.delete(o.parent)
+ if(saved.sel&&sel!==saved.sel)scroll=true
+ saved.sel=sel
+ document.body.classList.add('ismap')
+ const shell=header()
+ $('#app').innerHTML=(side?sidebar():'')+'<main>'+shell+'<div class="surface"></div></main>'+(chat?'<section class="chat column"><div class="tabs"><strong class="grow">Chat</strong>'+icon('chat','close','Close chat')+'</div><p>Here when you need me.</p><div class="grow"></div><p class="minor">Offline preview · Chat is unavailable.</p></section>':'')
+ const page=$('.surface'),width=page.clientWidth
+ if(!o){
+ scene=cam=null
+ page.innerHTML='<div id="emptyMap"><h2>No objectives yet</h2><p>Start in List to add an objective. Its dependencies will appear here.</p>'+btn('view:List','Open List','primary')+btn('demo','Choose example')+'</div>'
+ return info('Empty plan.')
+ }
+ const panel=!wide&&(details??(width>=1170&&mapMode!=='Explore'))
+ scene=layout(graph())
+ page.innerHTML=mapTools(panel)+'<div class="work">'+(mapMode==='Explore'&&!wide&&width>930&&(!panel||width>1360)?indexView():'')+
+ '<section class="mapboard" aria-label="Dependency diagram">'+hint(scene)+'<div class="canvas" tabindex="0" role="group" aria-label="Map canvas. Use arrow keys for objectives, I for details and J to jump."><div class="plane '+mapMode+'">'+drawing(scene)+'</div><canvas id="mini" aria-hidden="true"></canvas><div id="peek" hidden></div></div>'+foot()+'</section>'+
+ (panel?detail(o,false):'')+'</div>'
+ const viewport=$('.canvas')
+ // A transformed scene is moved only by its camera, never by browser focus scrolling.
+ viewport.addEventListener('scroll',()=>{viewport.scrollTop=viewport.scrollLeft=0})
+ viewport.addEventListener('click',e=>{
+ const button=e.target.closest('.node')
+ if(button&&e.target.closest('.foldmark')){e.stopPropagation();mapAction('mxFold',button.dataset.id,button)}
+ })
+ layer=$('.plane')
+ layer.style.width=scene.w+'px';layer.style.height=scene.h+'px'
+ cam=saved.cam||{x:0,y:0,k:1}
+ const W=viewport.clientWidth,H=viewport.clientHeight,first=!saved.cam
+ const change=!!saved.cam&&saved.key!==scene.nodes.map(b=>b.id).join(',')
+ saved.key=scene.nodes.map(b=>b.id).join(',')
+ if(change&&!memory)memory='fit'
+ const resized=!first&&(W!==saved.W||H!==saved.H)
+ if(resized){cam.x+=(W-saved.W)/2;cam.y+=(H-saved.H)/2}
+ Object.assign(saved,{W,H,cam})
+ if(memory==='centre')centre(true)
+ else if(first||memory==='fit')fit(true)
+ else if(scroll||resized)revealNode()
+ memory=null
+ paint()
+ viewport.onwheel=wheel
+ viewport.onpointerdown=pan
+ viewport.onpointerover=peek
+ viewport.onpointerout=()=>$('#peek').hidden=true
+ viewport.ondblclick=e=>{if(e.target.closest('.node'))mapAction('mxInspect',sel)}
+ $('#mini').onpointerdown=moveMini
+ $('.index .on')?.scrollIntoView({block:'nearest'})
+ const target=focus==='row'?$('.picked'):focus?$(focus):prev?$('[data-a="'+prev+'"]'):null
+ target?.focus({preventScroll:true})
+ info(msg||'Drag to pan · Wheel to zoom · J to jump · I for details')
+}
+
+function fit(readable=false){
+ const v=$('.canvas')
+ const k=Math.min((v.clientWidth-24)/scene.w,(v.clientHeight-24)/scene.h,readable?1.12:1.55)
+ cam.k=readable?Math.max(data.length>=20?.98:data.length<=10&&v.clientWidth>=1050?.795:.86,k):Math.max(.015,k)
+ cam.x=(v.clientWidth-scene.w*cam.k)/2
+ cam.y=(v.clientHeight-scene.h*cam.k)/2
+ if(readable&&k<cam.k){
+ centre(false)
+ // Keep the immediate branch in view when it fits, even if the full graph does not.
+ const adjacent=new Set([sel,...scene.edges.filter(e=>e.a===sel||e.b===sel).flatMap(e=>[e.a,e.b])])
+ const near=scene.nodes.filter(n=>adjacent.has(n.id))
+ for(const [axis,size,limit] of [['x','w',v.clientWidth],['y','h',v.clientHeight]]){
+ const lo=Math.min(...near.map(n=>n[axis])),hi=Math.max(...near.map(n=>n[axis]+n[size]))
+ if((hi-lo)*cam.k<limit-24)cam[axis]=Math.min(limit-12-hi*cam.k,Math.max(12-lo*cam.k,cam[axis]))
+ }
+ cam.x=Math.max(Math.min(12,v.clientWidth-scene.w*cam.k-12),Math.min(cam.x,Math.max(12,(v.clientWidth-scene.w*cam.k)/2)))
+ cam.y=Math.max(Math.min(12,v.clientHeight-scene.h*cam.k-12),Math.min(cam.y,Math.max(12,(v.clientHeight-scene.h*cam.k)/2)))
+ }
+}
+function centre(readable){
+ const v=$('.canvas'),b=scene.nodes.find(b=>b.id===sel)
+ if(!b)return
+ if(readable)cam.k=Math.max(1,cam.k)
+ cam.x=v.clientWidth/2-(b.x+b.w/2)*cam.k
+ cam.y=v.clientHeight/2-(b.y+b.h/2)*cam.k
+}
+function revealNode(){
+ const v=$('.canvas'),b=scene.nodes.find(b=>b.id===sel)
+ if(b&&(b.x*cam.k+cam.x<0||b.y*cam.k+cam.y<0||(b.x+b.w)*cam.k+cam.x>v.clientWidth||(b.y+b.h)*cam.k+cam.y>v.clientHeight))centre(false)
+}
+// Explore's wider cards can retain two lines and status down to 155 × 70 px.
+function compactOverview(k){
+ return scene.local ? scene.cardWidth*k<155 || scene.cardHeight*k<70 : k<.78
+}
+function paint(){
+ const k=cam.k
+ layer.style.transform=`translate(${cam.x}px,${cam.y}px) scale(${k})`
+ layer.classList.toggle('deep',k>=1.32)
+ layer.classList.toggle('overview',k<.94)
+ layer.classList.toggle('tiny',compactOverview(k))
+ $('#ratio').textContent=Math.round(100*k)+'%'
+ const m=$('#mini'),v=$('.canvas')
+ m.hidden=!(mini??(scene.w*cam.k>v.clientWidth+4||scene.h*cam.k>v.clientHeight+4))
+ $('[data-a="mxMini"]').classList.toggle('on',!m.hidden)
+ $('[data-a="mxMini"]').setAttribute('aria-pressed',!m.hidden)
+ if(m.hidden)return
+ const w=Math.min(172,Math.floor(v.clientWidth*.29)),h=Math.min(104,Math.floor(v.clientHeight*.26))
+ const f=Math.min((w-10)/scene.w,(h-10)/scene.h),ox=(w-scene.w*f)/2,oy=(h-scene.h*f)/2
+ if(!m.metrics){
+ // Pick a clear corner on entry. Keep it fixed while the user moves the camera.
+ const places=[[v.clientWidth-w-12,v.clientHeight-h-12],[v.clientWidth-w-12,12],[12,v.clientHeight-h-12],[12,12]]
+ const cover=([x,y])=>scene.nodes.reduce((total,b)=>{
+ const dx=b.x*k+cam.x,dy=b.y*k+cam.y
+ return total+Math.max(0,Math.min(x+w,dx+b.w*k)-Math.max(x,dx))*Math.max(0,Math.min(y+h,dy+b.h*k)-Math.max(y,dy))*(sel===b.id?5:1)
+ },0)
+ const [x,y]=places.sort((a,b)=>cover(a)-cover(b))[0]
+ Object.assign(m.style,{left:x+'px',top:y+'px',bottom:'auto',right:'auto'})
+ }
+ m.metrics={f,ox,oy}
+ if(m.width!==w*2||m.height!==h*2){m.width=w*2;m.height=h*2;m.style.width=w+'px';m.style.height=h+'px'}
+ const ctx=m.getContext('2d')
+ ctx.setTransform(2,0,0,2,0,0);ctx.clearRect(0,0,w,h)
+ for(const b of scene.nodes){
+ ctx.fillStyle=b.id===sel?'#8affe0':scene.bad.has(b.id)?'#dc8277':scene.choices.has(b.id)?'#62c893':'#687994'
+ ctx.fillRect(ox+b.x*f,oy+b.y*f,Math.max(2,b.w*f),Math.max(2,b.h*f))
+ }
+ const rect=[ox-cam.x/k*f,oy-cam.y/k*f,v.clientWidth/k*f,v.clientHeight/k*f]
+ ctx.fillStyle='#cef7ff1c';ctx.fillRect(...rect);ctx.strokeStyle='#e2f5ff';ctx.strokeRect(...rect)
+}
+function scale(k,x,y){
+ const v=$('.canvas')
+ x??=v.clientWidth/2;y??=v.clientHeight/2
+ const factor=Math.min(2.6,Math.max(.015,k))/cam.k
+ cam.x=x-(x-cam.x)*factor;cam.y=y-(y-cam.y)*factor;cam.k*=factor
+ $('#peek').hidden=true
+ paint()
+}
+function wheel(e){
+ if(e.ctrlKey||e.metaKey)return
+ e.preventDefault()
+ const r=this.getBoundingClientRect()
+ scale(cam.k*Math.exp(-e.deltaY*(e.deltaMode?.04:.0016)),e.clientX-r.left,e.clientY-r.top)
+}
+function moveMini(e){
+ e.stopPropagation()
+ const m=this
+ m.setPointerCapture(e.pointerId)
+ const jump=ev=>{
+ const {f,ox,oy}=m.metrics,r=m.getBoundingClientRect(),v=$('.canvas')
+ cam.x=v.clientWidth/2-(ev.clientX-r.left-ox)/f*cam.k
+ cam.y=v.clientHeight/2-(ev.clientY-r.top-oy)/f*cam.k
+ paint()
+ }
+ m.onpointermove=jump;m.onlostpointercapture=()=>m.onpointermove=null;jump(e)
+}
+function pan(e){
+ if(e.button===2||e.target.closest('button')&&e.button!==1)return
+ e.preventDefault()
+ const v=this,x=e.clientX,y=e.clientY,a=cam.x,b=cam.y
+ v.focus({preventScroll:true});v.setPointerCapture(e.pointerId)
+ v.classList.add('moving')
+ v.onpointermove=ev=>{
+ cam.x=a+ev.clientX-x;cam.y=b+ev.clientY-y
+ $('#peek').hidden=true;paint()
+ }
+ v.onlostpointercapture=()=>{v.classList.remove('moving');v.onpointermove=null}
+}
+function peek(e){
+ const b=e.target.closest('.node')
+ if(!b||e.buttons)return
+ const o=get(b.dataset.id),tip=$('#peek'),v=this.getBoundingClientRect(),r=b.getBoundingClientRect()
+ tip.innerHTML='<b>O'+o.id+' · '+esc(o.title)+'</b><small>'+esc(reason(o))+(o.parent?' · Part of O'+o.parent:'')+(needs(o).length?' · Needs '+keyList(needs(o)):'')+'</small>'
+ tip.hidden=false
+ tip.style.left=Math.max(4,Math.min(v.width-tip.offsetWidth-5,r.left-v.left))+'px'
+ tip.style.top=Math.max(3,r.bottom+tip.offsetHeight+12<v.bottom?r.bottom-v.top+7:r.top-v.top-tip.offsetHeight-7)+'px'
+}
+function selectNode(id,jump=false,back=false){
+ if(!get(id))return
+ if(id!==sel&&!back)trail.push(sel)
+ sel=id
+ if(mapMode==='Flow'&&get(id).parent)folds.delete(get(id).parent)
+ if(mapMode==='Explore'){memory='fit'}else if(lens==='path')memory='fit'
+ if(innerWidth<=980)side=chat=false
+ if($('.surface')?.clientWidth<790)details=false
+ if(jump&&compactOverview(cam.k))memory='centre'
+ draw(summary(get(id)),'row',jump)
+}
+function mapAction(op,key,el){
+ const id=+key
+ if(op==='mxIncoming'||op==='mxOutgoing'){
+ const incoming=op==='mxIncoming',options=incoming?from(get(sel)):to(get(sel))
+ if(options.length===1)return selectNode(options[0].id,true)
+ return choices(options,incoming?'Prerequisites and parts':'Dependants and parent')
+ }
+ if(op==='mxExplore'||op==='mxFlow'){
+ const next=op==='mxExplore'?'Explore':'Flow'
+ if(next===mapMode&&lens==='all'){centre(true);paint();return}
+ mapMode=next;lens='all'
+ if(!views[next]||views[next].sel!==sel&&next==='Explore')memory='fit'
+ return draw(next==='Explore'?'Explore · Follow one connection at a time. Escape returns to Flow.':'Flow · Arrows lead to dependants.','row',true)
+ }
+  if(op==='mxPick')return selectNode(id,compactOverview(cam.k))
+ if(op==='mxInspect'){details=true;wide=false;sel=id;return draw('Objective details','#selected',true)}
+ if(op==='mxTrace'){sel=id;key='path';op='mxLens'}
+ if(op==='mxImpact'){
+ const nodes=reach(id,graph().raw)
+ const direct=to(get(id)),affected=ordered().filter(x=>leaf(x)&&x.id!==id&&nodes.has(x.id))
+ return modal('Downstream of O'+id,
+ '<p>Preview only. '+(status(get(id))==='Done'?'Reopening can make pending work wait. Active and completed work keeps its status.':'Follow the links to inspect which objectives rely on this work.')+' Indirect links show possible impact. Other prerequisites may still apply.</p>'+
+ relations('Direct connections',direct,'No dependants.')+relations('Further downstream',affected.filter(p=>!direct.includes(p)))+btn('mxShow:'+id,'Highlight downstream','soft'))
+ }
+ if(op==='mxShow'){sel=id;key='down';op='mxLens'}
+ if(op==='mxLens'){
+ mapMode='Flow';lens=key
+ if(['ready','blocked','up','down'].includes(lens))folds.clear()
+ memory='fit'
+ return draw(({ready:'Ready in manual order · '+(keyList(ready())||'none'),blocked:'Dashed routes show blocked paths.',path:'Showing only the selected chain.',all:'All connections.',up:'Tracing prerequisites.',down:'Downstream preview. No status changed.'})[lens],'row')
+ }
+ if(op==='mxTraceMenu')return modal('Trace O'+sel,btn('mxLens:up','All prerequisites','opt')+btn('mxLens:down','All downstream work','opt')+btn('mxImpact:'+sel,'Inspect possible impact','opt')+btn('mxLens:path','Only connected work','opt'))
+ if(op==='mxBack'){
+ while(trail.length){
+ const prior=trail.pop()
+ if(get(prior)&&prior!==sel)return selectNode(prior,true,true)
+ }
+ return draw('No previous objective.','row')
+ }
+ if(op==='mxGroups')return modal('Objective groups',data.filter(o=>!leaf(o)).map(o=>btn('mxFold:'+o.id,(folds.has(o.id)?'Expand':'Collapse')+' O'+o.id+' · '+esc(o.title)+' · '+reason(o),'opt')).join('')+btn('mxExpand','Expand all','soft'))
+ if(op==='mxFold'||op==='mxExpand'){
+ if(mapMode==='Explore'){mapMode='Flow';if(el?.closest('.node'))folds.delete(id)}
+ if(op==='mxExpand')folds.clear()
+ else if(folds.has(id))folds.delete(id)
+ else{folds.add(id);if(get(sel)?.parent===id)sel=id}
+ const requested=folds.has(id)
+ memory='fit';draw('Group visibility changed. Plan order and dependencies are unchanged.','row')
+ if(requested&&!folds.has(id))info('Groups expanded. Folding would show a circular path between parts and external work.')
+ return
+ }
+ if(op==='mxDetails'){
+ details=!$('.mapDetail')
+ if(wide&&details)wide=false
+ return draw('',details?'#selected':'row',true)
+ }
+ if(op==='mxWide'){wide=!wide;return draw(wide?'Full canvas · F to return':'Workspace restored','row',true)}
+ if(op==='mxNext'){lens='all';return selectNode(ready()[0].id,true)}
+ if(op==='mxReset'){mapMode='Flow';views={};folds.clear();lens='all';mini=null;trail=[];memory='fit';return draw('Layout reset. Selection kept.','row')}
+ if(op==='mxPlan'){
+ if(scene.ids.length!==data.length||lens!=='all'||folds.size||scene.local){
+ folds.clear();mapMode='Flow';lens='all';memory='fit';draw('Entire plan','row')
+ }
+  fit(false)
+ }
+ if(op==='mxFit')fit(false)
+ if(op==='mxMini'){mini=$('#mini').hidden;return draw()}
+ if(op==='mxCentre'){centre(true);$('.picked').focus({preventScroll:true})}
+ if(op==='mxMinus')scale(cam.k/1.2)
+ if(op==='mxPlus')scale(cam.k*1.2)
+ if(op==='mxActual'){cam.k=1;centre(false)}
+ paint()
+ info('Zoom '+Math.round(cam.k*100)+'% · C centres O'+sel+' · Select a card or use Read O'+sel+' to return to detail.')
+}
+function mapHelp(){
+ modal('Map shortcuts','<p>Solid arrows lead from prerequisites to dependants. Purple dots end in a diamond at a parent. Red dashes identify blocked routes. Green highlights the selection’s connections.</p><p>J or / finds an objective. Use the arrow keys on a node to follow a link or move across a column. Explore reads from top to bottom. At a fork choose a destination. Home and End follow plan order.</p><p>Enter or I inspects work. Shift+F10 opens actions. G folds a group. T traces the selected chain. Backspace retraces your steps.</p><p>Drag the background or use Shift+arrows to pan. Wheel or + and − zoom. Fit keeps the current scope. Fit plan or 0 opens the entire plan, including folded parts, 1 restores 100%, C centres, M toggles the minimap and R resets layout.</p><p>F toggles full canvas. Escape closes a dialog, clears a trace or restores the workspace. Use Tab to reach List and Queue. E switches between Flow and Explore. Escape returns to Flow.</p>')
+}
+function mapKeys(e){
+ if(e.target.closest('input,textarea,select')||e.ctrlKey||e.metaKey||e.altKey||!get(sel))return
+ const k=e.key.toLowerCase(),arrows=['arrowleft','arrowup','arrowright','arrowdown'],axis=arrows.indexOf(k)
+ if(k==='e')return mapAction(mapMode==='Explore'?'mxFlow':'mxExplore')
+ if(k==='escape'){
+ if($('.mapDetail')&&$('.surface').clientWidth<790)return mapAction('mxDetails')
+ if(mapMode==='Explore')return mapAction('mxFlow')
+ if(lens!=='all')return mapAction('mxLens','all')
+ if(wide)return mapAction('mxWide')
+ if($('.mapDetail'))return mapAction('mxDetails')
+ }
+ if(k==='j'||k==='/'){e.preventDefault();return act('jump')}
+ if(k==='backspace'){e.preventDefault();return mapAction('mxBack')}
+ const action={'+':'mxPlus','=':'mxPlus','-':'mxMinus','0':'mxPlan','1':'mxActual','r':'mxReset','c':'mxCentre','m':'mxMini','f':'mxWide','i':'mxDetails'}[k]
+ if(action){e.preventDefault();return mapAction(action)}
+ if(e.target.closest('.index')&&[1,3].includes(axis)){
+ e.preventDefault()
+ const rows=ordered(),dest=rows[rows.indexOf(get(sel))+(axis===1?-1:1)]
+ if(dest){selectNode(dest.id,true);$('.index .on')?.focus()}
+ return
+ }
+ if(!e.target.matches('.node,.canvas'))return
+ if(k==='t')return mapAction('mxLens','path')
+ if(k==='g'){const id=get(sel).parent||sel;if(kids(id).length)return mapAction('mxFold',id)}
+ if(k==='enter'){e.preventDefault();return mapAction('mxInspect',sel)}
+ if(k==='contextmenu'||k==='f10'&&e.shiftKey){e.preventDefault();return menu(get(sel),$('.picked'))}
+ if(k==='home'||k==='end'){e.preventDefault();return selectNode(ordered().at(k==='home'?0:-1).id,true)}
+ if(axis<0)return
+ e.preventDefault()
+ const dir=axis<2?-1:1
+ if(e.shiftKey){cam[axis%2?'y':'x']-=dir*65;paint();return}
+ if((axis%2===1)===scene.book){
+ const dest=scene.edges.filter(x=>(dir<0?x.b:x.a)===sel).map(x=>get(dir<0?x.a:x.b))
+ if(dest.length>1)return choices(dest,dir<0?'Choose prerequisite or part':'Choose dependant or group')
+ if(dest.length)return selectNode(dest[0].id,true)
+ return info('No further link here. Use J to jump.')
+ }
+ const b=scene.nodes.find(n=>n.id===sel)
+ const dest=scene.nodes.filter(n=>n.d===b.d&&(n.r-b.r)*dir>0).sort((a,c)=>Math.abs(a.r-b.r)-Math.abs(c.r-b.r))[0]
+ if(dest)return selectNode(dest.id,true)
+ info('No neighbour in this row or column.')
+}
+
+function syncResults(){
+ const rows=visible().filter(o=>filters[filter](o)&&matches(o,query))
+ sel=rows.find(o=>o.id===sel)?.id||rows[0]?.id
+}
+function draw(msg='',focus='',scroll=false){
+ if(!data.length||view!=='Map')wide=false
+ const prev=document.activeElement.dataset.a,sidePos=$('aside')?.scrollTop||0
+ const sc=$('.rows')
+ if(sc&&sc.plan===P)positions[sc.dataset.view]=[sc.scrollLeft,sc.scrollTop,+sc.dataset.sel]
+ document.body.classList.toggle('wide',view==='Map'&&wide)
+ document.body.classList.toggle('ismap',view==='Map')
+ if(view==='Map'){
+ renderMap(msg,focus,scroll)
+ if($('aside'))$('aside').scrollTop=sidePos
+ return
+ }
+ P.data=data;P.selected=sel
+ $('#app').innerHTML=(side?sidebar():'')+`<main>${header()}<div class="surface"></div></main>`+(chat?`<section class="chat column"><div class="tabs"><strong class="grow">Chat</strong>${icon('chat','close','Close chat')}</div><p>Here when you need me.</p><div class="grow"></div><p class="minor">Offline preview · Chat is unavailable.</p></section>`:'')
+ const narrow=$('main').clientWidth<760,alone=full||narrow&&showDetail,o=get(sel)
+ const page=$('.surface')
+ if(!o&&data.length)page.innerHTML='<div class="body">'+list()+'</div>'
+ else if(!o)page.innerHTML='<div class="editor"><h2>Start with one objective</h2><p>Give it a title, a goal and a way to check the work.</p><br>'+(active()?btn('add','Add objective','primary'):'Use Plan options to resume.')+'</div>'
+ else page.innerHTML='<div class="body">'+(alone?'':view==='List'?list():queue())+(!narrow||alone?detail(o,alone):'')+'</div>'
+ if($('aside'))$('aside').scrollTop=sidePos
+ const area=$('.rows')
+ if(area){
+ area.dataset.view=view;area.dataset.sel=sel;area.plan=P
+ const [x,y,old]=positions[view]||[0,0]
+ if(sc?.dataset.view!==view&&old===sel&&!focus)scroll=false
+ area.scrollTo(x,y)
+ }
+ const current=$('.obj[aria-current="true"]')
+ if(!current&&$('.obj'))$('.obj').tabIndex=0
+ if(scroll)current?.scrollIntoView({block:'nearest',inline:'nearest'})
+ const target=focus==='row'?current||$('#selected')||$('.obj'):focus?$(focus):prev?$('[data-a="'+prev+'"]'):null
+ target?.focus({preventScroll:!focus})
+ info(msg)
+}
+function revealKey(o){
+ if(view==='List'){
+ collapsed.delete(o.parent)
+ if(!visible().includes(o)){filter='All';query=''}
+ }
+ if(view==='Queue')closed.delete(groupOf(o))
+}
+function go(id,open=true){
+ const o=get(id)
+ if(!o)return
+ if(view==='Queue'&&!leaf(o))view='List'
+ if(view==='Map')return selectNode(o.id,true)
+ sel=o.id;showDetail=open;revealKey(o)
+ if(innerWidth<=980)side=chat=false
+ draw(summary(o),'row',true)
+}
+
+function move(id,before){
+ const o=get(id),siblings=kids(o.parent)
+ if(before&&get(before)?.parent!==o.parent)return info('Move within the same parent. A move cannot change the group.')
+ const old=siblings.indexOf(o),rest=siblings.filter(p=>p!==o)
+ const to=before?rest.indexOf(get(before)):rest.length
+ if(to===old||to===-1)return info('Already there. Order unchanged.')
+ rest.splice(to,0,o)
+ const next=ready()[0]?.id
+ data=data.map(p=>p.parent===o.parent?rest.shift():p)
+ sel=o.id;showDetail=false
+ const after=ready()[0]?.id
+ draw('O'+id+' moved to '+(to+1)+' of '+siblings.length+(o.parent?' in O'+o.parent:kids(id).length?' with its parts':'')+'. Dependencies unchanged.'+(after!==next?' Next is now O'+after+'.':''),'row',true)
+}
+function step(id,d){
+ const o=get(id),s=kids(o.parent),idx=s.indexOf(o)
+ if(idx+d<0||idx+d>=s.length)return info('O'+id+' is already '+(d<0?'first':'last')+(o.parent?' within O'+o.parent:' in the plan')+'.')
+ move(id,s[d<0?idx-1:idx+2]?.id)
+}
+function pop(content,anchor){
+ dialog.className=anchor?'menu':''
+ dialog.style.cssText=''
+ dialog.innerHTML=content
+ dialog.setAttribute('aria-label',anchor?'Objective actions':dialog.querySelector('h2')?.textContent||'Review')
+ dialog.showModal()
+ if(anchor){
+ const r=anchor.getBoundingClientRect()
+ dialog.style.left=Math.max(6,Math.min(innerWidth-dialog.offsetWidth-6,r.right-dialog.offsetWidth))+'px'
+ dialog.style.top=Math.max(6,Math.min(innerHeight-dialog.offsetHeight-6,r.bottom))+'px'
+ }
+}
+function modal(title,body,save='',action=''){
+ pop('<div class="row"><h2 class="grow">'+esc(title)+'</h2>'+icon('close','close','Close')+'</div><form>'+body+'<p class="bad" role="alert" id="err"></p>'+(save?'<div class="popfoot">'+btn('close','Cancel')+'<button class="primary">'+save+'</button></div>':'')+'</form>')
+ dialog.querySelector('form').onsubmit=e=>{e.preventDefault();action(new FormData(e.target))}
+ dialog.querySelector('input:not([type=checkbox]),textarea')?.focus()
+}
+const err=m=>$('#err').textContent=m
+const field=(key,label,value='',length=80,rows=0)=>`<label for="${key}">${label}</label>${rows?`<textarea id="${key}" name="${key}" rows="${rows}" maxlength="${length}">${esc(value)}</textarea>`:`<input id="${key}" name="${key}" maxlength="${length}" value="${esc(value)}" required>`}`
+function done(msg,focus='row'){
+ dialog.close()
+ if(view==='List'&&filtered()&&!visible().includes(get(sel))){
+ syncResults()
+ return draw(msg+' Filters still apply.',sel?'row':'#find',true)
+ }
+ if(get(sel))revealKey(get(sel))
+ if(view==='Queue'&&get(sel)&&$('article')){
+ const group=groups[groupOf(get(sel))]
+ return draw(msg+' O'+sel+' · '+group+'.','#selected',false)
+ }
+ draw(msg,focus,true)
+}
+function confirmAction(title,text,label,fn){modal(title,'<p>'+esc(text)+'</p>',label,fn)}
+function menu(o,el){
+ const item=(act,label)=>btn(act+':'+o.id,label)
+ let rows=canMove()?item('up','Move up <small>Alt + ↑</small>')+item('down','Move down <small>Alt + ↓</small>')+item('top','Move to top')+item('end','Move to end'):item('order','Reveal in List')
+ if(active()||P.state==='Paused'&&o.status==='Working'){
+ rows+='<hr>'
+ if(leaf(o)){
+ if(state(o)==='Ready')rows+=(available(o)?item('card','Hand over'):'')+item('mine','I do this myself')
+ if(session(o))rows+=item('term','Show terminal')+(state(o)==='Check'?item('tell','Tell the agent'):'')
+ if(o.status==='Working')rows+=item('done','Mark done')+item('take','Take it back')
+ if(['Working','Pending'].includes(o.status))rows+=item('block','Blocked…')
+ if(!['Cancelled','Done'].includes(o.status))rows+=item('cancel','Cancel objective…')
+ if(['Cancelled','Done','Blocked'].includes(o.status))rows+=item('open','Open again')
+ }
+ if(active())rows+=item('edit','Edit…')+(leaf(o)&&o.status!=='Working'?item('drop','Remove…'):'')
+ }
+ if(view==='Map')rows+= '<hr>'+item('mxTrace','Trace connections')+item('mxImpact','Show downstream')+(!leaf(o)?item('mxFold',folds.has(o.id)?'Expand group':'Collapse group'):'')+item('mxInspect','Inspect O'+o.id)
+ pop(rows+(view==='Map'?'':'<hr>'+item('go','Inspect O'+o.id)),el)
+}
+function picker(projects=false){
+ const choices=plans.map((p,j)=>({p,j})).filter(({p})=>projects?p.project!==P.project:p.project===P.project)
+ modal(projects?'Choose project':'Choose plan',choices.map(({p,j})=>btn('select:'+j,esc((projects?p.project+' / ':'')+p.name)+' · '+p.state,'opt '+(P===p?'on':''))).join('')+(projects?'':btn('create','New plan','soft')))
+}
+function manage(op){
+ const running=data.some(o=>o.status==='Working')
+ if(['create','rename','duplicate'].includes(op)){
+ return modal({create:'New plan',rename:'Rename plan',duplicate:'Duplicate plan'}[op],field('name','Name',op==='rename'?P.name:op==='duplicate'?P.name+' copy':'',60),'Save',f=>{
+ const name=f.get('name').trim()
+ if(!name||plans.some(p=>p.project===P.project&&p.name===name&&(op!=='rename'||p!==P)))return err('Enter a unique plan name.')
+ if(op==='rename'){P.name=name;return done('Plan renamed.')}
+ const p=plan(name,op==='duplicate'?data.map(o=>({...o,needs:[...o.needs],agent:'',status:'Pending',changed:false,note:'',reopened:false})):[],P.project)
+ Object.assign(p,{folder:P.folder,branch:P.branch,detached:P.detached,goal:op==='duplicate'?P.goal:'',wants:op==='duplicate'?P.wants:''})
+ dialog.close();plans.push(p);loadPlan(p)
+ })
+ }
+ if(['clear','archive','delete'].includes(op)&&running)return info('Finish or take back active objectives first.')
+ if(op==='delete'&&P.sessions.length)return info('Open sessions remain bound to this plan. Delete is unavailable.')
+ if(op==='complete'&&!data.length)return info('Add an objective before completing the plan.')
+ if(op==='complete'&&data.some(o=>leaf(o)&&!['Cancelled','Done'].includes(o.status)))return info('Finish or cancel outstanding work before completing the plan.')
+ if(['clear','delete','archive'].includes(op)){
+ return confirmAction(op+' '+P.name+'?',op==='archive'?'The plan becomes read-only. You can restore it later.':'Remove this simulated '+(op==='clear'?'goal, instructions and all objectives':'plan and its history')+'? This cannot be undone.',op==='clear'?'Clear':op==='archive'?'Archive':'Delete',()=>{
+ if(op==='delete'){
+ const old=P;plans=plans.filter(p=>p!==old)
+ let p=plans.find(p=>p.project===old.project)
+ if(!p){p=plan('Main',[],old.project);p.folder=old.folder;p.branch=old.branch;p.detached=old.detached;plans.push(p)}
+ dialog.close();return loadPlan(p)
+ }
+ if(op==='clear'){P.wants=P.goal='';sel=undefined;data=[]}else P.state='Archived'
+ notice=null;done('Plan updated.')
+ })
+ }
+ P.state={pause:'Paused',complete:'Completed',resume:'Active',restore:'Active'}[op];notice=null;done('Plan is '+P.state.toLowerCase()+'.')
+}
+function planMenu(el){
+ const ops={rename:'Rename…',duplicate:'Duplicate…',...(active()?{pause:'Pause',complete:'Complete'}:P.state==='Archived'?{restore:'Restore'}:{resume:'Resume'}),...(P.state!=='Archived'?{archive:'Archive…'}:{}),...(active()?{clear:'Clear plan…'}:{}),delete:'Delete plan…'}
+ pop((active()?btn('editplan','Edit goal and instructions…'):'')+Object.entries(ops).map(([k,v])=>btn('manage:'+k,v)).join(''),el)
+ dialog.setAttribute('aria-label','Plan options')
+}
+const context=()=>`<p><b>${P.project} / ${esc(P.name)}</b> · ${checkoutLabel()}</p><p class="path">${P.folder}</p>${btn('copy',i('copy')+'Copy absolute path','soft')}<small id="copied" role="status"></small>`
+function edit(o){
+ if(!o&&data.length>=40)return info('The 40-objective limit has been reached.')
+ const os=ordered().filter(x=>x!==o)
+ const parentOptions=os.filter(x=>!x.parent&&(!leaf(x)||x.status==='Pending'))
+ const options=(list,v)=>list.map(x=>'<option value="'+x+'" '+(v===x?'selected':'')+'>'+(x||'Any agent')+'</option>').join('')
+ const inputs=field('title','Title',o?.title)+field('desc','Description',o?.desc,1000,3)+field('checks','Done when · one to six lines',o?.checks.join('\n'),1205,3)+
+ '<div class="row"><div class="grow"><label for="kind">Kind</label><select name="kind" id="kind">'+options(['build','fix','review','research','write'],o?.kind)+'</select></div><div class="grow"><label for="agent">Agent</label><select name="agent" id="agent">'+options(['',...agents],o?.agent)+'</select></div></div>'+
+ ((!o||leaf(o))?'<label for="parent">Part of</label><select name="parent" id="parent"><option value="0">Top level</option>'+parentOptions.map(p=>`<option value="${p.id}" ${o?.parent===p.id?'selected':''}>O${p.id} ${esc(p.title)}</option>`).join('')+'</select>':'')+
+ '<fieldset><legend>Needs</legend>'+os.map(p=>`<label><input type="checkbox" name="needs" value="${p.id}" ${o?.needs.includes(p.id)?'checked':''}>O${p.id} ${esc(p.title)}</label>`).join('')+'</fieldset>'
+ modal(o?'Edit O'+o.id:'New objective',context()+inputs,'Save',f=>{
+ const checks=f.get('checks').trim().split('\n').map(x=>x.trim())
+ if(!f.get('title').trim()||!f.get('desc').trim()||checks.length>6||checks.some(t=>!t||t.length>200))return err('Include a title, description and 1–6 checks of up to 200 characters each.')
+ const next={...(o||obj(P.next,'')),title:f.get('title').trim(),desc:f.get('desc').trim(),agent:f.get('agent'),kind:f.get('kind'),checks,parent:+f.get('parent'),needs:f.getAll('needs').map(Number),changed:!!o&&!!session(o)}
+ const old=data
+ data=o?data.map(x=>x===o?next:x):[...data,next]
+ const seen=new Set(),stack=new Set()
+ function cycle(p){
+ if(stack.has(p))return true
+ if(seen.has(p))return false
+ stack.add(p)
+ if([...kids(p.id),...needs(p)].some(cycle))return true
+ stack.delete(p);seen.add(p);return false
+ }
+ if(data.some(p=>p.needs.some(n=>get(n).parent===p.id||p.parent===n)||cycle(p))){data=old;return err('Remove a circular need or a link between a parent and its part.')}
+ const updated=data
+ const save=()=>{
+ data=updated
+ if(!o)P.next++
+ sel=next.id;if(!leaf(next)&&view==='Queue')view='List'
+ done('Saved in the demo.')
+ }
+ data=old
+ const removed=o?.needs.filter(n=>!next.needs.includes(n)&&status(get(n))==='Cancelled')||[]
+ if(removed.length){
+ dialog.close()
+ return confirmAction('Remove cancelled prerequisites?','Save the edit and remove '+removed.map(n=>'O'+n).join(', ')+' from O'+o.id+'? The prerequisites stay cancelled.'+(leaf(o)?'':' This changes inherited needs for '+keyList(kids(o.id))+'. Direct needs stay in place.'),'Save and remove',save)
+ }
+ save()
+ })
+}
+function update(o,s,msg,note=''){
+ const prior=new Map(data.map(x=>[x,waits(x)]))
+ const t=session(o)
+ if(t){t.key=0;if(t.mode==='Check')t.mode='Idle'}
+ Object.assign(o,{status:s,reopened:s==='Pending'&&['Cancelled','Done'].includes(o.status),changed:false,note})
+ sel=o.id;notice=s==='Done'&&active()?o.id:null
+ if(o.reopened){
+ const impacted=data.filter(p=>leaf(p)&&waits(p).some(x=>!prior.get(p).includes(x)))
+ const n=impacted.filter(x=>x.status==='Pending').length,a=impacted.filter(affected).length
+ if(n)msg+=' Now waiting · '+n+'.'
+ if(a)msg+=' Check active or completed work · '+a+'.'
+ }
+ done(msg)
+}
+// Match compose.cleaned / checked and the extra launch bound in handoff.hand.
+const limits={characters:8000,launchBytes:12000}
+function promptCheck(raw,launch){
+ const text=raw.replace(/\r\n?/g,'\n').replace(/\t/g,'    ')
+ .replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\ud800-\udfff]/gu,'')
+ .replace(/\p{White_Space}+$/u,'').replace(/^[\p{White_Space}\p{Cf}]+/u,'')
+ const chars=Array.from(text).length,bytes=new TextEncoder().encode(text).length
+ const error=!chars?'Enter a message.':chars>limits.characters?'Shorten by '+(chars-limits.characters)+' characters.':
+ '!/#-'.includes(text[0])?'Begin with a word. A leading '+text[0]+' starts a command.':
+ launch&&bytes>limits.launchBytes?'Remove at least '+(bytes-limits.launchBytes)+' UTF-8 bytes or choose an eligible idle session.':''
+ return {text,chars,bytes,error}
+}
+const messageField=label=>`<label for="text">${label}</label><textarea id="text" name="text" rows="6" aria-describedby="usage err"></textarea><p class="minor" role="status" id="usage"></p>`
+function validatePrompt(){
+ const field=$('#text'),launch=$('#place')&&!$('#place').value.startsWith('reuse:')
+ const {text,chars,bytes,error}=promptCheck(field.value,launch)
+ $('#usage').textContent=chars+' / '+limits.characters+' characters · '+(launch?bytes+' / '+limits.launchBytes+' UTF-8 bytes for launch':'Existing session · character limit only')+
+ (field.value!==text?' · Counted after trimming edges and leading format marks, expanding tabs and removing controls.':'')
+ field.setAttribute('aria-invalid',!!error)
+ err(error)
+ return !error
+}
+function watchPrompt(raw){
+ const t=$('#text');t.value=raw
+ t.oninput=()=>{validatePrompt();$('#usage').scrollIntoView({block:'nearest'})}
+ if($('#place'))$('#place').onchange=validatePrompt
+ validatePrompt()
+}
+function tell(o){
+ if(state(o)!=='Check')return info('Wait for the agent to return its work.')
+ modal('Tell '+session(o).name,messageField('Follow-up')+'<p>Simulation only. Nothing will be sent.</p>','Simulate follow-up',()=>{
+ if(!validatePrompt())return $('#err').scrollIntoView({block:'nearest'})
+ if(state(o)!=='Check')return err('The session is no longer waiting for review.')
+ session(o).mode='Working';done('Simulated follow-up only.')
+ })
+ watchPrompt('Review the current prerequisites for O'+o.id+' before continuing.')
+}
+const overlaps=(a,b)=>a===b||a.startsWith(b+'/')||b.startsWith(a+'/')
+const occupied=()=>[...plans.flatMap(p=>p.sessions),...unbound].some(t=>overlaps(P.folder,t.place))
+function freeName(kind){
+ const names=new Set([...plans.filter(p=>p.project===P.project).flatMap(p=>p.sessions),...unbound].map(t=>t.name))
+ let name=kind
+ for(let n=2;names.has(name);n++)name=kind+' '+n
+ return name
+}
+function card(o){
+ if(state(o)!=='Ready'||!available(o))return info('No eligible hand-over. Inspect sessions and readiness.')
+ const candidates=reuse(o)
+ const choices=candidates.map((t,j)=>`<option value="reuse:${j}">Reuse ${esc(t.name)} · ${unbound.includes(t)?'Unbound in project':'This plan'} · ${esc(t.place)}</option>`).join('')
+ const body=context()+(P.detached?'<p class="warn">Detached HEAD. A new worktree branches from '+esc(P.branch)+'. Check out a project branch before merging back. Work in the project folder directly affects the detached checkout.</p>':'')+
+ '<label for="place">Destination</label><select id="place" name="place">'+
+ (room()?agents.filter(a=>!o.agent||a===o.agent).map(a=>`<option value="new:${a}">${a} · New worktree from ${checkoutLabel()}</option><option value="folder:${a}" ${occupied()?'disabled':''}>${a} · Project folder${occupied()?' · occupied':''}</option>`).join(''):'')+choices+'</select>'+
+ '<p class="minor">Simulation only. Reusing an unbound agent assigns it to this plan. No prompt leaves this page.</p>'+messageField('Brief')
+ modal('Hand over O'+o.id,body,'Simulate hand-over',f=>{
+ if(!validatePrompt())return $('#err').scrollIntoView({block:'nearest'})
+ const [where,name]=f.get('place').split(':')
+ let t=candidates[+name]
+ if(state(o)!=='Ready'||(where==='reuse'?!reuse(o).includes(t):!room()||o.agent&&o.agent!==name||where==='folder'&&occupied()))return err('The assignment changed. Check the destination again.')
+ if(where!=='reuse'){t={name:freeName(name),place:where==='folder'?P.folder:'abel/demo-o'+o.id};P.sessions.push(t)}
+ else if(unbound.includes(t)){unbound=unbound.filter(p=>p!==t);P.sessions.push(t)}
+ Object.assign(t,{mode:'Working',key:o.id});Object.assign(o,{status:'Working',reopened:false});sel=o.id;notice=null
+ done('Simulated hand-over. No agent started and nothing was sent.')
+ })
+ watchPrompt([idText(o)+' · '+o.title,P.goal,o.desc,'Done when\n'+o.checks.join('\n'),...needs(o).map(n=>'Done before this · O'+n.id+' '+n.title),P.wants,'Use the isolated agents’ screen and a private browser profile.'].filter(Boolean).join('\n\n'))
+}
+function terminal(t){
+ modal(t.name+' · '+modeName(t.mode),'<p class="path">'+esc(t.place)+'</p><p>Simulated session · '+(t.key?'O'+t.key+' '+esc(get(t.key).title):'No assignment')+'</p>'+
+ (t.mode==='Working'?btn('event:'+P.sessions.indexOf(t)+':Check','Simulate work returned','soft')+btn('event:'+P.sessions.indexOf(t)+':Needs','Simulate input request','soft'):t.mode==='Needs'?btn('event:'+P.sessions.indexOf(t)+':Working','Simulate input supplied','soft'):t.mode==='Idle'?btn('endidle:'+P.sessions.indexOf(t),'Close idle session…','soft'):'<p>Waiting at the prompt.</p>'))
+}
+function choices(os,title){
+ modal(title,'<input id="jump" aria-label="Find objective" placeholder="Find by number or title"><br><br>'+os.map(link).join('')+'<p id="noresult" hidden>No matches.</p>')
+}
+function copyPath(){
+ const value=P.folder
+ function feedback(s){if(dialog.open&&$('#copied'))$('#copied').textContent=' '+s;else info(s)}
+ function fallback(){
+ if(!dialog.open)modal('Project folder',context())
+ if($('.path'))getSelection().selectAllChildren($('.path'))
+ feedback('Press Ctrl+C to copy.')
+ }
+ navigator.clipboard?.writeText(value).then(()=>feedback('Path copied.')).catch(fallback)??fallback()
+}
+
+function act(a,el){
+ const [op,key,n]=a.split(':'),id=+key,o=get(id)
+ if(op==='copy')return copyPath()
+ if(dialog.open)dialog.close()
+ if(op.startsWith('mx'))return mapAction(op,key,el)
+ switch(op){
+ case 'close':return
+ case 'preview':return info('This offline preview covers Plan only.')
+ case 'demo':return modal('Offline demonstration','<p>Compare planning, agent supervision and dependencies on the same simulated work. Changing examples resets edits.</p>'+Object.entries(samples).map(([k,t])=>btn('sample:'+k,t,'opt '+(k===scenario?'on':''))).join('')+'<br>'+btn('reset','Reset current example','soft'))
+ case 'sample':return reset(key)
+ case 'reset':return reset(scenario)
+ case 'help':if(view==='Map')return mapHelp();return modal('Plan shortcuts','<p>Tab moves between controls. Arrow keys move between objectives. Home, End and Page Up or Down cover longer distances.</p><p>List · Left and Right fold and unfold groups. Alt + ↑ / ↓ moves a sibling. Right-click or Shift+F10 opens actions. Clear filters before reordering.</p><p>/ searches List. J jumps to any objective. Enter inspects the current action. Escape cancels a drag or closes details.</p><p>Map · Left and Right follow connections. Up and Down change rows.</p>')
+ case 'side':side=!side;if(innerWidth<=980)chat=false;return draw()
+ case 'chat':chat=!chat;if(innerWidth<=980)side=false;return draw()
+ case 'fold':folded=!folded;return draw()
+ case 'path':return modal('Project folder',context())
+ case 'goal':return modal('Goal and instructions',context()+'<p class="prose">'+esc(P.goal)+'</p><h3>Instructions</h3><p class="prose">'+esc(P.wants)+'</p>')
+ case 'editplan':return modal('Goal and instructions',context()+field('goal','Goal',P.goal,1000,4)+field('wants','Instructions for every agent',P.wants,4000,5),'Save',f=>{P.goal=f.get('goal');P.wants=f.get('wants');done('Plan updated.')})
+ case 'sessions':return modal('Agent sessions',capacity(true)+'<p>All projects share three slots. Reuse requires an idle, unassigned session in this plan or an unbound session in the project, matching the requested agent. Returned work awaits review.</p>'+unbound.map(t=>'<p>'+esc(t.project+' · '+t.name)+' · Idle · Unbound</p>').join('')+plans.map((p,j)=>p.sessions.length?'<h3>'+esc(p.project+' / '+p.name)+'</h3>'+p.sessions.map((t,k)=>btn(p===P?'terminal:'+k:'select:'+j,t.name+' · '+modeName(t.mode)+(t.key?' · O'+t.key:'')+(p===P?'':' · Show plan'),'opt')).join(''):'').join(''))
+ case 'projects':return picker(true)
+ case 'plans':return picker()
+ case 'select':return loadPlan(plans[id])
+ case 'create':return manage('create')
+ case 'manage':return manage(key)
+ case 'planmenu':return planMenu(el)
+ case 'view':case 'workspace':view=key||'List';sel??=ordered()[0]?.id;showDetail=full=false;if(get(sel))revealKey(get(sel));return draw('',view==='Map'?'row':'',true)
+ case 'order':filter='All';query='';view='List';full=false;return go(id,false)
+ case 'back':full=showDetail=false;return draw('','row',true)
+ case 'details':if(view==='Map')return mapAction('mxWide');full=!full;showDetail=false;return draw('','row',true)
+ case 'jump':return choices(ordered(),'Jump to objective')
+ case 'why':return modal('Nothing ready','<p>'+(!active()?'This plan is '+P.state.toLowerCase()+'. Open Plan options to continue.':data.filter(leaf).every(o=>['Done','Cancelled'].includes(o.status))?'All objectives are finished or cancelled.':'Check work in progress, resolve blocks or finish outstanding prerequisites.')+'</p>'+relations('Blocked or waiting',ordered().filter(o=>leaf(o)&&['Stuck','Waits','Blocked'].includes(state(o)))))
+ case 'next':return modal('Next in plan order','<p>The first pending objective without parts whose prerequisites are complete. Agent availability affects hand-over only.</p>'+link(ready()[0])+relations('Also ready',ready().slice(1)))
+ case 'others':return choices(ready(),'Ready in plan order')
+ case 'dismiss':notice=null;return draw('Completion suggestion dismissed.','row')
+ case 'filter':case 'clear':filter=key||'All';if(!key)query='';syncResults();if($('.rows'))$('.rows').scrollTop=0;return draw(visible().length+' rows including parent context.','',false)
+ case 'collapse':collapsed.has(id)?collapsed.delete(id):collapsed.add(id);if(get(sel)?.parent===id)sel=id;return draw()
+ case 'bucket':closed.has(id)?closed.delete(id):closed.add(id);return draw()
+ case 'pick':case 'go':return go(id)
+ case 'menu':return menu(o,el)
+ case 'up':case 'down':return step(id,op==='up'?-1:1)
+ case 'top':return move(id,kids(o.parent)[0].id)
+ case 'end':return move(id)
+ case 'add':return edit()
+ case 'edit':return edit(o)
+ case 'mine':return update(o,'Working','You are working on O'+id+'.')
+ case 'done':case 'take':{
+ const finish=()=>update(o,op==='done'?'Done':'Pending','O'+id+(op==='done'?' done.':' taken back.')+(session(o)?' The session stays open.':''))
+ const t=session(o)
+ if(t&&t.mode!=='Check')return confirmAction((op==='done'?'Mark done':'Take back')+' · O'+id+'?',t.name+' remains open and may keep working. This releases the assignment only. Inspect it under Sessions.',op==='done'?'Mark done':'Take it back',finish)
+ return finish()
+ }
+ case 'open':return update(o,'Pending','O'+id+' reopened.')
+ case 'block':case 'cancel':{
+ const verb=op==='block'?'Block':'Cancel'
+ return modal(verb+' O'+id+'?',field('note','Reason','',300)+'<p>Any open agent session continues.</p>',verb+' objective',f=>f.get('note').trim()?update(o,op==='block'?'Blocked':'Cancelled','O'+id+' updated.',f.get('note')):err('Give a reason.'))
+ }
+ case 'drop':return confirmAction('Remove O'+id+'?','This also removes references from '+(keyList(depend(o))||'no other objectives')+'.','Remove',()=>{
+ data=data.filter(p=>p!==o);for(const p of data)p.needs=p.needs.filter(x=>x!==id)
+ if(sel===id)sel=ordered()[0]?.id;notice=null;done('Objective removed.')
+ })
+ case 'remove':return confirmAction('Remove O'+n+' from what O'+id+' needs?','O'+n+' stays cancelled. '+(leaf(o)?'Other needs remain.':'This changes inherited needs for '+keyList(kids(id))+'. Direct needs stay in place.'),'Remove dependency',()=>{
+ o.needs=o.needs.filter(x=>x!==+n);done('Removed the dependency. O'+n+' stays cancelled.')
+ })
+ case 'card':return card(o)
+ case 'endidle':{
+ const t=P.sessions[id]
+ return confirmAction('Close '+t.name+'?',t.place+' stays in place. The simulated terminal session ends and a new session slot opens.','Close session',()=>{
+ if(!idle().includes(t))return err('This session is no longer idle.')
+ P.sessions.splice(id,1);done('Idle session closed in the demo.')
+ })
+ }
+ case 'term':return terminal(session(o))
+ case 'terminal':return terminal(P.sessions[id])
+ case 'tell':return tell(o)
+ case 'event':{
+ const t=P.sessions[id];t.mode=!t.key&&n==='Check'?'Idle':n
+ return done('Session updated. No objective status changed.')
+ }
+ }
+}
+document.onclick=e=>{
+ const b=e.target.closest('button[data-a]')
+ if(b)act(b.dataset.a,b)
+ else if(e.target===dialog&&dialog.classList.contains('menu'))dialog.close()
+}
+document.oninput=e=>{
+ if(e.target.id==='jump'){
+ for(const el of $$('dialog .rel'))el.hidden=!matches(get(el.dataset.a.split(':')[1]),e.target.value)
+ $('#noresult').hidden=!!$('dialog .rel:not([hidden])')
+ }
+ if(e.target.id==='find'){
+ query=e.target.value;syncResults();const pos=e.target.selectionStart
+ draw(visible().length+' rows including parent context.','#find');$('#find').setSelectionRange(pos,pos);$('.rows').scrollTop=0
+ }
+}
+document.oncontextmenu=e=>{
+ const b=e.target.closest('[data-row],.node')
+ if(b){e.preventDefault();menu(get(b.dataset.row||b.dataset.id),e.target.closest('button')||b)}
+}
+document.onkeydown=e=>{
+ if(e.isComposing||e.target.isContentEditable)return
+ const k=e.key
+ if(dialog.open){
+ if(k==='Enter'&&e.target.id==='jump'){e.preventDefault();$('dialog .rel:not([hidden])')?.click()}
+ if(['ArrowDown','ArrowUp'].includes(k)&&dialog.className==='menu'){
+ e.preventDefault();const bs=$$('dialog button');bs[(bs.indexOf(e.target)+(k==='ArrowDown'?1:bs.length-1))%bs.length].focus()
+ }
+ return
+ }
+ if(view==='Map'){
+ if(e.altKey&&!e.ctrlKey&&!e.metaKey&&['ArrowUp','ArrowDown'].includes(k)&&e.target.closest('.node,.canvas')){
+ e.preventDefault();return info('Reveal in List to reorder. Map positions show dependencies.')
+ }
+ return mapKeys(e)
+ }
+ if(drag){if(k==='Escape')stopDrag(false);return}
+ if(e.target.id==='find'){
+ if(k==='Escape'){act('clear');$('#find').focus()}
+ if(k==='ArrowDown'||k==='Enter'){e.preventDefault();$('.obj[aria-current="true"]')?.focus()}
+ return
+ }
+ if(e.target.closest('input,textarea,select')||e.ctrlKey||e.metaKey)return
+ if(k.toLowerCase()==='j'&&!e.altKey&&data.length){e.preventDefault();return act('jump')}
+ if(k==='/'&&data.length){e.preventDefault();view='List';syncResults();full=showDetail=false;return draw('','#find')}
+ if(k==='Escape'&&(full||showDetail))return act('back')
+ const b=e.target.closest('.obj')
+ if(!b)return
+ const id=+b.dataset.id,o=get(id)
+ if(k==='Enter'&&$('main').clientWidth>=760){
+ e.preventDefault();if(sel!==id)go(id,false);$('article .recovery button,article .foot button')?.focus();return
+ }
+ if(k==='ContextMenu'||(e.shiftKey&&k==='F10')){e.preventDefault();return menu(o,b)}
+ if(e.altKey&&['ArrowDown','ArrowUp'].includes(k)){
+ e.preventDefault()
+ if(!canMove())return info(!active()?'Resume the plan to reorder.':view!=='List'?'Use Reveal in List to reorder.': 'Clear search and filters to reorder.')
+ return step(id,k==='ArrowDown'?1:-1)
+ }
+ if(e.altKey)return
+ if(view==='List'&&!filtered()&&['ArrowLeft','ArrowRight'].includes(k)){
+ e.preventDefault()
+ if(o.parent&&k==='ArrowLeft')return go(o.parent,false)
+ if(!leaf(o)){
+ if((k==='ArrowRight')===collapsed.has(id))act('collapse:'+id)
+ else if(k==='ArrowRight')go(kids(id)[0].id,false)
+ }
+ return
+ }
+ if(view!=='Map'&&['ArrowLeft','ArrowRight'].includes(k))return
+ const bs=$$('.obj'),idx=bs.indexOf(b)
+ const pos={ArrowDown:idx+1,ArrowUp:idx-1,ArrowRight:idx+1,ArrowLeft:idx-1,Home:0,End:bs.length-1,PageUp:idx-10,PageDown:idx+10}[k]
+ if(pos===undefined)return
+ e.preventDefault()
+
+ go(bs[Math.min(bs.length-1,Math.max(0,pos))].dataset.id,false)
+}
+function clearMarks(){for(const el of $$('.before,.after,.invalid'))el.classList.remove('before','after','invalid')}
+document.onpointerdown=e=>{
+ const grip=e.target.closest('.grip')
+ if(!grip||e.button!==0)return
+ e.preventDefault();grip.setPointerCapture(e.pointerId)
+ drag={id:+grip.dataset.drag,x:e.clientX,y:e.clientY}
+}
+function trackDrag(x,y){
+ if(!drag)return
+ const box=$('.rows'),r=box.getBoundingClientRect()
+ if(!drag.active&&Math.abs(x-drag.x)+Math.abs(y-drag.y)<5)return
+ drag.active=true
+ const edge=y<r.top+22?-1:y>r.bottom-22?1:0
+ clearTimeout(drag.timer)
+ if(edge&&x>=r.left&&x<=r.right&&y>=r.top&&y<=r.bottom){
+ box.scrollBy(0,edge*9)
+ drag.timer=setTimeout(()=>trackDrag(x,y),40)
+ }
+ const ghost=$('#ghost'),o=get(drag.id)
+ ghost.hidden=false;ghost.style.left=Math.max(0,Math.min(innerWidth-264,x+14))+'px';ghost.style.top=Math.min(innerHeight-80,y+12)+'px'
+ clearMarks();drag.valid=false
+ if(x<r.left||x>r.right||y<r.top||y>r.bottom){ghost.textContent='Return to the list to move O'+o.id;return}
+ const rows=$$('[data-row]')
+ const hit=rows.find(row=>row.getBoundingClientRect().bottom>=y)||rows.at(-1)
+ let p=get(hit.dataset.row)
+ if(!o.parent&&p.parent)p=get(p.parent)
+ if(p.parent!==o.parent){hit.classList.add('invalid');ghost.textContent='Keep this part within O'+o.parent;return}
+ const root=$('[data-row="'+p.id+'"]'),rect=root.getBoundingClientRect()
+ const after=y>=rect.top+rect.height/2
+ const target=after&&kids(p.id).length&&!collapsed.has(p.id)?$('[data-row="'+kids(p.id).at(-1).id+'"]'):root
+ const siblings=kids(p.parent)
+ drag.before=after?siblings[siblings.indexOf(p)+1]?.id:p.id
+ drag.valid=true;target.classList.add(after?'after':'before')
+ ghost.textContent='O'+o.id+(kids(o.id).length?' and parts':'')+(after?' after ':' before ')+'O'+p.id
+}
+function stopDrag(drop){
+ if(!drag)return
+ const d=drag;drag=null;clearTimeout(d.timer);clearMarks();$('#ghost').hidden=true
+ if(d.active&&drop&&d.valid)move(d.id,d.before)
+ else if(d.active)info(drop?'Order unchanged. Drop on an objective with the same parent.':'Move cancelled.')
+}
+document.onpointermove=e=>trackDrag(e.clientX,e.clientY)
+document.onpointerup=()=>stopDrag(true)
+document.onpointercancel=document.onlostpointercapture=window.onblur=()=>stopDrag(false)
+let lastWidth=innerWidth
+window.onresize=()=>{
+ if(innerWidth===lastWidth){stopDrag(false);return draw()}
+ if((innerWidth<=980)!==(lastWidth<=980)){side=innerWidth>980;chat=false}
+ lastWidth=innerWidth;stopDrag(false);draw()
+}
+reset(Object.hasOwn(samples,params.get('sample'))?params.get('sample'):'normal')
+if(['Queue','Map','Explore'].includes(params.get('view'))){
+ act('view:'+(params.get('view')==='Queue'?'Queue':'Map'))
+ if(params.get('view')==='Explore'&&data.length)mapAction('mxExplore')
+}
+</script></body></html>
