@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from adapter_lab import adapter, peer  # noqa: F401
 
 from abel_core.sessions import FORGET_AFTER_S, MAX_SESSIONS, WORTH_TELLING_S, Sessions, clean_project
 
@@ -279,3 +280,39 @@ def test_the_hook_says_in_which_terminal_it_runs(running, monkeypatch, value, se
     monkeypatch.setenv("ABEL_TERMINAL", value)
     session_hook.session(["working"], io.StringIO('{"session_id": "a"}'))
     assert seen[0].terminal == sent
+
+
+def test_retired_worker_needs_a_new_slot_and_the_exact_thread(peer):
+    from test_runs import observe, refused, send
+
+    lab = peer(adapter())
+    d = lab.d
+    manual = [d.add_agent(1, "fake", str(i), f"/m{i}") for i in range(2)]
+    t = lab.turn(checkout="held")
+    lab.emit(t, 1, "executing")
+    with refused("not_quiescent"):
+        d.exited(t, lab.target(t), 0, retire=True)
+    lab.emit(t, 2, "usage", inputs=100, outputs=4)
+    lab.emit(t, 3, "completed")
+    with refused("full"):
+        d.add_agent(1, "fake", "third", "/m3")
+    d.exited(t, lab.target(t), 0, retire=True)
+    third = d.add_agent(1, "fake", "third", "/m3")
+    observe(d, t, "writers_gone", lab.target(t))
+    d.close()
+    d = lab.open()
+    with refused("full"):
+        lab.start(checkout="held", resume=t.effect)
+    d.ended(third.name, 0)
+    with refused("unproven_thread"):
+        lab.start(checkout="other", resume=t.effect)
+    resumed = lab.start(checkout="held", resume=t.effect)
+    assert len(lab.calls) == 2
+    thread = send(d, resumed)
+    turn = send(d, resumed)
+    assert lab.target(thread) == turn.thread == t.thread
+    assert t.launch != turn.launch and lab.target(turn) != lab.target(t)
+    lab.emit(turn, 1, "executing")
+    lab.emit(turn, 2, "usage", inputs=101, outputs=9)
+    assert json.loads(d.inspect(resumed)["events"][-1]["metadata"])["delta"] == [1, 5]
+    assert all(d.terminal(row.name) == row for row in manual)

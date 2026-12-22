@@ -36,6 +36,8 @@ def one(db, sql, *args):
 
 
 class Transition:
+    scope_type = Scope
+
     def __init__(self, db, epoch, now, limits):
         self.db = db
         self.epoch = epoch
@@ -47,7 +49,7 @@ class Transition:
     def load(self, run):
         self.run = run
         self.r = one(self.db, "SELECT * FROM runs WHERE id=?", run)
-        self.scope = Scope.model_validate_json(self.r["scope"])
+        self.scope = self.scope_type.model_validate_json(self.r["scope"])
         self.key = (run, self.r["attempt"])
 
     def attempt(self):

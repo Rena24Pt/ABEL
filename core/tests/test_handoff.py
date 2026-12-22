@@ -4,6 +4,7 @@ import threading
 from pathlib import Path
 
 import pytest
+from adapter_lab import adapter, peer  # noqa: F401
 from conftest import wait_for
 from test_agents import desk, home, lab, log, one, started  # noqa: F401
 from test_desk import audit, events, refused, rows  # noqa: F401
@@ -377,3 +378,19 @@ def test_two_plans_keep_their_own_agents(desk, lab, two, home):
     assert desk.plans.get(lab) == a
     desk.objective_status(lab, "O1", "done")
     refused("still_running", desk.manage_plan, desk.plans.get(lab), "delete", "", 0, True)
+
+
+def test_managed_frames_have_no_authority_over_an_existing_manual_claim(peer):
+    from adapter_lab import wire
+
+    fixture = peer(adapter())
+    plans = objectives.Objectives(fixture.d)
+    plan = plans.accept(1, 0, "Manual", [objective("O1")])
+    before = plans.claim(1, plan.revision, "O1", "starting", "")
+    t = fixture.turn()
+    packet = fixture.packet(t, 1, "executing")
+    packet.update(yes=True, status="done", objective="O1", dispatch=True)
+    assert fixture.d.frame(t, wire(packet)).state == "unknown"
+    assert plans.get(1) == before
+    assert len(fixture.calls) == 2
+    assert len([e for e in fixture.d.inspect(t.run)["events"] if e["kind"] == "decision"]) == 1

@@ -1100,3 +1100,7 @@ On 2026-12-22, main and linked checkouts retained approval after a reboot change
 ## 2026-12-22 · Synthetic standalone Run recovery
 
 I limited [Phase A](workflow/phase-a.md) to disposable desks. The locked fixture uses the next additive migration and the existing verified backups. Normal application startup stays on v2. A committed send can outlive the core, so I keep its reservation and require a correlated receipt or an explicit hold. Process exit, writer reconciliation and cost settlement answer different questions. This proof grants no provider, scheduling or publication authority.
+
+## 2026-12-22 · Synthetic agent evidence
+
+I kept [Phase B](workflow/phase-b.md) on the disposable Run desk. I distinguish acceptance, execution, the end of a turn and local exit. A terminal can show me where to look. It cannot prove delivery. A managed worker needs fresh admission to return to a proven thread. I used a clean UTC boundary for the spending simulation and left application budgets unchanged.

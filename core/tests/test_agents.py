@@ -13,6 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from adapter_lab import adapter, peer  # noqa: F401
 from conftest import wait_for
 from test_desk import audit, events, refused, rows  # noqa: F401
 from test_worktrees import commit, git
@@ -1140,3 +1141,25 @@ def test_an_agent_of_another_project_keeps_to_its_own_repository(desk, lab, home
     desk.terminal_move(shell.name, project)  # this one has what is known of the worktree
     card = desk.agent_card(project, shell.name)
     assert card["taken"] == "" and desk.agent_start(project, "claude", "beside", beside=shell.name, seen=card["seen"]).repo == str(home / "lab")
+
+
+def test_terminal_hooks_and_exit_zero_prove_no_remote_outcome(peer):
+    from test_runs import observe, send
+
+    fixture = peer(adapter("terminal"))
+    d = fixture.d
+    ticket = send(d, fixture.start())
+    assert d.delivery(ticket).state == "process_started"
+    states = agents.States()
+    states.started("t1")
+    assert states.report("t1", "original", "working")
+    assert states.report("t1", "helper", "done") is None
+    assert states.report("t1", "original", "done")
+    with pytest.raises(DeskError, match="Inspect"):
+        observe(d, ticket, "completed", fixture.target(ticket))
+    exited = d.exited(ticket, fixture.target(ticket), 0)
+    assert exited.state == "process_exited" and exited.manual
+    observe(d, ticket, "writers_gone", fixture.target(ticket))
+    state = d.inspect(ticket.run)
+    assert state["phase"] == "held" and state["attempts"][0]["outcome"] is None
+    assert len(fixture.calls) == 1
