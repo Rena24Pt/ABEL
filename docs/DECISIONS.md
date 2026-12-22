@@ -1087,3 +1087,11 @@ I kept numeric ids for existing links and gave every plan a separate random UUID
 ## 2026-12-22 · `~/.gemini` joins the default denylist
 
 I added `.gemini` to `DEFAULT_DENY_IN_HOME` in `core/src/abel_core/permissions.py` beside `.claude` and `.codex`. It holds Antigravity / Gemini CLI credentials, settings and transcripts. Local file and search tools, outgoing cloud folder checks, Claude Code deny rules and full-mode guards, and Codex permission profiles all inherit `Policy.deny_paths`. Interactive Antigravity agents continue to authenticate inside their designated isolated guest home (`$ABEL_GUEST_HOME/agy`, mounted at `/var/lib/abel-agent` inside Bubblewrap), which is separate from host `~/.gemini`.
+
+## 2026-12-22 · Git repository approval v1
+
+I chose Btrfs only for the first version. A remount can change the device number in the old receipt name. I use the common Git directory path for lookup and require the filesystem UUID, subvolume UUID and tree ID, inode and birth time to match. A snapshot can retain both the inode and birth time. Missing evidence stops the check. I kept the original upgrade inventory and require a fresh owner review before replacing legacy trust. The old markers stay untouched.
+
+This decision covers the upgrade check alone. [Repository approval v1](workflow/git-security.md#repository-approval-v1) describes the kernel checks, limits, rollback and real reboot trial. Independent review found that a malformed receipt could be overwritten after confirmation. The reader now rejects it before prompting and preserves it for recovery. The implementation passed independent review after this correction. All 81 approval tests and the three original independent regression cases passed.
+
+On 2026-12-22, main and linked checkouts retained approval after a reboot changed the Btrfs device number. Snapshot and replacement checks, restoration and rollback passed. A separate remount remains untested.
