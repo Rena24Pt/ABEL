@@ -41,8 +41,10 @@ Every agent ABEL starts runs in a sandbox of its own (bubblewrap, its own networ
 - **Sign in once per CLI, with a code.** Each CLI has a home of its own in the sandbox, kept between runs, so it needs its
   own login. A browser sign-in opens inside the agents' desktop, which has none of your browsers or accounts: choose the
   CLI's sign-in by code (a device code, or a code to paste) and finish it in your own browser or on another device.
-- **Status hooks** are set up by ABEL; trust Codex's once in its `/hooks`. They also tell an agent when it is on a branch of its own.
-- **Git:** an agent commits with your name and e-mail and through your global hooks (`core.hooksPath`), all read-only. Of what
+- **Session hooks** are set up by ABEL. Trust Codex's once in its `/hooks`. In a managed worktree the
+  [start message](workflow/git-security.md#worktree-instructions) asks the agent to leave changes unstaged and uncommitted
+  if you ask for independent review first or give no delivery instructions. The message cannot block a commit.
+- **Agent commits** use your name and e-mail and go through your global hooks (`core.hooksPath`), all read-only. Of what
   a hook needs outside its folder, only executable helpers beside it called as `../NAME` are shared. Keep the final scan on your own push.
   Use a dedicated global hook directory outside writable checkouts. Unconditional includes are supported. Check the hook names on the card.
   Test the actual scanner in a disposable project. Required commit signing needs a trusted signing environment outside ABEL.

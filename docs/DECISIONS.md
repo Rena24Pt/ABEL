@@ -1104,3 +1104,11 @@ I limited [Phase A](workflow/phase-a.md) to disposable desks. The locked fixture
 ## 2026-12-22 · Synthetic agent evidence
 
 I kept [Phase B](workflow/phase-b.md) on the disposable Run desk. I distinguish acceptance, execution, the end of a turn and local exit. A terminal can show me where to look. It cannot prove delivery. A managed worker needs fresh admission to return to a proven thread. I used a clean UTC boundary for the spending simulation and left application budgets unchanged.
+
+## 2026-12-22 · Review before an agent commits
+
+During Phases A and B the worktree message told agents to commit even when I asked for independent review first.
+I changed the [shared session instructions](workflow/git-security.md#worktree-instructions) for Codex, Claude Code and Antigravity.
+When I ask for review first or leave the delivery state open, the agent should leave changes unstaged and uncommitted.
+A commit needs explicit authorisation from me or an applicable workflow policy I approved. The message cannot enforce that choice.
+I kept private Git history, global hooks and the existing import on normal exit unchanged.

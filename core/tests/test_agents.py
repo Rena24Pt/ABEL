@@ -604,6 +604,58 @@ def test_a_private_home_gets_the_hooks_that_report_state(tmp_path):
     assert written.read_text() == guest.CODEX_HOOKS
 
 
+@pytest.mark.parametrize("kind", ["codex", "claude", "agy"])
+@pytest.mark.parametrize("managed, branch", [(True, "abel/review"), (True, ""), (False, "main")])
+def test_session_start_worktree_instructions(tmp_path, kind, managed, branch):
+    """Run each configured command without a CLI or a live guest."""
+    from abel_core import guest
+
+    if kind == "agy":
+        hook = guest.AGY_HOOKS["SessionStart"][0]
+    else:
+        settings = guest.CODEX_HOOKS if kind == "codex" else guest.CLAUDE_HOOKS
+        hook = json.loads(settings)["hooks"]["SessionStart"][0]["hooks"][0]
+    program, *args = hook["command"].split()
+    assert program == "/opt/abel/bin/abel" and not hook.get("async")
+
+    marker = tmp_path / "own-branch"
+    if managed:
+        marker.mkdir()
+    project = tmp_path / "project"
+    project.mkdir()
+    if branch:
+        git(project, "init", "-q", "-b", branch)
+    script = Path(guest.__file__).with_name("guest_hook.py").read_text()
+    hook_path = tmp_path / "hook.py"
+    hook_path.write_text(script.replace("/opt/abel/own-branch", str(marker)))
+    output = subprocess.run(
+        [sys.executable, "-I", str(hook_path), *args], input=json.dumps({"cwd": str(project)}),
+        cwd=tmp_path if kind == "agy" else project, capture_output=True, text=True, check=True, timeout=5,
+    ).stdout
+    if not managed:
+        assert output == ("{}\n" if kind == "agy" else "")
+        return
+    if kind == "agy":
+        reply = json.loads(output)
+        told = reply["injectSteps"][0]["systemMessage"]["systemMessage"]
+        assert reply == {"injectSteps": [{"systemMessage": {"systemMessage": told}}]}
+    else:
+        told = output.strip()
+
+    assert "Commit your work on this branch." not in told
+    assert ("a branch of your own, abel/review," if branch else "a branch of your own in") in told
+    assert "Work only on this branch in this worktree." in told
+    assert "Follow the owner's requested delivery state" in told
+    assert "Commit only when explicitly authorised by the owner or an applicable owner-approved workflow policy." in told
+    assert "independent review before committing, stop for review with your changes unstaged and uncommitted." in told
+    assert "If the delivery state is unspecified, leave your changes unstaged and uncommitted for inspection." in told
+    assert "Do not switch branches, merge, rebase, delete branches or push without explicit authorisation for that action." in told
+    assert "Report changed files, test commands and results, and what is staged, unstaged or committed." in told
+    assert "Files that git ignores (dependencies, build output, .env) are not here." in told
+    assert "An AGENTS.md or CLAUDE.md that git ignores is a copy." in told
+    assert "tell the owner, since the copy goes with this folder." in told
+
+
 def test_antigravity_gets_its_hooks_beside_the_owners(tmp_path):
     from abel_core import guest
     guest.agy_hooks(tmp_path)
