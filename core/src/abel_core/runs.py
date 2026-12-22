@@ -23,6 +23,12 @@ class Runs(SyntheticDesk):
     No thread, poll loop, timer or automatic start. The harness drives deadlines.
     """
 
+    create_type = Create
+    receipt_type = Receipt
+
+    def _writer(self, db, now):
+        return Transition(db, self.epoch, now, self.limits)
+
     def __init__(self, directory: Path, clock: Callable[[], int], send: Callable[[Ticket], Receipt | None],
                  *, grants: frozenset[str] = frozenset(), limits: Limits = Limits()):
         self.clock = clock
@@ -47,7 +53,7 @@ class Runs(SyntheticDesk):
             db.row_factory = sqlite3.Row
             now = self.clock()
             require(type(now) is int and 0 <= now <= 253402300799999, "clock")
-            return apply(Transition(db, self.epoch, now, self.limits))
+            return apply(self._writer(db, now))
         return self._do(work)
 
     @staticmethod
@@ -94,7 +100,7 @@ class Runs(SyntheticDesk):
                 self._do(exported)
 
     def request(self, intent: Create | Decide | Cancel | ReviewAgain):
-        require(type(intent) in (Create, Decide, Cancel, ReviewAgain), "invalid")
+        require(type(intent) in (self.create_type, Decide, Cancel, ReviewAgain), "invalid")
         checked = type(intent).model_validate(intent)
         reply = self._transition(lambda tx: tx.request(checked))
         self.flush(reply["run"])
@@ -133,7 +139,7 @@ class Runs(SyntheticDesk):
             try:
                 result = self.send(ticket)
                 if result is not None:
-                    result = Receipt.model_validate(result)
+                    result = self.receipt_type.model_validate(result)
                     require(ticket == result.ticket, "wrong_delivery")
             except Exception:
                 self._transition(lambda tx: tx.uncertain(effect))
@@ -144,7 +150,7 @@ class Runs(SyntheticDesk):
             return ticket
 
     def receive(self, receipt: Receipt):
-        receipt = Receipt.model_validate(receipt)
+        receipt = self.receipt_type.model_validate(receipt)
         self._transition(lambda tx: tx.receipt(receipt, False))
         self.flush(receipt.ticket.run)
         self._interrupt(receipt.ticket.run)
@@ -153,7 +159,7 @@ class Runs(SyntheticDesk):
         """Only the fake's trusted, durable effect tags count. No latest-turn fallback."""
         ticket = Ticket.model_validate(ticket)
         require(type(history) is tuple and len(history) <= 64, "invalid")
-        matches = [r for r in map(Receipt.model_validate, history) if r.ticket.effect == ticket.effect]
+        matches = [r for r in map(self.receipt_type.model_validate, history) if r.ticket.effect == ticket.effect]
         require(len(matches) == 1 and matches[0].ticket == ticket, "submission_uncertain")
         observed = self._transition(lambda tx: tx.reconcile(matches[0]))
         self.flush(ticket.run)
@@ -167,7 +173,7 @@ class Runs(SyntheticDesk):
         return card
 
     def reconnect(self, receipt: Receipt):
-        receipt = Receipt.model_validate(receipt)
+        receipt = self.receipt_type.model_validate(receipt)
         ticket = self._transition(lambda tx: tx.reconnect(receipt))
         self.flush(ticket.run)
         return ticket

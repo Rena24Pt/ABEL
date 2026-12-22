@@ -6,6 +6,7 @@ import time
 from types import SimpleNamespace
 
 import pytest
+from adapter_lab import adapter, peer  # noqa: F401
 from conftest import wait_for
 from fakes import text as says
 from test_agents import desk, home, lab, log, one, refused, rows, started  # noqa: F401
@@ -305,3 +306,19 @@ def test_queued_prompt_stops_when_rest_begins():
         host.rest.active = True
     wait_for(lambda: told)
     assert "rest" in told[0]["problem"] and not host.llm.asked
+
+
+def test_opaque_followup_preserves_a_manual_draft_without_a_second_send(peer):
+    from test_runs import send
+
+    opaque = adapter("terminal")
+    fixture = peer(opaque)
+    t = send(fixture.d, fixture.start())
+    assert opaque.draft("  check\tthis\r\nnext  ") == "check    this\nnext"
+    for text in ("\x1b/approve", "a" * (MAX_TEXT + 1), "界" * 4001):
+        with pytest.raises(DeskError):
+            opaque.draft(text)
+    for operation in ("submit", "observe", "reply", "history", "resume", "interrupt", "usage"):
+        with pytest.raises(DeskError, match="Inspect"):
+            opaque.require(operation)
+    assert fixture.d.delivery(t).manual and fixture.calls == [t]

@@ -8,6 +8,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+from adapter_lab import adapter, peer  # noqa: F401
 
 from abel_core import codex
 from abel_core.audit import AuditLog
@@ -473,3 +474,14 @@ def test_the_general_default_model_is_not_handed_to_codex(tmp_path, policy, home
     assert cloud.prepare("t", brain="claude", by_user=True).model == "sonnet"
     assert cloud.prepare("t", brain="codex", by_user=True, model="gpt-5.5-codex").model == "gpt-5.5-codex"  # the user's own choice
     assert "Codex's own default" in dict(cloud.describe(cloud.prepare("t", brain="codex", by_user=True))[1])["Model"]
+
+
+def test_exec_answer_and_denial_are_not_correlated_managed_evidence(peer):
+    events = EVENTS[:-1] + [{"type": "item.completed", "item": {"status": "declined"}}] + EVENTS[-1:]
+    result = parse_events(stream(events).encode(), CloudRequest(task="fixture"))
+    assert result.ok and result.denials == 1
+    fixture = peer(adapter())
+    t = fixture.turn()
+    assert fixture.d.delivery(t).state == "request_accepted"
+    assert fixture.d.frame(t, stream(events).encode()).state == "unknown"
+    assert not fixture.d.inspect(t.run)["attempts"][0]["outcome"]
