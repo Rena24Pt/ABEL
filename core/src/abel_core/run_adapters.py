@@ -107,12 +107,6 @@ class AdapterTransition(Transition):
             binding = {"target": "turn" if remote else "local", "profile": self.scope.profile.model_dump()}
         super().queue(operation, binding)
 
-    def fence(self, action, cause):
-        super().fence(action, cause)
-        if self.r["attempt"] and self.db.execute("""SELECT 1 FROM run_reservations
-                WHERE run=? AND attempt=? AND kind='money' AND proof='never_sent'""", self.key).fetchone():
-            run_resources.release(self.db, self.key, "quota", "never_sent")
-
     def finish(self):
         # A truncated reviewer stream permits a fresh review after cleanup.
         # It cannot certify remote cancellation.
@@ -213,6 +207,30 @@ class AdapterTransition(Transition):
             WHERE cause=? AND json_type(metadata,'$.frame')='object' ORDER BY sequence""", (effect,))
         return [Frame.model_validate_json(row[0]) for row in rows]
 
+    def unresolved_items(self, previous):
+        """A reconnect retires the card, but the item still needs a delivered answer.
+
+        Item IDs are single-use within a turn. A fresh question for the
+        same item and operation needs its own reply on its own connection.
+        """
+        latest = {f.body.item: f for f in previous if isinstance(f.body, Permission)}
+        if not latest:
+            return set()
+        replies = self.db.execute("""SELECT epoch,binding FROM run_effects WHERE run=? AND attempt=?
+            AND operation='reply' AND state='received'""", self.key)
+        for epoch, binding in replies:
+            answer = json.loads(binding)
+            question = latest.get(answer["item"])
+            if not question:
+                continue
+            t = question.ticket
+            if (epoch == t.epoch and answer["connection"] == t.connection
+                    and answer["launch"] == t.launch and answer["thread"] == t.thread
+                    and answer["turn"] == question.turn and answer["rpc"] == question.body.rpc
+                    and answer["operation"] == question.body.operation):
+                del latest[answer["item"]]
+        return set(latest)
+
     @staticmethod
     def item_matches(previous, body):
         items = {f.body.item: f.body for f in previous if isinstance(f.body, Item)}
@@ -263,6 +281,10 @@ class AdapterTransition(Transition):
             return self.block(ticket, "out_of_order")
         if self.r["hold"] == "approval" and body.kind not in ("interrupted", "failed"):
             return self.block(ticket, "unresolved_permission")
+        if body.kind in ("item_ended", "completed"):
+            unresolved = self.unresolved_items(previous)
+            if unresolved and (body.kind == "completed" or body.item in unresolved):
+                return self.block(ticket, "unresolved_permission")
         if not self.item_matches(previous, body):
             return self.block(ticket, "wrong_item")
         data = {"frame": frame.model_dump()}

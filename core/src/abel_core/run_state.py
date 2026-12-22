@@ -224,7 +224,8 @@ class Transition:
             sent = db.execute("""SELECT 1 FROM run_effects WHERE run=? AND attempt=?
                                  AND state!='withdrawn'""", self.key).fetchone()
             if not sent:
-                for kind in ("slot", "checkout"):
+                # Only this branch proves that no effect crossed the send boundary.
+                for kind in ("slot", "checkout", "quota"):
                     resources.release(db, self.key, kind, "never_sent")
                 resources.settle(db, self.key, 0, "never_sent", self.now)
                 db.execute("""UPDATE run_attempts SET state='interrupted',ended=?,outcome='interrupted'

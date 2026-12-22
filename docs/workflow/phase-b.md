@@ -7,8 +7,8 @@ I limited [Phase B](../plans/2026-12-22-orchestration.md#b-define-what-an-adapte
 Run from `core/` with the locked environment. The full suite needs private local sockets for its existing stand-ins. Leave live tests off.
 
 ```sh
-uv run --offline --locked pytest -q tests/test_run_adapters.py tests/test_agents.py tests/test_compose.py tests/test_codex.py tests/test_sessions.py tests/test_handoff.py
-uv run --offline --locked pytest -q tests/test_runs.py tests/test_run_recovery.py tests/test_phase_a_review.py tests/test_phase_a_r1_review.py
+uv run --offline --locked pytest -q tests/test_run_adapters.py tests/test_phase_b_review.py tests/test_adapter_recovery.py tests/test_agents.py tests/test_compose.py tests/test_codex.py tests/test_sessions.py tests/test_handoff.py
+uv run --offline --locked pytest -q tests/test_runs.py tests/test_run_recovery.py tests/test_phase_a_review.py tests/test_phase_a_r1_review.py tests/test_desk_migrations.py tests/test_desk_store.py tests/test_audit.py
 uv run --offline --locked pytest -q -rs
 ```
 
@@ -68,6 +68,22 @@ I sampled the disposable Python harness with a pending reservation for five seco
 | Recovery | Lose stdout, reopen during a send, reconcile with zero, one and two matches, reuse an RPC number, delay a receipt across cancellation and exit, and expire the account during a stop. Compare the independent call count and inspect the retained reservations. |
 | Manual behaviour | [Agents](../../core/tests/test_agents.py) ignores helper completion. [Compose](../../core/tests/test_compose.py) preserves a checked draft. [Codex](../../core/tests/test_codex.py) distinguishes an exec answer from a managed turn. [Handoff](../../core/tests/test_handoff.py) protects an existing claim. [Sessions](../../core/tests/test_sessions.py) retires and resumes a worker at capacity. |
 | Accounting | Race new Manual starts and reopens against managed admission. Race two quota consumers and each synthetic priced caller against a Run. Check retry totals, duplicate and conflicting settlements, midnight, late charges and a replacement review. |
+
+### Independent review R1
+
+I reproduced all seven [independent failures](../../core/tests/test_phase_b_review.py) at `512a551` alongside 203 passing Phase A cases and 70 passing Phase B cases. Six reached collection without a delivered permission reply. The seventh admitted another attempt against a spent quota unit.
+
+**B-R1 · An unanswered question survives loss of its card.** I keep the requirement in the immutable turn frames. The adapter checks the latest question for each item before accepting an item end or turn completion. It matches a received reply in the same Run and attempt by executor, launch, connection, thread, turn, item, operation and RPC number. A committed choice alone settles nothing. A proven delivery on the old connection remains evidence for that question alone. A delivered denial prevents a successful result.
+
+After EOF or takeover, reconcile uncertain deliveries and reconnect to the proven turn. For an unresolved item the provider must ask again on the fresh connection. Only a new owner decision and a matching delivery can answer that request. An answer for another item or an earlier use of the RPC number cannot clear it. A premature completion holds for inspection. Explicit failure, interruption and fenced cancellation remain available without a yes.
+
+**B-R2 · Quota follows dispatch.** The cancellation transaction withdraws pending forward effects and checks the durable state of every effect on the attempt. Only when all are withdrawn does it release quota early alongside the unused slot and checkout. Even a thread start or an uncertain send retains the unit through its quota window. Settlement IDs, including `never_sent`, are opaque billing evidence. Neither a charge of zero nor local cleanup returns quota. At reset, fresh window evidence is required and the earlier reservation stays in history.
+
+The corrected targeted suite passed all 304 cases, including the seven supplied probes and [24 additional orderings](../../core/tests/test_adapter_recovery.py). I also stopped two disposable Python processes abruptly. After a committed but unsent yes, recovery made zero calls and rejected the item end. A crash before the cancellation transaction committed left the original reservations intact. Retrying sent one stop and retained the consumed quota despite the colliding settlement ID.
+
+The complete core suite passed 3,578 tests with the same nine skips. The supplied Phase A and Phase B review files retained their original SHA-256 digests.
+
+The fixture still trusts the supervisor, provider history and billing inputs. These checks cover new transitions. They do not repair an earlier incorrect collection or refund in a saved fixture. Retain any such desk for inspection and use a fresh disposable desk for new trials.
 
 ### Disablement and rollback
 
