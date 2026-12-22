@@ -1083,3 +1083,9 @@ I also snapshot the system SSH snippets and resolver file for a push. I allow th
 I kept the named-plan conversion as the first migration and added [version 2](workflow/00-design.md#storage) as the second. Each step on an existing desk starts with its own verified snapshot. I commit its version with its changes so a retry can start at the last successful step. A fresh desk has nothing to recover, so I build it in one transaction. [Upgrade and recovery](app-mode-design.md#desk-database-upgrade-and-recovery) lists the backup names and rollback procedure.
 
 I kept numeric ids for existing links and gave every plan a separate random UUID for future file exchange. A duplicate gets a new identity. Objective edits update only the fields the editor knows, so a change of status preserves the other stored fields. The new data stays inside the core.
+
+## 2026-12-22 · Git repository approval v1
+
+I chose Btrfs only for the first version. A remount can change the device number in the old receipt name. I use the common Git directory path for lookup and require the filesystem UUID, subvolume UUID and tree ID, inode and birth time to match. A snapshot can retain both the inode and birth time. Missing evidence stops the check. I kept the original upgrade inventory and require a fresh owner review before replacing legacy trust. The old markers stay untouched.
+
+This decision covers the upgrade check alone. [Repository approval v1](workflow/git-security.md#repository-approval-v1) describes the kernel checks, limits, rollback and real reboot trial. Independent review found that a malformed receipt could be overwritten after confirmation. The reader now rejects it before prompting and preserves it for recovery. The implementation passed independent review after this correction. All 81 approval tests and the three original independent regression cases passed. I still need to verify reboot, remount and replacement behaviour on my machine.

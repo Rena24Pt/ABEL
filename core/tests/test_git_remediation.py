@@ -439,7 +439,7 @@ def test_diagnostics_for_bare_and_unreadable_project(tmp_path, monkeypatch):
         guest.protect_project(tmp_path)
 
 
-def test_review_checks_parent_agent_even_with_separate_repo(repo, tmp_path, monkeypatch, capsys):
+def test_review_checks_parent_agent_even_with_separate_repo(repo, tmp_path, monkeypatch, capsys, btrfs_identity):
     db = git_upgrade.directory().parent / "desk.db"
     store = DeskStore(db)
     project = store.add_project(str(tmp_path), "Parent")

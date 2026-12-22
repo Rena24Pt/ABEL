@@ -213,7 +213,7 @@ def test_private_scanner_directory_stays_out_of_guest(checkout, monkeypatch, tmp
         guest.git_setup()
 
 
-def test_upgrade_keeps_plans_and_requires_explicit_review(repo, tmp_path, monkeypatch, capsys):
+def test_upgrade_keeps_plans_and_requires_explicit_review(repo, tmp_path, monkeypatch, capsys, btrfs_identity):
     from abel_core import git_upgrade
     from abel_core.desk_store import DeskStore
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
@@ -281,7 +281,7 @@ def test_cloud_write_modes_cannot_use_an_owner_checkout(repo):
         _without_git(repo)
 
 
-def test_legacy_review_detects_an_edit_while_waiting(repo, tmp_path, monkeypatch):
+def test_legacy_review_detects_an_edit_while_waiting(repo, tmp_path, monkeypatch, btrfs_identity, capsys):
     from abel_core import git_upgrade
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
     git(repo, "config", "user.name", "first")
@@ -292,6 +292,7 @@ def test_legacy_review_detects_an_edit_while_waiting(repo, tmp_path, monkeypatch
 
     monkeypatch.setattr("builtins.input", change)
     assert git_upgrade.review(repo) == 1
+    assert "approval changed" in capsys.readouterr().out
     assert not git_upgrade.receipt(gitbox.layout(repo)).exists()
 
 

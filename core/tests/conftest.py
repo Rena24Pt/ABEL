@@ -5,6 +5,18 @@ from __future__ import annotations
 import pytest
 
 
+@pytest.fixture
+def btrfs_identity(monkeypatch):
+    """Keep actual directory pins and inode changes on non-Btrfs test hosts."""
+    import os
+    from abel_core import git_identity
+
+    fields = dict(filesystem="btrfs", fs_uuid="12" * 16, subvol_uuid="34" * 16,
+                  tree_id=257, birth_ns=1_700_000_000_000_000_001)
+    monkeypatch.setattr(git_identity, "_probe", lambda fd: dict(inode=os.fstat(fd).st_ino, **fields))
+    return fields
+
+
 @pytest.fixture(autouse=True)
 def isolated_xdg_dirs(tmp_path_factory, monkeypatch):
     """Point the audit log and the policy file at a temporary folder for every test."""

@@ -7,8 +7,49 @@ I chose a private Git directory for each agent worktree. The project still has a
 1. End all old agents, including those started with shell wrappers. A running process keeps its old mounts across an ABEL update. After installing the new core and CLI, restart `abel-core` and refresh the desk. The Git corrections require no IPC change, avatar rebuild, voice restart or new package. A plan, its objectives and its terminal links stay in the same database.
 2. From a trusted directory run `abel git-review /absolute/path/to/project` for each existing Git project. The first core start records the old project and terminal paths in the state directory. Git access to those repositories waits for review. Check any other repositories previously exposed through wrappers or moved since then yourself.
 3. The report lists configuration keys, hooks other than samples and whether `.git/info/attributes` exists. It hides values because URLs and settings can contain secrets. Inspect the files as text, including includes, remotes, hooks, attributes and worktree links. Check the origin of the object store. If in doubt, keep the old tree offline and start with a clean copy from a trusted source. Avoid running Git or a shell prompt in the old tree during inspection.
-4. Type `yes` only after checking. The receipt belongs to that repository directory. Approval changes no repository files. A refused local setting stays refused. Keep required checks such as secret scanning in an absolute global `core.hooksPath` outside any project. Check that the expected hook appears on the commit or push card.
+4. Type `yes` only after checking. **Repeat this once for older approvals when moving to v1.** ABEL preserves the empty legacy markers but never uses them. Approval changes no repository files. A refused local setting stays refused. Keep required checks such as secret scanning in an absolute global `core.hooksPath` outside any project. Check that the expected hook appears on the commit or push card.
 5. Existing linked worktrees keep their branches, files, plans and terminal associations. A first protected launch starts private history and a private index from the assigned branch tip. Preserve staged changes in the old linked index first. They stay on the owner side and block import. Existing private checkouts reuse the same record. Check for pending work with `abel git-sync` before reopening. Older interrupted imports have no journal, so a mismatch needs manual inspection. A running terminal never acquires new mounts in place.
+
+## Repository approval v1
+
+I kept this check limited to the upgrade inventory. It applies when the main checkout overlaps a project or terminal path in `$XDG_STATE_HOME/abel/git-review/previous`. Linked worktrees share the common Git directory. A project outside this inventory still has all the ordinary Git isolation and confirmation checks. Review grants no permission to run an agent, publish a commit, merge, push or approve a Workflow Run.
+
+The old lookup included the device number. A new number after mounting the same subvolume could hide an existing approval. The old filename alone cannot identify its repository reliably. I use the SHA-256 of the canonical common directory path as a lookup key in `repo-<digest>.json`. A match requires the entire v1 record including that key and all of the following fields.
+
+- Linux x86-64 Btrfs, checked with `fstatfs`, and the filesystem UUID from `BTRFS_IOC_FS_INFO`.
+- The local subvolume UUID and tree ID from `BTRFS_IOC_GET_SUBVOL_INFO`. The ID must agree with `statx`. A [Btrfs snapshot](https://btrfs.readthedocs.io/en/latest/Subvolumes.html#inode-numbers) can preserve inode numbers and creation times in another subvolume.
+- The directory inode and nanosecond birth time from [statx](https://man7.org/linux/man-pages/man2/statx.2.html) on the same open directory. Linux 6.10 introduced the subvolume field. ABEL checks the returned capabilities even on newer kernels. Normal edits can change directory modification and change times, so neither is part of the receipt.
+
+ABEL validates the complete v1 record before asking for confirmation. Missing or extra fields, an invalid filesystem name, malformed or zero UUIDs, and incorrect numeric types or ranges stop review. ABEL leaves the original bytes untouched for recovery. A valid record with a different repository identity still requires a fresh inspection and an explicit `yes`.
+
+The original directory stays open while I answer. ABEL checks the metadata, running agents and layout again, then reopens the directory by name and compares identities. The device number participates only in a live comparison. A single writer locks the private review directory (0700). New files use 0600. ABEL flushes a new file in that directory, atomically replaces the record and flushes the directory. A leftover temporary file grants nothing.
+
+The audit event `git_review` records time, version and outcome only. `confirmed` records my decision before publication. A later `review_failed` can mean the write failed. Check the command result and look for `verified` on protected access. Audit failure blocks the decision. No paths, stable identifiers, settings, hook names or answers enter the event.
+
+| What stopped | What I check |
+|---|---|
+| Review required | Confirm the CLI and core use the same private state root. End older agents and inspect the repository again. Never rename an old marker to match. |
+| Identity changed | Stop writers. Check the mount, snapshot history and repository origin. Restore the original checkout or inspect the replacement from scratch before giving a new yes. |
+| Missing capabilities or UUIDs | Check the actual common directory mount, kernel support and permissions. Unsupported filesystems and subvolumes without usable UUIDs stay blocked. There is no path-only exception. |
+| Invalid state, unknown version or uncertain durability | Stop Git activity. Preserve the inventory and both receipt formats. Check space, owner, modes and links. Use the matching version or a consistent trusted backup. If only a receipt is damaged, archive it outside the active directory before a fresh review. Never edit a record to make it match. |
+
+This assumes trusted owner state, kernel and mounts. A block-level clone preserving **all** identifiers, rollback of the trusted state itself or rewriting contents inside the original directory can escape identity comparison. The check cannot stop a privileged mount change after the check returns. Keep writers stopped during review. The private checkout association, publication journal, isolation and per-action checks remain essential.
+
+### Rollback
+
+1. Stop the core, agents, wrappers and other Git writers. Preserve the checkout, desk, worktrees, private Git state, journals and entire review directory together. Keep backups private and preserve hard links. Never mix CLI and core versions.
+2. Prefer keeping Git access stopped until a corrected v1 build is available. An older build ignores v1 and can silently accept an old marker if the device number matches again.
+3. If a downgrade is essential, with everything stopped move the whole review directory into private offline storage. In its place create a real owner-only 0700 directory containing **only** a verified 0600 copy of the unchanged `previous` inventory. Verify its contents and the state root before starting the older pair. If the inventory is uncertain, keep Git offline. Never regenerate it from a possibly changed project list.
+4. Verify access is blocked before any fresh manual review on the older build. Its device-number limitation returns. On returning to v1, archive the downgrade state separately and repeat with the verified inventory and a fresh review. Keep all copies for investigation.
+
+### Owner acceptance on a real reboot
+
+After independent security review, use an isolated persistent test home and XDG state on the intended machine. Keep the state outside a disposable Btrfs subvolume containing a synthetic main checkout. Set `GIT_CONFIG_GLOBAL` to an independent, owner-controlled synthetic file outside the checkout and ABEL state. Use the same reviewed build, private environment and absolute paths throughout. Keep real projects, services and agent logins out of the trial.
+
+1. Seed a disposable desk with that project **before** its initial inventory. Confirm protected status refuses it. An empty inventory or a successful first status invalidates the trial. Run the matching `abel git-review FOLDER` from a trusted directory and inspect the fixture before typing `yes`.
+2. Verify protected status on the main and a linked checkout using the core's `gitbox.run(folder, ["status"])`. Record the build, kernel, mount, device number, inode, birth time, receipt checksum and audit outcome privately. Stop all test processes.
+3. Reboot normally. Reopen the same protected checkouts without reviewing again. Require successful status, a new `verified` event and an unchanged receipt. Repeat after a safe remount of the test volume. Record whether the device number actually changed. A stable number leaves live renumbering unproven.
+4. With test processes stopped, keep the original and substitute a snapshot at the same path. Require refusal without a prompt granting trust or receipt changes. Repeat with a fresh repository at that path. Restore the original and require success. Stop on any unexpected result and retain the evidence. Exercise rollback separately on a copy of the disposable state.
 
 ## What runs where
 
@@ -71,7 +112,7 @@ Git packs a pinned private tip in the read-only sandbox. A separate store runs `
 
 ## Recovery decisions
 
-1. Stop other writers and preserve the linked folder, the common Git directory and ABEL state together. Keep the complete `agent-git` directory, including old generations and hidden initialization directories. Check that the CLI and the core use the same state location. A change to the device or inode of the common Git directory may require a new metadata review.
+1. Stop other writers and preserve the linked folder, the common Git directory and ABEL state together. Keep the complete `agent-git` directory, including old generations and hidden initialization directories. Check that the CLI and the core use the same state location. If the common Git directory changed, check [repository approval](#repository-approval-v1) first.
 2. Run `abel git-sync WORKTREE` from outside the checkout. The command can offer different actions. Read the prompt. After an interrupted import it finishes the exact journaled commit. After a busy lock it can retry once the other operation finishes. Never remove a lock merely because it exists.
 3. If I committed on the assigned branch or fast-forwarded it, ABEL checks ancestry. When the private tip still equals the last published commit and private staging and extra refs are clear, removal can proceed through normal checks. To reopen, confirm the private update in `git-sync`. It builds a new private index and history at the owner tip, switches the active generation and retains the old one. Owner staging and files stay untouched.
 4. A new launch builds private state separately and publishes it only after writing the record. A failed build can be retried. For a legacy incomplete directory, `git-sync` can archive a verified unused skeleton after confirmation. A directory with possible refs, staging or objects needs manual inspection and its matching backup.
