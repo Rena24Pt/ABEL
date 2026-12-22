@@ -166,10 +166,29 @@ def test_the_denylist_is_passed_as_deny_rules(policy, tmp_path, home) -> None:
     deny = json.loads(fake.value_after("--settings"))["permissions"]["deny"]
     real_home = home.resolve()
     assert f"Read(/{real_home}/.ssh/**)" in deny
+    assert f"Read(/{real_home}/.gemini)" in deny
+    assert f"Read(/{real_home}/.gemini/**)" in deny
     assert f"Read(/{real_home}/.config/gh/**)" in deny
     assert "Read(**/.env)" in deny
     assert "Read(**/*.pem)" in deny
     assert "Read(**/.obsidian/**)" in deny
+
+
+def test_gemini_is_denied_in_full_mode_sandbox(policy, tmp_path, home, monkeypatch) -> None:
+    from abel_core import cloud
+
+    monkeypatch.setattr(cloud, "sandbox_ready", lambda: True)
+    (home / ".gemini/antigravity-cli").mkdir(parents=True)
+    (home / ".gemini/oauth_creds.json").write_text('{"kind": "synthetic-fixture"}\n')
+    fake = Fake(tmp_path)
+    argv = backend(policy, tmp_path, fake)._arguments(
+        CloudRequest(task="x", mode="full", workdir=(home / "project").resolve())
+    )
+    settings = json.loads(argv[argv.index("--settings") + 1])
+    real_gemini = str((home / ".gemini").resolve())
+    assert f"Read(/{real_gemini})" in settings["permissions"]["deny"]
+    assert f"Read(/{real_gemini}/**)" in settings["permissions"]["deny"]
+    assert real_gemini in settings["sandbox"]["filesystem"]["denyRead"]
 
 
 def test_deny_rules_cover_files_and_folders(policy, tmp_path) -> None:

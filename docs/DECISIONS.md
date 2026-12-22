@@ -1083,3 +1083,7 @@ I also snapshot the system SSH snippets and resolver file for a push. I allow th
 I kept the named-plan conversion as the first migration and added [version 2](workflow/00-design.md#storage) as the second. Each step on an existing desk starts with its own verified snapshot. I commit its version with its changes so a retry can start at the last successful step. A fresh desk has nothing to recover, so I build it in one transaction. [Upgrade and recovery](app-mode-design.md#desk-database-upgrade-and-recovery) lists the backup names and rollback procedure.
 
 I kept numeric ids for existing links and gave every plan a separate random UUID for future file exchange. A duplicate gets a new identity. Objective edits update only the fields the editor knows, so a change of status preserves the other stored fields. The new data stays inside the core.
+
+## 2026-12-22 · `~/.gemini` joins the default denylist
+
+I added `.gemini` to `DEFAULT_DENY_IN_HOME` in `core/src/abel_core/permissions.py` beside `.claude` and `.codex`. It holds Antigravity / Gemini CLI credentials, settings and transcripts. Local file and search tools, outgoing cloud folder checks, Claude Code deny rules and full-mode guards, and Codex permission profiles all inherit `Policy.deny_paths`. Interactive Antigravity agents continue to authenticate inside their designated isolated guest home (`$ABEL_GUEST_HOME/agy`, mounted at `/var/lib/abel-agent` inside Bubblewrap), which is separate from host `~/.gemini`.

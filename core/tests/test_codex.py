@@ -430,6 +430,42 @@ def test_codex_own_folder_is_private_to_every_brain(policy, home) -> None:
     assert not policy.is_readable(home / ".codex/auth.json") and not policy.is_readable(home / ".codex")
 
 
+def test_gemini_folder_is_private_and_blocked_for_codex(tmp_path, policy, home) -> None:
+    creds = home / ".gemini/oauth_creds.json"
+    nested = home / ".gemini/antigravity-cli/settings.json"
+    nested.parent.mkdir(parents=True)
+    creds.write_text('{"kind": "synthetic-fixture"}\n')
+    nested.write_text('{"profile": "SYNTHETIC_GEMINI_CFG"}\n')
+    (home / "gemini-link").symlink_to(home / ".gemini", target_is_directory=True)
+    (home / "project/gemini-link").symlink_to(home / ".gemini", target_is_directory=True)
+    (home / "project/gemini_helper.py").write_text("print('unrelated')\n")
+
+    assert not policy.is_readable(home / ".gemini")
+    assert not policy.is_readable(creds)
+    assert not policy.is_readable(nested)
+    assert policy.is_readable(home / "project/gemini_helper.py")
+
+    cloud, _, cdx, _ = service(tmp_path, policy, home, BOTH)
+    for bad in ("~/.gemini", "~/.gemini/antigravity-cli", "~/gemini-link"):
+        with pytest.raises(ToolError) as refused:
+            cloud.prepare("inspect", brain="codex", folders=[bad], by_user=True)
+        assert refused.value.code == "denied_path"
+    assert cdx.requests == []
+
+    # Sharing ~/project with a symlink to ~/.gemini keeps ~/.gemini closed under :root="deny".
+    fake, _ = run(policy, tmp_path, CloudRequest(task="inspect", folders=(home / "project",)))
+    table = rules(fake.args)
+    assert table[":root"] == "deny" and table[str(home / "project")] == "read"
+    assert str(home / ".gemini") not in [k for k, v in table.items() if v != "deny"]
+    assert str(home / "project/gemini_helper.py") not in table  # unrelated file stays readable under project
+
+    # Even if a denied path under ~/.gemini lies inside an opened root (e.g. direct backend check),
+    # CodexBackend._private_inside explicitly adds it to the deny table.
+    real_home = home.resolve()
+    home_table = rules(backend(policy, tmp_path, fake)._arguments(CloudRequest(task="t", folders=(real_home,)), tmp_path / "cwd", None))
+    assert home_table[str(real_home / ".gemini")] == "deny"
+
+
 def test_the_general_default_model_is_not_handed_to_codex(tmp_path, policy, home) -> None:
     # cloud.toml's default_model names a Claude model; live, Codex refused "sonnet" (2026-11-30).
     cloud, claude, cdx, _ = service(tmp_path, policy, home, BOTH, default_model="sonnet")

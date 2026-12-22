@@ -9,8 +9,9 @@ try to give it instructions. So the design limits what it *can* do instead of tr
   strict Pydantic models before anything runs; the core builds argument lists itself (`--` before user text,
   literal matching, no symlink following, a minimal environment).
 - **Permission engine** ([`permissions.py`](../core/src/abel_core/permissions.py)). Readable: the home folder
-  and `/etc`. Never readable: `~/.ssh`, `~/.gnupg`, keyrings, browser profiles, `~/.cache`, `.env` files,
-  private keys, password stores, shell history, and more. Paths are checked as written and after `realpath`,
+  and `/etc`. Never readable: `~/.ssh`, `~/.gnupg`, keyrings, browser profiles, agent CLI credential
+  folders (`~/.claude`, `~/.codex`, `~/.gemini`), `~/.cache`, `.env` files, private keys, password stores,
+  shell history, and more. Paths are checked as written and after `realpath`,
   and file tools verify the file they actually opened (`O_NOFOLLOW`, `/proc/self/fd`) to close the
   check-then-open race. Search results are checked again one by one.
 - **Confirmation.** Anything above reading asks first and shows exactly what will happen; no answer, any

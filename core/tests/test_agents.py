@@ -617,6 +617,43 @@ def test_antigravity_gets_its_hooks_beside_the_owners(tmp_path):
         assert json.loads(written.read_text()) == {"abel": guest.AGY_HOOKS}
 
 
+def test_antigravity_isolated_guest_home_preserves_auth_while_host_gemini_is_denied(tmp_path, monkeypatch):
+    from abel_core import guest
+    from abel_core.permissions import Policy
+
+    host_home = tmp_path / "host-home"
+    (host_home / ".gemini").mkdir(parents=True)
+    (host_home / ".gemini/oauth_creds.json").write_text('{"kind": "synthetic-host-fixture"}\n')
+    project = tmp_path / "project"
+    project.mkdir()
+
+    # Host Policy blocks host ~/.gemini and ABEL's state directory.
+    policy = Policy.default(home=host_home, etc=tmp_path / "etc")
+    assert not policy.is_readable(host_home / ".gemini/oauth_creds.json")
+
+    # Inside Antigravity's designated isolated guest home, hooks setup preserves synthetic auth files
+    # and guest.mounts binds the isolated home to GUEST_HOME without mounting host ~/.gemini.
+    guest_home = tmp_path / "state/agent-homes/agy"
+    creds = guest_home / ".gemini/oauth_creds.json"
+    settings = guest_home / ".gemini/antigravity-cli/settings.json"
+    settings.parent.mkdir(parents=True)
+    creds.write_text('{"kind": "synthetic-guest-fixture"}\n')
+    settings.write_text('{"theme": "dark"}\n')
+
+    guest.agy_hooks(guest_home)
+    assert creds.read_text() == '{"kind": "synthetic-guest-fixture"}\n'
+    assert settings.read_text() == '{"theme": "dark"}\n'
+    assert json.loads((guest_home / ".gemini/config/hooks.json").read_text()) == {"abel": guest.AGY_HOOKS}
+
+    monkeypatch.setattr(guest, "_check_socket", lambda _: None)
+    program = tmp_path / "agy-bin"
+    program.write_text("#!/bin/sh\n")
+    made = guest.mounts(program, project, guest_home, tmp_path / "display", tmp_path / "hook", "")
+    bind_at = made.index(str(guest_home))
+    assert made[bind_at - 1] == "--bind" and made[bind_at + 1] == guest.GUEST_HOME
+    assert str(host_home / ".gemini") not in made
+
+
 @pytest.mark.parametrize("version, refused_", [("1.5.31", True), ("1.4.99", True), ("1.5.32", False), ("2.0.0", False), ("no idea", False)])
 def test_an_antigravity_that_loses_a_first_prompt_is_not_given_one(tmp_path, version, refused_):
     program = tmp_path / "agy"

@@ -126,6 +126,38 @@ def test_denied_file_is_refused(registry: ToolRegistry) -> None:
     assert error(registry, "read_file", {"path": "~/project/.env"}).code == "denied_path"
 
 
+def test_gemini_credentials_are_blocked_and_hidden_by_file_tools(registry: ToolRegistry, fs) -> None:
+    home = fs["home"]
+    creds = home / ".gemini/oauth_creds.json"
+    nested = home / ".gemini/antigravity-cli/settings.json"
+    unrelated = home / "Documents/gemini-notes.md"
+    for f, text in [
+        (creds, '{"kind": "synthetic-fixture"}\n'),
+        (nested, '{"mode": "SYNTHETIC_GEMINI_CFG_002"}\n'),
+        (unrelated, "unrelated gemini notes\n"),
+    ]:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text)
+    (home / "Documents/gemini-link.json").symlink_to(creds)
+    (home / "Documents/gemini-dir").symlink_to(home / ".gemini", target_is_directory=True)
+
+    for target in (
+        "~/.gemini/oauth_creds.json",
+        "~/.gemini/antigravity-cli/settings.json",
+        "~/Documents/gemini-link.json",
+        "~/Documents/gemini-dir/antigravity-cli/settings.json",
+    ):
+        assert error(registry, "read_file", {"path": target}).code == "denied_path"
+
+    assert error(registry, "list_dir", {"folder": "~/.gemini"}).code == "denied_path"
+    assert error(registry, "list_dir", {"folder": "~/.gemini/antigravity-cli"}).code == "denied_path"
+    assert ".gemini" not in [e["name"] for e in listing(registry, "~")["entries"]]
+    doc_names = [e["name"] for e in listing(registry, "~/Documents")["entries"]]
+    assert "gemini-link.json" not in doc_names and "gemini-dir" not in doc_names
+    assert "gemini-notes.md" in doc_names
+    assert read(registry, "~/Documents/gemini-notes.md")["content"] == "unrelated gemini notes\n"
+
+
 def test_outside_file_is_refused(registry: ToolRegistry, fs) -> None:
     err = error(registry, "read_file", {"path": str(fs["tmp"] / "outside/secret.txt")})
     assert err.code == "outside_allowed_folders"

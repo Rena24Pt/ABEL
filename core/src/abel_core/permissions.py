@@ -60,6 +60,7 @@ DEFAULT_DENY_IN_HOME: tuple[str, ...] = (
     ".docker",  # registry auth in config.json
     ".claude",  # Claude Code credentials and session transcripts
     ".codex",  # Codex login token and session transcripts
+    ".gemini",  # Antigravity / Gemini CLI credentials, settings and transcripts
     ".cache",  # browser and app caches, login tokens (e.g. librespot); rarely useful, often private
     # ABEL's own files: its policy, audit log and memory are not for the model.
     ".config/abel",

@@ -142,12 +142,54 @@ def test_denies_system_paths(policy: Policy) -> None:
         "~/.bash_history",
         "~/Notes Vault/.obsidian/plugins/obsidian-livesync/data.json",
         "~/.config/abel/policy.toml",
+        "~/.gemini",
+        "~/.gemini/oauth_creds.json",
+        "~/.gemini/not-created-yet",
+        "~/.gemini/antigravity-cli/settings.json",
+        "~/.gemini/config/hooks.json",
         "~/.cache",
         "~/.cache/librewolf/cache2/entries/ABC123",
     ],
 )
 def test_denylist_blocks_sensitive_files(policy: Policy, path: str) -> None:
     assert denied(policy, path).code == "denied_path"
+
+
+def test_denies_gemini_direct_nested_traversal_and_symlinks_but_allows_unrelated(policy: Policy, fs) -> None:
+    home = fs["home"]
+    creds = home / ".gemini/oauth_creds.json"
+    nested = home / ".gemini/antigravity-cli/settings.json"
+    unrelated = home / "Documents/gemini-notes.md"
+    sibling_dir = home / ".gemini-notes/readme.md"
+    for f, content in [
+        (creds, '{"kind": "synthetic-fixture"}\n'),
+        (nested, '{"profile": "SYNTHETIC_GEMINI_CFG_002"}\n'),
+        (unrelated, "# Unrelated project notes\n"),
+        (sibling_dir, "# Same prefix, different folder\n"),
+    ]:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(content)
+
+    # Direct, nested, and traversal through ~/.gemini are blocked without leaking the rule name.
+    for target in ("~/.gemini", "~/.gemini/oauth_creds.json", "~/.gemini/antigravity-cli/settings.json", "~/.gemini/../Documents/notes.md"):
+        err = denied(policy, target)
+        assert err.code == "denied_path" and ".gemini" not in str(err)
+
+    # Symlinks (file, folder, nested through folder, dangling) into ~/.gemini are blocked.
+    (home / "Documents/creds-link.json").symlink_to(creds)
+    (home / "Documents/gemini-dir").symlink_to(home / ".gemini", target_is_directory=True)
+    (home / "Documents/future-gemini").symlink_to(home / ".gemini/later.json")
+    for link in ("~/Documents/creds-link.json", "~/Documents/gemini-dir/antigravity-cli/settings.json", "~/Documents/future-gemini"):
+        assert denied(policy, link).code == "denied_path"
+
+    # Legitimate unrelated files and sibling directories with similar names stay readable.
+    assert policy.check_read("~/Documents/gemini-notes.md") == unrelated.resolve()
+    assert policy.check_read("~/.gemini-notes/readme.md") == sibling_dir.resolve()
+
+    # Local policy config cannot remove ~/.gemini from the built-in denylist.
+    cfg = write_config(fs["tmp"], "[deny]\npaths = []\nnames = []\n")
+    loaded = Policy.load(home=home, etc=fs["etc"], config_path=cfg)
+    assert denied(loaded, "~/.gemini/oauth_creds.json").code == "denied_path"
 
 
 def test_denies_sensitive_files_in_etc(policy: Policy, fs) -> None:
