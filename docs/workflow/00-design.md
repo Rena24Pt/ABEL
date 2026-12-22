@@ -1,10 +1,14 @@
 # Workflow 2.0: design
 
-**Status (2026-12-21)** The [Git security prerequisite](git-security.md) and [step 0, desk storage](../plans/2026-12-21-workflow-storage.md) are implemented. Steps 1 to 6 remain design work. The descriptions of earlier behaviour record the starting point. Written from ABEL's code (protocol 28, `desk.db` version 1), from experiments with git 2.56.1 in throwaway
-repositories, and from the documentation of the three agents' command lines. What I decided stands in the next section; what is the builder's call is marked as such. Revised the same day after an independent review, which left the decisions as they are.
+**2026-12-22 · baseline `d881c11` · orchestration architecture and preferred delivery sequence approved.** The [Git prerequisite](git-security.md) and [step 0](../plans/2026-12-21-workflow-storage.md) are implemented. The desk is at version 2 and IPC at 28. I chose the [O7 interface](step-1/README.md#approved-decisions-and-follow-up) and **Order and Next before Portable Plan Files**. That supersedes the original file-first order.
 
-Workflow 2.0 takes a plan the whole way: written or brought in from a file, worked through in an order, handed to the right agent at the right strength, reviewed, merged, tidied up, and
-recoverable at every step. Today it stops at the hand-off: what an agent made is looked at in Files and merged by hand in a terminal.
+**History.** O1 recorded the design at `7b9d7a9`. O2 and the subsequent Git isolation, recovery and display work landed in `62461b2`, storage and migration fixes in `45e23ac`, O7 design in `edbbbcf` and CI PR #1 in `d881c11`. **O1–O7 are complete.** I explicitly marked O7 done after merging. Its [review record](step-1/review.md) describes the earlier state. Preserve those records and progress. Examples with numbered objectives below belong to sample plans.
+
+**Next objectives.** O8 implements Step 1 ordering, readiness and suggestions. O9 independently reviews Step 1. O10 validates and deploys Step 1. O11 stabilises Git approval persistence. O8 and O11 have not started.
+
+I approved the [architectural direction](01-orchestration.md) and [phased roadmap](../plans/2026-12-22-orchestration.md) after independent review. Implementation, including synthetic Phase A, needs separate authorisation. Security policy and live-provider decisions remain open.
+
+The December 20 decisions and experiments below record the starting point at desk version 1. “Today” in those sections refers to that baseline. For current Git behaviour use the [Git guide](git-security.md). The remaining file, model, review and merge sections describe intended work. Manual handoff is still the default.
 
 ## What I decided (2026-12-20)
 
@@ -24,36 +28,37 @@ recoverable at every step. Today it stops at the hand-off: what an agent made is
 
 ## What stays true
 
-- The core decides, the avatar shows. No model gets a tool, a command or any other way to a plan, a review, a merge or a recovery.
-- What an agent writes about being finished is not read. Only I mark an objective done.
+- The core decides, the avatar shows. In Manual mode no model gets access to plan actions, branch review, merge or recovery.
+- In Manual mode only I mark an objective done. An agent’s claim to have finished never establishes success.
 - Nothing is forced: no `--force`, no history rewritten that has been pushed, no folder removed with work in it.
 - Every yes names what was shown. If that has changed, the answer is "look again", never a best guess.
 - Files, branches and worktrees belong to git, plans to `desk.db`. Neither is ever repaired silently to fit the other.
 
-**Not part of this:** pull requests and anything else on GitHub; pushing (the existing `git_push` with its question stays the only way); running a project's tests or any of its code;
-several machines; an agent that plans or merges; more than three agents at once.
+**Original Manual scope.** GitHub publication, executing project tests, model review, multiple machines and more than three agents were excluded. Keep the existing confirmed `git_push` path. The [proposed modes](01-orchestration.md#consent-and-threat-model) would add isolated checks and scoped assistance only after separate decisions. The suggestion-only rule, my control of starts, objective completion and integration still apply. No proposal gives a model control of a plan or security policy.
+
+**Proposed exceptions, awaiting my decision.** Step-confirmed Supervised keeps the existing questions. Run-scoped Supervised would let Python advance one authorised Run under a [bounded grant](01-orchestration.md#consent-and-threat-model), including independently checked disclosures. Neither policy changes Next. A [later scheduling extension](01-orchestration.md#objective-completion-policies) would separately require my explicit authority to start eligible leaves or complete them against current evidence. Manual remains the default. Verified, Independently reviewed, Owner accepted, Integrated, Deployed or combined machine and human requirements confer no permission to perform the underlying actions. Models never complete objectives.
 
 ## What exists, and what is reused
 
-| Part | Today | In Workflow 2.0 |
+| Part | At the CI merge | In Workflow 2.0 |
 |---|---|---|
 | Named plans, objectives (`objectives.py`) | Up to 40 objectives on two levels; `check` refuses circles; a `revision` for content, a `stamp` for everything; one transaction for each change | Kept. `check` judges imports and restored revisions too, with rules beside it for work under way |
 | Order | A `place` column, set when an objective is made. Nothing can change it | Gets one operation, and a meaning |
 | Dependencies | `needs`, `waits_for`, links with foreign keys checked at commit | Kept. "Ready" is worked out from them |
 | Hand-off (`handoff.py`) | The card, every check again at the yes, an atomic claim, `tie` and `release` | Kept. The card gains model and effort |
 | Agents (`agents.py`, `agents.toml`) | Program, first prompt, resume, kinds. No model, no effort | Five more settings, all optional |
-| Sandbox (`guest.py`) | Bubblewrap and slirp4netns; a home for each kind of agent; **the repository's `.git` is writable** | Agents lose the writable `.git` first, see [below](#before-anything-else-who-may-write-gits-metadata). Then a second, shorter way in for list commands |
+| Sandbox (`guest.py`) | Bubblewrap, slirp4netns and a home per kind. [Private Git metadata](git-security.md) supersedes shared writable metadata. | A narrower launch for model list commands |
 | Worktrees (`worktrees.py`) | Make, find, compare, list commits, diff, remove without force. No merge | Kept. Reviewing and merging go into a module of their own |
 | Files (`files.rs`) | Files, commits and diffs of an agent | Its drawing is reused in the review |
 | Course files (`course_files.py`) | Strict JSON out and in, Markdown out, a difference, a proposal that is accepted or not | The model for plan files; its file helpers are shared, not copied |
 | Secrets (`outgoing.py`), denied names (`permissions.py`) | `find_secrets` names the rule, never the text | Used on export, import and review |
 | Desk line (`desk_line.py`) | Strict messages, a scope on every plan request, answers with the whole plan | Kept. New messages follow the same rules |
-| `desk.db` (`desk_store.py`) | `user_version` 1; one upgrade, with a verified backup; a newer file is refused | Version 2, see [Storage](#storage) |
-| Window (`plan_view.rs`, `plan_head.rs`, `plan_panel.rs`, `handoff_card.rs`) | Map, List, the chosen objective's panel, cards over the window | Extended in place. No new tab |
+| `desk.db` (`desk_store.py`) | [Version 2](#storage), verified backups and refusal of newer files | Proposed additive Run migration only after review |
+| Window (`plan_view.rs`, `plan_head.rs`, `plan_panel.rs`, `handoff_card.rs`) | Map, List, the chosen objective's panel, cards over the window | O7 keeps the Plan tab and adds Queue, Flow and Explore |
 
 ### Found on the way: the shared `.git` is a way out of the sandbox
 
-An agent needs `.git` to commit, so it can also write `.git/config`, `.git/info/attributes` and `.git/hooks`. There it can name programs that git runs later, as me and outside the sandbox. I tried it:
+**Historical experiments before Git isolation.** “Today” in this table means the pre-isolation code. An agent could write `.git/config`, `.git/info/attributes` and `.git/hooks` and name programs that Git would run later as me outside the sandbox.
 
 | Tried, with a planted program | Result |
 |---|---|
@@ -86,7 +91,7 @@ Switching off known settings is not an answer to that. Git has hundreds of setti
 3. Commits come over as objects only. They are packed in the box, every name is worked out again in [ABEL's own git folder](#abels-own-git-folder) (`index-pack --strict`), and only then they go to the repository. There one name moves: the branch ABEL made for this agent, with its old value compared.
 4. **What cannot be established is refused.** No box, an answer of another form, time over, a git that is too old, a repository not yet looked at (below): then there is no review, no merge, no clean-up and no removal, and the reason is said. Plans can still be read and edited.
 
-An agent in the **project's own folder** gets `.git` read-only: it can look and change files, and I commit. Today it can commit there, so this waits for my yes.
+**Implemented since this design.** An agent in the project's own folder gets read-only Git metadata. It can change files and I commit. Managed worktrees use private Git metadata and a checked local publication path.
 
 **What an agent can change all the same: files that git runs.** Hooks in the project itself (`core.hooksPath` pointing into the work tree, as some tools set it), `.gitattributes` that switch on a filter, files that a config includes, submodules, a nested repository. These are content and travel with a commit. With the config read-only, a hook in `.githooks` still ran
 at my commit by hand (tried). So the review names them, first those that my repository's config points at. Only my global hooks run in ABEL's own git.
@@ -172,7 +177,7 @@ All other fields are required, also when they are empty. So a field that got los
 
 ### The schema
 
-The exact form is a **JSON Schema, Draft 2020-12**, one file for each version of the format: `core/src/abel_core/schemas/abel-plan-1.schema.json`. It is the canonical description, for people, editors and other programs. Until step 1 puts it there it stands [at the end of this document](#the-schema-of-version-1), complete. An export can put a copy beside the plan.
+The proposed **JSON Schema, Draft 2020-12**, has one file per format version. Step 2, Portable Plan Files, would publish `core/src/abel_core/schemas/abel-plan-1.schema.json`. Until then the [schema below](#the-schema-of-version-1) is the draft. The example URL is illustrative. The format version is independent of build order, IPC and desk storage.
 
 The core does not read it to judge a file. It has strict Pydantic models, as for courses, so it needs no new library when it runs. **Tests hold the two together:**
 
@@ -357,8 +362,7 @@ It stands in the Plan tab where the plan stands, with one line that counts and t
 
 **Ready** is worked out, never stored: the plan is active, the objective has no parts, is pending, all it needs is done, and **no work it builds on is missing** (below). **Next** is the first ready one in the order.
 
-When one becomes done the header shows one line: "O3 is done. Ready now: O4 Group packets, O6 Write the guide", with "Hand over O4" and the other as a link. The button opens the card and nothing else. With three agents at work it says
-"when an agent is free". The line goes when something is handed over or it is closed. It comes only from my own step, never from what an agent reports.
+**O7 supersedes the original header sketch.** Keep a compact Next link and an editable hand-over card. Only my own Mark done opens the completion line. Show alternatives and usable idle sessions even at capacity. No click on a suggestion schedules a later launch. Follow the [List, Queue, Flow and Explore rules](step-1/interactions.md) for warnings, cancellation and keyboard access. The missing-work checks below arrive with step 5.
 
 **Stuck is said too.** An objective that needs a cancelled one can never become ready. Its panel then says "O2 was cancelled. Open it again, or take it out of what O5 needs", with both as buttons.
 
@@ -520,7 +524,7 @@ Attributes such as `merge=union` count as **my** commit has them (`--attr-source
 | An earlier merge of this branch that was undone | "Bring it back" comes first (`undone_before`). See [Undoing](#undoing-a-merge) |
 | Nothing new | "There is nothing to merge". The objective can still be marked done |
 
-**ABEL runs none of the code** and says so: "Tests were not run by ABEL". "Open a shell there" leads to the worktree. An agent that worked in the project's own folder has nothing to merge; its review only lists what changed.
+**Manual review** runs no project code. Show “Tests were not run by ABEL” unless a separately authorised [verification profile](01-orchestration.md#verification-and-independent-review) produced current evidence. Show its scope, skips and limits. A project-folder change still has no separate branch to merge.
 
 ### Merging
 
@@ -552,8 +556,7 @@ At the yes, one merge at a time for each repository, and outside the desk's lock
 From this an index is made that says for each path which side it is on. With it git finishes or steps back without touching anything else (tried, both ways, and with a file edited in between). Each file is compared once more directly before it is replaced; what is left is the moment any `git switch` has too. Calling the same git command again without it is refused: "not uptodate" (tried). A lock left by a killed git is named with its age and removed only at my click, and
 only while no git runs there.
 
-The commit is mine: name and address from my global git config, shown on the card, since an agent could have changed the repository's. The message is "Merge O4: TITLE", one line I can edit; with several objectives "Merge O4, O5: TITLE OF THE FIRST", with none the branch's name. My git hooks for commits do not run on it. An agent's
-commits meet them in the sandbox, but it can go around them, so what counts is that the review looks for secrets and that a push runs my global hooks. **Nothing is pushed.**
+**Original merge proposal, unresolved hook decision.** Show my global identity and editable merge message. The earlier plumbing design omitted commit hooks on the merge itself. Before enabling it, preserve required trusted checks on the actual result or refuse the merge. An agent’s hook result alone is insufficient. Keep the full owner push checks. Nothing is pushed by merging.
 
 ### Conflicts
 
@@ -623,7 +626,7 @@ It makes a new revision, so it can be undone too. Clearing a plan can be undone 
 | Agents and their options | `agents.toml` | Me |
 | Commits, branches, worktrees, what is merged | The repository | git. `desk.db` holds numbers of commits as notes, and git is asked again before they are used |
 | Commits taken in, kept results | `git/PROJECT.git` in ABEL's state folder, mode 700 | The core. Without it merges cannot be brought back once the repository has cleared them, so it belongs in a backup beside `desk.db` |
-| Proposals, open reviews, waiting answers | The core's memory | The core. Gone after a restart |
+| Manual file comparisons and open cards | The core's memory | The core. Gone after a restart. Proposed Run decisions and pending actions have separate [durability rules](01-orchestration.md#persistence-and-recovery). |
 | What was exported | Where I put it | Me. ABEL does not remember the place |
 
 **`desk.db`, version 2.** Only additions:
@@ -666,6 +669,8 @@ core and avatar are updated together, as now.
 
 ## Messages
 
+These proposed Manual messages await a future revision of the [current protocol](../ipc-protocol.md). The [Run proposal](01-orchestration.md#one-transition-and-one-external-action) separates durable decisions and pending effects from transient cards. Any later change must version the affected peers together.
+
 On the desk's connection, strict, and only from my clicks. **Scope** is `project`, `plan_id`, `revision`, `stamp`, as today. A path crosses the socket, never a file's content: requests are limited to 72 KiB. What may take long is answered when it is ready, as
 `compose_improve` is, so the line goes on.
 
@@ -692,7 +697,7 @@ On the desk's connection, strict, and only from my clicks. **Scope** is `project
 
 A review has no scope of one plan, since a branch can hold work of several. `seen` covers the objectives' states instead. `branch` must be one of a worktree ABEL made, or of a row in `merges`.
 
-`oplan` gains `ready` (keys, in order), and each objective `model`, `effort`, `merge` (`""`, `merged`, `undone`, `gone`), `stuck` (the cancelled ones it needs) and `missing` (those whose work is gone). `handoff` gains `model`, `effort`, `preset` and, for each agent, `models`.
+Step 1 adds ordered `ready` keys and per-objective `stuck` to `oplan`. Step 3 adds `model` and `effort`, with `preset` and per-agent `models` on the handoff card. Step 5 adds `merge` and `missing` with the corresponding handoff checks.
 
 ```json
 {"type": "objective_move", "project": 1, "plan_id": 3, "revision": 6, "stamp": 11, "key": "O6", "before": "O4"}
@@ -748,7 +753,7 @@ commits, the branch, the merged tree, the objectives' states and their checks. `
 | An agent that commits while I read | Merging what nobody saw | Pinned commits, `seen`, compare-and-swap on the branch |
 | The agent's changes | Workflows, hooks, rules for agents, secrets | "Look at these first"; my eyes. ABEL does not say that code is safe |
 
-**To the cloud** goes only what goes today, the brief after my yes, and the list command's own request to its maker. No review, diff or comparison is given to any model. A local model that sums up a diff would be a feature of its own.
+**Manual disclosure.** The original design sends a confirmed brief or an explicitly requested model lookup. A protected terminal can also disclose files it can read. No automatic review sharing follows from a launch. Local summaries, isolated tests, an independent cloud reviewer and the optional advisor each require the [separate controls proposed here](01-orchestration.md#consent-and-threat-model).
 
 **The log** gets `plan_export`, `plan_import`, `plan_restore`, `agent_models`, `merge`, `merge_undo`, `merge_again`, `merge_settle`, `merge_clean`, `branch_restore`, with ids, counts, outcome and seconds. No title, path, branch or message: branch names are made from titles. `AuditLog.log` strips only certain field names,
 so these events pass no words at all. A merge whose first log line cannot be written does not begin.
@@ -782,25 +787,29 @@ Switched-off settings and the list in "Order of building" narrow what is left. T
 
 ## Order of building
 
-Each step is useful alone, is merged alone, and starts with its own plan in `docs/plans/`. Steps with something to see start with a mockup.
+**Approved change to steps 1 and 2.** The [O7 plan](../plans/2026-12-22-workflow-step-1.md#1-confirm-the-delivery-boundary) supersedes the original order. That dated plan describes the old table as it stood when written. Its “Step 1” now matches this table. Steps 3–6 retain their original scope. The orchestration phases are separate.
 
-| Step | What | Where | Done when |
-|---|---|---|---|
-| First | **Security, an objective of its own.** [Who may write git's metadata](#before-anything-else-who-may-write-gits-metadata): the investigation, then git folders for agents, questions asked in a box, commits brought over, only my global hooks in `git_push` and `git_commit`, the one look at repositories agents could write before. As a second line, every git call loses what names a program | `guest.py`, `worktrees.py`, `tools/git.py`, new `own_git.py`, `docs/security-model.md`, `SECURITY.md` | An agent's whole session leaves the repository's `.git` unchanged but for its branch and objects; planted programs in every known place leave no marker outside the box; without a box everything is refused; my global hooks still run, and agents still commit |
-| 0 | **Ground.** The list of upgrade steps, and version 2 | `desk_store.py` | A version 1 file with plans, agents and progress opens unchanged |
-| 1 | **Plan files.** The schema published, export, import, the comparison with its decisions, stored revisions | new `plan_files.py`, `schemas/abel-plan-1.schema.json`, shared helpers out of `course_files.py`; new `plan_compare.rs` | Out and in again gives the same plan; schema and core agree on every sample; no update without a stored revision; a stale file overwrites nothing unasked |
-| 2 | **Order and next.** `objective_move`, `ready`, `stuck` | `objectives.py`, `plan_list.rs`, `plan_head.rs` | Order survives a restart; a suggestion never starts anything |
-| 3 | **Models and presets** | `agents.py`, `guest.py`, `handoff.py`, the cards | A stand-in gets exactly the arguments asked for, or nothing starts; a hostile list gives no option |
-| 4 | **The review**, without merging | new `review.py`, `review_view.rs` | The repository is byte for byte the same after a review; a replaced object is refused; no box is ticked |
-| 5 | **Merge and undo**, `missing` for what needs undone work | `review.py`, `objectives.py` | Each stop between two steps can be finished or stepped back, also after I edited a file; no file I changed is replaced without my choice |
-| 6 | **Clean up and recovery** | `worktrees.py`, `review.py`, `plan_head.rs` | Each of the two choices works alone; a cleaned branch comes back at the same commit |
+| Step | Work and dependencies | Acceptance |
+|---|---|---|
+| First | Git isolation and recovery, implemented in `gitbox.py`, `agent_git.py`, `guest.py` and related modules | [Private metadata, trusted hooks and recovery](git-security.md) |
+| 0 | Desk v2, implemented in `desk_store.py` | [Upgrade and rollback record](../plans/2026-12-21-workflow-storage.md) |
+| 1 | **Order and Next** after 0. O8 covers `objectives.py`, desk projections, List, Queue and Map with project identity | Sibling order survives restart. Ready and stuck agree with handoff. Capacity never changes logical readiness. Next starts nothing. |
+| 2 | **Portable Plan Files** after 1. Schema, export, import, comparisons and stored revisions | Round-trip manual order, compare order-only changes, reject stale writes and preserve protected work. No Run history, permissions or receipts travel. |
+| 3 | **Models and presets** on v2 and the cards | Stand-ins receive exact validated choices. Untrusted lists cannot inject options. |
+| 4 | **Git review** after isolation | Whole branch and resulting tree pinned. No write or preselected approval. |
+| 5 | **Merge and undo** after review | Owner confirmation, recovery at every interruption and transitive missing-work checks. |
+| 6 | **Cleanup and recovery** after 5 | Worktree and branch choices remain independent. Restore the exact commit. |
 
-**Plan files come directly after the ground,** so that the objectives that follow can be brought in as files. Until step 3 a model and an effort in a file are kept and shown with "not used yet", and nothing is passed on. Until step 2 the order comes from a file or from today's editing.
+**Why order comes first.** The desk already has scoped keys, places, edges, claims, revisions and stamps. The file format can now follow one authoritative order. I give up early import and enter objectives manually until step 2. Keep imported model and effort as unused values until step 3. No file may grant permission to execute.
+
+**Approved preferred sequence.** Architecture acceptance → independent O11 hotfix and separately authorised feasibility work → A recoverable standalone Runs → B structured adapters → C artifacts, context and private delivery controls → D verification and independent review → E synthetic then separately authorised live Supervised pilot → F advisor, local intelligence and project continuity → O8 → O9 → O10 → later managed scheduling and remaining Workflow steps. See the [dependencies and review gates](../plans/2026-12-22-orchestration.md#sequence-and-trade-offs).
+
+O11 can proceed independently of synthetic work. Step 1 needs v2 and the O7 design. Putting the pilot first gives me evidence about recovery and interventions before investing in the full interface. Only the exact model checks, frozen comparison and local delivery protections needed for that proof come forward. Keep general Git review, merge, undo and cleanup in steps 4–6. Keep Manual prompt hardening separate.
 
 Settings for the second line of defence, known today and not complete: `filter.*`, `merge.*.driver`, `diff.*.command` and `textconv`, `diff.external`, `gpg.program` and `gpg.*.program`, `core.hooksPath`, `core.fsmonitor`, `core.sshCommand`, `core.alternateRefsCommand`,
 `gc.recentObjectsHook`, `credential.helper`, `remote.*.uploadpack` and `receivepack`, `core.editor`, `core.pager`.
 
-2 and 3 need only 0 and can be built side by side after 1. 4 to 6 follow each other and need the security objective. Slash commands come last, as other names for the buttons.
+Step 1 has no file dependency. Step 3 can use v2 independently of exchange. Steps 4–6 require the Git prerequisite and follow each other. Slash commands remain aliases for buttons.
 
 **Tests.** Real git in temporary folders, as `test_worktrees.py` does, with every planted program writing a marker that must not appear. For a merge, the core and git are stopped after each step in turn, and a file is edited before going on. A test compares the documented examples with the code, as the hand-off's does.
 The window is tried with the methods of the Plan tab (Broadway, drawn pictures), never on my screen. Real agents are mine to try.
@@ -821,11 +830,13 @@ Mine to overrule, chosen because something had to be:
 - `ultracode`, which Claude Code also takes as an effort, is not offered: it is a way of working, not a strength.
 - The file is called `abel-plan`. Ids in a file may be words; in ABEL they are always `O` and a number.
 
-Not tried, and to be settled at the start of the step that needs it:
+Checks for the revised build order follow. These are engineering checks for later work.
 
 | Step | Check |
 |---|---|
-| First | All of "To find out" in [the security objective](#before-anything-else-who-may-write-gits-metadata). The box and the agent's own git folder were tried with git alone, not with an agent |
+| First | Keep the [implemented Git limits and regression cases](git-security.md#compatibility-and-limits). O11 needs separate evidence. |
+| 1 | Check order, inherited waits, capacity, stale cards and O7 interaction parity against the [O8 checklist](../plans/2026-12-22-workflow-step-1.md). |
+| 2 | Validate the version 1 schema, export order, concurrent moves, comparison baselines and import protection. |
 | 3 | The exact fields of Codex's `model/list` and its handshake; what Claude Code does with an effort a model lacks, with flagged requests and in its hooks' fields (read from summaries of the pages, not word for word); whether Codex answers without a project |
 | 3 | What `agy models` prints, and whether `--model` and `--effort` go together with a first prompt and with resuming. The same for `--effort` with `claude --resume` and `-m` with `codex resume` |
 | 4 | The oldest git that has all that is used. Only 2.56.1 was tried; the core should ask for the version and say what is missing |
@@ -834,14 +845,13 @@ Not tried, and to be settled at the start of the step that needs it:
 
 ## Open questions for the owner
 
-None about the design. Eleven questions were put to me with recommendations on 2026-12-20; the answers are the table at the top. Two things need my yes when their step begins, not before:
+The original eleven answers stand above. Git isolation has shipped. Step 2 still needs my decision on `jsonschema` for tests only. No dependency is added here.
 
-1. **Security:** agents get git folders of their own, and an agent in the project's own folder no longer commits there.
-2. **Step 1:** `jsonschema` as a library for the tests.
+The [decision register](01-orchestration.md#decision-register) separates design approval from permission to build. Once independently authorised, synthetic Phase A can proceed while decisions on live providers, isolation, billing, disclosure and policy amendments remain open. No principle changes here.
 
 ## The schema of version 1
 
-Complete and tried with a validator for Draft 2020-12. Step 1 moves it to its file, and this section becomes a link.
+The original draft was tried with a Draft 2020-12 validator. Step 2 would move it to its file and replace this section with a link.
 
 ```json
 {
