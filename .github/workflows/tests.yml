@@ -1,7 +1,6 @@
 name: tests
 
-# Every job runs in an Arch Linux container: the system the project is built and used on, so the
-# tools the tests call (fd, ripgrep, git, GTK) are the versions it is developed against.
+# All three suites use the same Arch image and the system tools ABEL is developed against.
 # Nothing here needs a model server, a cloud account, a microphone or a screen.
 
 on:
@@ -33,22 +32,53 @@ jobs:
 
   core:
     name: core (Python)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     needs: image
-    container: ${{ needs.image.outputs.ref }}
     steps:
-      - name: Install the tools the core calls
-        run: pacman -Syu --noconfirm --needed git uv fd ripgrep tmux bubblewrap socat xdg-utils
+      # Docker blocks the namespaces used by Git and the private terminals. Use it
+      # only to prepare Arch, before checkout. Git's sandbox needs system Python and ssh.
+      - name: Prepare the Arch filesystem
+        env:
+          ARCH_IMAGE: ${{ needs.image.outputs.ref }}
+        shell: bash
+        run: |
+          sudo useradd --no-create-home --home-dir /ci abel-ci
+          docker run --name arch-core "$ARCH_IMAGE" bash -ec '
+            pacman -Syu --noconfirm --needed git python openssh uv fd ripgrep tmux bubblewrap socat xdg-utils
+            useradd --no-create-home --home-dir /ci --uid "$1" abel-ci
+          ' bash "$(id -u abel-ci)"
+          # Keep system files readable by the separate test account.
+          umask 022
+          root="$RUNNER_TEMP/arch"
+          mkdir "$root"
+          docker export arch-core | tar -x -C "$root" --no-same-owner
+          docker rm arch-core
+          cp --remove-destination /etc/resolv.conf "$root/etc/resolv.conf"
+          chmod 1777 "$root/tmp"
+          sudo install -d -o abel-ci -m 700 "$root/ci"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The permission tests are about what an ordinary user may read: they must not run as root.
+      # systemd sets up the mounts and drops privileges before unpacking the source.
+      # Check the real sandbox before running the full suite.
       - name: Run the tests as an ordinary user
+        shell: bash
         run: |
-          useradd --create-home ci
-          chown -R ci: .
-          runuser -l ci -c "cd '$PWD/core' && uv sync --locked && uv run pytest -q"
+          git archive HEAD | sudo systemd-run --wait --pipe --collect --uid=abel-ci --expand-environment=no \
+            -p RootDirectory="$RUNNER_TEMP/arch" -p MountAPIVFS=yes \
+            -p PrivateDevices=yes -p PrivatePIDs=yes -p NoNewPrivileges=yes \
+            --setenv=HOME=/ci --setenv=LANG=C.UTF-8 /bin/bash -ec '
+              test "$(id -u)" -ne 0
+              cd /ci
+              tar -xf -
+              cd core
+              uv sync --locked
+              uv run --locked pytest -q \
+                tests/test_git_remediation.py::test_private_shell_runtime \
+                tests/test_git_isolation.py::test_git_queries_have_no_home_or_sockets
+              uv run --locked pytest -q
+            '
 
   voice:
     name: voice (Python)
