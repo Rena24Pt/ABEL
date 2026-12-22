@@ -48,14 +48,14 @@ jobs:
             pacman -Syu --noconfirm --needed git python openssh uv fd ripgrep tmux bubblewrap socat xdg-utils
             useradd --no-create-home --home-dir /ci --uid "$1" abel-ci
           ' bash "$(id -u abel-ci)"
-          # Keep system files readable by the separate test account.
-          umask 022
+          # ABEL checks every ancestor of global Git files, including / and /tmp.
+          # Preserve numeric owners when unpacking the Arch image before checkout.
           root="$RUNNER_TEMP/arch"
-          mkdir "$root"
-          docker export arch-core | tar -x -C "$root" --no-same-owner
+          sudo install -d -o root -g root -m 755 "$root"
+          docker export arch-core | sudo tar -x -C "$root" --numeric-owner --same-owner
           docker rm arch-core
-          cp --remove-destination /etc/resolv.conf "$root/etc/resolv.conf"
-          chmod 1777 "$root/tmp"
+          sudo cp --remove-destination /etc/resolv.conf "$root/etc/resolv.conf"
+          sudo chmod 1777 "$root/tmp"
           sudo install -d -o abel-ci -m 700 "$root/ci"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -70,13 +70,18 @@ jobs:
             -p PrivateDevices=yes -p PrivatePIDs=yes -p NoNewPrivileges=yes \
             --setenv=HOME=/ci --setenv=LANG=C.UTF-8 /bin/bash -ec '
               test "$(id -u)" -ne 0
+              stat -c "%n uid=%u gid=%g mode=%a" / /tmp /ci
+              test "$(stat -c %u:%a /)" = 0:755
+              test "$(stat -c %u:%a /tmp)" = 0:1777
+              test "$(stat -c %u:%a /ci)" = "$(id -u):700"
               cd /ci
               tar -xf -
               cd core
               uv sync --locked
               uv run --locked pytest -q \
                 tests/test_git_remediation.py::test_private_shell_runtime \
-                tests/test_git_isolation.py::test_git_queries_have_no_home_or_sockets
+                tests/test_git_isolation.py::test_git_queries_have_no_home_or_sockets \
+                tests/test_worktrees.py::test_a_branch_of_its_own
               uv run --locked pytest -q
             '
 
