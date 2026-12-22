@@ -124,3 +124,35 @@ def test_the_file_is_private_and_a_link_is_refused(tmp_path):
     link = tmp_path / "link.db"
     link.symlink_to(store.path)
     refused("io_error", DeskStore(link).projects)
+
+
+def test_synthetic_lock_refuses_replacement_and_stale_writes(tmp_path):
+    import sqlite3
+    from contextlib import closing
+    from abel_core.run_store import SyntheticDesk
+
+    with SyntheticDesk(tmp_path) as desk:
+        refused("busy", SyntheticDesk, tmp_path)
+        with closing(sqlite3.connect(desk.path)) as db, db:
+            db.execute("UPDATE run_executor SET epoch=epoch+1")
+        refused("stale_executor", desk.add_project, "/no")
+    with SyntheticDesk(tmp_path) as desk:
+        assert desk.epoch == 3 and not desk.projects()
+        lock = tmp_path / "desk.executor.lock"
+        lock.rename(tmp_path / "old")
+        lock.touch(mode=0o600)
+        refused("unsafe", desk.projects)
+        refused("busy", SyntheticDesk, tmp_path)
+    refused("unsafe", SyntheticDesk, tmp_path)
+    refused("stale_executor", desk.projects)
+
+
+def test_executor_never_follows_a_link(tmp_path):
+    from abel_core.run_store import SyntheticDesk
+
+    target = tmp_path / "unrelated"
+    target.touch()
+    (tmp_path / "desk.executor.lock").symlink_to(target)
+    with pytest.raises(OSError):
+        SyntheticDesk(tmp_path)
+    assert not (tmp_path / "desk.db").exists()

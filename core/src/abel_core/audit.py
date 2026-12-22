@@ -33,7 +33,9 @@ import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any, Literal
+
+from pydantic import UUID4, BaseModel, ConfigDict, Field, TypeAdapter
 
 from abel_core.outgoing import find_secrets
 from abel_core.tools.base import Confirmer, ConfirmRequest, ToolError, ToolRegistry, ToolResult
@@ -250,3 +252,112 @@ def _clean(value: Any) -> Any:
     if find_secrets(text):
         return "[redacted]"
     return text if len(text) <= MAX_FIELD_CHARS else text[:MAX_FIELD_CHARS] + _CUT_MARK
+
+
+# Run exports have a positive schema. Only core-minted UUID objects may cross this
+# boundary. In particular neither a provider's IDs nor the private event body do.
+class _RunEvent(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True)
+    event_id: UUID4
+    run_id: UUID4
+    effect_id: UUID4 | None = None
+    at: int = Field(ge=0, le=253402300799999)
+    role: Literal["worker", "reviewer", "cloud"]
+    operation: Literal["create", "start", "thread", "turn", "launch", "reply", "stop",
+                       "cancel", "abandon", "revoke", "recover", "observe", "settle", "review"]
+
+
+class _Intent(_RunEvent):
+    kind: Literal["intent", "dispatch"]
+
+
+class _Decision(_RunEvent):
+    kind: Literal["decision"]
+    asked: bool
+    granted: bool
+
+
+class _Outcome(_RunEvent):
+    kind: Literal["outcome", "reconciliation"]
+    outcome: Literal["received", "held", "withdrawn", "interrupted", "completed",
+                     "failed", "incomplete", "released", "cancelled", "pending"]
+    reason: Literal["submission_uncertain", "expired", "revoked", "stale_connection_epoch",
+                    "clock", "overrun", "disconnected", "conflict", "restart", "gap"] | None = None
+
+
+class _Usage(_RunEvent):
+    kind: Literal["usage"]
+    cents: int | None = Field(ge=0, le=1_000_000)
+
+
+_RUN_EVENT = TypeAdapter(Annotated[_Intent | _Decision | _Outcome | _Usage, Field(discriminator="kind")])
+
+
+def _unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise AuditError("Duplicate Run audit field.")
+    return fields
+
+
+def _persisted_run_event(line: bytes) -> dict:
+    """Validate the exact JSON Lines envelope and the same closed payload used for export."""
+    if not line.endswith(b"\n"):
+        raise AuditError("Incomplete Run audit log.")
+    fields = json.loads(line.decode("utf-8"), object_pairs_hook=_unique_fields)
+    if not isinstance(fields, dict) or fields.pop("event", None) != "run":
+        raise AuditError("Invalid Run audit record.")
+    ts = fields.pop("ts", None)
+    if (not isinstance(ts, str) or not ts.endswith("+00:00")
+            or datetime.fromisoformat(ts).isoformat(timespec="milliseconds") != ts):
+        raise AuditError("Invalid Run audit timestamp.")
+    # Strict Python validation expects UUID objects. Round-trip to require
+    # canonical spelling and all persisted fields, including nullable ones.
+    decoded = fields.copy()
+    for key in ("run_id", "event_id", "effect_id"):
+        if isinstance(decoded.get(key), str):
+            decoded[key] = uuid.UUID(decoded[key])
+    if _RUN_EVENT.validate_python(decoded).model_dump(mode="json") != fields:
+        raise AuditError("Invalid Run audit fields.")
+    return fields
+
+
+def audit_run_event(log: AuditLog, **fields: Any) -> None:
+    """The executor serialises retries, including a crash after append but before SQLite commit."""
+    try:
+        record = _RUN_EVENT.validate_python(fields).model_dump(mode="json")
+    except ValueError:
+        raise AuditError("Invalid Run audit event.") from None
+    try:
+        # This is a separate, bounded synthetic log. Fail closed on torn lines,
+        # conflicting IDs or overflow. Never read arbitrary legacy logs for replay.
+        fd = log._open()
+        try:
+            info = os.fstat(fd)
+            if info.st_nlink != 1 or info.st_uid != os.getuid() or info.st_size > 8 * 1024 * 1024:
+                raise AuditError("Unsafe or full Run audit log.")
+            read_fd = os.open(log.path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+            with os.fdopen(read_fd, "rb") as stream:
+                if not os.path.samestat(info, os.fstat(read_fd)):
+                    raise AuditError("Run audit log replaced.")
+                seen = set()
+                for line in stream:
+                    old = _persisted_run_event(line)
+                    event_id = old["event_id"]
+                    if event_id in seen or (event_id == record["event_id"] and old != record):
+                        raise AuditError("Conflicting Run audit event.")
+                    seen.add(event_id)
+                if record["event_id"] not in seen:
+                    log.log("run", **record)
+            if not os.path.samestat(info, log.path.lstat()):
+                raise AuditError("Run audit log replaced.")
+            os.fsync(fd)
+            directory = os.open(log.path.parent, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+        finally:
+            os.close(fd)
+    except (OSError, ValueError, RecursionError):
+        raise AuditError("Cannot persist Run audit.") from None

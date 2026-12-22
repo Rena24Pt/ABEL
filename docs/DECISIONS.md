@@ -1095,3 +1095,8 @@ I chose Btrfs only for the first version. A remount can change the device number
 This decision covers the upgrade check alone. [Repository approval v1](workflow/git-security.md#repository-approval-v1) describes the kernel checks, limits, rollback and real reboot trial. Independent review found that a malformed receipt could be overwritten after confirmation. The reader now rejects it before prompting and preserves it for recovery. The implementation passed independent review after this correction. All 81 approval tests and the three original independent regression cases passed.
 
 On 2026-12-22, main and linked checkouts retained approval after a reboot changed the Btrfs device number. Snapshot and replacement checks, restoration and rollback passed. A separate remount remains untested.
+
+
+## 2026-12-22 · Synthetic standalone Run recovery
+
+I limited [Phase A](workflow/phase-a.md) to disposable desks. The locked fixture uses the next additive migration and the existing verified backups. Normal application startup stays on v2. A committed send can outlive the core, so I keep its reservation and require a correlated receipt or an explicit hold. Process exit, writer reconciliation and cost settlement answer different questions. This proof grants no provider, scheduling or publication authority.

@@ -287,3 +287,62 @@ def test_tool_does_not_run_if_the_audit_log_cannot_be_written(registry, tmp_path
     with pytest.raises(AuditError):
         AuditLog(broken).call_tool(registry, "r1", "read_file", {"path": "~/Documents/notes.md"})
     assert ran == []
+
+
+@pytest.mark.parametrize("extra", [
+    {"path": "/tmp/private"}, {"branch": "topic"}, {"prompt": "private"}, {"details": "private"},
+    {"error": "exception"}, {"summary": {"tool": "private"}}, {"kind": "tool_call"},
+    {"kind": "decision", "asked": 1, "granted": True}, {"kind": "usage", "cents": -1},
+    {"role": "other"}, {"operation": "other"}, {"at": False}, {"run_id": "a" * 64},
+    {"effect_id": "external"}, {"unknown": 1}, {"outcome": "unknown"},
+])
+def test_run_export_is_an_allowlist(audit, log_path, extra):
+    from uuid import uuid4
+    from abel_core.audit import audit_run_event
+
+    event = dict(kind="intent", run_id=uuid4(), event_id=uuid4(), role="worker", operation="turn", at=5)
+    with pytest.raises(AuditError):
+        audit_run_event(audit, **(event | extra))
+    assert not log_path.exists()
+    audit_run_event(audit, **event)
+    audit_run_event(audit, **event)
+    assert len(records(log_path)) == 1
+    with pytest.raises(AuditError):
+        audit_run_event(audit, **(event | {"at": 6}))
+    assert len(records(log_path)) == 1
+
+
+@pytest.mark.parametrize("fault", [
+    "empty", "wrong_event", "timestamp", "extra", "type", "missing", "uuid", "duplicate_key",
+    "duplicate_id", "torn", "encoding",
+])
+def test_run_replay_validates_records_after_the_match(audit, log_path, fault):
+    from uuid import uuid4
+    from abel_core.audit import audit_run_event
+
+    event = dict(kind="decision", run_id=uuid4(), event_id=uuid4(), role="worker", operation="start",
+                 at=5, asked=True, granted=False)
+    audit_run_event(audit, **event)
+    original, = records(log_path)
+    other = dict(original, event_id=str(uuid4()))
+    bad = {
+        "empty": {},
+        "wrong_event": dict(other, event="legacy"),
+        "timestamp": dict(other, ts="2026-02-31T12:00:00.000+00:00"),
+        "extra": dict(other, details="private"),
+        "type": dict(other, granted=0),
+        "missing": {k: v for k, v in other.items() if k != "effect_id"},
+        "uuid": dict(other, run_id="external"),
+        "duplicate_id": original,
+    }.get(fault, other)
+    line = json.dumps(bad).encode()
+    if fault == "duplicate_key":
+        line = b'{"asked":false,' + line[1:]
+    if fault == "encoding":
+        line = b'\xff'
+    with log_path.open("ab") as stream:
+        stream.write(line if fault == "torn" else line + b"\n")
+    evidence = log_path.read_bytes()
+    with pytest.raises(AuditError):
+        audit_run_event(audit, **event)
+    assert log_path.read_bytes() == evidence
