@@ -1,4 +1,4 @@
-"""Other agents' sessions that ABEL mirrors: a coding agent (Claude Code, Codex) at work somewhere
+"""Other agents' sessions that ABEL mirrors: a coding agent (Claude Code, Codex, Antigravity) at work somewhere
 on this PC reports what it is doing, and she shows it.
 
 Only a *state* is reported, by the agent's own hooks through ``abel session EVENT``: that it is
@@ -50,9 +50,19 @@ class Sessions:
     def __init__(self) -> None:
         self._table: dict[tuple[str, str], Session] = {}
 
+    def forget_terminal(self, name: str) -> None:
+        """A reopened pane must not inherit the previous launch's timer or last notice."""
+        for source in SOURCES:
+            self._table.pop((source, name), None)
+
+    def state(self, source: str, session_id: str) -> str:
+        known = self._table.get((source, session_id))
+        return known.state if known else "unknown"
+
     def update(self, source: str, session_id: str, state: str, project: object, now: float) -> str | None:
         """Take one report. Returns what to tell the user, or None when it is not worth a word."""
-        if source not in SOURCES or state not in STATES or not isinstance(session_id, str) or not _ID_RE.fullmatch(session_id):
+        stopped = source == "antigravity" and state == "stopped"
+        if source not in SOURCES or (state not in STATES and not stopped) or not isinstance(session_id, str) or not _ID_RE.fullmatch(session_id):
             return None
         self._forget(now)
         key = (source, session_id)
@@ -67,7 +77,7 @@ class Sessions:
             known = self._table[key] = Session(source, where, "done", now, now)
         was = known.state
         known.project, known.seen = where, now
-        if state == was:
+        if state == was or (source == "antigravity" and was in ("error", "stopped") and state == "done"):
             return None
         worked = now - known.work_began if known.work_began is not None else 0.0
         known.state, known.since = state, now
@@ -78,6 +88,8 @@ class Sessions:
         if state == "waiting":
             return f"{who} in {where} needs your OK."
         known.work_began = None
+        if stopped:
+            return None
         if state == "error":
             return f"{who} in {where} stopped with an error."
         return f"{who} in {where} is done." if was in ("working", "waiting") and worked >= WORTH_TELLING_S else None

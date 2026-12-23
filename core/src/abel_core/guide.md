@@ -416,15 +416,14 @@ each. With do-not-disturb on (`/quiet`) the notice still appears in the chat box
 
 ## Sessions
 
-Other agents at work: ABEL can mirror your coding-agent sessions (Claude Code, Codex).
+ABEL can mirror coding sessions in Claude Code, Codex and Antigravity.
 
 - While one works, her chat box says so ("Claude Code is working in PROJECT").
-- When one **needs your OK**, she appears and says so on her card.
+- When Claude Code or Codex reports that it **needs your OK**, she appears and says so on her card.
 - When one finishes a real piece of work (45 seconds or more) or fails, she tells you. A quick answer is not
   worth a word.
-- She learns this from the agent's own hooks, which call `abel session working`, `waiting`, `done`, `error` or
-  `gone`. That command passes on the state and the name of the project folder and nothing else: not your
-  prompt, not the agent's output, no file. It prints nothing and never fails, so it cannot disturb the agent.
+- Each hook reports the state, session ID and project folder name. Prompts, output and file contents stay out of these reports.
+  Antigravity receives an empty JSON reply to a state report. Other session hooks stay silent.
 - For Claude Code the hooks go into its settings file (`~/.claude/settings.json`), each as a background
   (`"async": true`) command: `UserPromptSubmit` and `PostToolUse` run `abel session working`,
   `PermissionRequest` runs `abel session waiting`, `Stop` runs `abel session done`, `StopFailure` runs
@@ -885,8 +884,17 @@ own browser or on another device, since a browser sign-in opens in the agents' d
 - **When it has ended:** "Open again" goes on with its last conversation if it can. "Remove its folder" in the menu takes the folder of its branch away; the
   branch stays, for you to merge or delete. With work in it that is not committed she refuses; files that git ignores there are named first, because they go too. "Close" only
   takes it off the list: its folder stays, and she says where.
-- **Antigravity** tells her when it works and when it is done, not when it asks you something: it has no hook for that, so it reads "working" while it
-  waits for your OK. Look at its terminal when it stays there for long. A first prompt, and so a hand-off to a new one, needs version 1.5.32 or newer (`agy update`).
+- **Antigravity** reports work, completion and errors. Its interactive CLI has no documented hook for a pending permission request.
+  Check its terminal for questions even while ABEL says "working". Answer there. A first prompt or hand-off needs version 1.5.32 or newer (`agy update`).
+  “Your turn” means the CLI reported a normal, idle stop. Check the work yourself. After a cancellation, a limit or an unconfirmed stop,
+  the state is “not known”. Check the terminal and start the next turn there.
+- **Recovering an Antigravity conversation.** "Open again" asks for the exact root conversation saved for that terminal.
+  If the ID is missing or unusable, ABEL leaves the ended terminal and its folder in place. She cannot reconstruct the ID from the folder or date.
+  To recover manually, start a separate protected Antigravity agent in the same folder without a first prompt. Use the CLI's `/resume` picker
+  only if you can identify the exact conversation. Check it before sending anything. Keep the original row. A different root cannot replace its saved ID.
+- **If the conversation changes in a live terminal**, ABEL blocks the composer, hand-offs and image paste for that launch.
+  A confirmation or a restart of ABEL cannot lift the block. Check the terminal for any text already pasted. Exit Antigravity there,
+  then choose "Open again" to request the original conversation. Verify it before continuing.
 - **Git isolation.** A branch of its own has private Git metadata. Files shows private commits without importing them. Normal agent exit imports verified commits. For pending work, stop the agent and run `abel git-sync WORKTREE` from a trusted terminal. Check the branch and both commit IDs before typing `yes`. Use the protected shell in the desk for that worktree. End older agents before upgrading and run `abel git-review FOLDER` for existing projects.
 - **After interruption** keep the folder and ABEL state. Wait for other Git jobs to finish. `abel git-sync WORKTREE` can finish an interrupted update, reconnect matching restored state, or follow a clean owner fast-forward. Check which action it offers. After reconnecting, run it again. A new agent must wait until private commits are synchronized. If staging, extra branches or tags, or diverging histories block the action, save both histories and all edits before resolving them.
   Leave `index.lock` and the index candidate in place. ABEL may need both to finish an interrupted import. Fix any disk space or permission problem and retry. If the lock is missing and ABEL cannot verify the index, preserve all copies for manual review.

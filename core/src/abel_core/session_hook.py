@@ -1,9 +1,7 @@
 """``abel session EVENT``: how a coding agent's hooks tell ABEL what a session is doing.
 
-Only the standard library is used here and nothing else of ABEL's is imported, because an
-agent may call this on every prompt and every pause: it has to start at once. It reads the hook's
-own JSON on its input only for the session's id and the folder's name, sends one line to the
-core's notice socket, prints nothing and always succeeds.
+Keep imports light because this runs on every prompt and pause. Read only session metadata
+from the hook's JSON and send one line to the core's notice socket.
 """
 
 from __future__ import annotations
@@ -19,10 +17,10 @@ NOTIFY_SOCKET_NAME = "abel-notify.sock"  # the same name as in ipc.py (a test ke
 
 
 def session(args: list[str], stdin=None) -> int:
-    """``abel session EVENT``: called by a coding agent's hooks. Always 0 and silent: a hook that fails
-    or prints could change what the agent does, and that is not this command's business."""
+    """Always exit successfully. Only Antigravity requires a JSON acknowledgement."""
+    source = "claude-code"
     try:
-        event, source, project = (args[0] if args else ""), "claude-code", None
+        event, project = (args[0] if args else ""), None
         rest = args[1:]
         while len(rest) >= 2:
             if rest[0] == "--source":
@@ -33,13 +31,18 @@ def session(args: list[str], stdin=None) -> int:
         stream = sys.stdin if stdin is None else stdin
         data: dict = {}
         if stream is not None and not stream.isatty():
-            raw = stream.read(64 * 1024)  # the hook's own JSON: only its id and folder are used
+            raw = stream.read(64 * 1024)
             try:
                 parsed = json.loads(raw) if raw.strip() else {}
                 data = parsed if isinstance(parsed, dict) else {}
             except ValueError:
                 data = {}
-        session_id = data.get("session_id") if isinstance(data.get("session_id"), str) else "default"
+        if source == "antigravity":
+            from abel_core.guest_hook import antigravity_event
+
+            event, session_id = antigravity_event(event, data)
+        else:
+            session_id = data.get("session_id") if isinstance(data.get("session_id"), str) else "default"
         folder = data.get("cwd") if isinstance(data.get("cwd"), str) else None
         if project is None and folder:
             project = folder.rstrip("/").rsplit("/", 1)[-1]
@@ -61,4 +64,7 @@ def session(args: list[str], stdin=None) -> int:
             sock.recv(1024)
     except Exception:  # noqa: BLE001  (no core, a bad argument, anything: the agent must not notice)
         pass
+    finally:
+        if source == "antigravity":
+            print("{}")
     return 0

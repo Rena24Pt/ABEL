@@ -106,6 +106,8 @@ def _running(desk: Desk, plan: Plan, o: Objective, on: dict[str, str]) -> list[d
         why = "It is no longer known." if kind is None else _kind_why(kind, o)
         if not why and row.name in on:
             why = f"It is on {on[row.name]}."
+        if not why:
+            why = desk.delivery_block(row)
         if not why and desk.states.of(row.name)[0] != "done":
             why = "It is not waiting for its next prompt."
         found.append({"terminal": row.name, "title": row.title, "why": why})
@@ -166,6 +168,8 @@ def hand(desk: Desk, project: int, key: str, revision: int, text: str, agent: st
             raise DeskError("denied", why)
         desk._may_use(row.folder if terminal else folder, kind)
         if terminal:
+            if why := desk.delivery_block(row):
+                raise DeskError("not_ready", why)
             if row.ended is not None or desk.states.of(terminal)[0] != "done":
                 raise DeskError("not_ready", "That agent is not waiting for its next prompt.")
             if terminal in desk.plans.working():

@@ -69,6 +69,8 @@ _NOT_READY = {
     "working": "It is working. Send it when it is done.",
     "waiting": "It asks you something. Answer it in its terminal.",
     "error": "It stopped with an error. Look at its terminal first.",
+    "stopped": "Antigravity stopped without confirming completion. Check the terminal before continuing.",
+    "conflict": "Antigravity reported a different conversation. Sending is blocked. Check the terminal, then exit the agent and use Open again for the saved conversation.",
     "unknown": "What it is doing is not known since ABEL restarted. It tells at its next step.",
     "running": "It does not report what it is doing, so a text could land in an open question. Type in its terminal.",
     "ended": "It has ended.",
@@ -131,8 +133,10 @@ class Desk:
             pane = found.get(row.name)
             if row.ended is None and (pane is None or pane.dead):
                 code = pane.code if pane else None
-                self.store.ended(row.name, code)
-                self.states.forget(row.name)
+                with self.report_lock:
+                    self.store.ended(row.name, code)
+                    self.states.forget(row.name)
+                    self._notices.forget_terminal(row.name)
                 self.audit.log("terminal_end", terminal=row.name, code=code)
         self._seen = found
         if self.screen is not None:
@@ -149,6 +153,8 @@ class Desk:
         if row.kind == "agent":
             kind = self._kinds().get(row.agent)
             state = self.states.of(row.name)[0]
+            if row.conflicted or state in ("conflict", "stopped"):
+                return "unknown"
             return "running" if state == "unknown" and (kind is None or kind.source is None) else state  # it never reports
         at_prompt = pane is not None and pane.own and not row.command and pane.program in {os.path.basename(self.shell), os.path.basename(login_shell()), *SHELLS, "sh"}  # another may have been chosen since
         return "prompt" if at_prompt else "running"
@@ -323,11 +329,14 @@ class Desk:
         return command, {"WAYLAND_DISPLAY": env["WAYLAND_DISPLAY"], "XDG_RUNTIME_DIR": str(self.screen.folder.parent),
                          "ABEL_GUEST_HOME": str(self.homes), "ABEL_GIT_BRANCH": row.branch}
 
-    def accepts_report(self, name, token):
+    def accepts_report(self, name, token, source=None):
         try:
-            if self.store.terminal(name).kind == "shell":
+            row = self.store.terminal(name)
+            if row.kind == "shell":
                 return True
-            return bool(token) and secrets.compare_digest(self.store.launch(name), token)
+            if row.ended is not None or not token or not secrets.compare_digest(self.store.launch(name), token):
+                return False
+            return source is None or self._kind(row.agent).source == source
         except DeskError:
             return False
 
@@ -415,12 +424,14 @@ class Desk:
                 path = agents.login_path(self.shell)
                 program = agents.argv(kind, path, resume=row.session)
             self.tmux.kill(name)  # its last screen
-            try:
-                self._start(row, program, path, still)
-            except Late:
-                self.store.again(name)  # the next look says whether it runs
-                raise
-            self.store.again(name)
+            # A fast hook must see the new launch and the live row together.
+            with self.report_lock:
+                try:
+                    self._start(row, program, path, still)
+                except Late:
+                    self.store.again(name)  # the next look says whether it runs
+                    raise
+                self.store.again(name)
 
     def terminal_close(self, name: str, sure: bool = False) -> None:
         with self._lock:
@@ -665,9 +676,31 @@ class Desk:
             raise
         return row
 
+    def _block_conflict(self, row: Terminal, session: str) -> bool:
+        """Under report_lock, including when a valid report exceeded the rate limit."""
+        if not row.session or row.session == session or row.conflicted:
+            return False
+        self.states.conflict(row.name)
+        self._notices.forget_terminal(row.name)
+        self.changed()
+        self.store.mark_conflict(row.name)
+        return True
+
+    def dropped_report(self, name: str, source: str, session: str) -> None:
+        if source == "antigravity":
+            row = self.store.terminal(name)
+            if row.kind == "agent" and self._block_conflict(row, session):
+                return
+        self.states.lost(name)
+        self.changed()
+
     def report(self, name: str, source: str, session: str, event: str) -> tuple[str, str | None] | None:
         """A hook of the agent in this terminal says what it is doing: (its title, what to tell the owner). None: it is no
         agent of the desk's, so the report is about a session the owner started by hand."""
+        with self.report_lock:
+            return self._report(name, source, session, event)
+
+    def _report(self, name: str, source: str, session: str, event: str) -> tuple[str, str | None] | None:
         try:
             row = self.store.terminal(name)
             kind = self._kinds().get(row.agent) if row.kind == "agent" and row.ended is None else None
@@ -675,18 +708,38 @@ class Desk:
             return None
         if row.kind != "agent":
             return None
-        if kind is None or kind.source != source:
+        if kind is None or kind.source != source or row.conflicted:
             return row.title, None
         before = self.states.of(name)[0]
+        if before == "conflict":
+            return row.title, None
+        if source == "antigravity":
+            # This provider has no SessionEnd. Never let a later root (including
+            # after a core restart or reopen) take over this terminal's ID.
+            if not agents.resumable(session):
+                return row.title, None
+            if self._block_conflict(row, session):
+                return row.title, _NOT_READY["conflict"]
+            if not row.session:
+                self.store.in_session(name, session)
+            if event == "started" or (before in ("error", "stopped") and event == "done"):
+                # Identity alone never establishes readiness. A late successful
+                # Stop cannot clear an interruption until work has resumed.
+                return row.title, None
         state = self.states.report(name, session, event)
         if state is None:
             return row.title, None
-        if session != row.session and event != "gone" and agents.SESSION.fullmatch(session) and session != "default":
+        if source != "antigravity" and session != row.session and event != "gone" and agents.resumable(session):
             self.store.in_session(name, session)
         say = self._notices.update(source, name, event, self._project(row.project).name, time.monotonic())
         if state != before:
             self.changed()
         return row.title, say
+
+    def delivery_block(self, row: Terminal) -> str:
+        if row.conflicted or self.states.of(row.name)[0] == "conflict":
+            return _NOT_READY["conflict"]
+        return ""
 
     def compose_send(self, name: str, text: str, sure: bool = False, helped: bool = False) -> dict[str, Any]:
         """The owner's button: their text into an agent that waits for its next prompt, and Enter after it. ``sure``: they were
@@ -697,6 +750,8 @@ class Desk:
             row = self.store.terminal(name)
             if row.kind != "agent":
                 raise DeskError("bad_message", "A text is sent only to an agent.")
+            if why := self.delivery_block(row):
+                raise DeskError("not_ready", why)
             before = self.states.of(name)
             if row.ended is not None or before[0] != "done":
                 raise DeskError("not_ready", _NOT_READY["ended" if row.ended is not None else before[0]])
@@ -706,15 +761,19 @@ class Desk:
             if typed and not sure:
                 raise DeskError("half_typed", "Something may have been typed in it since its last turn, so its line may not be empty. Your text would come after it.")
             self.audit.log("compose_intent", terminal=name, chars=len(text), helped=helped)
-            try:
-                self.tmux.paste(name, text)
-            except DeskError:
-                self.states.typed(name)  # an answer that came too late: the text may stand there all the same
-                raise
+            with self.report_lock:
+                if self.states.of(name) != before:
+                    raise DeskError("not_ready", self.delivery_block(row) or "The terminal changed. Check it before sending.")
+                try:
+                    self.tmux.paste(name, text)
+                except DeskError:
+                    self.states.typed(name)  # an answer that came too late: the text may stand there all the same
+                    raise
             time.sleep(BEFORE_ENTER_S)
-            same = self.states.of(name) == before and self.tmux.takes_a_block(name) and (typed or not self.states.half_typed(name, self.tmux.typed_outside(name)))
-            self.states.typed(name)  # until its next turn begins, the text may still stand there (before Enter: its hook is quick)
-            sent = same and self.tmux.enter(name)
+            same = self.tmux.takes_a_block(name) and (typed or not self.states.half_typed(name, self.tmux.typed_outside(name)))
+            with self.report_lock:
+                self.states.typed(name)  # until its next turn begins, the text may still stand there (before Enter: its hook is quick)
+                sent = same and self.states.of(name) == before and self.tmux.enter(name)
             try:
                 self.audit.log("compose_send", terminal=name, chars=len(text), helped=helped, sent=sent)
             except AuditError:
@@ -729,13 +788,16 @@ class Desk:
                 raise DeskError("bad_message", "A picture can be pasted only into an agent.")
             if not self.tmux.takes_a_block(name):
                 raise DeskError("not_ready", "It does not take a picture just now. If you scrolled in it in a terminal of your own, go back to its end.")
-            try:
-                path = guest.keep_image(self.homes / row.agent, image.data, image.mime.partition("/")[2])
-            except OSError:
-                raise DeskError("failed", "The picture could not be saved where the agent can see it.") from None
-            self.audit.log("terminal_typed", terminal=name, bytes=len(path))
-            self.states.typed(name)
-            self.tmux.paste(name, path)
+            with self.report_lock:
+                if why := self.delivery_block(row):
+                    raise DeskError("not_ready", why)
+                try:
+                    path = guest.keep_image(self.homes / row.agent, image.data, image.mime.partition("/")[2])
+                except OSError:
+                    raise DeskError("failed", "The picture could not be saved where the agent can see it.") from None
+                self.audit.log("terminal_typed", terminal=name, bytes=len(path))
+                self.states.typed(name)
+                self.tmux.paste(name, path)
 
     def handoff_card(self, project: int, key: str) -> dict[str, Any]:
         return handoff.card(self, project, key)

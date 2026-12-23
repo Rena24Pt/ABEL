@@ -37,10 +37,11 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from abel_core import attachments, commands, desk_line, direct, keys, pages, persona, settings, speech
 from abel_core import menus as command_menus
+from abel_core.agents import resumable
 from abel_core.brains import AGENT_KINDS
 from abel_core.agent import Agent, AgentReply
 from abel_core.confirm import DenyAll
@@ -285,12 +286,21 @@ class _SessionEvent(_Strict):
 
     type: Literal["session"]
     launch: str = Field(default="", pattern=r"^[a-f0-9]{32}\z")
-    source: Literal["claude-code", "codex"]
-    event: Literal["working", "waiting", "done", "error", "gone"]
+    source: Literal["claude-code", "codex", "antigravity"]
+    event: Literal["started", "working", "waiting", "done", "error", "gone", "stopped"]
     id: str = Field(min_length=1, max_length=80)
     project: str | None = Field(default=None, max_length=200)
     terminal: str | None = Field(default=None, pattern=r"^t[1-9][0-9]{0,8}\z")  # one of ABEL's, when it runs in one
     agent: str | None = Field(default=None, pattern=r"^(t[1-9][0-9]{0,8}|pid:([2-9]|[1-9][0-9]{1,9}))\z")  # its marker (markers.py)
+
+    @model_validator(mode="after")
+    def supported_report(self):
+        if self.source == "antigravity":
+            if self.event in ("waiting", "gone") or not resumable(self.id):
+                raise ValueError("Unsupported Antigravity report")
+        elif self.event in ("started", "stopped"):
+            raise ValueError("Unsupported session event for this provider")
+        return self
 
 
 class _SettingsGet(_Strict):
@@ -1211,7 +1221,7 @@ class IpcServer:
         desk = self.desk
         if isinstance(desk, Desk) and message.terminal:
             with desk.report_lock:
-                if not desk.accepts_report(message.terminal, message.launch):
+                if not desk.accepts_report(message.terminal, message.launch, message.source):
                     return _error("denied", "This report does not belong to this launch.")
                 return self._apply_session(message)
         return self._apply_session(message)
@@ -1224,7 +1234,9 @@ class IpcServer:
         with self._notice_lock:
             self._session_times = [t for t in self._session_times if now - t < 60.0]
             if len(self._session_times) >= SESSION_EVENTS_PER_MINUTE:
-                if desk is not None and name:
+                if isinstance(desk, Desk) and name:
+                    desk.dropped_report(name, message.source, message.id)
+                elif desk is not None and name:
                     desk.states.lost(name)
                     desk.changed()
                 return _error("too_many", "Too many session events in a minute: this one was dropped.")
@@ -1239,10 +1251,13 @@ class IpcServer:
                 except OSError:
                     pass
             return {"type": "session_done", "shown": avatar is not None}
-        if desk is not None and message.agent:
-            desk.workspace.heard(message.agent, message.source, message.event, message.project or "")
+        if message.event == "started":  # identity only, no activity to mirror
+            return {"type": "session_done", "shown": False}
         with self._notice_lock:
             say = self.sessions.update(message.source, message.id, message.event, message.project, now)
+            if desk is not None and message.agent:
+                state = self.sessions.state(message.source, message.id) if message.source == "antigravity" else message.event
+                desk.workspace.heard(message.agent, message.source, "unknown" if state == "stopped" else state, message.project or "")
             status = self._sessions_status(now)
         avatar = self._avatar
         if avatar is not None:

@@ -41,7 +41,10 @@ _TABLES = (
     "changed INTEGER NOT NULL, PRIMARY KEY (project, key))",
 )
 _AGENTS = ("agent", "branch", "since", "repo", "session")  # columns an older file does not have
-_COLUMNS = "id, project, kind, title, folder, command, started, ended, code, " + ", ".join(_AGENTS)
+# A conflict belongs to the launch, never to the saved conversation. The
+# private storage tag cannot occur in a hex token and is never sent over IPC.
+_CONFLICT = "conflict:"
+_COLUMNS = "id, project, kind, title, folder, command, started, ended, code, " + ", ".join(_AGENTS) + f", launch GLOB '{_CONFLICT}*'"
 
 
 class DeskError(RuntimeError):
@@ -78,6 +81,7 @@ class Terminal:
     since: str = ""  # the commit it began at
     repo: str = ""  # the repository its worktree belongs to
     session: str = ""  # its conversation's id, as its hooks told it
+    conflicted: bool = False
 
     @property
     def name(self) -> str:
@@ -421,12 +425,21 @@ class DeskStore:
         return self._do(work)
 
     def launch(self, name: str, token: str = "") -> str:
+        """Return the exact supervisor token. Only a fresh launch clears a conflict."""
         def work(db):
             key = self._terminal(db, name).id
             if token:
                 db.execute("UPDATE terminals SET launch = ? WHERE id = ?", (token, key))
-            return db.execute("SELECT launch FROM terminals WHERE id = ?", (key,)).fetchone()[0]
+            return db.execute("SELECT launch FROM terminals WHERE id = ?", (key,)).fetchone()[0].removeprefix(_CONFLICT)
         return self._do(work)
+
+    def mark_conflict(self, name: str) -> None:
+        """Remember the block across core restarts, atomically with the current launch."""
+        def work(db):
+            row = self._terminal(db, name)
+            if not row.conflicted and row.ended is None:
+                db.execute("UPDATE terminals SET launch = ? || launch WHERE id = ?", (_CONFLICT, row.id))
+        self._do(work)
 
     def in_session(self, name: str, session: str) -> None:
         """Its conversation's id, so that "Open again" can go on with it."""

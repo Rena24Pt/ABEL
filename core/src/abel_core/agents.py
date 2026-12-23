@@ -144,7 +144,7 @@ class States:
             if event == "gone":  # and its terminal lives: the owner began another conversation in it
                 del self._session[name]
                 event = "starting"
-            if event == "working" and before in ("starting", "done", "error") and not newcomer:  # a turn begins: its line was sent
+            if event == "working" and before in ("starting", "done", "error", "stopped") and not newcomer:  # a turn begins: its line was sent
                 self._typed.discard(name)  # (after a tool or a question it goes on, which says nothing about the line)
                 self._began[name] = time.time()
             if before != event:
@@ -159,8 +159,12 @@ class States:
     def lost(self, name: str) -> None:
         """A report was dropped, so what stands here may be wrong."""
         with self._lock:
-            if name in self._of:
+            if name in self._of and self._of[name][0] != "conflict":
                 self._of[name] = ("unknown", time.time())
+
+    def conflict(self, name: str) -> None:
+        with self._lock:
+            self._of[name] = ("conflict", time.time())
 
     def of(self, name: str) -> tuple[str, float]:
         with self._lock:
@@ -213,8 +217,20 @@ def _loses_a_prompt(program: str) -> str:
     return found[0] if found and tuple(map(int, found.groups())) < (1, 5, 32) else ""
 
 
-def argv(kind: AgentKind, path: str, prompt: str = "", resume: str = "") -> list[str]:
+def resumable(session: str) -> bool:
+    return session != "default" and SESSION.fullmatch(session) is not None
+
+
+def argv(kind: AgentKind, path: str, prompt: str = "", resume: str | None = None) -> list[str]:
     """The inner command, only for use by protected()."""
+    # None starts a new terminal. An empty string on Open again means no ID was saved.
+    if resume is not None and (kind.key == "agy" or kind.source == "antigravity"):
+        if not resumable(resume):
+            raise DeskError("not_ready", "No usable Antigravity conversation ID was saved. Nothing was started. "
+                            "Keep this terminal and its folder. To recover manually, start a separate Antigravity agent "
+                            "in the same folder and use /resume only if you can identify the exact conversation.")
+        if kind.resume != BUILT_IN["agy"].resume:
+            raise DeskError("not_ready", "Antigravity needs --conversation to reopen this exact ID. Check resume in agents.toml. Nothing was started.")
     program, bwrap = found_at(kind, path), shutil.which("bwrap")
     if program is None:
         raise DeskError("no_agent", f"{kind.name} ({kind.program}) is not installed.")
