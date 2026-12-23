@@ -6,34 +6,47 @@ import socket
 import subprocess
 import sys
 
-AGY = sys.argv[-2:] == ["--source", "antigravity"]  # its hooks must print JSON, whatever happens
-answer = {}
 
-if sys.argv[1:2] == ["session"] and len(sys.argv) > 2:
+# A Stop describes the execution loop. A limit, a cancellation or a hook
+# ending the loop does not establish that the agent finished its turn normally.
+STOP_EVENTS = {
+    "NO_TOOL_CALL": "done",
+    "ERROR": "error",
+}
+
+
+def antigravity_event(what, data):
+    """Shared with the host hook. This script runs alone inside the guest."""
+    session = data.get("conversationId")
+    if not isinstance(session, str) or not 1 <= len(session) <= 80 or data.get("rootConversationId") != session:
+        raise ValueError("No exact root conversation")
+    if what == "done":
+        reason = data.get("terminationReason")
+        what = STOP_EVENTS.get(reason, "stopped") if isinstance(reason, str) else "stopped"
+        idle = data.get("fullyIdle")
+        if what == "done" and idle is not True:
+            what = "working" if idle is False else "stopped"
+    return what, session
+
+
+def report(what, source, data, argv):
+    cwd = data.get("cwd", "")
+    project = argv[argv.index("--project") + 1] if "--project" in argv else cwd.rstrip("/").rsplit("/", 1)[-1]
+    if source == "antigravity":
+        what, session = antigravity_event(what, data)
+    else:
+        session = str(data.get("session_id", "default"))[:80]
+    event = {"event": what, "source": source, "id": session, "project": project[:200]}
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.settimeout(2)
+        sock.connect("/run/guest/abel-notify.sock")
+        sock.sendall(json.dumps(event).encode() + b"\n")
+        sock.recv(1024)
+
+
+def context(data, agy):
     try:
-        argv = sys.argv[3:]
-        source = argv[argv.index("--source") + 1] if "--source" in argv else "claude-code"
-        data = {} if sys.stdin.isatty() else json.loads(sys.stdin.read(65536) or "{}")
-        project = argv[argv.index("--project") + 1] if "--project" in argv else str(data.get("cwd", "")).rstrip("/").rsplit("/", 1)[-1]
-        what, session = sys.argv[2], data.get("session_id", "default")
-        if AGY:
-            session = data.get("conversationId", "default")
-            if data.get("rootConversationId", session) not in (session, ""):
-                raise ValueError("a helper of its own: what that does is not what the agent does")
-            if what == "done" and data.get("terminationReason") == "ERROR":
-                what = "error"
-        event = {"event": what, "source": source, "id": str(session)[:80], "project": project[:200]}
-        with socket.socket(socket.AF_UNIX) as sock:
-            sock.settimeout(2)
-            sock.connect("/run/guest/abel-notify.sock")
-            sock.sendall(json.dumps(event).encode() + b"\n")
-            sock.recv(1024)
-    except (ValueError, AttributeError, IndexError, OSError):
-        pass
-elif sys.argv[1:2] == ["context"] and os.path.isdir("/opt/abel/own-branch"):  # what this prints is told to the agent as its session starts
-    try:
-        data = {} if sys.stdin.isatty() else json.loads(sys.stdin.read(65536) or "{}")
-        where = data["cwd"] if AGY else "."  # it runs hooks in the folder of its hooks.json
+        where = data["cwd"] if agy else "."  # it runs hooks in the folder of its hooks.json
         branch = subprocess.run(["/usr/bin/git", "branch", "--show-current"], cwd=where, capture_output=True, text=True, check=False).stdout.strip()
     except (ValueError, KeyError, TypeError, OSError):
         branch = ""
@@ -48,9 +61,29 @@ elif sys.argv[1:2] == ["context"] and os.path.isdir("/opt/abel/own-branch"):  # 
         "Files that git ignores (dependencies, build output, .env) are not here. "
         "An AGENTS.md or CLAUDE.md that git ignores is a copy. If it should change, tell the owner, since the copy goes with this folder."
     )
-    if AGY:
-        answer = {"injectSteps": [{"systemMessage": {"systemMessage": told}}]}
-    else:
-        print(told)
-if AGY:
-    print(json.dumps(answer))
+    if agy:
+        return {"injectSteps": [{"systemMessage": {"systemMessage": told}}]}
+    print(told)
+
+
+if __name__ == "__main__":
+    argv = sys.argv[1:]
+    agy = argv[-2:] == ["--source", "antigravity"]
+    answer = {}
+    try:
+        data = {} if sys.stdin.isatty() else json.loads(sys.stdin.read(65536) or "{}")
+    except (ValueError, OSError, RecursionError):
+        data = None
+    try:
+        if argv[:1] == ["context"]:
+            if os.path.isdir("/opt/abel/own-branch"):
+                answer = context(data, agy)
+            if agy:
+                report("started", "antigravity", data, argv)
+        elif argv[:1] == ["session"]:
+            source = argv[argv.index("--source") + 1] if "--source" in argv else "claude-code"
+            report(argv[1], source, data, argv)
+    except (ValueError, AttributeError, IndexError, OSError):
+        pass
+    if agy:  # even if the relay is gone, keep the worktree instructions and return JSON
+        print(json.dumps(answer))

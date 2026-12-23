@@ -17,10 +17,10 @@ from abel_core import markers
 from abel_core.desk_store import MAX_NAME, DeskError
 from abel_core.pages import clean
 from abel_core.rest import SAFE_PATH, _run
+from abel_core.sessions import SOURCES
 
 MAX_WINDOWS = 60
 _CAPTURE = re.compile(r"[0-9a-f]{1,64}")  # sway's foreign_toplevel_identifier: what grim -T takes
-NAMES = {"claude-code": "Claude Code", "codex": "Codex"}
 
 
 @dataclass(frozen=True)
@@ -97,7 +97,7 @@ class Workspace:
             pid = agent[4:]
             source, state, project = heard.get(agent, ("", "", ""))
             cwd = self._read_link(pid)
-            told.append({"agent": agent, "name": NAMES.get(source) or self._comm(pid), "project": project or (clean(cwd.name, MAX_NAME) if cwd else ""),
+            told.append({"agent": agent, "name": SOURCES.get(source) or self._comm(pid), "project": project or (clean(cwd.name, MAX_NAME) if cwd else ""),
                          "state": state, "ended": not (self._proc / pid).exists()})  # fmt: skip
         gone = [agent for agent in heard if not (self._proc / agent[4:]).exists()]
         for agent in gone:

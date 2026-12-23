@@ -721,7 +721,7 @@ def test_an_antigravity_that_loses_a_first_prompt_is_not_given_one(tmp_path, ver
 
 
 @pytest.mark.parametrize("payload, told", [
-    ({"conversationId": "a-1", "rootConversationId": "a-1", "cwd": "/srv/lab", "terminationReason": "NO_TOOL_CALL"}, ("done", "a-1", "lab")),
+    ({"conversationId": "a-1", "rootConversationId": "a-1", "cwd": "/srv/lab", "terminationReason": "NO_TOOL_CALL", "fullyIdle": True}, ("done", "a-1", "lab")),
     ({"conversationId": "a-1", "rootConversationId": "a-1", "cwd": "/srv/lab", "terminationReason": "ERROR"}, ("error", "a-1", "lab")),
     ({"conversationId": "b-2", "rootConversationId": "a-1", "cwd": "/srv/lab"}, None),  # a helper it started: the agent itself goes on
     (["no object"], None),

@@ -309,9 +309,35 @@ resting. `idle` is sent when rest ends.
 ## Other agents' sessions
 
 A coding agent's hooks report its state with `abel session EVENT`, which sends one line to the notice socket:
-`{"type": "session", "source": "claude-code"|"codex", "event": "working"|"waiting"|"done"|"error"|"gone",
-"id": "...", "project": "...", "terminal": "t7"}` (`terminal` only from one of ABEL's own). No other field is accepted: nothing of what the agent is working on can
-travel this way. The core answers `{"type": "session_done", "shown": true|false}` and sends the avatar
+`{"type": "session", "source": "antigravity", "event": "working", "id": "...", "project": "...", "terminal": "t7", "agent": "t7", "launch": "..."}`.
+The last four fields depend on the caller. A protected terminal requires its current launch token. The relay supplies the marker
+(`tN` or `pid:N`) and, for a desk agent, its terminal and launch. The core checks the configured source for a live desk agent.
+Extra fields are refused. No prompt, tool result or transcript belongs in a report.
+
+| Source | Accepted events |
+|---|---|
+| `claude-code`, `codex` | `working`, `waiting`, `done`, `error`, `gone` |
+| `antigravity` | `started` (ID only), `working`, `done`, `error`, `stopped` (unconfirmed completion) |
+
+Antigravity hooks require equal, nonempty `conversationId` and `rootConversationId`. The ID must be usable as one argument,
+at most 80 characters, with no truncation or `default` placeholder. `SessionStart` can bind the ID without signalling activity or readiness.
+`PreInvocation` reports work. Both hook entry points classify the [CLI Stop fields](https://antigravity.google/docs/hooks/?tab=cli) before relay.
+
+| Termination reason | Report |
+|---|---|
+| `NO_TOOL_CALL` | `done` only with literal `fullyIdle: true`, `working` with `false`, otherwise `stopped` |
+| `ERROR` | `error` regardless of idle status |
+| `USER_CANCELED`, `MAX_INVOCATIONS`, `MAX_FORCED_INVOCATIONS`, `MAX_TOKEN_BUDGET_EXCEEDED` | `stopped` |
+| `TERMINAL_STEP_TYPE`, `TERMINAL_CUSTOM_HOOK`, `INJECTED_RESPONSE`, missing or unfamiliar reason | `stopped` |
+
+`stopped` clears the work timer, produces no completion notice and appears as `unknown` in the desk and Workspace.
+A subsequent `done` alone cannot clear an interruption or error. Reports carry no per-turn sequence number.
+
+Another root cannot replace the first ID bound to a desk terminal. It blocks delivery for the current launch, including after a core restart.
+The desk shows `unknown`. Exit the agent and use **Open again** to start a new launch with the original ID.
+
+The core answers `{"type": "session_done", "shown": true|false}`. Desk sessions update their own row and notices include the terminal.
+For activity elsewhere the core sends the avatar
 `{"type": "code_sessions", "line": "...", "working": N, "waiting": N}` (also right after `hello`, when someone
 is at work), plus a `notice` when a session needs the user, finished at least 45 s of work, or failed.
 
@@ -646,6 +672,8 @@ In `desk` such a terminal has `kind` `agent` and also `agent` (its name), `branc
 hooks tell anything). Its `state` is `starting`, `working`, `waiting`, `done`, `error`, `unknown` or `ended`, and `running` for one that reports nothing. After a restart of the core it is `unknown` until the next report.
 
 `compose_send` is refused with `not_ready` unless the state is `done`, and with `half_typed` when the owner typed in the terminal since the agent's last turn (or may have: the core was restarted), until it is sent with `sure` true.
+The confirmation only overrides `half_typed`. A conversation conflict blocks composer sends, hand-offs and image paste.
+The core checks readiness again before paste and before Enter.
 `sent` false: the text is in the line, Enter was not pressed, and `why` says what came between. A text has at most 8,000 characters, and does not begin
 with `!`, `/`, `#` or `-`. `terminal_close` of the last terminal in a worktree made for an agent, be it the agent or a shell, answers `keeps_folder` until it is sent with `sure` true (also while something runs in it, which the message then says). While another terminal of the list is in that worktree there is no such question, and what is known of where it began goes to that one.
 More codes: `no_agent`, `bad_agents`, `denied`, `busy_folder`, `no_commit`, `unsaved`, `git`; since version 28 `old_card`, `no_branch`, `other_branch`.

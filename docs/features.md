@@ -137,8 +137,8 @@ material cannot. Design: [`docs/teaching-mode-design.md`](teaching-mode-design.m
 - **Reminders and notices:** `abel notify "..."` lets your scripts speak through her.
 - **Rest mode:** when a game starts, the local model is unloaded to free the GPU and a brain you named
   answers meanwhile.
-- **Coding-agent sessions:** hooks in Claude Code or Codex tell her when a session works, waits for your OK
-  or is done; she shows it.
+- **Coding-agent sessions.** Claude Code, Codex and Antigravity report their activity through hooks.
+  Claude Code and Codex can also tell her when they need your OK.
 - **Images** to a brain that can look at them (paste or `/attach`), checked by the same permission engine.
 - **A direct chat** with the local model: no persona, no tools, nothing added.
 
@@ -148,8 +148,10 @@ material cannot. Design: [`docs/teaching-mode-design.md`](teaching-mode-design.m
 `tmux`) live in a tmux server of their own: they outlive the window and ABEL herself, and no model has any way to them. `abel term`
 starts one from any terminal.
 
-Claude Code and Codex can run in those terminals too, each in a git worktree of its own if you like. The list shows which one works, which is done and which
-**needs you** (told by their own hooks), and Files shows what each has changed. A prompt can be written with the local model's help; it is sent by your click and only
+Claude Code, Codex and Antigravity can run in those terminals too, each in a git worktree of its own if you like.
+The list shows each agent's last reported state. Check Antigravity's terminal for permission questions even while it says **working**.
+**Open again** needs the exact saved Antigravity conversation ID. If it is missing, ABEL keeps the old terminal and explains how to recover manually.
+Files shows what each has changed. A prompt can be written with the local model's help. It is sent by your click and only
 when the agent waits for one. She never answers an agent's questions.
 
 The list at the left can be grouped by **worktree** or by **plan**, or stay flat: the button over it changes that. A worktree has the name of

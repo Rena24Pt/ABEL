@@ -31,6 +31,7 @@ usage: abel notify [--title TITLE] [--no-fallback] TEXT...
        abel git-sync WORKTREE
        abel screen
        abel session working|waiting|done|error|gone [--source claude-code|codex] [--project NAME]
+       abel session started|working|done|error --source antigravity [--project NAME]
 
   notify   say something through ABEL: she comes over and shows it. Without her, a desktop
            notification is sent instead (--no-fallback: do not).
@@ -50,7 +51,7 @@ usage: abel notify [--title TITLE] [--no-fallback] TEXT...
            and prints the settings that send an agent's windows there, as lines a shell runs.
   session  for a coding agent's hooks: tells ABEL that a session is working, waits for you, is
            done, failed or is gone. It reads the hook's own data on its input only for the session's
-           id and folder name, prints nothing, and always succeeds, so it can never disturb the agent."""
+           id, state and folder name. It returns empty JSON for Antigravity and stays silent otherwise."""
 
 
 def panel(action: str) -> int:

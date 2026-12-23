@@ -1112,3 +1112,32 @@ I changed the [shared session instructions](workflow/git-security.md#worktree-in
 When I ask for review first or leave the delivery state open, the agent should leave changes unstaged and uncommitted.
 A commit needs explicit authorisation from me or an applicable workflow policy I approved. The message cannot enforce that choice.
 I kept private Git history, global hooks and the existing import on normal exit unchanged.
+
+## 2026-12-23 · Antigravity terminal recovery
+
+I kept one root conversation per Antigravity desk terminal. The notice socket used to reject its source before the desk could save an ID.
+I accept a matching root from [the CLI hooks](https://antigravity.google/docs/hooks/?tab=cli) and keep the first ID across restarts.
+Session start alone says nothing about readiness. A different root, a helper and an expired launch cannot replace that ID.
+The hooks carry no common turn sequence, so a new invocation of the same root after a stop can also be a delayed report.
+
+For **Open again** I require [`--conversation` with that ID](https://antigravity.google/docs/cli/reference/).
+An ended row without one stays intact. I can open a separate protected terminal and use the [conversation picker](https://antigravity.google/docs/cli/conversations/)
+if I know exactly which conversation to select. ABEL never searches transcripts or picks the newest conversation.
+
+I found no documented pending-permission event for interactive CLI 1.6.2. The public hook reference covers multiple versions.
+`PreToolUse` runs before the [permission decision](https://antigravity.google/docs/permissions/?tab=cli).
+I keep the last reported state and check the terminal myself. A standing “Check terminal for approvals” hint would be appropriate.
+Only a dependable pending request should produce “Needs you”. An [ACP client's permission dialog](https://antigravity.google/docs/ide/extensions/acp/)
+belongs to a different integration.
+
+### Antigravity review R1
+
+I kept the original root ID when a second root appeared, but the first version left the composer ready to send into the new conversation.
+I now block delivery for the rest of that launch. I store a private `conflict:` tag alongside the launch token in the existing desk field.
+The supervisor still sends the original token and the core compares all 32 characters. Reopening replaces the tagged value with a fresh token.
+The block survives a core restart without changing the desk schema. If a conflict arrives after paste, ABEL withholds Enter.
+I check the terminal myself because a paste already made cannot be withdrawn safely.
+
+I use [Google's Stop fields](https://antigravity.google/docs/hooks/?tab=cli) conservatively.
+Only an explicitly idle `NO_TOOL_CALL` qualifies as a normal end of turn. I still check whether the task succeeded.
+I keep errors distinct from [unconfirmed stops](ipc-protocol.md#other-agents-sessions) and suppress completion notices for the latter.
