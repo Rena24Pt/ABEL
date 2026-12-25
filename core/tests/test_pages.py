@@ -474,13 +474,18 @@ class _Figures:
         return self._figures
 
 
-def test_the_server_page_shows_the_servers_figures_and_never_more_than_figures(world) -> None:
+@pytest.mark.parametrize(("build", "engine", "version"), [
+    ({}, {"version": "0.7.3"}, "0.7.3"),
+    ({"build": {"version": "0.11.0", "commit": "14a54d7236"}}, {"engine": "0.11.0"}, "0.11.0"),
+])
+def test_the_server_page_shows_the_servers_figures_and_never_more_than_figures(world, build, engine, version) -> None:
     import time as _time
 
     agent, files, home, _ = world
     now = _time.time()
     agent.models = _Figures({
-        "engine": {"model": "qwen4", "version": "0.7.3", "quant": "NVFP4", "context": 32768, "expert_slots": 4124, "expert_total": 10240},
+        **build,
+        "engine": {**engine, "model": "qwen4", "quant": "NVFP4", "context": 32768, "expert_slots": 4124, "expert_total": 10240},
         "live": {"state": "idle", "queued": 0, "slots": {"total": 1, "active": 0}, "tok_s": None},
         "requests": [{"time": now - 400, "duration_s": 5.7, "finish": "stop", "prompt_tokens": 490, "reused": 0, "output_tokens": 378, "decode_tok_s": 104.5},
                      {"time": now - 40, "duration_s": 1.0, "finish": "length", "prompt_tokens": 7000, "reused": 6300, "output_tokens": 53, "decode_tok_s": 112.8, "ttft_s": 0.3,
@@ -504,9 +509,60 @@ def test_the_server_page_shows_the_servers_figures_and_never_more_than_figures(w
     assert card == {"Load": "14%", "Temperature": "52 °C", "Power": "35 of 180 W", "Video memory": "12.0 GB of 16.0 GB", "of it the model": "8.0 GB"}
     assert block(blocks, "Graphics card").help == "A graphics card"
     assert {row.text: row.result for row in block(blocks, "This PC").rows}["of it the model"] == "14.0 GB"
-    assert {row.text: row.result for row in block(blocks, "Engine").rows}["Experts on the card"] == "4,124 of 10,240"
+    assert {row.text: row.result for row in block(blocks, "Engine").rows} == {
+        "Basalt": version, "Precision": "NVFP4", "Context": "32,768 tokens", "Experts on the card": "4,124 of 10,240",
+    }
     assert "what the user asked" not in str(pages.as_message("server", blocks))  # sizes and times, never a request's text
     assert "server" in pages.PAGES
+
+
+@pytest.mark.parametrize(("build", "engine", "expected"), [
+    ({"version": "0.11.0"}, {"version": "0.7.3", "engine": "0.9.0"}, "0.11.0"),
+    ({"version": ["0.11.0"]}, {"version": "0.7.3", "engine": "0.9.0"}, "0.7.3"),
+    ({"version": "  "}, {"version": None, "engine": "0.11.0"}, "0.11.0"),
+    (None, {"version": False, "engine": "v0.11.0-rc.1"}, "v0.11.0-rc.1"),
+    ({"version": "\n0.11.0+1234567890123456\t"}, {}, "0.11.0+123456789012…"),
+])
+def test_server_page_uses_the_first_valid_basalt_version(world, build, engine, expected) -> None:
+    agent, files, home, _ = world
+    agent.models = _Figures({"totals": {}, "build": build, "engine": engine})
+    rows = block(pages.build(agent, files, home, "server"), "Engine").rows
+    assert [row.result for row in rows if row.text == "Basalt"] == [expected]
+
+
+@pytest.mark.parametrize("engine", ["cuda", "qwen4", "Basalt 0.11.0", "0.11.0 unrelated", "123", 11, {}, [], None])
+def test_server_page_ignores_non_versions(world, engine) -> None:
+    agent, files, home, _ = world
+    agent.models = _Figures({"totals": {}, "build": {"version": "unknown"}, "engine": {"version": {}, "engine": engine}})
+    blocks = pages.build(agent, files, home, "server")
+    assert blocks[0].look == "stats" and all(b.title != "Engine" for b in blocks)
+
+
+@pytest.mark.parametrize("engine", [None, [], {}, {"model": None, "context": 0, "expert_slots": 0, "expert_total": 0}])
+def test_server_page_shows_the_build_without_a_loaded_model(world, engine) -> None:
+    agent, files, home, _ = world
+    agent.models = _Figures({"totals": {}, "live": {"state": "unloaded"}, "build": {"version": "0.11.0"}, "engine": engine})
+    blocks = pages.build(agent, files, home, "server")
+    assert blocks[0].cards[0].sub == "Unloaded"
+    info = block(blocks, "Engine")
+    assert [(row.text, row.result) for row in info.rows] == [("Basalt", "0.11.0")]
+    assert "loaded model" not in info.help
+
+
+@pytest.mark.parametrize(("engine", "expected"), [
+    ({"quant": "NVFP4", "context": 262144, "expert_slots": 0, "expert_total": 10240},
+     {"Precision": "NVFP4", "Context": "262,144 tokens", "Experts on the card": "0 of 10,240"}),
+    ({"quant": "\x1bNVFP4\n" + "x" * 30, "context": False}, {"Precision": "NVFP4 xxxxxxxxxxxxx…"}),
+    ({"quant": ["NVFP4"], "context": 8192, "expert_slots": -1, "expert_total": None}, {"Context": "8,192 tokens"}),
+    ({"quant": "NVFP4", "context": 10**400, "expert_slots": 2.5, "expert_total": float("inf")}, {"Precision": "NVFP4"}),
+    ({"quant": {}, "context": float("nan"), "expert_slots": True, "expert_total": 32}, {"Experts on the card": "– of 32"}),
+    ({"quant": None, "context": -5, "expert_slots": 8, "expert_total": "32"}, {"Experts on the card": "8 of –"}),
+])
+def test_server_page_keeps_available_engine_figures_without_a_version(world, engine, expected) -> None:
+    agent, files, home, _ = world
+    agent.models = _Figures({"totals": {}, "build": [], "engine": engine})
+    blocks = pages.build(agent, files, home, "server")
+    assert {row.text: row.result for row in block(blocks, "Engine").rows} == expected
 
 
 def test_the_server_page_survives_a_server_that_is_away_bare_or_strange(world) -> None:
