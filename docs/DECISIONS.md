@@ -1149,3 +1149,19 @@ I use the build first, then the old field, then `engine.engine` if it looks like
 The build can be present without a loaded model. I show each available model figure independently
 so a missing version no longer hides precision, context or expert allocation. Model discovery still
 uses `/v1/models` for Basalt.
+
+## 2026-12-25 · Private Run evidence and a permanent synthetic Git hold
+
+I kept [Phase C](workflow/phase-c.md) in a disposable desk. A completed turn, exit and writer reconciliation permit collection. A synced file and its committed manifest establish what was collected. A separate decision binds the exact packet and one recipient. An interrupted send stays uncertain. A changed candidate or base retires its dependent evidence for current use.
+
+I chose a bare fixture repository per private generation with a linked checkout and a dedicated ref. Manual Git cannot recognise this as one of its worktrees. This keeps the hold effective even if the private classification is lost. The fixture has no release or publication operation. The existing Manual return-time sync, locks and trusted hook requirements remain in place. I still need independent review of the synthetic work and separate evidence and authorisation before live use.
+
+### Phase C independent review R1
+
+I made the SQLite commit under the Git lock the point at which a snapshot replaces its predecessor. The last local checks precede that commit. Files are synced first, so a failed transaction can leave an orphan. A lost return requires checking the capture event. I retire candidate authority on every failed integrity check except proven lock contention.
+
+I kept the managed binding mandatory through worker dispatch, delivery and every read. Only a recorded import of a quiescent Phase B worker can start with independent reports alone. I allow explicit reapproval of the same effect only after a recorded pre-dispatch Git lock conflict. The second independent review verified the [R1 corrections](workflow/phase-c.md#independent-review-r1).
+
+### Phase C independent review R2
+
+C-05 showed that a damaged delivery row could conceal a dispatch after the recipient had consumed the packet. I now derive the allowed state from ordered immutable events and check the row against it. Only a matching local failure recorded before the channel opened can justify a hold after dispatch. Recovery marks an intact interrupted send uncertain. A contradiction blocks further delivery authority for the Run and leaves the original record intact. The [R2 evidence](workflow/phase-c.md#independent-review-r2) awaits final independent review. Independent acceptance and live validation remain open.

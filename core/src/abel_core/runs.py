@@ -120,6 +120,9 @@ class Runs(SyntheticDesk):
                 if exc.code != "not_pending":  # another callback won or terminal proof arrived
                     raise
 
+    def _before_send(self, ticket):
+        """Final fixture-specific fence after dispatch audit, before exposing a ticket."""
+
     def dispatch(self, effect):
         with self.in_flight():
             with self._mutex:
@@ -131,12 +134,13 @@ class Runs(SyntheticDesk):
                 self.flush(run)
                 ticket = self._transition(lambda tx: tx.sending(effect))
                 self.flush(run)
-                if ticket is None:
-                    self._interrupt(run)
-                    return
                 self._check()
+            if ticket is None:
+                self._interrupt(run)
+                return
             # No SQLite writer or mutex across a call. Cancellation can win here.
             try:
+                self._before_send(ticket)
                 result = self.send(ticket)
                 if result is not None:
                     result = self.receipt_type.model_validate(result)
