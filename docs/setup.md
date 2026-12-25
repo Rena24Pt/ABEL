@@ -11,6 +11,9 @@ toolchain, GTK 4 and `gtk4-layer-shell`, on a Wayland compositor with layer-shel
 cards only), at `http://127.0.0.1:8080/v1`, with Qwen4-35B-A3B as the everyday model: ABEL is built, tested and
 evaluated against it. With Basalt she can list, load and unload models, keeps her own sampling defaults and
 sends them with each request, streams the model's thinking, and shows the server's figures on the Server page.
+The page reads metrics from Basalt 0.7.3 and 0.11.0. With 0.11.0 it can show the server version even
+when no model is loaded. Precision, context and expert allocation appear whenever the loaded model
+reports them, even if the version is missing.
 PolyStrata (the engine before it) is still supported the same way, and any other OpenAI-compatible server
 (LM Studio, for example) works for the conversation itself, without the model management and the Server page.
 

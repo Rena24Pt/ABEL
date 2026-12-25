@@ -1141,3 +1141,11 @@ I check the terminal myself because a paste already made cannot be withdrawn saf
 I use [Google's Stop fields](https://antigravity.google/docs/hooks/?tab=cli) conservatively.
 Only an explicitly idle `NO_TOOL_CALL` qualifies as a normal end of turn. I still check whether the task succeeded.
 I keep errors distinct from [unconfirmed stops](ipc-protocol.md#other-agents-sessions) and suppress completion notices for the latter.
+
+## 2026-12-25 · Basalt metrics on the Server page
+
+Basalt 0.11.0 moved the version from `engine.version` (0.7.3) to `build.version` in `/metrics`.
+I use the build first, then the old field, then `engine.engine` if it looks like a dotted version.
+The build can be present without a loaded model. I show each available model figure independently
+so a missing version no longer hides precision, context or expert allocation. Model discovery still
+uses `/v1/models` for Basalt.

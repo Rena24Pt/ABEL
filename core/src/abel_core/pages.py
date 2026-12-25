@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 import stat
 import time
 from dataclasses import asdict, dataclass, field as _extra_field, replace
@@ -1048,6 +1049,38 @@ def _experts(found: dict) -> Block | None:
                       f"Warm colour: kept outside the graphics memory ({off_card} of these) and in use now.")  # fmt: skip
 
 
+def _basalt_version(build: dict, engine: dict) -> str:
+    """Prefer the server build. The engine can also give a name instead of a version."""
+    for value in (build.get("version"), engine.get("version"), engine.get("engine")):
+        if isinstance(value, str) and re.fullmatch(r"[vV]?[0-9]+(?:\.[0-9]+)+(?:[-+][0-9A-Za-z][0-9A-Za-z.+-]*)?", value.strip()):
+            return clean(value, 20)
+    return ""
+
+
+def _engine_rows(build: dict, engine: dict, state: str) -> list[Row]:
+    version = _basalt_version(build, engine)
+    rows = [Row("Basalt", result=version)] if version else []
+    if state == "unloaded":
+        return rows
+
+    def count(name: str, minimum: int = 1) -> int | None:
+        value = engine.get(name)
+        # _count formats via float. Keep only whole counts it can represent exactly.
+        if type(value) in (int, float) and minimum <= value < 2**53 and value.is_integer():
+            return int(value)
+        return None
+
+    quant = engine.get("quant")
+    if isinstance(quant, str) and (precision := clean(quant, 20)):
+        rows.append(Row("Precision", result=precision))
+    if context := count("context"):
+        rows.append(Row("Context", result=f"{context:,} tokens"))
+    slots, total = count("expert_slots", 0), count("expert_total")
+    if slots is not None or total is not None:
+        rows.append(Row("Experts on the card", result=f"{_count(slots)} of {_count(total)}"))
+    return rows
+
+
 def _server(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     """What the model server says about itself: state, speed, its newest requests and the hardware.
     Figures only: the server reports sizes and times of requests, never their text."""
@@ -1104,11 +1137,9 @@ def _server(agent: Any, files: Any, home: Path, wanted: str) -> list[Block]:
     if _num(ram.get("experts")):
         machine.append(Row("of it the model", result=_gib(ram.get("experts")), tone="dim"))
     blocks.append(Block("rows", "This PC", rows=tuple(machine), layout="minor"))
-    if engine.get("version"):
-        about = [Row("Basalt", result=clean(str(engine.get("version")), 20)), Row("Precision", result=clean(str(engine.get("quant") or "–"), 20)),
-                 Row("Context", result=f"{_count(engine.get('context'))} tokens"),
-                 Row("Experts on the card", result=f"{_count(engine.get('expert_slots'))} of {_count(engine.get('expert_total'))}")]  # fmt: skip
-        blocks.append(Block("rows", "Engine", rows=tuple(about), layout="minor", help="Of the loaded model."))
+    about = _engine_rows(part("build"), engine, state)
+    if about:
+        blocks.append(Block("rows", "Engine", rows=tuple(about), layout="minor"))
     return blocks
 
 
