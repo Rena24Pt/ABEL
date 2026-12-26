@@ -156,6 +156,8 @@ prompt injection, secrets in outgoing tasks. How a model is evaluated before it 
 
 The [orchestration roadmap](docs/plans/2026-12-22-orchestration.md) starts with offline Python fixtures. I accepted [Run recovery](docs/workflow/phase-a.md), [synthetic adapters](docs/workflow/phase-b.md) and [private artifact delivery through R2](docs/workflow/phase-c.md) for offline fixtures only. [Verification and independent review](docs/workflow/phase-d.md) awaits independent inspection. These experiments have no application entry point.
 
+I added [task teams and the interface overhaul](docs/plans/2026-12-26-task-teams.md) to the roadmap. I want to follow each agent, select models and skills per task, and check a redesign against the features I already use. The pilot keeps its existing scope.
+
 Ideas for later, none started:
 
 - **A small model of her own:** a small local model fine-tuned to be her everyday brain (pick the right

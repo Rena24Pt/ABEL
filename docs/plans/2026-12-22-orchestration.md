@@ -94,6 +94,10 @@ I kept Advisor memory, automatic topic rotation and handovers, and redacted Obsi
 * **Tests.** Rebuild in a new thread with no history, expired decisions, changed provenance, missing sources, excessive context and injected instructions. Reject invented IDs. Test full capacity, no worker slot held while waiting for advice, expired quota, rest mode and interactive priority under load.
 * **Exit and rollback.** Review each role’s data boundary and demonstrate reproducible reconstruction. Set a measured latency ceiling before enabling local work. Disable advisor or inference independently, preserve original evidence and continue with deterministic templates.
 
+## Task teams and the interface overhaul
+
+I added [agent monitoring, task assignments and design verification](2026-12-26-task-teams.md) to the backlog. The note maps the pilot UI, Advisor continuity, role presets, skill checks and separate fallback proposal to their review gates. The approved sequence and current permissions stay in force.
+
 ## O8 and the remaining sequence
 
 | Delivery | Work and acceptance tests | Review gate and rollback |

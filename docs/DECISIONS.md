@@ -1171,3 +1171,7 @@ C-05 showed that a damaged delivery row could conceal a dispatch after the recip
 I kept [Phase D](workflow/phase-d.md) Step-confirmed. The worker keeps its original scope. Each check and review has its own job and each correction gets a fresh protected generation. A single counter covers findings from both sources. A correction consumes a turn as soon as its dispatch commits, including when a crash leaves delivery uncertain.
 
 I chose one small Python task with external assertions and a synthetic reviewer that understands only two source forms. An unsupported answer needs my inspection. The fixture stops at reviewed evidence. Independent inspection of the sandbox, parser and full change remains open.
+
+## 2026-12-26 · Task teams on the roadmap
+
+I want [task-specific agents, skills and fallback choices](plans/2026-12-26-task-teams.md) for the interface overhaul. The Designer needs Impeccable. I kept independent review separate from authorship and left automatic provider changes for a separate policy decision. This records a planning choice only.
