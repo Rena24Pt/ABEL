@@ -237,19 +237,24 @@ class CatalogTransition(AdapterTransition):
             UNION SELECT cause FROM run_events WHERE run=? AND json_extract(metadata,'$.manifest') IS NOT NULL""",
             (self.run, self.run))]
 
+    def producer(self, key):
+        """C has one worker. Later fixtures retain its ordinal per reference."""
+        return self.key[1]
+
     def manifest(self, key):
         # Authenticate the original canonical string against the immutable event
         # before decoding or indexing any part of an untrusted catalog row.
         event = self.db.execute("""SELECT json_extract(metadata,'$.manifest') FROM run_events
             WHERE run=? AND cause=? AND json_extract(metadata,'$.manifest') IS NOT NULL""",
             (self.run, key)).fetchone()
+        attempt = self.producer(key)
         row = self.db.execute("SELECT * FROM artifacts WHERE id=? AND run=? AND attempt=?",
-                              (key, *self.key)).fetchone()
+                              (key, self.run, attempt)).fetchone()
         require(event or row, "not_found")
         require(event and row and type(row["manifest"]) is str
                 and sha(row["manifest"].encode()) == row["fingerprint"] == event[0], "corrupt")
         m = json.loads(row["manifest"])
-        require(m["id"] == key and m["run"] == self.run and m["attempt"] == self.key[1]
+        require(m["id"] == key and m["run"] == self.run and m["attempt"] == attempt
                 and m["scope"] == digest(self.scope.model_dump()) and m["size"] == row["size"], "corrupt")
         return m
 
@@ -296,7 +301,7 @@ class CatalogTransition(AdapterTransition):
         result = []
         for key in histories | rows:
             try:
-                valid = _consistent(rows[key], histories[key], self.key[1], self.epoch)
+                valid = _consistent(rows[key], histories[key], self.producer(key), self.epoch)
             except (KeyError, TypeError, ValueError, RecursionError):
                 valid = False
             result.append(rows[key] if valid else dict(id=key, state="corrupt"))

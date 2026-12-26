@@ -279,7 +279,7 @@ The target machine has 16 GB VRAM and 32 GB RAM with little free headroom under 
 
 ## Artifacts and delivery
 
-**Implementation note, 2026-12-25.** [Phase C](phase-c.md) exercises the private evidence and hold contracts in a disposable Python fixture. I kept its private Git generation structurally separate from Manual Git. Independent acceptance, live isolation and the commit path below remain open.
+**Implementation note, updated 2026-12-26.** I accepted [Phase C through R2](phase-c.md) for offline fixtures only. I kept its private Git generation structurally separate from Manual Git. Live isolation and the commit path below remain open.
 
 ### Private evidence
 
@@ -322,6 +322,8 @@ Consider a separately reviewed, versioned owner-state record keyed for lookup by
 Treat O11 as an independent hotfix candidate. It needs no Run, scheduler, protocol or desk migration. It blocks a specific protected trial if identity cannot be verified there. It is a poor first pilot because it changes the mechanism used to trust the pilot itself. Keep it outside O8 and outside this assignment.
 
 ## Verification and independent review
+
+The [Phase D fixture](phase-d.md) exercises one Step-confirmed offline task. Independent review of the sandbox, parser and complete change remains open.
 
 The core selects a **versioned typed profile** from an owner-controlled registry. A profile fixes the trusted executable, argument list, directory relative to the snapshot, interpreter or toolchain digest, dependency lock, environment allowlist, fixtures, output parser, required assertions, permitted skips and limits. Parameters are strict bounded enums or validated relative paths. No model or repository command strings. A changed profile requires review and invalidates prior verification.
 

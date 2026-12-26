@@ -154,7 +154,7 @@ prompt injection, secrets in outgoing tasks. How a model is evaluated before it 
 
 </details>
 
-The [orchestration roadmap](docs/plans/2026-12-22-orchestration.md) starts with offline Python fixtures. I accepted [Run recovery](docs/workflow/phase-a.md) and [synthetic adapters](docs/workflow/phase-b.md). [Private artifact delivery](docs/workflow/phase-c.md) awaits final independent review. These experiments have no application entry point.
+The [orchestration roadmap](docs/plans/2026-12-22-orchestration.md) starts with offline Python fixtures. I accepted [Run recovery](docs/workflow/phase-a.md), [synthetic adapters](docs/workflow/phase-b.md) and [private artifact delivery through R2](docs/workflow/phase-c.md) for offline fixtures only. [Verification and independent review](docs/workflow/phase-d.md) awaits independent inspection. These experiments have no application entry point.
 
 Ideas for later, none started:
 

@@ -55,14 +55,15 @@ class Transition:
     def attempt(self):
         return one(self.db, "SELECT * FROM run_attempts WHERE run=? AND ordinal=?", *self.key)
 
-    def event(self, kind, operation, cause, *, actor="core", effect=None, data=None, **fields):
+    def event(self, kind, operation, cause, *, actor="core", effect=None, data=None, role=None, **fields):
         """One ordered immutable event per version, with a separate export projection."""
         r = self.r
         r["version"] += 1
         self.db.execute("""UPDATE runs SET version=:version,phase=:phase,hold=:hold,return_phase=:return_phase,
             grant_digest=:grant_digest,issued=:issued,cancel_requested=:cancel_requested,
-            challenge=:challenge,attempt=:attempt,updated=:now WHERE id=:id""", dict(r, now=self.now))
-        audit = dict(kind=kind, operation=operation, role=self.scope.role, effect_id=effect, **fields)
+            challenge=:challenge,attempt=:attempt,corrections=:corrections,updated=:now WHERE id=:id""",
+            dict(r, now=self.now))
+        audit = dict(kind=kind, operation=operation, role=role or self.scope.role, effect_id=effect, **fields)
         self.db.execute("INSERT INTO run_events VALUES(?,?,?,?,?,?,?,?,?)",
                         (self.run, r["version"], uuid4().hex, kind, self.now, actor, cause,
                          encode(dict(phase=r["phase"], hold=r["hold"], **(data or {}))), encode(audit)))

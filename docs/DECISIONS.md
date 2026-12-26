@@ -1164,4 +1164,10 @@ I kept the managed binding mandatory through worker dispatch, delivery and every
 
 ### Phase C independent review R2
 
-C-05 showed that a damaged delivery row could conceal a dispatch after the recipient had consumed the packet. I now derive the allowed state from ordered immutable events and check the row against it. Only a matching local failure recorded before the channel opened can justify a hold after dispatch. Recovery marks an intact interrupted send uncertain. A contradiction blocks further delivery authority for the Run and leaves the original record intact. The [R2 evidence](workflow/phase-c.md#independent-review-r2) awaits final independent review. Independent acceptance and live validation remain open.
+C-05 showed that a damaged delivery row could conceal a dispatch after the recipient had consumed the packet. I now derive the allowed state from ordered immutable events and check the row against it. Only a matching local failure recorded before the channel opened can justify a hold after dispatch. Recovery marks an intact interrupted send uncertain. A contradiction blocks further delivery authority for the Run and leaves the original record intact. The [R2 evidence](workflow/phase-c.md#independent-review-r2) was awaiting review on 2026-12-25. I subsequently accepted C through R2 for offline fixtures only. Live validation remains open.
+
+## 2026-12-26 · Verification and independent review in a disposable Run
+
+I kept [Phase D](workflow/phase-d.md) Step-confirmed. The worker keeps its original scope. Each check and review has its own job and each correction gets a fresh protected generation. A single counter covers findings from both sources. A correction consumes a turn as soon as its dispatch commits, including when a crash leaves delivery uncertain.
+
+I chose one small Python task with external assertions and a synthetic reviewer that understands only two source forms. An unsupported answer needs my inspection. The fixture stops at reviewed evidence. Independent inspection of the sandbox, parser and full change remains open.

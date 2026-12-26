@@ -1,6 +1,6 @@
 # Private artifacts and delivery in a disposable Run
 
-**2026-12-25 · R2 awaits final independent review on `a915fe2`.** I accepted the [Phase A](phase-a.md) and [Phase B](phase-b.md) foundations. This is the offline [Phase C](../plans/2026-12-22-orchestration.md#c-freeze-the-work-and-deliver-a-small-brief) implementation. The last positive result here is a correlated receipt for a specific packet. No test verdict, review, acceptance, commit or publication follows. Manual behaviour and the production desk stay unchanged.
+**2026-12-26 · I accepted Phase C through R2 for offline fixtures only.** On 2026-12-25 R2 on the `a915fe2` baseline was awaiting review. I accepted the [Phase A](phase-a.md) and [Phase B](phase-b.md) foundations. This is the offline [Phase C](../plans/2026-12-22-orchestration.md#c-freeze-the-work-and-deliver-a-small-brief) implementation. The last positive result here is a correlated receipt for a specific packet. No test verdict, review, acceptance, commit or publication follows. Manual behaviour and the production desk stay unchanged.
 
 ## Exercise it
 
@@ -156,4 +156,4 @@ The R2 full offline core run passed 3,889 cases with zero failures and nine skip
 
 I have no live guest, credential, provider, spending, filesystem power-loss or hostile same-account isolation evidence from these tests. The bare fixture does not establish a safe hold for a production Manual checkout. Before any real use, independently review the namespace and recovery assumptions, define trusted registration and release at every production entry point, prove recipient and credential isolation, and establish trusted hook parity for the exact result. Keep publication, merge and push separately authorised.
 
-Phase D still needs independently controlled profile and assertion inventories, isolated execution, environment and revision pins, trusted result capture, a distinct reviewer and failure and correction handling. No automatic testing of candidate code, verdict parsing, acceptance, scheduling or live pilot is enabled here.
+[Phase D](phase-d.md) exercises isolated checks, independent synthetic verdicts and corrections in a separate disposable fixture. Its implementation awaits independent review. C still has no automatic testing, verdict parsing, acceptance, scheduling or live pilot.

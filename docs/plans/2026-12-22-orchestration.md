@@ -4,7 +4,7 @@
 
 I chose [Order and Next before Portable Plan Files](../workflow/step-1/README.md#approved-decisions-and-follow-up). O1–O7 are complete. I explicitly marked O7 done after merging. Its [review record](../workflow/step-1/review.md) describes the earlier state. Preserve the history. Letters denote orchestration phases, numbers denote Workflow steps and O IDs denote project objectives.
 
-**Status on 2026-12-25.** I accepted the synthetic [Phase A](../workflow/phase-a.md) and [Phase B](../workflow/phase-b.md) work. The second independent review verified C-01 through C-04 and found C-05. The [R2 recovery correction](../workflow/phase-c.md#independent-review-r2) on the `a915fe2` baseline awaits final independent review. The evidence covers disposable fixtures only. Verification, independent verdicts, live providers and publication remain separately gated. The gates below record the original sequence.
+**Status on 2026-12-26.** I accepted the synthetic [Phase A](../workflow/phase-a.md) and [Phase B](../workflow/phase-b.md) work. The second independent review verified C-01 through C-04 and found C-05. On 2026-12-25 the [R2 recovery correction](../workflow/phase-c.md#independent-review-r2) on the `a915fe2` baseline was awaiting review. I subsequently accepted C through R2 for offline fixtures only. [Phase D](../workflow/phase-d.md) awaits independent review. Live providers and publication remain separately gated. The gates below record the original sequence.
 
 ## Gate before any build
 
@@ -87,6 +87,8 @@ Delivering Manual Step 1 first would bring Queue and Map sooner. It would leave 
 **Exit and rollback.** Check stale IPC, disconnect and reconnect, keyboard parity and preserved drafts with isolated GTK signal tests. Measure idle and active RAM, CPU, VRAM, latency and snapshot disk use. Compare against Manual. Require owner acceptance of the pilot before proposing scheduling. Disable managed starts and revoke grants. Keep manual sessions and evidence accessible.
 
 ## F. Add intelligence and project continuity
+
+I kept Advisor memory, automatic topic rotation and handovers, and redacted Obsidian reports as proposals for F after E only. None grants access to a vault or a new recipient.
 
 * **Work.** Reuse the B adapter for an independently admitted advisor and read-only investigations. Add structured project decisions, unresolved questions and [bounded reconstruction](../workflow/01-orchestration.md#local-qwen-and-continuity) over C manifests. Share inference arbitration across Chat, `local_request.py` callers, `drafting.py` and `compose.py`. Introduce summaries, then classification and editable drafts only after E5 and a quality review.
 * **Tests.** Rebuild in a new thread with no history, expired decisions, changed provenance, missing sources, excessive context and injected instructions. Reject invented IDs. Test full capacity, no worker slot held while waiting for advice, expired quota, rest mode and interactive priority under load.

@@ -262,10 +262,10 @@ class _RunEvent(BaseModel):
     run_id: UUID4
     effect_id: UUID4 | None = None
     at: int = Field(ge=0, le=253402300799999)
-    role: Literal["worker", "reviewer", "cloud"]
+    role: Literal["worker", "reviewer", "cloud", "verifier"]
     operation: Literal["create", "start", "thread", "turn", "launch", "reply", "stop",
                        "cancel", "abandon", "revoke", "recover", "observe", "settle", "review",
-                       "protect", "capture", "deliver"]
+                       "protect", "capture", "deliver", "verify", "correct", "disable", "manual"]
 
 
 class _Intent(_RunEvent):
