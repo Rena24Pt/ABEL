@@ -6,7 +6,7 @@
 
 **Next objectives.** O8 implements Step 1 ordering, readiness and suggestions. O9 independently reviews Step 1. O10 validates and deploys Step 1. O8 has not started. The independent [O11 Git approval change](git-security.md#repository-approval-v1) landed before Phase A.
 
-I approved the [architectural direction](01-orchestration.md) and [phased roadmap](../plans/2026-12-22-orchestration.md) after independent review. By 2026-12-25 I had accepted synthetic [A](phase-a.md) and [B](phase-b.md). [C](phase-c.md) is implemented in the disposable harness and awaits final independent review after R2. Security policy and live-provider decisions remain open.
+I approved the [architectural direction](01-orchestration.md) and [phased roadmap](../plans/2026-12-22-orchestration.md) after independent review. By 2026-12-25 I had accepted synthetic [A](phase-a.md) and [B](phase-b.md). I subsequently accepted [C through R2](phase-c.md) for offline fixtures only. [D](phase-d.md) awaits independent review. Security policy and live-provider decisions remain open.
 
 The December 20 decisions and experiments below record the starting point at desk version 1. “Today” in those sections refers to that baseline. For current Git behaviour use the [Git guide](git-security.md). The remaining file, model, review and merge sections describe intended work. Manual handoff is still the default.
 
