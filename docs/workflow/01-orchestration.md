@@ -279,6 +279,8 @@ The target machine has 16 GB VRAM and 32 GB RAM with little free headroom under 
 
 ## Artifacts and delivery
 
+**Implementation note, 2026-12-25.** [Phase C](phase-c.md) exercises the private evidence and hold contracts in a disposable Python fixture. I kept its private Git generation structurally separate from Manual Git. Independent acceptance, live isolation and the commit path below remain open.
+
 ### Private evidence
 
 Keep a separate owner-only Run store under ABEL state, outside repositories, shared CLI homes, search, model tools, exports and audit. Use 0700 directories, 0600 files, opaque IDs and per-Run quotas. Enforce exclusions even under aliases. A path is never a capability. Accept only authorised, bounded regular files through checked descriptors. Reject links, special files, traversal, mount crossings, wrong ownership, multiple hard links, collisions and changes during capture. Stage in exclusive private files, hash the bytes with SHA-256, flush file and parent, then commit a manifest reference. Missing bytes after a crash mean unavailable. Quarantine unreferenced bytes. Never recursively delete a program’s working folder.

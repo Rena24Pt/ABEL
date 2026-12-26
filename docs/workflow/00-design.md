@@ -4,9 +4,9 @@
 
 **History.** O1 recorded the design at `7b9d7a9`. O2 and the subsequent Git isolation, recovery and display work landed in `62461b2`, storage and migration fixes in `45e23ac`, O7 design in `edbbbcf` and CI PR #1 in `d881c11`. **O1–O7 are complete.** I explicitly marked O7 done after merging. Its [review record](step-1/review.md) describes the earlier state. Preserve those records and progress. Examples with numbered objectives below belong to sample plans.
 
-**Next objectives.** O8 implements Step 1 ordering, readiness and suggestions. O9 independently reviews Step 1. O10 validates and deploys Step 1. O11 stabilises Git approval persistence. O8 and O11 have not started.
+**Next objectives.** O8 implements Step 1 ordering, readiness and suggestions. O9 independently reviews Step 1. O10 validates and deploys Step 1. O8 has not started. The independent [O11 Git approval change](git-security.md#repository-approval-v1) landed before Phase A.
 
-I approved the [architectural direction](01-orchestration.md) and [phased roadmap](../plans/2026-12-22-orchestration.md) after independent review. Implementation, including synthetic Phase A, needs separate authorisation. Security policy and live-provider decisions remain open.
+I approved the [architectural direction](01-orchestration.md) and [phased roadmap](../plans/2026-12-22-orchestration.md) after independent review. By 2026-12-25 I had accepted synthetic [A](phase-a.md) and [B](phase-b.md). [C](phase-c.md) is implemented in the disposable harness and awaits final independent review after R2. Security policy and live-provider decisions remain open.
 
 The December 20 decisions and experiments below record the starting point at desk version 1. “Today” in those sections refers to that baseline. For current Git behaviour use the [Git guide](git-security.md). The remaining file, model, review and merge sections describe intended work. Manual handoff is still the default.
 

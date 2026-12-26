@@ -264,7 +264,8 @@ class _RunEvent(BaseModel):
     at: int = Field(ge=0, le=253402300799999)
     role: Literal["worker", "reviewer", "cloud"]
     operation: Literal["create", "start", "thread", "turn", "launch", "reply", "stop",
-                       "cancel", "abandon", "revoke", "recover", "observe", "settle", "review"]
+                       "cancel", "abandon", "revoke", "recover", "observe", "settle", "review",
+                       "protect", "capture", "deliver"]
 
 
 class _Intent(_RunEvent):

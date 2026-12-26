@@ -4,6 +4,8 @@
 
 I chose [Order and Next before Portable Plan Files](../workflow/step-1/README.md#approved-decisions-and-follow-up). O1–O7 are complete. I explicitly marked O7 done after merging. Its [review record](../workflow/step-1/review.md) describes the earlier state. Preserve the history. Letters denote orchestration phases, numbers denote Workflow steps and O IDs denote project objectives.
 
+**Status on 2026-12-25.** I accepted the synthetic [Phase A](../workflow/phase-a.md) and [Phase B](../workflow/phase-b.md) work. The second independent review verified C-01 through C-04 and found C-05. The [R2 recovery correction](../workflow/phase-c.md#independent-review-r2) on the `a915fe2` baseline awaits final independent review. The evidence covers disposable fixtures only. Verification, independent verdicts, live providers and publication remain separately gated. The gates below record the original sequence.
+
 ## Gate before any build
 
 1. **Architecture acceptance is complete.** I accepted the design and preferred order after assessing the [independent review dispositions](#independent-review-dispositions). These record design responses. No implementation or feasibility test below has run as part of this review.

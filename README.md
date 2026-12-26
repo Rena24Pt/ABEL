@@ -154,6 +154,8 @@ prompt injection, secrets in outgoing tasks. How a model is evaluated before it 
 
 </details>
 
+The [orchestration roadmap](docs/plans/2026-12-22-orchestration.md) starts with offline Python fixtures. I accepted [Run recovery](docs/workflow/phase-a.md) and [synthetic adapters](docs/workflow/phase-b.md). [Private artifact delivery](docs/workflow/phase-c.md) awaits final independent review. These experiments have no application entry point.
+
 Ideas for later, none started:
 
 - **A small model of her own:** a small local model fine-tuned to be her everyday brain (pick the right
