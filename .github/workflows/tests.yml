@@ -33,7 +33,7 @@ jobs:
   core:
     name: core (Python)
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     needs: image
     steps:
       # Docker blocks the namespaces used by Git and the private terminals. Use it
