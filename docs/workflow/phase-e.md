@@ -2,6 +2,28 @@
 
 **Offline core, E R3 corrections awaiting independent re-review, 27 December 2026.** I kept this exercise behind a Python test harness. It has no application entry point, IPC messages, setting, background task or scheduling authority. I made no change to Manual, Plan, cloud access, security principles, trusted Git operations or the permanent publication holds. Synthetic Run-scoped consent cannot authorise live use. The prior [Phase D R1 review](phase-d.md#independent-review-r1) covered the offline foundation. Real containment and all live gates remain open.
 
+## Mission Control · offline preview for independent review
+
+From `avatar/` on a desktop with GTK4, open the test window with one command.
+
+```sh
+MC_PREVIEW=1 cargo test --offline --locked mission_control::by_hand::preview -- --exact --ignored --nocapture
+```
+
+Choose **Step** or **Scoped**. Both open at the first review finding. Open the review and its snapshot, then go **Back** and select **Next** to see the correction. Follow the revised snapshot and review. **Latest** returns to the current activity. The circular arrow resets the recording. Escape goes back or closes Agents. Close the window to end the test. Nothing connects to ABEL or submits a decision.
+
+I used the supplied MC-1 specification for `ABEL-Task-Teams.html` (reference SHA256 `e480d20b1e9799ff512b15295bb6149eff19f88d72583ec8c9d04ccdf7d82bd0`). I did not open the external file. I kept ABEL’s native controls and reserved project navigation for the app. Narrow windows use two progress rows and an Agents drawer. The test host adds manual replay controls and labels the simulated guest.
+
+The [recorder](../../core/tests/test_phase_e_preview.py) saves ten incremental `Pilot.view` v1 pages per policy. From `core/`, run `ABEL_LIVE_TESTS=0 ABEL_LIVE_CLOUD=0 uv run --offline --locked pytest tests/test_phase_e_preview.py` to compare fresh private labs, allowing only opaque ID renaming. Substitute `python tests/test_phase_e_preview.py` for the pytest invocation to write fresh captures under a new private temporary directory. The trusted fixture sets up disposable Git generations before the Run. I count owner events against lab intents, including final acceptance. The simulated clock advances only at selected boundaries.
+
+View v1 gives no project name, task title, process liveness, diff, job timestamps or event-to-job key. I use the requested title, label assignments and keep events separate from job results. Delivery labels use matching effect IDs. The two finding explanations come from the fixed D cases, checked against snapshot IDs, outcomes and the static review example. Each correction refers to its input. The following capture identifies its output. The receipt has no independent revision field. Only a current acceptance links to the current snapshot.
+
+**Preview R1 corrections passed independent re-review.** I reproduced contradictory final claims, identical dispatch labels and lost keyboard focus when checks arrived. The preview now checks the public job history, candidate snapshots and both dispositions before showing a clean final review. A current receipt also requires one owner acceptance after that review in the verified event sequence. The core retains all authority. Activity shows sequence numbers and distinguishes sending a request from running the job. A delivery with no unique matching dispatch stays generic. Both correction steps keep their input and revised snapshot links as checks arrive.
+
+**Preview R2 awaiting independent review.** I interrupted each review in turn in fresh simulated labs. The milestone keeps both attempts in job order on the same input. A completed retry supplies the verdict only when the earlier attempt was interrupted. The separate decision to retry brings the final intent count to eight for Step and four for Scoped. The two ordinary recordings are unchanged. Run `r2_first_review` and `r2_final_review` separately with the same isolated GTK command below.
+
+The [widget and host](../../avatar/src/mission_control/) compile only in tests. On an isolated display, set `MC_SCREEN=headless` and optionally `MC_SHOTS` to a new private directory outside the checkout. Run `cargo test --offline --locked mission_control::by_hand::sizes -- --exact --ignored`, then repeat separately for `inspect`, `activity`, `policies`, `partial`, `r1_final_evidence`, `r1_dispatches` and `r1_correction_focus`. Chat entry, desk IPC and live reconnect, owner actions, draft recovery, resource and latency comparisons, hand testing and all live gates remain separate work.
+
 ## Reproduce
 
 From `core/`, use an ordinary user, a private `/tmp` and the locked cached environment. [D's runtime](phase-d.md#what-runs-and-what-can-be-trusted) needs Arch x86-64 CPython 3.14, the pinned files, working Bubblewrap namespaces, seccomp and pidfds. [Protected Git](git-security.md#compatibility-and-limits) has its own sandbox. The existing suite also needs private sockets and tmux. Keep live tests disabled. No install or service action is needed.
