@@ -84,6 +84,12 @@ class View(Input):
     evidence_current: bool
 
 
+class RunPage(Input):
+    type: Literal["run_view"] = "run_view"
+    request: Number
+    view: View
+
+
 def project(desk, run, after):
     with desk._mutex:
         require(type(after) is int and 0 <= after < 2**53, "cursor")

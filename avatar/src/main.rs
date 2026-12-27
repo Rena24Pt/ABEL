@@ -35,7 +35,7 @@ mod icons;
 mod listen;
 mod menu;
 mod meter;
-#[cfg(test)]
+#[cfg(any(test, all(debug_assertions, feature = "offline-pilot")))]
 mod mission_control;
 mod navigator;
 mod orb;
@@ -594,6 +594,10 @@ impl Abel {
 }
 
 fn main() -> ExitCode {
+    #[cfg(all(debug_assertions, feature = "offline-pilot"))]
+    if std::env::args().nth(1).as_deref() == Some("--offline-pilot") {
+        return mission_control::connected::demo();
+    }
     let options = match arguments(std::env::args().skip(1).collect()) {
         Ok(found) => Rc::new(found),
         Err(message) => {

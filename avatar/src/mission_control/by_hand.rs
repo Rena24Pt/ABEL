@@ -28,48 +28,10 @@ impl Host {
     }
 
     fn with_recordings(interactive: bool, recordings: [Vec<state::View>; 2]) -> Rc<Self> {
-        if !interactive {
-            assert_eq!(std::env::var("MC_SCREEN").as_deref(), Ok("headless"), "use a private test display");
-        }
-        gtk::init().unwrap();
-        let frame = column(0);
-        frame.add_css_class("abel-outer");
-        frame.add_css_class("abel-app");
-        let window = gtk::Window::builder()
-            .title("Offline Mission Control")
-            .default_width(1240)
-            .default_height(900)
-            .decorated(interactive)
-            .build();
-        window.add_css_class("abel-app");
-        let css = gtk::CssProvider::new();
-        css.connect_parsing_error(|_, _, e| eprintln!("Style error {e}"));
-        css.load_from_string(
-            &[
-                "@define-color abel_accent #48e494;",
-                crate::chat::CSS,
-                crate::app_window::CSS,
-                crate::desk_list::CSS,
-                CSS,
-            ]
-            .concat(),
-        );
-        gtk::style_context_add_provider_for_display(&WidgetExt::display(&window), &css, 900);
-        let ui = Mission::new();
-        frame.append(&ui.root);
-        if interactive {
-            window.set_child(Some(&frame));
-        } else {
-            // Keep the frame at a known logical size even on a tiling compositor.
-            let viewport = scroll();
-            viewport.set_hscrollbar_policy(gtk::PolicyType::External);
-            viewport.set_vscrollbar_policy(gtk::PolicyType::External);
-            viewport.set_child(Some(&frame));
-            viewport.set_halign(gtk::Align::Start);
-            viewport.set_valign(gtk::Align::Start);
-            viewport.set_size_request(1240, 900);
-            window.set_child(Some(&viewport));
-        }
+        let (window, frame, ui) = window(interactive);
+        ui.source.set_text("Offline replay");
+        ui.tools.add_css_class("replay");
+        ui.source.add_css_class("good");
         let choices = [flat("Step", "Step-confirmed replay"), flat("Scoped", "Run-scoped replay")];
         let reset = picture("again", "Reset to the first recorded view");
         let prev = picture("left", "Previous recorded view");

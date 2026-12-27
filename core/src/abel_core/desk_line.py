@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import threading
 from dataclasses import asdict
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -20,6 +20,9 @@ from abel_core.desk_store import DeskError
 from abel_core.objectives import KINDS, STATUSES, Objective
 from abel_core.terminal_stream import Line, size_of
 
+if TYPE_CHECKING:
+    from abel_core.run_pilot_view import View
+
 WATCH_EVERY_S = 2.0
 _TERMINAL = Field(pattern=r"^t[1-9][0-9]{0,8}\z", max_length=10)
 _BESIDE = Field(default="", pattern=r"^(t[1-9][0-9]{0,8})?\z")  # a terminal whose folder is meant: no folder is ever named
@@ -28,6 +31,64 @@ _SEEN = Field(default="", pattern=r"^([0-9a-f]{16}\.[0-9a-f]{16})?\z")  # the ca
 
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class RunObserve(_Strict):
+    type: Literal["run_observe"]
+    project: int = Field(gt=0, lt=2**53)
+    run: str = Field(pattern=r"^[0-9a-f]{32}\z")
+    request: int = Field(gt=0, lt=2**53)
+    after: int = Field(ge=0, le=256)
+    schema_version: int = Field(ge=1, le=1)
+
+
+class RunError(_Strict):
+    type: Literal["run_error"] = "run_error"
+    request: int = Field(gt=0, lt=2**53)
+    code: Literal["cursor", "unavailable"]
+
+
+class Observer(Protocol):
+    def __call__(self, project: int, run: str, after: int, /) -> View | None: ...
+
+
+def observe(source: Observer | None, ask: RunObserve) -> dict[str, Any]:
+    """Only public View v1, never a desk dump or the text of an exception."""
+    code = "unavailable"
+    if source is not None:
+        from abel_core.run_pilot_view import RunPage, View
+        try:
+            page = source(ask.project, ask.run, ask.after)
+            if (type(page) is View and (page.project, page.run) == (ask.project, ask.run)
+                    and page.cursor == min(page.version, ask.after + 32)
+                    and page.cursor == ask.after + len(page.events) and page.version <= 256):
+                reply = RunPage(request=ask.request, view=page).model_dump(mode="json")
+                if len(json.dumps(reply).encode()) <= 65536:
+                    return reply
+        except DeskError as exc:
+            if exc.code == "cursor":
+                code = "cursor"
+        except Exception:
+            pass  # fail closed even on damaged private evidence
+    return RunError(request=ask.request, code=code).model_dump()
+
+
+def watch_run(source: Observer | None, line: Line, first: RunObserve) -> None:
+    """A dedicated desk side connection. No ordinary desk commands or watcher."""
+    ask = first
+    # At most eight 32-event pages, plus one complete recovery pass.
+    for remaining in reversed(range(16)):
+        line.send(observe(source, ask))
+        if not remaining:
+            return
+        raw = line.read()
+        if raw is None:
+            return
+        next_ask = parse(raw)
+        if not isinstance(next_ask, RunObserve):
+            line.send(error("bad_message", "Expected a Run observation."))
+            return
+        ask = next_ask
 
 
 class DeskGet(_Strict):
@@ -255,6 +316,7 @@ class StreamOpen(_Strict):
 
 
 _KINDS: dict[str, type[_Strict]] = {
+    "run_observe": RunObserve,
     "desk_get": DeskGet, "desk_watch": DeskWatch, "project_new": ProjectNew, "project_forget": ProjectForget, "terminal_new": TerminalNew,
     "terminal_again": TerminalAct, "terminal_outside": TerminalAct, "terminal_like": TerminalAct, "terminal_folder": TerminalAct, "worktree_remove": TerminalClose, "desk_files": TerminalAct, "desk_diff": DeskDiff, "terminal_image": TerminalImage, "terminal_move": TerminalMove,
     "agent_card": AgentCard, "agent_start": AgentStart, "terminal_rename": TerminalRename, "terminal_close": TerminalClose,
@@ -270,7 +332,13 @@ def parse(line: bytes) -> _Strict | None:
     """The message for the desk in this line, or None when it is not one."""
     try:
         data = json.loads(line.decode("utf-8"))
-        return _KINDS[data["type"]].model_validate(data)
+        model = _KINDS[data["type"]]
+        if model is RunObserve:
+            # This request is flat. json.loads normally keeps only the last
+            # value of a repeated key, including escaped spellings.
+            if len(line) > 1024 or len(json.loads(line, object_pairs_hook=list)) != len(data):
+                return None
+        return model.model_validate(data)
     except (UnicodeDecodeError, ValueError, KeyError, TypeError, RecursionError, ValidationError):
         return None
 
@@ -305,7 +373,7 @@ class DeskLine:
         asked: _Strict | None = first
         try:
             while True:
-                if asked is None or isinstance(asked, StreamOpen | WorkspaceStream):
+                if asked is None or isinstance(asked, StreamOpen | WorkspaceStream | RunObserve):
                     self._send(error("bad_message", "That message is not valid."))
                 else:
                     self._answer(asked)

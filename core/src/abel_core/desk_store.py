@@ -264,11 +264,14 @@ class DeskStore:
         # Only the locked SyntheticDesk opts into the next migration.
         return _MIGRATIONS
 
+    def _prepare_file(self) -> None:
+        private_file(self.path)
+
     def _do(self, work: Callable[[sqlite3.Connection], Any]) -> Any:
         """Reserve the writer before checking the version, including after each committed step."""
         upgrading = False
         try:
-            private_file(self.path)
+            self._prepare_file()
             with closing(sqlite3.connect(self.path, timeout=5)) as db:
                 db.execute("PRAGMA secure_delete = ON")
                 db.execute("PRAGMA foreign_keys = ON")

@@ -1,6 +1,10 @@
-//! Test-only Mission Control. The host supplies public records and owns replay.
+//! Offline Mission Control. Only the test preview knows about recordings.
+#[cfg(test)]
 mod by_hand;
+pub(crate) mod connected;
+mod observer;
 mod state;
+#[cfg(test)]
 mod tests;
 mod view;
 
@@ -19,6 +23,7 @@ const CSS: &str = include_str!("mission.css");
 struct Mission {
     root: gtk::Box,
     header: gtk::Box,
+    source: gtk::Label,
     project: gtk::Label,
     run: gtk::Label,
     tools: gtk::Box,
@@ -57,15 +62,13 @@ impl Mission {
         title.append(&crate::icons::icon("folder", 18));
         title.append(&project);
         title.append(&run);
-        let offline = label("Offline replay", "good strong");
-        offline.set_wrap(false);
-        title.append(&offline);
+        let source = label("", "strong");
+        title.append(&source);
         let agents = flat("Agents", "Show assignments and public activity");
         agents.set_widget_name("agents");
         title.append(&agents);
         header.append(&title);
         let tools = row(6);
-        tools.add_css_class("replay");
         header.append(&tools);
         root.append(&header);
 
@@ -91,6 +94,7 @@ impl Mission {
         let this = Rc::new(Self {
             root,
             header,
+            source,
             project,
             run,
             tools,
@@ -302,6 +306,7 @@ impl Mission {
         self.header.set_orientation(if compact { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal });
         self.header.set_sensitive(!open);
         self.agents.set_visible(narrow);
+        self.source.set_wrap(compact);
         self.main.set_visible(!open);
         self.rail.set_visible(!narrow || open);
         self.rail.set_hexpand(open);
@@ -432,4 +437,44 @@ impl Mission {
             glib::ControlFlow::Break
         });
     }
+}
+
+fn window(interactive: bool) -> (gtk::Window, gtk::Box, Rc<Mission>) {
+    if !interactive {
+        assert_eq!(std::env::var("MC_SCREEN").as_deref(), Ok("headless"), "use a private test display");
+    }
+    gtk::init().unwrap();
+    let frame = column(0);
+    frame.add_css_class("abel-outer");
+    frame.add_css_class("abel-app");
+    let window = gtk::Window::builder()
+        .title("Offline Mission Control")
+        .default_width(1240)
+        .default_height(900)
+        .decorated(interactive)
+        .build();
+    window.add_css_class("abel-app");
+    let css = gtk::CssProvider::new();
+    css.connect_parsing_error(|_, _, e| eprintln!("Style error {e}"));
+    css.load_from_string(
+        &["@define-color abel_accent #48e494;", crate::chat::CSS, crate::app_window::CSS, crate::desk_list::CSS, CSS]
+            .concat(),
+    );
+    gtk::style_context_add_provider_for_display(&WidgetExt::display(&window), &css, 900);
+    let ui = Mission::new();
+    frame.append(&ui.root);
+    if interactive {
+        window.set_child(Some(&frame));
+    } else {
+        // Keep the frame at a known logical size even on a tiling compositor.
+        let viewport = scroll();
+        viewport.set_hscrollbar_policy(gtk::PolicyType::External);
+        viewport.set_vscrollbar_policy(gtk::PolicyType::External);
+        viewport.set_child(Some(&frame));
+        viewport.set_halign(gtk::Align::Start);
+        viewport.set_valign(gtk::Align::Start);
+        viewport.set_size_request(1240, 900);
+        window.set_child(Some(&viewport));
+    }
+    (window, frame, ui)
 }

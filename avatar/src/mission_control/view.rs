@@ -137,7 +137,7 @@ impl Layout<'_> {
             let (result, tone) = if i == 5 && v.acceptance.is_some() {
                 if self.record.accepted() {
                     ("Accepted", "good")
-                } else if v.acceptance_current {
+                } else if v.acceptance_current || v.checkout_busy() {
                     ("Unverified", "warn")
                 } else {
                     ("Historical", "warn")
@@ -232,7 +232,7 @@ impl Layout<'_> {
 
     fn notice(&self) -> (&'static str, String, &'static str, Page) {
         let v = self.v;
-        if self.record.disconnected || self.record.cursor() < v.version {
+        if !self.record.complete() {
             return (
                 "Activity unavailable",
                 format!(
@@ -260,6 +260,14 @@ impl Layout<'_> {
             return (
                 "Audit pending",
                 "The audit export is outstanding. Check the last recorded actions.".into(),
+                "Inspect activity",
+                Page::Activity,
+            );
+        }
+        if v.checkout_busy() {
+            return (
+                "Checkout busy",
+                "The pilot cannot verify this revision while the checkout is locked. Refresh after release.".into(),
                 "Inspect activity",
                 Page::Activity,
             );
@@ -622,7 +630,7 @@ impl Layout<'_> {
             Page::Snapshot(id) => {
                 self.provenance(list, id);
                 list.append(&label(&format!("Snapshot  {id}"), "mono"));
-                if let Some((_, tree)) = self.record.snapshots.iter().flatten().find(|s| s.0 == *id) {
+                if let Some((_, Some(tree))) = self.record.snapshots.iter().flatten().find(|s| s.0 == *id) {
                     list.append(&label(&format!("Revision  {tree}"), "mono muted"));
                 }
                 list.append(&label("Linked jobs use this snapshot as input. View v1 has no file diff.", "muted"));
@@ -637,7 +645,7 @@ impl Layout<'_> {
                     list.append(&label(
                         if self.record.accepted() {
                             "Current owner receipt"
-                        } else if v.acceptance_current {
+                        } else if v.acceptance_current || v.checkout_busy() {
                             "Receipt recorded · current status unverified"
                         } else {
                             "Historical receipt · no current acceptance"
@@ -724,11 +732,11 @@ impl Layout<'_> {
             }
             Page::Budget => {
                 list.append(&label("The Run has 90 active minutes across the worker, checks, corrections and reviews. Each attempt has a 15-minute limit. Time keeps counting while shutdown is uncertain.",""));
-                list.append(&label("Owner wait has a separate eight-hour allowance. The deadline is the earlier of the active attempt limit and the 24-hour Run expiry. Replay uses the recorded clock only.","muted"));
+                list.append(&label("Owner wait has a separate eight-hour allowance. The deadline is the earlier of the active attempt limit and the 24-hour Run expiry. Times reflect the pilot clock.","muted"));
             }
         }
         if list.first_child().is_none() {
-            list.append(&label("No public evidence at this point in the recording.", "muted"));
+            list.append(&label("No public evidence available.", "muted"));
         }
     }
 }

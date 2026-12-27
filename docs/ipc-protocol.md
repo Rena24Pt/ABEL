@@ -1,6 +1,6 @@
 # IPC protocol: avatar ↔ core
 
-Version 28. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
+Version 29. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
 user typed or clicked. They talk over a Unix socket.
 
 - **Socket:** `$XDG_RUNTIME_DIR/abel/abel.sock`, in a folder of its own (mode 700, hidden from the coding agents ABEL starts), created by the core with mode 600. Start the core with
@@ -237,7 +237,7 @@ can be confirmed.
 ## Example
 
 ```json
-← {"type": "hello", "protocol": 1, "state": "idle"}
+← {"type": "hello", "protocol": 29, "state": "idle", "commands": []}
 → {"type": "user_message", "text": "How much RAM is free?"}
 ← {"type": "state", "value": "thinking"}
 ← {"type": "assistant_message", "text": "About 16 GB of 30 GB.", "request_id": "61ff…", "source": "local",
@@ -552,6 +552,39 @@ command or any other path to it.
 **Connections of their own.** The avatar's conversation is not read while a question is answered, and a terminal can
 print without end. So the desk has a connection of its own on the main socket, and so has each terminal that is shown.
 They exist only beside a connected avatar, at most eight of them, and end when it goes. The terminals go on.
+
+### Observing an offline pilot Run (protocol 29)
+
+Version 29 requires a matching core and rebuilt avatar. Restart both together on deployment. The avatar checks the primary hello before opening any side connection. A version 28 hello fails this check. The notice, voice and terminal formats are unchanged.
+
+The first line on a dedicated desk side connection may instead select the read-only observer. The usual one-second handover, executable and Linux peer credentials, same PID, current primary generation, eight-connection limit and shutdown with the primary all apply. This line cannot open a subscription or a general desk session. Only further `run_observe` requests are valid on it. The ordinary desk line rejects them. There is no notice, model, terminal or primary conversation route.
+
+```json
+{"type":"run_observe","schema_version":1,"project":1,"run":"86828d9ddc2841229b808fca5883655a","request":1,"after":0}
+```
+
+All fields are required exactly once. Allow at most 1,024 UTF-8 bytes before LF. The schema version is integer 1, project and request are positive integers below 2⁵³, Run is 32 lower-case hex characters and `after` is an integer from 0 through 256. No extra fields, booleans as numbers, floating point or numeric strings. A malformed opener follows the existing busy/close path. Malformed subsequent messages end the line with `bad_message` or disconnect on a framing failure.
+
+| Response | Exact fields |
+|---|---|
+| `run_view` | `type`, `request` echoed from this query and `view`, the complete [View v1](../core/src/abel_core/run_pilot_view.py) object |
+| `run_error` | `type`, `request` and `code` equal to `unavailable` or `cursor` |
+
+```json
+{"type":"run_error","request":1,"code":"unavailable"}
+```
+
+The [private harness](workflow/phase-e.md#read-only-mission-control) supplies one preauthorised reader. It checks the pinned project and Run and joins the Run to its project under the synthetic executor lock before projection. A missing reader (including ordinary application desks), wrong membership, closed lab or failed projection returns the same unavailable response. Only an authorised reader can signal a cursor beyond the end. Exceptions, decisions to execute, private inputs and internal rows stay off this line.
+
+Each reply fits 64 KiB before LF. A public view includes project, Run, schema version 1, event `version` (1–256), the current summary, up to 16 findings, eight historical job references and up to 32 ordered public events after the exclusive cursor. The next `cursor` is `after + len(events)`. At the end it equals `version`. Asking there returns an empty page with a fresh summary. Repetition reads again, with no request ledger or decision semantics.
+
+Use one outstanding request and a fresh correlation number per page. A refresh has a 15-second deadline and at most 16 replies, including one restart from zero for a gap, stale cursor or changing version. Check identity, history, overlapping events and the final activity before publishing a complete version. A timeout, contradictory evidence, old connection or replaced selection cannot publish a current verdict. No automatic refresh follows failure.
+
+The highest validated version belongs to the selected lab, project and Run. Retain it through EOF, timeout and reconnect, including when only the first page arrived. Keep incomplete evidence private. A new selection starts with no version or history, even if a different lab reused the public IDs.
+
+Checkout contention can yield `held` with `hold="git_busy"` at the same event version. Both `acceptance_current` and `evidence_current` are false. The receipt and evidence remain in history. Read again from zero to verify the position after release. A change of verification status between pages uses the same bounded recovery pass. A permanent retirement cannot be reversed this way.
+
+### Ordinary desk messages
 
 **The desk's connection** begins with any of these messages and takes only these. Each is answered with `desk`, or with
 an `error` (`code`, `message`, and the `terminal` or `project` it is about).
