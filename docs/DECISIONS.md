@@ -1175,3 +1175,9 @@ I chose one small Python task with external assertions and a synthetic reviewer 
 ## 2026-12-26 · Task teams on the roadmap
 
 I want [task-specific agents, skills and fallback choices](plans/2026-12-26-task-teams.md) for the interface overhaul. The Designer needs Impeccable. I kept independent review separate from authorship and left automatic provider changes for a separate policy decision. This records a planning choice only.
+
+## 2026-12-27 · An offline Supervised pilot
+
+I kept [Phase E](workflow/phase-e.md) in a fresh disposable desk. I count an owner decision only when the owner acts. Fixed checks in either policy and eligible synthetic Run-scoped follow-ups record the core as the actor and cite the bounded grant, exact packet and preceding evidence. A separate final decision binds one reviewed revision. A later change leaves the receipt in history.
+
+I kept the application, Manual handoffs, live confirmation rules and Git publication holds unchanged. Independent review, the interface and all live gates remain open.

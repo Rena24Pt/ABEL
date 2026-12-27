@@ -10,7 +10,11 @@ from abel_core.run_state import OWNER, digest, encode, one, require
 from abel_core.run_storage import sha
 
 
-def _consistent(row, history, attempt, executor):
+def _owner_decision(row, data):
+    return OWNER, True
+
+
+def _consistent(row, history, attempt, executor, authority=_owner_decision):
     """Derive one effect's state in event order before consulting its projection."""
     state = mark = reason = epoch = receipt_hash = None
     retryable = False
@@ -21,7 +25,8 @@ def _consistent(row, history, attempt, executor):
         if audit["kind"] != kind or audit["effect_id"] != effect:
             return False
         if kind == "decision":
-            if actor != OWNER or audit["asked"] is not True or audit["granted"] is not True:
+            expected, asked = authority(row, data)
+            if actor != expected or audit["asked"] is not asked or audit["granted"] is not True:
                 return False
             if state is None:
                 if "retry_of" in data:
@@ -115,6 +120,8 @@ def catalog(db):
 
 
 class CatalogTransition(AdapterTransition):
+    delivery_authority = staticmethod(_owner_decision)
+
     def authorized(self, run, *, collecting=True):
         self.load(run)
         require(not self.clock_reset and self.now < self.r["expires"], "expired")
@@ -301,7 +308,8 @@ class CatalogTransition(AdapterTransition):
         result = []
         for key in histories | rows:
             try:
-                valid = _consistent(rows[key], histories[key], self.producer(key), self.epoch)
+                valid = _consistent(rows[key], histories[key], self.producer(key), self.epoch,
+                                    self.delivery_authority)
             except (KeyError, TypeError, ValueError, RecursionError):
                 valid = False
             result.append(rows[key] if valid else dict(id=key, state="corrupt"))
@@ -348,6 +356,10 @@ class CatalogTransition(AdapterTransition):
                    data={"approved": shown})
         return effect
 
+    def approved(self, effect, packet):
+        return self.db.execute("""SELECT 1 FROM run_events WHERE run=? AND cause=? AND actor=?
+                AND json_extract(metadata,'$.approved')=?""", (self.run, effect, OWNER, packet.checksum)).fetchone()
+
     def unsent(self, effect, packet):
         self.authorized(packet.binding["run"])
         require(all(row["state"] not in ("sending", "uncertain") for row in self.checked_deliveries()),
@@ -356,9 +368,7 @@ class CatalogTransition(AdapterTransition):
         require(self.r["exported"] == self.r["version"], "audit_pending")
         require(not self.db.execute("""SELECT 1 FROM run_events WHERE run=? AND cause=?
             AND kind='dispatch'""", (self.run, effect)).fetchone(), "already_sent")
-        require(self.db.execute("""SELECT 1 FROM run_events WHERE run=? AND cause=? AND actor=?
-                AND json_extract(metadata,'$.approved')=?""", (self.run, effect, OWNER, packet.checksum)).fetchone(),
-                "not_approved")
+        require(self.approved(effect, packet), "not_approved")
         for key in packet.binding["parents"]:
             self.evidence(key)
         return one(self.db, """SELECT kind,metadata FROM run_events WHERE run=? AND cause=?

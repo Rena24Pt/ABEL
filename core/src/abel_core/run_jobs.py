@@ -17,6 +17,37 @@ ACTIVE_MS = 5_400_000
 WAIT_MS = 28_800_000
 
 
+@dataclass(frozen=True)
+class Timing:
+    worker: int
+    jobs: tuple[int, ...]
+    wait: int
+    deadline: int
+
+    @property
+    def active(self):
+        return self.worker + sum(self.jobs)
+
+
+def timing(db, state, now, intervals, *, collecting=False):
+    """Worker time ends at quiescence. Dispatched jobs run until the proven result."""
+    first = db.execute("""SELECT at FROM run_events WHERE run=? AND
+        json_extract(metadata,'$.phase')='collecting' ORDER BY sequence LIMIT 1""", (state["id"],)).fetchone()
+    require(first or not collecting, "not_found")
+    deadline = state["expires"]
+    worker = 0
+    if state["issued"] is not None:
+        worker = (first[0] if first else now) - state["issued"]
+        if not first:
+            deadline = min(deadline, state["issued"] + ATTEMPT_MS)
+    jobs = []
+    for start, end in intervals:
+        jobs.append((end if end is not None else now) - start)
+        if end is None:
+            deadline = min(deadline, start + ATTEMPT_MS)
+    return Timing(worker, tuple(jobs), now - state["created"] - worker - sum(jobs), deadline)
+
+
 class Mission(Assignment):
     base: Token
     registry: Token
@@ -184,17 +215,12 @@ class JobTransition(CatalogTransition):
         return history, counts
 
     def budget(self, history, *, reserve=False):
-        first = one(self.db, """SELECT at FROM run_events WHERE run=? AND
-                    json_extract(metadata,'$.phase')='collecting' ORDER BY sequence LIMIT 1""", self.run)
-        active = first["at"] - self.r["issued"]
-        require(0 <= active <= ATTEMPT_MS, "attempt_limit")
-        for job in history:
-            if job["start"]:
-                duration = (job["result"]["end"] if job["result"] else self.now) - job["start"]["start"]
-                require(0 <= duration < ATTEMPT_MS, "attempt_limit")
-                active += duration
-        require(0 <= self.now - self.r["created"] - active < WAIT_MS, "wait_limit")
-        require(active + (ATTEMPT_MS if reserve else 0) <= ACTIVE_MS, "active_limit")
+        intervals = ((j["start"]["start"], j["result"]["end"] if j["result"] else None)
+                     for j in history if j["start"])
+        used = timing(self.db, self.r, self.now, intervals, collecting=True)
+        require(0 <= used.worker <= ATTEMPT_MS and all(0 <= d < ATTEMPT_MS for d in used.jobs), "attempt_limit")
+        require(0 <= used.wait < WAIT_MS, "wait_limit")
+        require(used.active + (ATTEMPT_MS if reserve else 0) <= ACTIVE_MS, "active_limit")
 
     def current(self, run, *, effect=None):
         self.authorized(run)
@@ -258,10 +284,14 @@ class JobTransition(CatalogTransition):
         return reply
 
     def schedule(self, packet, shown, request, fingerprint, retry):
-        pins = packet.binding["job"]
         challenge = self.challenge(shown, retry)
+        effect = self._reserve_job(packet, shown, retry)
+        return self.remember(request, fingerprint, dict(run=self.run, effect=effect, code="ok"), challenge)
+
+    def _reserve_job(self, packet, shown, retry):
+        pins = packet.binding["job"]
         if retry:
-            require(challenge == digest([self.retry_card(retry, packet), retry]), "stale_preview")
+            require(self.challenge(shown, retry) == digest([self.retry_card(retry, packet), retry]), "stale_preview")
             effect = super().retry(retry, packet, packet.checksum)
         else:
             require(shown == packet.checksum, "stale_preview")
@@ -279,7 +309,7 @@ class JobTransition(CatalogTransition):
                  uuid4().hex, self.now))
             self.db.execute("INSERT INTO jobs VALUES(?,?,?,?,?,?,?)",
                             (effect, self.run, job, self.key[1], pins["artifact"], pins["kind"], name))
-        return self.remember(request, fingerprint, dict(run=self.run, effect=effect, code="ok"), challenge)
+        return effect
 
     def resources(self, pins, reserve):
         kind = pins["kind"]
