@@ -1,0 +1,48 @@
+/* Only the preview host loads this sheet, after ABEL's application styles. */
+.abel-outer .mission {
+  background: #07090c;
+  color: #eceff4;
+  font-size: 0.96rem;
+  font-feature-settings: "tnum";
+}
+.abel-outer .mission button.abel-flat {
+  font-size: 1em;
+  color: #eceff4;
+  transition: none;
+  padding: 5px 9px;
+}
+.abel-outer .mission button.abel-flat:focus-visible {
+  outline: 2px solid #48e494;
+  outline-offset: -2px;
+}
+.abel-outer .mission button.abel-flat:hover { background-color: #1a202a; }
+.abel-outer .mission button.abel-flat:active { background-color: #232831; }
+.mission .mc-head { padding: 10px 22px; border-bottom: 1px solid #232831; }
+.mission .mc-main { padding: 22px 26px; }
+.mission .mc-rail { background: #0b0e13; border-left: 1px solid #232831; }
+.mission .mc-agents { padding: 24px 18px; }
+.abel-outer .mission label.title { font-size: 1.6em; font-weight: 650; }
+.abel-outer .mission label.section { font-size: 1.13em; font-weight: 600; }
+.abel-outer .mission label.strong { font-weight: 600; }
+.abel-outer .mission label.mono { font-family: monospace; font-size: 0.96em; }
+.abel-outer .mission label.small { font-size: 0.92em; }
+.abel-outer .mission label.muted, .abel-outer .mission .mark.muted { color: #9ca6b7; }
+.abel-outer .mission label.good, .abel-outer .mission .mark.good { color: #48e494; }
+.abel-outer .mission label.warn, .abel-outer .mission .mark.warn { color: #f0bd6a; }
+.abel-outer .mission label.bad, .abel-outer .mission .mark.bad { color: #ff9d95; }
+.mission separator { background: #232831; min-height: 1px; }
+.abel-outer .mission button.milestone { padding: 7px 0; border-radius: 12px; }
+.abel-outer .mission button.milestone.selected { background-color: #10141b; box-shadow: inset 0 0 0 1px #526070; }
+.mission .mark { padding: 7px; background: #10141b; border: 1px solid #232831; border-radius: 50%; }
+.mission .mark.current { color: #48e494; background: #0b211a; border-color: #48e494; }
+.mission .notice { padding: 16px 18px; background: #10141b; border: 1px solid #232831; border-radius: 12px; }
+.abel-outer .mission button.inspect { padding: 7px 14px; color: #48e494; background-color: #153129; font-weight: 600; }
+.abel-outer .mission button.inspect:hover { background-color: #204535; }
+.mission .tabs { border-bottom: 1px solid #232831; }
+.abel-outer .mission button.tab { color: #9ca6b7; padding: 8px 10px; border-radius: 0; }
+.abel-outer .mission button.tab.chosen { color: #eceff4; box-shadow: inset 0 -2px #48e494; }
+.abel-outer .mission button.record { padding: 10px; border-bottom: 1px solid #232831; border-radius: 0; }
+.abel-outer .mission button.role { padding: 11px 6px; }
+.abel-outer .mission button.link { color: #48e494; }
+.abel-outer .mission button.policy { color: #9ca6b7; }
+.abel-outer .mission button.policy.on { background-color: #1a1f28; color: #eceff4; }

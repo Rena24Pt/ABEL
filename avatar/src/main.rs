@@ -35,6 +35,8 @@ mod icons;
 mod listen;
 mod menu;
 mod meter;
+#[cfg(test)]
+mod mission_control;
 mod navigator;
 mod orb;
 mod overlay;
