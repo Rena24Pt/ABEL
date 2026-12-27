@@ -22,6 +22,7 @@ from abel_core.run_storage import directory, entries, opaque, read, sha
 
 class VerificationRuns(ArtifactRuns):
     create_type = Begin
+    scope_type = Mission
 
     def __init__(self, path, *args, prerequisite, **kw):
         self.prerequisite = prerequisite
@@ -94,6 +95,9 @@ class VerificationRuns(ArtifactRuns):
         require(base == scope.base and self.inspect(run)["attempt"] == 1, "quarantine")
         super().protect(run, base)
 
+    def _worker_active(self, tx):
+        return tx.attempt()["ended"] is None
+
     def deadline(self, run):
         """Driven by the fixture clock. No background timer or automatic restart."""
         def check(tx):
@@ -102,7 +106,7 @@ class VerificationRuns(ArtifactRuns):
                 return True
             expired = tx.clock_reset or tx.now >= tx.r["expires"]
             if tx.r["attempt"] and not expired:
-                if tx.attempt()["ended"] is None:
+                if self._worker_active(tx):
                     expired = tx.now - tx.r["issued"] >= ATTEMPT_MS
                 elif tx.r["phase"] == "collecting":
                     try:
@@ -231,7 +235,7 @@ class VerificationRuns(ArtifactRuns):
         if effect and history and history[-1]["row"]["id"] == effect and history[-1]["start"]:
             counts[history[-1]["pins"]["kind"]] -= 1
         state = self.inspect(run)
-        scope = Mission.model_validate_json(state["scope"])
+        scope = self.scope_type.model_validate_json(state["scope"])
         _, snapshots, reports = self._checked(run)
         manifest, data = self._load(run, (artifact,), remote=True)[artifact]
         require(manifest["attempt"] == state["attempt"], "stale_candidate")
