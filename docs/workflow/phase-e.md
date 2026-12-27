@@ -1,6 +1,92 @@
 # Supervised pilot in one private desk
 
-**Offline core, E R3 corrections awaiting independent re-review, 27 December 2026.** I kept this exercise behind a Python test harness. It has no application entry point, IPC messages, setting, background task or scheduling authority. I made no change to Manual, Plan, cloud access, security principles, trusted Git operations or the permanent publication holds. Synthetic Run-scoped consent cannot authorise live use. The prior [Phase D R1 review](phase-d.md#independent-review-r1) covered the offline foundation. Real containment and all live gates remain open.
+**27 December 2026.** The offline core and native preview passed independent review and are merged. The read-only integration below awaits independent re-review after two IPC R1 corrections. I kept all execution behind the Python test harness. Manual, Plan, cloud access, security principles, trusted Git operations and the permanent publication holds are unchanged. Synthetic Run-scoped consent cannot authorise live use. The prior [Phase D R1 review](phase-d.md#independent-review-r1) covered the offline foundation. Real containment and all live gates remain open.
+
+## Read-only Mission Control
+
+### Open the authenticated demonstration
+
+From the worktree root on a Linux desktop with GTK4, an ordinary user, a private runtime directory and the cached locked builds, run the following. Use the default `avatar/target` location so that the core can verify the executable. No running ABEL service is needed.
+
+```sh
+export ABEL_LIVE_TESTS=0 ABEL_LIVE_CLOUD=0
+(cd avatar && cargo build --offline --locked --features offline-pilot) &&
+  (cd core && uv run --offline --locked python tests/phase_e_ipc.py --policy step --at finding)
+```
+
+Look for **Connected · offline pilot**. Open **Review 1**, inspect the negative input and its snapshot, then try **Back**, **Latest**, **Agents** and **Refresh**. Close the window to end the private instance. The driver allows 15 minutes. Run the second command again with `--policy scoped --at accepted --retry 2` and inspect the two attempts on the same input at **Review 2**. Try `--retry 1` for the first review. Each invocation makes a new lab under `/tmp`. Keep the printed directory private.
+
+The [driver](../../core/tests/phase_e_ipc.py) stops at one checkpoint before the window opens. Choose `request`, `checks`, `finding`, `correction`, `reviewed` (clean review awaiting a decision), `accepted` (separate synthetic owner decision), `interrupted` (specify which review with `--retry`), `stale`, `held`, `audit`, `cancelling`, `cancelled` or `unavailable`. Refresh reads that lab again. It cannot advance a step. Only the test driver has the synthetic decisions, clock and simulated guest. The debug feature adds a separate window. There is no entry in the ordinary app or release build.
+
+### Connection and evidence
+
+I used [protocol 29](../ipc-protocol.md#observing-an-offline-pilot-run-protocol-29) with the existing **View v1**. Deployment would require rebuilding the avatar and restarting the matching core and avatar together. There is no voice or notice change. The driver gives the lab its own home, XDG directories, database, audit log and main socket. The core has an empty tool registry and fake model. It checks the exact child PID as well as the usual avatar executable and peer credentials. The primary hello must match. A dedicated desk side connection uses the same primary, PID, generation, connection limit and teardown as other desk connections.
+
+An application desk has no observation source. Only the driver supplies a reader bound to an existing lab, project and Run. Under the lab lock it checks membership in the database before projection. A foreign Run, a closed lab and an absent reader all give the same unavailable result. The public page contains no challenge, grant, report, filesystem location or Git access. No decision message, new listener type, service, production schema change, polling loop or provider is involved.
+
+GTK requests one page at a time on open, Refresh or Reconnect. A refresh has 15 seconds, 16 replies at most and one recovery pass. A gap, stale cursor or change between pages restarts at zero while retaining the verified prefix and version floor. A different selection clears the old context even for identical public IDs. A late reply cannot replace it. The window publishes the working copy only after validating identity, history, receipts and the complete event sequence. Until then, or after disconnect, earlier evidence cannot certify a current acceptance. Closing drops the side and primary connections.
+
+I reproduced a clock-only refresh failing with `Conflicting version`. On the same event version I allow one decreasing remaining-time counter from the pilot clock. A closed cancellation freezes both. The deadline, evidence and authority still have to match. A pending audit export can clear without a new event only after the observer rereads the full sequence. On a cold load I recover past snapshot IDs from contiguous ordered job inputs. Only the latest tree hash is supplied. I leave unknown hashes out.
+
+### What a read can change
+
+`Pilot.view` calls `project` under the executor mutex. It calls `position` before reading the private `inspect` snapshot and building a public page in a separate transaction. The writer still checks the pinned database, epoch and locks. Position checks the ledger, candidate, evidence and any final receipt. It can hold or retire a Run on integrity failure. A busy Git lease or pending settlement can produce a temporary hold. Observation never calls the advance loop, schedules work, dispatches, retries, consumes a challenge, reserves capacity, accepts or cancels.
+
+I traced SQL, trapped forward operations and compared grants, challenges, reservations, attempts, effects, database timestamps and audit bytes. Two fixed-clock projections formerly issued twelve redundant clock updates. Reopening the pinned file also changed its timestamp through a redundant mode change. Unchanged reads now leave both alone. A later clock can still raise the durable high-water mark once, protecting against rollback. Mode repair remains in place. The normal primary connection still logs connect and disconnect.
+
+Changing the final accepted candidate in the lab moved version 60 to 62 on inspection. The core exported one invalidation and one pilot retirement for `stale_candidate`. The receipt remained historical. Restoring the file and reading again produced no further writes. An ordinary pending audit stays pending until an independent export succeeds.
+
+### Verification layers and gates
+
+Keep both live flags at zero. From the root, run these checks with cached dependencies. The last command requires an **already isolated** GTK display. Set `MC_SHOTS` to a new private directory outside the checkout for each capture.
+
+```sh
+(cd core && uv run --offline --locked pytest -q -rs --tb=short tests/test_phase_e_ipc.py)
+(cd avatar && cargo test --offline --locked mission_control::tests)
+(cd core && MC_SCREEN=headless uv run --offline --locked python tests/phase_e_ipc.py --transport --at changing --policy scoped)
+```
+
+The Python tests include a direct handover test after admission. The explicit `--transport` test uses preconnected Unix descriptors, fresh lab pages, split LF frames, the desk parser and observation handler, the avatar's GIO `Wire` queue and line reader, Rust correlation and the real GTK component in a separate process. It never falls back from an authentication failure. Only the driver can pause delivery and independently accept during `changing`. The viewer read cursors 32 and 60 across versions 59 and 60, then reread 32 and 60 at version 60. A second pair exercises reconnect after EOF. The clock moves between reads for `finding`, `reviewed` and `accepted`.
+
+Run the transport set in Bash from `core/` on an isolated display. Each iteration starts a separate GTK process and uses a new private capture directory.
+
+```bash
+export ABEL_LIVE_TESTS=0 ABEL_LIVE_CLOUD=0 MC_SCREEN=headless
+shots=$(mktemp -d /tmp/abel-observer.XXXXXXXX) || exit 1
+for sample in request:step:0 checks:step:0 finding:step:0 correction:scoped:0 reviewed:scoped:0 \
+    accepted:{step,scoped}:{0,1,2} interrupted:step:1 interrupted:scoped:2 stale:step:0 \
+    cancelled:step:0 unavailable:step:0 changing:scoped:0 held:scoped:0 audit:step:0 cancelling:step:0 \
+    {busy-finding,busy-accepted,stale-reconnect}:{step,scoped}:0
+do
+    IFS=: read -r at policy retry <<< "$sample"
+    export MC_SHOTS="$shots/$at-$policy-$retry"
+    mkdir -m700 "$MC_SHOTS" || exit 1
+    uv run --offline --locked python tests/phase_e_ipc.py --transport --at "$at" --policy "$policy" --retry "$retry" || exit 1
+done
+```
+
+### IPC R1 corrections awaiting independent re-review
+
+**IPC-R1-01.** I held the real checkout lock in the disposable lab at the first finding (version 41) and after acceptance (60). Both stages became `held/git_busy` and returned to their original position on release. The reader rejected all four transitions. The core made no ledger or audit changes. The observer now says **Verification paused** and keeps any receipt unverified. It compares all unaffected fields, retains the prior position and checks the full event sequence again from zero before restoring a current verdict. On a cold load it checks the returned stage, actor, decision and exception against the public evidence and policy. A mixed pass restarts once. Permanent retirement still prevents restoration.
+
+I also withheld the worker's settlement proof. The pending hold at version 15 cleared only when the separate settlement event arrived at 16. It needs no same-version exception.
+
+**IPC-R1-02.** In `stale-reconnect` I saved the public version 60 pages in memory before changing the accepted candidate. I interrupted the viewer after the first real version 62 page, then served the older pages with fresh correlation numbers. The old viewer reported acceptance at 60. The session now retains the highest validated version and the verified prefix privately across interrupted reads. The test rejects two older attempts, then reconnects to the same Run and shows the historical receipt at 62. Replacing the selection clears this state. Late responses from earlier generations cannot set it.
+
+The final three scenarios in the loop run with both policies and need `--transport`. Each uses five preconnected pairs. The two contention scenarios cover refresh under lock, release, a cold read under lock, disconnection and recovery. No new permission, wire field or decision is involved.
+
+Twelve Python observer tests, 36 pure Mission Control tests, a separate GIO framing test, ten isolated preview GTK cases and 26 fresh transport cases passed. The transport runs covered both policies, both retry positions, clock changes, stale and historical evidence, holds, cancellation, audit and absence of a reader. I captured 1240 and 600 logical pixels at normal and enlarged text using a private single-client Wayland test display and Cairo.
+
+| Offline checks | Result |
+|---|---|
+| Phase E | 167 passed. The real policy comparison and ten crash cases stopped at isolation. The [R1 readiness probe](#r1-test-record) again reported `isolation True True` at `NETLINK_ROUTE`. |
+| Observer, desk store, migrations and Run recovery | 155 passed. The broader A/B, recovery, storage and audit group passed 299. The groups overlap. |
+| Desk and IPC regressions | 158 passed, 229 failed, 39 errors. The 268 reports included 237 permission errors, 30 tmux start failures and an empty listing. |
+| Full core before IPC R1 | 3,451 passed, 469 failed, 303 errors, 9 skipped. Two new tests had a keyword collision and a mistaken expectation of four retirement events. I corrected them and reran the affected groups. Of the remaining reports, 685 included a permission denial, 81 refused isolation and four matched earlier unresolved symptoms in shutdown ordering, two full-mode replies and an empty tmux listing. |
+| Full avatar | 347 passed, 37 ignored and one failure at socket bind in `shots::tests::only_a_real_socket_is_photographed`. |
+| Avatar build, formatting and Clippy | The debug demonstration built. Scoped formatting and release and debug-feature Clippy passed with warnings denied. Test Clippy reported ten warnings in untouched files. Treating test warnings as errors failed. |
+
+**Open checks.** This sandbox denied Unix socket bind with `EPERM`. The descriptor tests do not exercise peer credentials, production socket options, the Python socket wrapper or GIO socket establishment. Run the authenticated command above on the desktop and verify the controls by hand. The broader core suite requires working local sockets, tmux and containment. Independent re-review of these corrections, desktop verification, real guest isolation and all live gates remain open.
 
 ## Mission Control · offline preview for independent review
 
@@ -20,9 +106,9 @@ View v1 gives no project name, task title, process liveness, diff, job timestamp
 
 **Preview R1 corrections passed independent re-review.** I reproduced contradictory final claims, identical dispatch labels and lost keyboard focus when checks arrived. The preview now checks the public job history, candidate snapshots and both dispositions before showing a clean final review. A current receipt also requires one owner acceptance after that review in the verified event sequence. The core retains all authority. Activity shows sequence numbers and distinguishes sending a request from running the job. A delivery with no unique matching dispatch stays generic. Both correction steps keep their input and revised snapshot links as checks arrive.
 
-**Preview R2 awaiting independent review.** I interrupted each review in turn in fresh simulated labs. The milestone keeps both attempts in job order on the same input. A completed retry supplies the verdict only when the earlier attempt was interrupted. The separate decision to retry brings the final intent count to eight for Step and four for Scoped. The two ordinary recordings are unchanged. Run `r2_first_review` and `r2_final_review` separately with the same isolated GTK command below.
+**Preview R2.** I interrupted each review in turn in fresh simulated labs. The milestone keeps both attempts in job order on the same input. A completed retry supplies the verdict only when the earlier attempt was interrupted. The separate decision to retry brings the final intent count to eight for Step and four for Scoped. The two ordinary recordings are unchanged. Run `r2_first_review` and `r2_final_review` separately with the same isolated GTK command below.
 
-The [widget and host](../../avatar/src/mission_control/) compile only in tests. On an isolated display, set `MC_SCREEN=headless` and optionally `MC_SHOTS` to a new private directory outside the checkout. Run `cargo test --offline --locked mission_control::by_hand::sizes -- --exact --ignored`, then repeat separately for `inspect`, `activity`, `policies`, `partial`, `r1_final_evidence`, `r1_dispatches` and `r1_correction_focus`. Chat entry, desk IPC and live reconnect, owner actions, draft recovery, resource and latency comparisons, hand testing and all live gates remain separate work.
+The [replay host](../../avatar/src/mission_control/by_hand.rs) compiles only in tests. On an isolated display, set `MC_SCREEN=headless` and optionally `MC_SHOTS` to a new private directory outside the checkout. Run `cargo test --offline --locked mission_control::by_hand::sizes -- --exact --ignored`, then repeat separately for `inspect`, `activity`, `policies`, `partial`, `r1_final_evidence`, `r1_dispatches` and `r1_correction_focus`. Chat entry, owner actions, draft recovery, resource and latency comparisons, hand testing and all live gates remain separate work.
 
 ## Reproduce
 
@@ -64,6 +150,7 @@ I copied the existing uv cache to a fresh private writable directory for the loc
 |---|---|
 | `prepare(request, policy="step", human=False)`, then `request(order)` | Prepare the exact scope. Submit one explicit synthetic request for this project. The resulting standalone Run waits for start. |
 | `view(run, after=0)` | Return [a frozen v1 view](../../core/src/abel_core/run_pilot_view.py) and up to 32 ordered event summaries. Continue at the returned cursor. Separate the current stage, actor, decision, holds and budget from at most eight historical job references. An older acceptance can remain visible with current authority false. |
+| `observer(project, run)` | Bind the one authorised target for this private desk. Only the resulting reader is supplied to the IPC server. |
 | `show(run, action=None)` | Show the current choice, deadline, exact material and packet bytes. Start covers the fixed test series. Explicit alternatives are `reject`, `changes` or `cancel`. The paired button for an exception names the exact retry or fresh review. |
 | `decide(choice)` | Submit a strict `Choice` with a fresh request ID, the card's project, Run, version, action, challenge, digest, displayed-material hash and affirmative selection of that action. Repeating the original ID and input retrieves its committed reply. A changed input conflicts. A second ID for a spent challenge gets `already_decided`. |
 | `advance(run)` | Drive at most one continuation, capture or dispatch. A hold cannot answer its own question. No forward work runs from a read, during idle time or on recovery. A detected integrity failure can permanently retire authority during inspection. |
@@ -109,12 +196,12 @@ At acceptance the writer checks the current version, full evidence fingerprint, 
 | Invariants and tests | Scope of evidence |
 |---|---|
 | I1–I3, T1–T4 | A/B lock exclusion, epoch, separate structured thread and turn, quiescence and receipt correlation. [E process exits](../../core/tests/test_phase_e_recovery.py) cover reservations, pending work, dispatch, consumption, returned output, receipt installation and final acceptance. The synced counter is outside SQLite. |
-| I4–I6, T5–T9 | Replay, stale choices, duplicate clicks, competing final decisions, cancellation and late outcomes. B retains the disconnected permission and RPC tests. No provider permission or IPC channel exists in E. |
+| I4–I6, T5–T9 | Replay, stale choices, duplicate clicks, competing final decisions, cancellation and late outcomes. B retains the disconnected permission and RPC tests. E grants no provider permission or decision channel. |
 | I7–I9, T3, T10 and T12 | Separate reservation checks, shared correction count, incomplete reviewer, third issue, missing human check, deadlines, quota and no fallback. A/B exercise the synthetic spending race. No priced or production ledger is enabled. |
 | I10, T11 | C's immutable capture and delivery proof, D R1 provisional evidence, exact contention retries and permanent invalidation. E checks drift, disclosure, switched policy, damaged authority, stale acceptance, retained history and unchanged private Git. |
 | Out of scope | Publication journal and rollback remain separate Manual regression groups. No publication or restored-consent path exists here. Process death cannot establish power-loss safety, continuous file integrity or protection from an attacker rewriting trusted state. |
 
-I still need independent re-review of E R3, including shutdown proofs, interruption targets, retained reservations, late receipts and the clock. The earlier offline D R1 review does not clear the blocked containment and guest-dependent crash cases here. Native Mission Control, versioned IPC, reconnect and cursor gaps, draft preservation, keyboard and pointer parity, accessibility, resource and latency measurements against Manual, and a hand-operated trial belong to a separate decision. Live execution still needs the [decision register](01-orchestration.md#decision-register), applicable E1–E4 and O11 evidence, isolated credentials, proven role permissions and interruption, account-level zero overage, shared spending, separate policy and disclosure decisions and explicit authorisation. No Advisor, fallback, task teams, vault or deployment work is included.
+The earlier offline reviews do not clear the blocked containment and guest-dependent crash cases here. Draft preservation, keyboard and pointer parity, accessibility, resource and latency measurements against Manual, and a hand-operated trial remain open. Live execution still needs the [decision register](01-orchestration.md#decision-register), applicable E1–E4 and O11 evidence, isolated credentials, proven role permissions and interruption, account-level zero overage, shared spending, separate policy and disclosure decisions and explicit authorisation. No Advisor, fallback, task teams, vault or deployment work is included.
 
 ## Independent review R3
 

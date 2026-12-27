@@ -1,6 +1,7 @@
 """An explicitly driven, offline Supervised pilot. No application or provider route."""
 
 import json
+from collections.abc import Callable
 from contextlib import contextmanager
 from uuid import uuid4
 
@@ -611,6 +612,25 @@ class Pilot:
 
     def view(self, run: str, after: int = 0) -> View:
         return project(self._desk, opaque(run), after)
+
+    def observer(self, project: int, run: str) -> Callable[[int, str, int], View | None]:
+        """Bind one existing lab, project and Run. Never open a desk from a wire ID."""
+        desk = self._desk
+        opaque(run)
+
+        def read(selected: int, key: str, after: int) -> View | None:
+            if (selected, key) != (project, run):
+                return None
+            with desk._mutex:
+                row = desk._do(lambda db: db.execute("""SELECT r.version FROM runs r
+                    JOIN projects p ON p.id=r.project WHERE r.id=? AND p.id=?""",
+                    (run, project)).fetchone())
+                if not row:
+                    return None
+                require(after <= row[0], "cursor")
+                return self.view(run, after)
+
+        return read
 
     def advance(self, run: str) -> str:
         return self._desk.advance(opaque(run))

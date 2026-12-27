@@ -522,3 +522,426 @@ fn r2_distinguish_conflicts_and_unrelated_snapshots() {
         assert!(!r.reviewed() && !r.accepted());
     }
 }
+
+#[test]
+fn same_version_clock_only_refresh_preserves_proof() {
+    for active in [false, true] {
+        let mut r = through(10);
+        if active {
+            let mut worker = pages(false)[0].clone();
+            worker.stage = "thread".into();
+            worker.decision = None;
+            worker.actor = Some("private_worker".into());
+            r = Record::default();
+            r.receive(worker).unwrap();
+        }
+        let mut page = r.view.clone().unwrap();
+        if active {
+            page.budget.active_left_ms -= 100;
+        } else {
+            page.budget.wait_left_ms -= 100;
+        }
+        let old_events = r.events.clone();
+        r.receive(page.clone()).unwrap();
+        assert_eq!(r.events, old_events);
+        assert_eq!(r.accepted(), !active);
+        for change in 0..7 {
+            let mut bad = page.clone();
+            match change {
+                0 => bad.budget.deadline += 1,
+                1 => bad.budget.wait_left_ms += 1,
+                2 => bad.budget.active_left_ms += 1,
+                3 => bad.acceptance = Some("1".repeat(32)),
+                4 => bad.audit_pending = true,
+                5 if active => bad.budget.wait_left_ms -= 1,
+                5 => bad.budget.active_left_ms -= 1,
+                _ if active => bad.actor = None,
+                _ => bad.history[0].id = "f".repeat(32),
+            }
+            assert!(r.receive(bad).is_err());
+            assert_eq!(r.view.as_ref(), Some(&page));
+        }
+    }
+}
+
+#[test]
+fn cold_load_recovers_exact_inputs_without_inventing_revisions() {
+    for scoped in [false, true] {
+        for input in [pages(scoped), retry_pages(scoped, 5), retry_pages(scoped, 8)] {
+            let mut r = Record::default();
+            let mut last = input.last().unwrap().clone();
+            let events = input.iter().flat_map(|v| v.events.clone()).collect::<Vec<_>>();
+            for chunk in events.chunks(32) {
+                last.events = chunk.to_vec();
+                last.cursor = chunk.last().unwrap().sequence;
+                r.receive(last.clone()).unwrap();
+                assert_eq!(r.accepted(), last.cursor == last.version);
+            }
+            for n in 0..3 {
+                let key = input.iter().find(|p| p.evidence_current && p.budget.corrections == n).unwrap();
+                assert_eq!(r.snapshot(n), key.snapshot.as_deref());
+            }
+            assert_eq!(
+                r.step_jobs(2).len(),
+                1 + usize::from(input.len() == 11 && last.job(5).unwrap().outcome == "incomplete")
+            );
+        }
+    }
+}
+
+mod observation {
+    use super::*;
+    use crate::mission_control::observer::{Failure, Pull, Session, Target};
+
+    fn target() -> Target {
+        Target::new(1, pages(false)[0].run.clone()).unwrap()
+    }
+
+    fn reply(request: u64, index: usize, after: usize) -> String {
+        let pages: Vec<serde_json::Value> =
+            include_str!("step.jsonl").lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let mut v = pages[index].clone();
+        let events: Vec<_> =
+            pages[..=index].iter().flat_map(|p| p["events"].as_array().unwrap()).skip(after).take(32).collect();
+        v["cursor"] = (after + events.len()).into();
+        v["events"] = serde_json::json!(events);
+        serde_json::json!({"type":"run_view","request":request,"view":v}).to_string()
+    }
+
+    fn busy(request: u64, index: usize, after: usize) -> String {
+        let mut r: serde_json::Value = serde_json::from_str(&reply(request, index, after)).unwrap();
+        let v = &mut r["view"];
+        v["stage"] = "held".into();
+        v["hold"] = "git_busy".into();
+        v["actor"] = serde_json::Value::Null;
+        v["decision"] = serde_json::Value::Null;
+        v["exception"] = false.into();
+        v["acceptance_current"] = false.into();
+        v["evidence_current"] = false.into();
+        r.to_string()
+    }
+
+    fn check_contention(index: usize, cold: bool) {
+        let current = through(index + 1);
+        let held = if cold {
+            let mut p = Pull::new(target(), Record::default());
+            assert!(p.receive(1, &busy(1, index, 0)).unwrap().is_none());
+            p.receive(2, &busy(2, index, 32)).unwrap().unwrap()
+        } else {
+            let mut p = Pull::new(target(), current.clone());
+            p.receive(1, &busy(1, index, current.cursor())).unwrap().unwrap()
+        };
+        assert_eq!(held.events, current.events);
+        assert!(!held.reviewed() && !held.accepted());
+        let mut p = Pull::new(target(), held);
+        assert_eq!(p.after(), 0);
+        assert!(p.receive(3, &reply(3, index, 0)).unwrap().is_none());
+        let restored = p.receive(4, &reply(4, index, 32)).unwrap().unwrap();
+        assert_eq!(restored.events, current.events);
+        assert_eq!(restored.view, current.view);
+        assert_eq!(restored.accepted(), index == 9);
+    }
+
+    #[test]
+    fn r1_finding_contention() {
+        check_contention(5, false);
+    }
+
+    #[test]
+    fn r1_accepted_contention() {
+        check_contention(9, false);
+    }
+
+    #[test]
+    fn r1_finding_cold_release() {
+        check_contention(5, true);
+    }
+
+    #[test]
+    fn r1_accepted_cold_release() {
+        check_contention(9, true);
+    }
+
+    #[test]
+    fn r1_checkout_preserves_authority_and_immutable_evidence() {
+        for index in [5, 9] {
+            let current = through(index + 1);
+            let mut p = Pull::new(target(), current.clone());
+            let held = p.receive(1, &busy(1, index, p.after())).unwrap().unwrap();
+            let mut p = Pull::new(target(), held.clone());
+            p.receive(2, &busy(2, index, 0)).unwrap();
+            let repeated = p.receive(3, &busy(3, index, 32)).unwrap().unwrap();
+            let mask = busy(4, index, current.cursor());
+            for (record, line) in [(current, mask), (repeated, reply(4, index, 0))] {
+                let mut raw: serde_json::Value = serde_json::from_str(&line).unwrap();
+                for (field, value) in [
+                    ("revision", "c".repeat(64).into()),
+                    ("acceptance", "d".repeat(32).into()),
+                    ("hold", "settlement_pending".into()),
+                    ("actor", "private_reviewer".into()),
+                    ("decision", "reject".into()),
+                    ("exception", true.into()),
+                ] {
+                    let mut bad = raw.clone();
+                    bad["view"][field] = value;
+                    assert!(Pull::new(target(), record.clone()).receive(4, &bad.to_string()).is_err(), "{field}");
+                }
+                raw["view"]["budget"]["deadline"] = 1.into();
+                assert!(Pull::new(target(), record).receive(4, &raw.to_string()).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn r1_cold_release_cannot_supply_a_different_owner_action() {
+        let mut p = Pull::new(target(), Record::default());
+        p.receive(1, &busy(1, 5, 0)).unwrap();
+        let held = p.receive(2, &busy(2, 5, 32)).unwrap().unwrap();
+        let mut p = Pull::new(target(), held);
+        let forged = reply(3, 5, 0).replace("\"decision\":\"correct\"", "\"decision\":\"accept\"");
+        assert!(p.receive(3, &forged).is_err());
+    }
+
+    #[test]
+    fn r1_mixed_verification_restarts_only_once() {
+        let mut p = Pull::new(target(), Record::default());
+        assert!(p.receive(1, &busy(1, 9, 0)).unwrap().is_none());
+        assert!(p.receive(2, &reply(2, 9, 32)).unwrap().is_none());
+        assert_eq!(p.after(), 0);
+        assert!(p.receive(3, &reply(3, 9, 0)).unwrap().is_none());
+        assert!(p.receive(4, &busy(4, 9, 32)).is_err());
+    }
+
+    #[test]
+    fn r1_checkout_cannot_revive_a_retired_receipt() {
+        let mut p = Pull::new(target(), through(10));
+        let held = p.receive(1, &busy(1, 9, 60)).unwrap().unwrap();
+        let mut p = Pull::new(target(), held);
+        for after in [0, 32] {
+            let mut raw: serde_json::Value = serde_json::from_str(&busy(2, 9, after)).unwrap();
+            let v = &mut raw["view"];
+            v["hold"] = "stale_candidate".into();
+            v["version"] = 62.into();
+            if after == 0 {
+                assert!(p.receive(2, &raw.to_string()).unwrap().is_none());
+                continue;
+            }
+            v["cursor"] = 62.into();
+            for n in 61..=62 {
+                v["events"].as_array_mut().unwrap().push(serde_json::json!({
+                    "sequence":n,"id":format!("{n:032x}"),"at":86400100,"actor":"core","kind":"outcome",
+                    "operation":"capture","effect":null,"exception":false
+                }));
+            }
+            let retired = p.receive(2, &raw.to_string()).unwrap().unwrap();
+            assert_eq!(retired.status(), "Historical acceptance");
+            for line in [busy(3, 9, 60), reply(3, 9, 60)] {
+                let mut revived: serde_json::Value = serde_json::from_str(&line).unwrap();
+                revived["view"]["version"] = 62.into();
+                revived["view"]["cursor"] = 62.into();
+                assert!(Pull::new(target(), retired.clone()).receive(3, &revived.to_string()).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn r1_conflicting_overlap_cannot_raise_the_floor() {
+        let mut s = Session::new(target());
+        let generation = s.begin().unwrap();
+        let mut first = s.pull();
+        s.receive(generation, &mut first, 1, &reply(1, 8, 0)).unwrap();
+        s.disconnect();
+        let again = s.begin().unwrap();
+        let mut second = s.pull();
+        let bad = reply(2, 9, 0).replace(&pages(false)[0].events[0].id, &"f".repeat(32));
+        assert!(s.receive(again, &mut second, 2, &bad).is_err());
+        s.disconnect();
+        let fresh = s.begin().unwrap();
+        let mut third = s.pull();
+        assert!(s.receive(fresh, &mut third, 3, &reply(3, 8, 0)).unwrap().is_none());
+        let full = s.receive(fresh, &mut third, 4, &reply(4, 8, 32)).unwrap().unwrap();
+        assert!(s.finish(fresh, full));
+        assert!(s.record.reviewed() && !s.record.accepted());
+    }
+
+    #[test]
+    fn r1_interruption_keeps_the_floor_without_publishing_a_page() {
+        for index in [8, 9] {
+            let mut s = Session::new(target());
+            let generation = s.begin().unwrap();
+            let mut first = s.pull();
+            assert!(s.receive(generation, &mut first, 1, &reply(1, 8, 0)).unwrap().is_none());
+            s.disconnect(); // same teardown on timeout and EOF
+            for id in 2..5 {
+                let next = s.begin().unwrap();
+                let mut pull = s.pull();
+                assert!(s.receive(next, &mut pull, id, &reply(id, 5, 0)).is_err());
+                assert!(!s.finish(next, through(6)));
+                s.disconnect();
+                assert!(s.record.view.is_none() && s.record.events.is_empty());
+            }
+            let next = s.begin().unwrap();
+            let mut pull = s.pull();
+            assert!(s.receive(generation, &mut first, 5, &reply(5, 9, 32)).is_err());
+            assert!(s.receive(next, &mut pull, 6, &reply(6, index, 0)).unwrap().is_none());
+            let full = s.receive(next, &mut pull, 7, &reply(7, index, 32)).unwrap().unwrap();
+            assert!(s.finish(next, full));
+            assert!(s.record.reviewed());
+            assert_eq!(s.record.accepted(), index == 9);
+        }
+    }
+
+    #[test]
+    fn r1_only_a_new_selection_resets_the_floor() {
+        for project in [1, 2] {
+            let mut s = Session::new(target());
+            let generation = s.begin().unwrap();
+            let mut first = s.pull();
+            // Even a gap that starts recovery survives losing the connection.
+            assert!(s.receive(generation, &mut first, 1, &reply(1, 9, 32)).unwrap().is_none());
+            s.disconnect();
+            let again = s.begin().unwrap();
+            let mut second = s.pull();
+            assert!(s.receive(again, &mut second, 2, &reply(2, 8, 0)).is_err());
+            s.select(Target::new(project, target().run).unwrap());
+            let fresh = s.begin().unwrap();
+            let mut third = s.pull();
+            assert!(s.receive(again, &mut second, 3, &reply(3, 9, 0)).is_err());
+            let raw = reply(4, 0, 0).replace("\"project\":1", &format!("\"project\":{project}"));
+            let record = s.receive(fresh, &mut third, 4, &raw).unwrap().unwrap();
+            assert!(s.finish(fresh, record));
+            assert_eq!(s.record.cursor(), 1);
+        }
+    }
+
+    #[test]
+    fn one_version_per_refresh_bounded_recovery() {
+        let mut p = Pull::new(target(), Record::default());
+        let first = reply(1, 8, 0);
+        assert!(p.receive(1, &first).unwrap().is_none());
+        assert_eq!(p.after(), 32);
+        assert!(p.receive(2, &reply(2, 9, 32)).unwrap().is_none());
+        assert_eq!(p.after(), 0);
+        assert!(p.receive(3, &reply(3, 9, 0)).unwrap().is_none());
+        let full = p.receive(4, &reply(4, 9, 32)).unwrap().unwrap();
+        assert!(full.accepted());
+        let mut p = Pull::new(target(), full);
+        assert_eq!(p.after(), 60);
+        let cursor = r#"{"type":"run_error","request":5,"code":"cursor"}"#;
+        assert!(p.receive(5, cursor).unwrap().is_none());
+        assert_eq!(p.after(), 0);
+        assert!(p.receive(6, &reply(6, 9, 0)).unwrap().is_none());
+        assert!(p.receive(7, &reply(7, 9, 32)).unwrap().unwrap().accepted());
+        let mut p = Pull::new(target(), through(5));
+        assert!(p.receive(5, cursor).unwrap().is_none());
+        assert!(p.receive(6, &cursor.replace('5', "6")).is_err());
+    }
+
+    #[test]
+    fn recovery_never_forgets_newer_evidence_or_prefixes() {
+        let mut p = Pull::new(target(), Record::default());
+        assert!(p.receive(1, &reply(1, 8, 0)).unwrap().is_none());
+        assert!(p.receive(2, &reply(2, 9, 32)).unwrap().is_none());
+        assert!(p.receive(3, &reply(3, 8, 0)).is_err());
+
+        let mut p = Pull::new(target(), Record::default());
+        p.receive(1, &reply(1, 8, 0)).unwrap();
+        p.receive(2, &reply(2, 9, 32)).unwrap();
+        let other = reply(3, 9, 0).replace(&pages(false)[0].events[0].id, &"f".repeat(32));
+        assert!(p.receive(3, &other).is_err());
+    }
+
+    #[test]
+    fn gap_retries_once_and_immutable_overlap_is_checked() {
+        let mut p = Pull::new(target(), through(5));
+        assert!(p.receive(1, &reply(1, 9, 38)).unwrap().is_none());
+        assert_eq!(p.after(), 0);
+        assert!(p.receive(2, &reply(2, 9, 38)).is_err());
+        let mut p = Pull::new(target(), through(5));
+        assert!(p.receive(1, &reply(1, 9, 34)).unwrap().unwrap().accepted());
+        let mut p = Pull::new(target(), through(5));
+        let bad = reply(1, 9, 34).replace(&through(5).events[35].id, &"a".repeat(32));
+        assert!(p.receive(1, &bad).is_err());
+    }
+
+    #[test]
+    fn a_gap_cannot_roll_the_observation_back() {
+        let mut p = Pull::new(target(), Record::default());
+        // A missing first page is recoverable. The core already reported
+        // version 60, so a replay of version 59 cannot be current.
+        assert!(p.receive(1, &reply(1, 9, 32)).unwrap().is_none());
+        assert_eq!(p.after(), 0);
+        assert!(p.receive(2, &reply(2, 8, 0)).is_err());
+    }
+
+    #[test]
+    fn audit_export_needs_a_full_consistent_refresh() {
+        let mut record = through(10);
+        record.view.as_mut().unwrap().audit_pending = true;
+        let mut p = Pull::new(target(), record);
+        assert_eq!(p.after(), 0);
+        assert!(p.receive(1, &reply(1, 9, 0)).unwrap().is_none());
+        assert!(p.receive(2, &reply(2, 9, 32)).unwrap().unwrap().accepted());
+    }
+
+    #[test]
+    fn strict_correlated_pages_only() {
+        let good = reply(1, 0, 0);
+        for bad in [
+            good.replace("\"request\":1", "\"request\":true"),
+            good.replace("\"request\":1", "\"request\":2"),
+            good.replace("\"request\":1", "\"request\":1,\"request\":1"),
+            good.replace("\"project\":1", "\"project\":2"),
+            good.replace("\"version\":1", "\"version\":257"),
+            good.replace("\"view\":", "\"challenge\":null,\"view\":"),
+            good.replace(&target().run, &"a".repeat(32)),
+            good.clone() + &" ".repeat(65536),
+            r#"{"type":"run_error","request":1,"code":"unknown"}"#.into(),
+            "[]".into(),
+        ] {
+            assert!(Pull::new(target(), Record::default()).receive(1, &bad).is_err());
+        }
+        let mut p = Pull::new(target(), through(5));
+        assert_eq!(
+            p.receive(1, r#"{"type":"run_error","request":1,"code":"unavailable"}"#).unwrap_err(),
+            Failure::Unavailable
+        );
+        assert!(Target::new(0, target().run).is_none());
+        assert!(Target::new(1, "wrong".into()).is_none());
+        assert!(Target::new(1 << 53, target().run).is_none());
+    }
+}
+
+#[test]
+fn generation_and_selection_retire_outstanding_requests() {
+    use super::observer::{Session, Target};
+    let t = Target::new(1, pages(false)[0].run.clone()).unwrap();
+    let mut s = Session::new(t.clone());
+    s.record = through(10);
+    let old = s.begin().unwrap();
+    assert!(s.begin().is_none());
+    assert!(!s.record.accepted());
+    s.disconnect();
+    assert!(s.record.disconnected && !s.record.accepted());
+    let current = s.begin().unwrap();
+    assert!(!s.finish(old, through(10)));
+    assert!(s.finish(current, through(10)));
+    assert!(s.record.accepted());
+
+    for target in [t.clone(), Target::new(2, t.run.clone()).unwrap()] {
+        let late = s.begin().unwrap();
+        s.select(target);
+        assert!(s.record.view.is_none());
+        assert!(!s.finish(late, through(10)));
+        assert!(s.record.view.is_none());
+    }
+}
+
+#[test]
+fn observation_requires_a_matching_primary() {
+    use super::connected::hello;
+    assert!(hello(r#"{"type":"hello","protocol":29,"state":"idle","commands":[]}"#));
+    for raw in [r#"{"type":"hello","protocol":28}"#, r#"{"type":"hello","protocol":"29"}"#, r#"{"type":"desk"}"#] {
+        assert!(!hello(raw));
+    }
+}

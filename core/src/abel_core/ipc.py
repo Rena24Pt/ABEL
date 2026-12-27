@@ -53,7 +53,7 @@ from abel_core.tools.base import ConfirmRequest, PermissionLevel
 from abel_core.text import sanitize
 from abel_core.tools import system as system_tools
 
-PROTOCOL = 28
+PROTOCOL = 29
 MAX_TYPED_CHARS = 200  # how much typed text a suggestion request may carry
 CONTEXT_SIZE_TTL_S = 30.0
 MAX_LINE_BYTES = 64 * 1024
@@ -661,8 +661,12 @@ class IpcServer:
         status: Callable[[], dict] | None = None,
         desk: Desk | None = None,
         avatar_check: Callable[[int], bool] | None = None,
+        observer: desk_line.Observer | None = None,
     ) -> None:
+        if observer is not None and avatar_check is None:
+            raise ValueError("A pilot observer requires avatar executable validation.")
         self.avatar_check = avatar_check
+        self.observer = observer
         self.desk = desk  # the owner's projects and terminals; None: this core has none
         if desk is not None:
             desk.host = lambda: self.agent  # looked up each time: changed settings make a new one
@@ -942,7 +946,9 @@ class IpcServer:
             return
         try:
             line = link.handed_over()
-            if self.desk is None:
+            if isinstance(asked, desk_line.RunObserve):
+                desk_line.watch_run(self.observer, line, asked)
+            elif self.desk is None:
                 line.send(desk_line.error("unavailable", "This core has no terminals.", asked))
             elif isinstance(asked, desk_line.WorkspaceStream):
                 from abel_core.bridge import watch

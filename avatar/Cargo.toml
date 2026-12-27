@@ -6,6 +6,9 @@ description = "ABEL on the screen: a click-through orb overlay and a chat window
 license = "MIT"
 publish = false
 
+[features]
+offline-pilot = []
+
 [dependencies]
 gtk4 = { version = "0.11", features = ["v4_14"] }
 gtk4-layer-shell = "0.9"

@@ -22,7 +22,7 @@ pub fn socket_path() -> Option<PathBuf> {
 }
 
 pub struct Wire {
-    connection: gio::SocketConnection,
+    connection: gio::IOStream,
     pending: RefCell<Vec<u8>>,
     queue: RefCell<VecDeque<Vec<u8>>>,
     waiting: Cell<usize>,
@@ -34,39 +34,48 @@ impl Wire {
     pub async fn open() -> Option<Rc<Wire>> {
         let path = socket_path().filter(|path| path.exists())?;
         let connection = gio::SocketClient::new().connect_future(&gio::UnixSocketAddress::new(&path)).await.ok()?;
-        let pending = RefCell::default();
-        Some(Rc::new(Wire {
+        Some(Self::new(connection.upcast()))
+    }
+
+    fn new(connection: gio::IOStream) -> Rc<Wire> {
+        Rc::new(Wire {
             connection,
-            pending,
+            pending: RefCell::default(),
             queue: RefCell::default(),
             waiting: Cell::new(0),
             writing: Cell::new(false),
-        }))
+        })
+    }
+
+    #[cfg(test)]
+    pub fn paired(socket: std::fs::File) -> Rc<Wire> {
+        let input = gio::ReadInputStream::new(socket.try_clone().unwrap());
+        let output = gio::WriteOutputStream::new(socket);
+        Self::new(gio::SimpleIOStream::new(&input, &output).upcast())
     }
 
     /// The next line. None: it is over.
     pub async fn read(&self) -> Option<String> {
+        self.read_limited(WAITING).await
+    }
+
+    pub async fn read_limited(&self, limit: usize) -> Option<String> {
         let mut bytes = self.pending.take();
         let mut start = 0;
         loop {
             if let Some(end) = bytes[start..].iter().position(|&b| b == b'\n').map(|i| i + start) {
-                if end > WAITING {
+                if end > limit {
                     return None;
                 }
                 self.pending.replace(bytes.split_off(end + 1));
                 bytes.pop();
                 return String::from_utf8(bytes).ok();
             }
-            if bytes.len() > WAITING {
+            if bytes.len() > limit {
                 return None;
             }
             start = bytes.len();
-            let chunk = self
-                .connection
-                .input_stream()
-                .read_bytes_future(65536, glib::Priority::DEFAULT)
-                .await
-                .ok()?;
+            let chunk = self.connection.input_stream().read_bytes_future(65536, glib::Priority::DEFAULT).await.ok()?;
             if chunk.is_empty() {
                 return None;
             }
@@ -127,6 +136,24 @@ impl Wire {
 
     /// End it: the one who reads is told at once.
     pub fn hang_up(&self) {
-        let _ = self.connection.socket().shutdown(true, true);
+        if let Some(connection) = self.connection.downcast_ref::<gio::SocketConnection>() {
+            let _ = connection.socket().shutdown(true, true);
+        }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn bounded_lines_preserve_buffered_frames_and_reject_truncation() {
+    glib::MainContext::new().block_on(async {
+        for (data, expected) in
+            [(&b"one\ntwo\n"[..], Some("two")), (b"one\nlong\n", None), (b"one\ntwo", None), (b"one\n\xff\n", None)]
+        {
+            let input = gio::ReadInputStream::new(data);
+            let output = gio::WriteOutputStream::new(std::io::sink());
+            let wire = Wire::new(gio::SimpleIOStream::new(&input, &output).upcast());
+            assert_eq!(wire.read_limited(3).await.as_deref(), Some("one"));
+            assert_eq!(wire.read_limited(3).await.as_deref(), expected);
+        }
+    });
 }

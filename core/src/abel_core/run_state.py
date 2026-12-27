@@ -43,8 +43,12 @@ class Transition:
         self.epoch = epoch
         self.now = now
         self.limits = limits
-        self.clock_reset = now < db.execute("SELECT last_ms FROM run_executor").fetchone()[0]
-        db.execute("UPDATE run_executor SET last_ms=max(last_ms,?)", (now,))
+        # BEGIN IMMEDIATE serializes this comparison. Keep rollback protection
+        # across restarts without issuing a write on every integrity check.
+        last = db.execute("SELECT last_ms FROM run_executor").fetchone()[0]
+        self.clock_reset = now < last
+        if now > last:
+            db.execute("UPDATE run_executor SET last_ms=?", (now,))
 
     def load(self, run):
         self.run = run

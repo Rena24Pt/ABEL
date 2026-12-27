@@ -99,7 +99,73 @@ fn id(s: &str) -> bool {
     s.len() == 32 && s.bytes().all(|c| c.is_ascii_hexdigit())
 }
 
+// Only position() is obscured by a temporary checkout lock. Preserve
+// the exact prior position, including any decision and exception, across
+// repeated holds. All other fields still use the full summary comparison.
+#[derive(Clone, Debug, PartialEq)]
+struct Position {
+    stage: String,
+    actor: Option<String>,
+    decision: Option<String>,
+    hold: Option<String>,
+    exception: bool,
+    evidence_current: bool,
+    acceptance_current: bool,
+}
+
 impl View {
+    pub fn checkout_busy(&self) -> bool {
+        self.hold.as_deref() == Some("git_busy")
+    }
+
+    // On a cold load there may be no prior position to compare. Match only
+    // the positions returned under Pilot._current, including direct()'s
+    // separate owner decision after an interrupted review.
+    fn checks_checkout(&self) -> bool {
+        if self.final_stage() {
+            return self.final_evidence();
+        }
+        if self.cancelled || self.acceptance.is_some() {
+            return false;
+        }
+        if self.stage == "held" {
+            return matches!(self.hold.as_deref(), Some("human" | "exhausted"))
+                && !self.evidence_current
+                && self.actor.is_none()
+                && self.decision.is_none()
+                && !self.exception;
+        }
+        let last = self.history.iter().max_by_key(|e| e.job).map(|e| e.outcome.as_str());
+        let role = match (self.stage.as_str(), last) {
+            ("verify", None | Some("revised")) => ROLES[1].0,
+            ("correct", Some("failed" | "changes")) => ROLES[0].0,
+            ("review", Some("pass" | "incomplete")) => ROLES[2].0,
+            _ => return false,
+        };
+        let owner = self.exception || (self.policy == "step" && self.stage != "verify");
+        self.evidence_current
+            && self.hold.is_none()
+            && self.exception == (last == Some("incomplete"))
+            && self.actor.as_deref() == Some(if owner { OWNER } else { role })
+            && self.decision.as_deref() == owner.then_some(self.stage.as_str())
+    }
+
+    fn mask_checkout(&mut self) -> Result<Position, &'static str> {
+        if !self.checks_checkout() {
+            return Err("Invalid checkout transition");
+        }
+        Ok(Position {
+            stage: std::mem::replace(&mut self.stage, "held".into()),
+            actor: self.actor.take(),
+            decision: self.decision.take(),
+            hold: self.hold.replace("git_busy".into()),
+            exception: std::mem::take(&mut self.exception),
+            evidence_current: std::mem::take(&mut self.evidence_current),
+            acceptance_current: std::mem::take(&mut self.acceptance_current),
+        })
+    }
+
+    #[cfg(test)]
     pub fn parse(line: &str) -> Result<Self, &'static str> {
         if line.len() > 65536 {
             return Err("Oversized view");
@@ -109,7 +175,7 @@ impl View {
         Ok(view)
     }
 
-    fn validate(&self) -> Result<(), &'static str> {
+    pub(super) fn validate(&self) -> Result<(), &'static str> {
         let b = &self.budget;
         if self.schema_version != 1
             || !matches!(self.policy.as_str(), "step" | "scoped")
@@ -125,6 +191,16 @@ impl View {
             || !token(&self.stage)
             || self.actor.as_deref().is_some_and(|s| !token(s))
             || self.hold.as_deref().is_some_and(|s| !token(s))
+            || self.checkout_busy()
+                && (self.stage != "held"
+                    || self.actor.is_some()
+                    || self.decision.is_some()
+                    || self.exception
+                    || self.cancelled
+                    || self.evidence_current
+                    || self.acceptance_current
+                    || self.snapshot.is_none()
+                    || self.revision.is_none())
             || self.decision.as_deref().is_some_and(|s| {
                 !matches!(s, "start" | "correct" | "review" | "retry" | "accept" | "reject" | "changes" | "cancel")
             })
@@ -143,6 +219,8 @@ impl View {
             || b.corrections > 2
             || b.checks > 3
             || b.reviews > 3
+            || b.occupied > 9
+            || b.reserved_units > 9
             || b.paid_overage != 0
             || b.active_left_ms > 5_400_000
             || b.wait_left_ms > 28_800_000
@@ -344,11 +422,14 @@ impl View {
 #[derive(Clone, Debug, Default)]
 pub struct Record {
     pub view: Option<View>,
+    before_busy: Option<Position>,
     pub events: Vec<Event>,
     // At capture, the charged correction count identifies the candidate.
     // A correction evidence row refers to its input, never to its output.
-    pub snapshots: [Option<(String, String)>; 3],
+    pub snapshots: [Option<(String, Option<String>)>; 3],
     pub disconnected: bool,
+    pub refreshing: bool,
+    pub unavailable: bool,
 }
 
 impl Record {
@@ -371,6 +452,7 @@ impl Record {
             return Err("Conflicting activity");
         }
         let events = std::mem::take(&mut page.events);
+        let mut before_busy = None;
         if let Some(old) = &self.view {
             if (page.project, &page.run, &page.policy) != (old.project, &old.run, &old.policy) {
                 return Err("Wrong Run");
@@ -380,7 +462,10 @@ impl Record {
             }
             if old.history.iter().any(|e| page.job(e.job) != Some(e))
                 || old.acceptance.is_some() && old.acceptance != page.acceptance
-                || old.acceptance.is_some() && !old.acceptance_current && page.acceptance_current
+                || old.acceptance.is_some()
+                    && !old.acceptance_current
+                    && (page.acceptance_current || page.checkout_busy())
+                    && !(old.checkout_busy() && page.version == old.version)
                 || old.cancelled && !page.cancelled
                 || old.stage == "cancelled" && page.stage != "cancelled"
                 || page.budget.corrections < old.budget.corrections
@@ -402,7 +487,31 @@ impl Record {
                 page.findings.clone_from(&old.findings);
                 let mut same = page.clone();
                 same.cursor = old.cursor;
-                if same != *old {
+                // timing() charges either one live interval or owner wait.
+                // Neither the fixed deadline nor any authority can move here.
+                let b = &mut same.budget;
+                if b.active_left_ms < old.budget.active_left_ms
+                    && !page.checkout_busy()
+                    && !old.checkout_busy()
+                    && matches!(same.stage.as_str(), "thread" | "turn" | "sending" | "held" | "cancelling")
+                {
+                    b.active_left_ms = old.budget.active_left_ms;
+                } else if b.wait_left_ms < old.budget.wait_left_ms
+                    && !matches!(same.stage.as_str(), "thread" | "turn" | "sending" | "cancelled")
+                {
+                    b.wait_left_ms = old.budget.wait_left_ms;
+                }
+                let mut expected = old.clone();
+                if page.checkout_busy() {
+                    before_busy =
+                        if old.checkout_busy() { self.before_busy.clone() } else { Some(expected.mask_checkout()?) };
+                } else if old.checkout_busy() {
+                    let position = same.mask_checkout()?;
+                    if self.cursor() != 0 || self.before_busy.as_ref().is_some_and(|prior| prior != &position) {
+                        return Err("Checkout needs a consistent reread");
+                    }
+                }
+                if same != expected {
                     return Err("Conflicting version");
                 }
             }
@@ -413,20 +522,50 @@ impl Record {
         if !page.final_activity(self.events.iter().chain(&events[overlap..])) {
             return Err("Inconsistent final activity");
         }
+        // A cold read only includes the latest tree hash. Recover earlier
+        // IDs from the contiguous job inputs, never infer a missing hash.
+        let mut snapshots = self.snapshots.clone();
+        let mut pin = |index: usize, key: &String, tree: Option<&String>| {
+            if index >= snapshots.len()
+                || snapshots.iter().enumerate().any(|(i, slot)| {
+                    slot.as_ref().is_some_and(|(k, t)| {
+                        if i == index {
+                            k != key || t.as_ref().zip(tree).is_some_and(|(a, b)| a != b)
+                        } else {
+                            k == key
+                        }
+                    })
+                })
+            {
+                return Err("Conflicting snapshot");
+            }
+            if tree.is_some() || snapshots[index].is_none() {
+                snapshots[index] = Some((key.clone(), tree.cloned()));
+            }
+            Ok(())
+        };
+        let mut candidate = 0;
+        for (ordinal, e) in (2..).zip(page.ordered_jobs()) {
+            if e.job != ordinal {
+                break;
+            }
+            pin(candidate, &e.snapshot, None)?;
+            if e.outcome == "revised" {
+                candidate += 1;
+            }
+        }
         if page.evidence_current
             && let (Some(s), Some(r)) = (&page.snapshot, &page.revision)
         {
-            let index = page.budget.corrections;
-            if self.snapshots.iter().enumerate().any(|(i, slot)| {
-                slot.as_ref().is_some_and(|(key, tree)| if i == index { key != s || tree != r } else { key == s })
-            }) {
-                return Err("Conflicting snapshot");
-            }
-            self.snapshots[index] = Some((s.clone(), r.clone()));
+            pin(page.budget.corrections, s, Some(r))?;
         }
+        self.snapshots = snapshots;
+        self.before_busy = before_busy;
         self.events.extend(events.into_iter().skip(overlap));
         self.view = Some(page);
         self.disconnected = false;
+        self.refreshing = false;
+        self.unavailable = false;
         Ok(())
     }
 
@@ -497,7 +636,10 @@ impl Record {
     }
 
     pub fn complete(&self) -> bool {
-        !self.disconnected && self.view.as_ref().is_some_and(|v| self.cursor() == v.version)
+        !self.disconnected
+            && !self.refreshing
+            && !self.unavailable
+            && self.view.as_ref().is_some_and(|v| self.cursor() == v.version)
     }
 
     pub fn reviewed(&self) -> bool {
@@ -523,6 +665,15 @@ impl Record {
     }
 
     pub fn status(&self) -> &'static str {
+        if self.refreshing {
+            return if self.view.is_none() { "Loading Run" } else { "Refreshing · incomplete activity" };
+        }
+        if self.unavailable {
+            return if self.view.is_none() { "Run unavailable" } else { "Unavailable · last known state" };
+        }
+        if self.disconnected && self.view.is_none() {
+            return "Disconnected";
+        }
         let Some(v) = &self.view else { return "No Run recorded" };
         if self.disconnected {
             return "Disconnected · last known state";
@@ -538,6 +689,9 @@ impl Record {
         }
         if v.audit_pending {
             return "Audit pending";
+        }
+        if v.checkout_busy() {
+            return "Verification paused";
         }
         if v.acceptance.is_some() && !v.acceptance_current {
             return "Historical acceptance";

@@ -1181,3 +1181,9 @@ I want [task-specific agents, skills and fallback choices](plans/2026-12-26-task
 I kept [Phase E](workflow/phase-e.md) in a fresh disposable desk. I count an owner decision only when the owner acts. Fixed checks in either policy and eligible synthetic Run-scoped follow-ups record the core as the actor and cite the bounded grant, exact packet and preceding evidence. A separate final decision binds one reviewed revision. A later change leaves the receipt in history.
 
 I kept the application, Manual handoffs, live confirmation rules and Git publication holds unchanged. Independent review, the interface and all live gates remain open.
+
+## 2026-12-27 · Read-only Mission Control over desk IPC
+
+I kept [the observer](workflow/phase-e.md#read-only-mission-control) on a dedicated authenticated desk side connection. A normal desk has no source. The offline driver binds a single Run in its own locked desk. The window can request pages, refresh and reconnect. Only the driver can make a synthetic decision or advance the fixture.
+
+I kept the public projection at v1 and changed the avatar hello to 29. A clock tick can reduce the remaining time without changing an event. I keep rollback protection and existing evidence retirement on inspection. GTK checks the whole observation before showing a current verdict. Independent review of this integration, authenticated desktop verification and all live gates remain open.

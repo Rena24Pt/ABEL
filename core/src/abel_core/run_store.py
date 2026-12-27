@@ -111,6 +111,12 @@ class SyntheticDesk(DeskStore):
             raise DeskError("full", "All agent slots are reserved.")
         DeskStore._room(db, kind)
 
+    def _prepare_file(self):
+        # Once pinned, the inode and ownership are checked before and inside
+        # every transaction. Repeating fchmod(0600) would still change ctime.
+        if not self.epoch or stat.S_IMODE(self._database().st_mode) != 0o600:
+            super()._prepare_file()
+
     def _do(self, work):
         def checked(db: sqlite3.Connection):
             self._check()
