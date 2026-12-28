@@ -544,7 +544,7 @@ def test_r1_uncertain_job_keeps_running_clock(tmp_path, simulated):
     first(p)
     assert p.advance() == "correct"
     start = p.now
-    crash(p, "dispatch_audited")
+    crash(p, "dispatch_audited", guest="simulated")
     p.now += 60_000
     with p.restart():
         view = p.api.view(p.run)

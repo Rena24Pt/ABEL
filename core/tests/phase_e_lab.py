@@ -29,9 +29,9 @@ class LabE:
     emit = Lab.emit
     packet = Lab.packet
 
-    def __init__(self, path, *, existing=False, **kw):
+    def __init__(self, path, *, existing=False, now=DAY + 100, **kw):
         self.home = Path(path)
-        self.now = DAY + 100
+        self.now = now
         self.routes = (adapter(), adapter("headless"))
         self.cutover = Cutover(boundary=DAY, joined=CONSUMERS, legacy_stopped=True, outstanding=0)
         self.history = {}

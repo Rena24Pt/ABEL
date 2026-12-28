@@ -127,6 +127,20 @@ def test_denies_system_paths(policy: Policy) -> None:
 # --- denylist ------------------------------------------------------------------------
 
 
+def test_private_folders_match_whole_path_ancestry(tmp_path: Path) -> None:
+    folder = tmp_path / "notes"
+    paths = (
+        tmp_path, folder, folder / "a/b", folder / "../public", tmp_path / "notes-old",
+        tmp_path / "other/notes", Path("/"), Path("//other"), Path("notes"), Path("notes/a"), Path("."),
+    )
+    for roots in ((), (folder,), (Path("/"),), (Path("//"),), (Path("."),), (Path("notes"),),
+                  (tmp_path / "other", folder)):
+        policy = Policy(home=tmp_path, read_roots=(tmp_path,), deny_paths=roots, deny_names=())
+        for path in paths:
+            expected = any(path.is_relative_to(root) for root in roots)
+            assert policy.is_private(path) == expected, (path, roots)
+
+
 @pytest.mark.parametrize(
     "path",
     [

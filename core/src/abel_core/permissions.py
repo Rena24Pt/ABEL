@@ -337,7 +337,14 @@ class Policy:
         return self.home / path
 
     def _in_denied_folder(self, path: Path) -> bool:
-        return any(_is_under(path, denied) for denied in self.deny_paths)
+        # Compare whole POSIX components without rebuilding path.parents for each
+        # rule. The empty prefix (Path(".")) matches only relative paths.
+        parts = path.parts
+        for denied in self.deny_paths:
+            prefix = denied.parts
+            if parts[:len(prefix)] == prefix and path.anchor == denied.anchor:
+                return True
+        return False
 
     def _name_denied(self, name: str) -> bool:
         folded = name.casefold()

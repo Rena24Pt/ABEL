@@ -1887,7 +1887,7 @@ pub(crate) mod by_hand {
         view.fit(1500);
         // The form: typed text survives a desk and a plan that change meanwhile; a refusal stands above its buttons.
         press("Add objective");
-        let entry = of::<gtk::Entry>(&root).into_iter().find(|entry| WidgetExt::is_visible(entry)).unwrap();
+        let entry = of::<gtk::Entry>(&root).into_iter().find(WidgetExt::is_visible).unwrap();
         entry.set_text("Check the timestamps");
         entry.grab_focus();
         let mut working = desk(12);
@@ -1896,7 +1896,7 @@ pub(crate) mod by_hand {
         view.take(plan(12));
         wait(50);
         assert!(entry.has_focus() || entry.first_child().is_some_and(|text| text.has_focus()), "typing goes on in the form while agents move");
-        assert_eq!(of::<gtk::Entry>(&root).into_iter().find(|entry| WidgetExt::is_visible(entry)).unwrap().text(), "Check the timestamps");
+        assert_eq!(of::<gtk::Entry>(&root).into_iter().find(WidgetExt::is_visible).unwrap().text(), "Check the timestamps");
         press("Save");
         assert!(texts(&root).iter().any(|text| text.starts_with("Write at least one check")));
         let views = of::<gtk::TextView>(&root);

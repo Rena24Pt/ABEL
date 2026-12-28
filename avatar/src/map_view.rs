@@ -1201,7 +1201,7 @@ mod tests {
             while Instant::now() < until { if !turning.iteration(false) { std::thread::sleep(Duration::from_millis(1)); } }
         };
         let answer = |known: usize| {
-            for at in 1..=2 { map.part(Part { at, of: 2, course: Some(plan(at as u64, 12, if at == 1 { known } else { 3 })), ..Part::default() }); }
+            for at in 1..=2 { map.part(Part { at, of: 2, course: Some(plan(at, 12, if at == 1 { known } else { 3 })), ..Part::default() }); }
         };
         map.show(true);
         wait(300);

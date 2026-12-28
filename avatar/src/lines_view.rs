@@ -395,6 +395,8 @@ impl State {
     }
 }
 
+type Choice = Box<dyn Fn(&str, bool)>;
+
 pub struct LinesView {
     pub root: gtk::Overlay,
     area: gtk::DrawingArea,
@@ -1335,5 +1337,3 @@ mod tests {
         assert_eq!(next(&laid, Some(up), Key::Up), None);
     }
 }
-
-type Choice = Box<dyn Fn(&str, bool)>;
