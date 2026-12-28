@@ -1142,13 +1142,11 @@ impl AppWindow {
 
     fn show_agent_card(&self, card: desk::Card) {
         self.note("", false);
-        let (project, beside, seen) = (card.project, card.beside.clone(), card.seen.clone());
-        let kept = self.starting().filter(|old| old.of() == (project, beside.as_str())).map(|old| old.kept()); // looked at again
-        let (again, of) = (self.link.clone(), beside.clone());
+        let project = card.project;
+        let kept = self.starting().filter(|old| old.of() == (project, card.beside.as_str())).map(|old| old.kept());
         let Some(name) = self.desk.borrow().projects.iter().find(|one| one.id == project).map(|one| one.name.clone()) else { return };
         let link = self.link.clone();
-        let shown = AgentCard::show(&self.sheet, &name, card, kept, move |agent, own_branch, prompt, title| link.ask(&Ask::AgentStart { project, agent, own_branch, prompt, title, beside: beside.clone(), seen: seen.clone() }),
-                                    move || again.ask(&Ask::AgentCard(project, of.clone()))); // fmt: skip
+        let shown = AgentCard::show(&self.sheet, &name, card, kept, move |ask| link.ask(ask));
         self.starts.replace(Some(shown));
         self.handing.take();
     }
@@ -1776,6 +1774,10 @@ impl AppWindow {
             desk_link::Told::Away => {
                 self.expects.take();
                 self.away.set(true);
+                let open = self.starts.borrow().clone();
+                if let Some(card) = open {
+                    card.disconnected();
+                }
                 if let Some(card) = self.starting() {
                     card.failed("", AWAY);
                 }
@@ -1792,6 +1794,13 @@ impl AppWindow {
             desk_link::Told::Message(Message::ComposeText { n, text, problem }) => return self.composer.improved(n, &text, &problem),
             desk_link::Told::Message(Message::ComposeSent { terminal, sent, why }) => return if sent { self.sent(terminal) } else { self.composer.failed(&terminal, &why) },
             desk_link::Told::Message(Message::AgentCard(card)) => return self.show_agent_card(card),
+            desk_link::Told::Message(Message::AgentWorktrees(reply)) => {
+                let open = self.starts.borrow().clone();
+                if let Some(card) = open.filter(|_| self.sheet.is_open()) {
+                    card.worktrees(reply);
+                }
+                return;
+            }
             desk_link::Told::Message(Message::Oplan(plan)) => return self.plan_view.take(plan),
             desk_link::Told::Message(Message::Handoff(card)) => return self.show_handoff(*card),
             desk_link::Told::Message(Message::Handed { sent, why, .. }) => return self.handed(sent, &why),

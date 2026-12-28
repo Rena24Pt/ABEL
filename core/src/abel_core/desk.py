@@ -21,7 +21,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from abel_core import agents, agents_screen, fullmode, guest, gitbox, git_upgrade
+from abel_core import agent_git, agents, agents_screen, fullmode, guest, gitbox, git_state, git_upgrade, worktree_picker
 from abel_core.workspace import Workspace
 from abel_core.agents import AgentKind, States
 from abel_core.attachments import Attachment
@@ -96,6 +96,7 @@ class Desk:
         self.windows = Windows(self.shown_by)
         self.homes = store.path.parent / "agent-homes"  # what each kind of agent sees as its home
         self.trees = Worktrees(store.path.parent / "worktrees")
+        self._selections: dict[str, worktree_picker.Selection] = {}
         self.plans = Objectives(store)
         self._removal_preview: dict[str, tuple] = {}
         self.dispatching: set[tuple[int, int]] = set()
@@ -340,7 +341,8 @@ class Desk:
         except DeskError:
             return False
 
-    def _start(self, row: Terminal, program: list[str] | None = None, path: str = "", still: Callable[[], None] | None = None) -> None:
+    def _start(self, row: Terminal, program: list[str] | None = None, path: str = "", still: Callable[[], None] | None = None,
+               selection: worktree_picker.Selection | None = None) -> None:
         """``program``: an agent's, and then ``path`` is its PATH. ``still``: raises when its folder is not what the owner was
         shown any more; asked last of all, since getting a screen ready can take a while."""
         # With a command the shell is interactive, so that the owner's aliases work; its end is the terminal's end.
@@ -372,6 +374,9 @@ class Desk:
                 raise DeskError("bad_folder", "Cannot protect a shell in this worktree.") from None
         if still is not None:
             still()
+        if selection:
+            self._check_existing(selection, row.name)
+            env.update(ABEL_GIT_CHECKOUT=selection.identity, ABEL_GIT_COMMIT=selection.commit)
         self.tmux.start(row.name, row.folder, program or shell, path=path, env=env)
 
     def terminal_new(self, project: int, title: str = "", command: str = "", folder: str | None = None, beside: str = "") -> Terminal:
@@ -414,7 +419,7 @@ class Desk:
             program, path, still = None, "", None
             if row.kind == "agent":
                 kind = self._kind(row.agent)
-                self._may_use(self._project(row.project).folder, kind)
+                self._may_use(self._project(row.project).folder, kind, destination=Path(row.folder) if row.branch else None)
                 if row.branch:
                     self._free(row)
                     still = lambda: self._its_branch(row)  # noqa: E731
@@ -447,7 +452,7 @@ class Desk:
                 if at.made and os.path.isdir(at.id) and not others and not any(self.trees.place(one.folder).id == at.id for one in self.store.projects()):
                     what = f"Its folder and its branch {at.branch}" if at.branch else "Its folder, where no branch is checked out,"
                     raise DeskError("keeps_folder", (f"{self._program(row, pane)} still runs in it, and what it has not saved is lost. " if runs else "") +
-                                    f"{what} {'stay' if at.branch else 'stays'}, but nothing here will show {'them' if at.branch else 'it'} any more. " +
+                                    f"{what} {'stay' if at.branch else 'stays'}. Find it under Existing worktree in the original project. " +
                                     ("“Remove its folder” in its menu takes the folder away as well." if row.ended else "To take the folder away as well, end what runs here, then use “Remove its folder” in its menu."))  # fmt: skip
                 if runs:
                     raise DeskError("still_running", f"{self._program(row, pane)} still runs in it.")
@@ -486,22 +491,35 @@ class Desk:
             raise DeskError("no_agent", "There is no such agent.")
         return kind
 
-    def _may_use(self, folder: str, kind: AgentKind) -> None:
+    def _may_use(self, folder: str, kind: AgentKind, *, destination: Path | None = None) -> None:
         """The owner's rules for folders hold for an agent too: it sends what it reads to its maker."""
         host = self.host()
         if host is None or host.policy is None:
             raise DeskError("denied", "The rules for folders are not known here, so no agent is started.")
         brain = host.session.brains.all.get(kind.brain) if kind.brain and host.session is not None else None
         try:
-            fullmode.check_workdir(Path(folder), host.policy, local_only=brain is not None and brain.local_only)
+            local = brain is not None and brain.local_only
+            policy = host.policy
+            source = fullmode.check_workdir(Path(folder), policy, local_only=local)
+            if destination is not None:
+                # The desk mounts one managed checkout under state. Never authorize state
+                # as a project. Apply additional exclusions to the guest's actual mount.
+                state = self.store.path.parent.resolve()
+                if (any(path != state and (destination.is_relative_to(path) or path.is_relative_to(destination))
+                        for path in policy.deny_paths)
+                        or any(policy.is_private(Path(part)) for part in destination.relative_to(state).parts)):
+                    raise ValueError("The destination is closed by the privacy rules.")
+                if not local and any(destination.is_relative_to(path) or path.is_relative_to(destination)
+                                     or path.is_relative_to(source) for path in policy.local_only_paths):
+                    raise ValueError("This agent cannot use local-only folders.")
         except ValueError as exc:
             raise DeskError("denied", str(exc)) from None
 
-    def _alone_in(self, folder: str) -> None:
+    def _alone_in(self, folder: str, *, except_name: str = "", rows: Sequence[Terminal] | None = None) -> None:
         """No two agents in one real folder, nor one in a folder inside the other's: they would undo each other's work."""
         mine = Path(folder)
-        for row in self.store.terminals():
-            if row.kind == "agent" and row.ended is None and (mine.is_relative_to(row.folder) or Path(row.folder).is_relative_to(mine)):
+        for row in self.store.terminals() if rows is None else rows:
+            if row.name != except_name and row.kind == "agent" and row.ended is None and (mine.is_relative_to(row.folder) or Path(row.folder).is_relative_to(mine)):
                 raise DeskError("busy_folder", f"{row.title} works in that folder already. Give this one a branch of its own.")
 
     def _beside(self, project: int, name: str) -> Terminal:
@@ -573,6 +591,88 @@ class Desk:
             return []  # another worktree took its place, of which this one knows nothing
         return [one.name for one in knowing[:1] or others] if self.trees.holds(at.id, row.since) else []
 
+    def agent_worktrees(self, project: int, agent: str, request: int) -> dict[str, Any]:
+        """One snapshot for the picker. Never run this from the desk watcher."""
+        reply = dict(type="agent_worktrees", project=project, agent=agent, request=request, items=[], problem="", more=0)
+        try:
+            with self._lock:
+                self._selections.clear()
+                available = self._look() is not None
+                project_folder = Path(usable(self._project(project).folder))
+                rows = self.store.terminals()
+                full = sum(row.kind == "agent" and row.ended is None for row in rows) >= MAX_AGENTS
+                kind = self._kind(agent)
+                self._may_use(str(project_folder), kind)
+                if not agents.found_at(kind, agents.login_path(self.shell)):
+                    raise DeskError("no_agent", "This agent is not installed.")
+            source = gitbox.layout(project_folder)
+            if not source:
+                raise DeskError("bad_folder", "This project is not in a Git repository.")
+            if source.own != source.common:
+                self._may_use(str(source.common.parent), kind)
+            base = self.store.path.parent.resolve() / "worktrees"
+            listed = worktree_picker.linked(source)
+            reply["more"] = max(0, len(listed) - worktree_picker.LIMIT)
+            choices = {}
+            for name, branch, detached in listed[:worktree_picker.LIMIT]:
+                item = dict(folder=name, branch=branch, detached=detached, modified=None, origin="unknown",
+                            terminals=[], why="", selection="")
+                reply["items"].append(item)
+                if not name.isprintable() or not branch.isprintable():
+                    item.update(folder=ascii(name), branch=ascii(branch), why="Unsupported characters in the path or branch.")
+                    continue
+                associated = [row for row in rows if row.project == project and Path(row.folder).is_relative_to(name)]
+                item["terminals"] = [f"{row.title} ({row.name}, {'ended' if row.ended else 'open'})" for row in associated[:4]]
+                try:
+                    at, folder = worktree_picker.destination(source, project_folder, base, name)
+                    item["folder"] = str(folder)
+                    self._may_use(str(project_folder), kind, destination=folder)
+                    identity = git_state.checkout_id(at)
+                    item["origin"] = agent_git.origin(at)
+                    if not available:
+                        raise DeskError("no_tmux", "Cannot check open agents. Refresh when tmux is available.")
+                    self._alone_in(name, rows=rows)
+                    if full:
+                        raise DeskError("full", f"{MAX_AGENTS} agents run already. End one to start another.")
+                    with git_state.exclusive(at):
+                        tip, item["modified"] = worktree_picker.inspect(at, folder, branch, status=True)
+                    token = secrets.token_hex(16)
+                    choices[token] = worktree_picker.Selection(project, agent, source, at, identity, folder, branch, tip, item["origin"])
+                    item["selection"] = token
+                except worktree_picker.ERRORS as exc:
+                    item["why"] = str(worktree_picker.problem(exc))
+            with self._lock:
+                self._selections = choices
+        except worktree_picker.ERRORS as exc:
+            reply.update(problem=str(worktree_picker.problem(exc)), items=[])
+        return reply
+
+    def _check_existing(self, choice: worktree_picker.Selection, launching: str = "") -> None:
+        """Under the desk lock, first before reserving a row and again after screen setup."""
+        try:
+            folder = usable(self._project(choice.project).folder)
+            kind = self._kind(choice.agent)
+            self._may_use(folder, kind, destination=choice.folder)
+            if gitbox.layout(Path(folder)) != choice.source:
+                raise DeskError("old_card", worktree_picker.CHANGED)
+            if choice.source.own != choice.source.common:
+                self._may_use(str(choice.source.common.parent), kind)
+            base = self.store.path.parent.resolve() / "worktrees"
+            at, target = worktree_picker.destination(choice.source, Path(folder), base, str(choice.checkout.top))
+            if (at != choice.checkout or target != choice.folder or git_state.checkout_id(at) != choice.identity
+                    or agent_git.origin(at) != choice.origin):
+                raise DeskError("old_card", worktree_picker.CHANGED)
+            self._alone_in(str(at.top), except_name=launching)
+            with git_state.exclusive(at):
+                tip, _ = worktree_picker.inspect(at, target, choice.branch, expected_commit=choice.commit)
+                if tip != choice.commit or gitbox.layout(target) != at or git_state.checkout_id(at) != choice.identity:
+                    raise DeskError("old_card", worktree_picker.CHANGED)
+                if launching and choice.origin == "unknown":
+                    self.audit.log("worktree_adopt", project=choice.project, terminal=launching)
+                    agent_git.origin(at, record="adopted", expected=choice.identity)
+        except worktree_picker.ERRORS as exc:
+            raise worktree_picker.problem(exc) from None
+
     def agent_card(self, project: int, beside: str = "") -> dict[str, Any]:
         """What the card for a new agent shows: which there are, and what a branch of its own would and would not have.
         ``beside``: a terminal in an agent's worktree, for another agent there; then that folder is the only place."""
@@ -610,14 +710,15 @@ class Desk:
         except DeskError as exc:
             taken = str(exc)
         running = sum(row.kind == "agent" and row.ended is None for row in self.store.terminals())
-        return {"type": "agent_card", "project": project, "folder": folder, "agents": offered, "own_branch": bool(ground.commit), "repository": ground.repo is not None,
+        return {"type": "agent_card", "project": project, "folder": row.folder if row else folder, "agents": offered, "own_branch": bool(ground.commit), "repository": ground.repo is not None,
                 "from": begins, "missing": list(ground.missing), "unsaved": ground.unsaved, "submodules": ground.submodules, "taken": taken,
                 "room": max(0, MAX_AGENTS - running), "under": ground.under, "seen": seen, **({"beside": beside, "branch": clean(at.branch) if at else ""} if row else {})}  # fmt: skip
 
     def agent_start(self, project: int, agent: str, place: str, prompt: str = "", *, title: str = "", start: str = "",
-                    tie: Callable[[Terminal], None] | None = None, beside: str = "", seen: str = "") -> Terminal:  # fmt: skip
+                    tie: Callable[[Terminal], None] | None = None, beside: str = "", seen: str = "",
+                    selection: str = "", adopt: bool = False) -> Terminal:
         """The owner's button on that card. ``place``: "worktree" (a branch and folder of its own), "folder" (the project's) or
-        "beside" (the worktree that the terminal ``beside`` is in, whose last agent has ended).
+        "beside" (the worktree of a terminal) or "existing" (a protected worktree selected from the project).
         ``seen``: the card's mark of the folder it showed. When another branch or another checkout is there by now, nothing starts.
         ``title``: what it is for, which names the branch only. A hand-off also gives ``start`` (the branch it begins from) and ``tie``, called
         once the row exists and before the program starts."""
@@ -626,17 +727,32 @@ class Desk:
         path = agents.login_path(self.shell)
         program = agents.argv(kind, path, prompt)
         with self._lock:
-            self._look()
+            panes = self._look()
             owner = self._project(project)
             folder = usable(owner.folder)
             self.store.room("agent")
             self._may_use(folder, kind)
             named = self.store.free_title(project, kind.name)
+            if place == "existing":
+                if panes is None:
+                    raise DeskError("no_tmux", "Cannot check open agents. Refresh the worktrees.")
+                choice = self._selections.get(selection)
+                if not choice or (choice.project, choice.agent) != (project, agent) or beside or start or tie or seen or title:
+                    raise DeskError("old_card", worktree_picker.CHANGED)
+                if (choice.origin == "unknown") != adopt:
+                    raise DeskError("denied", "Confirm adoption of this worktree before starting.")
+                self._check_existing(choice)
+                self._selections.pop(selection)
+                return self._begin(project, kind, named, str(choice.folder), program, path, choice.branch, choice.commit,
+                                   str(choice.checkout.common.parent), selection=choice)
+            if selection or adopt or place not in ("beside", "folder", "worktree"):
+                raise DeskError("bad_message", "Choose one agent destination.")
             if place == "beside":
                 row = self._beside(project, beside)
                 self._free(row)
                 at, repo = self._branch_in(row)
                 self._as_shown(at, seen)
+                self._may_use(folder, kind, destination=Path(row.folder))
                 if not Path(folder).is_relative_to(repo):
                     self._may_use(repo, kind)  # the terminal came from another project
                 return self._begin(project, kind, named, usable(row.folder), program, path, at.branch, at.commit, repo, tie=tie,
@@ -663,12 +779,13 @@ class Desk:
             raise
 
     def _begin(self, project: int, kind: AgentKind, title: str, folder: str, program: list[str], path: str, branch: str = "", since: str = "", repo: str = "",
-               tie: Callable[[Terminal], None] | None = None, still: Callable[[], None] | None = None) -> Terminal:  # fmt: skip
+               tie: Callable[[Terminal], None] | None = None, still: Callable[[], None] | None = None,
+               selection: worktree_picker.Selection | None = None) -> Terminal:
         row = self.store.add_agent(project, kind.key, title, folder, branch, since, repo)
         try:
             if tie is not None:
                 tie(row)
-            self._start(row, program, path, still)
+            self._start(row, program, path, still, selection)
         except Late:
             raise  # it stays on the list: the next look says whether it runs
         except Exception:

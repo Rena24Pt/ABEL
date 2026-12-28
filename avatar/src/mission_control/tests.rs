@@ -940,8 +940,8 @@ fn generation_and_selection_retire_outstanding_requests() {
 #[test]
 fn observation_requires_a_matching_primary() {
     use super::connected::hello;
-    assert!(hello(r#"{"type":"hello","protocol":29,"state":"idle","commands":[]}"#));
-    for raw in [r#"{"type":"hello","protocol":28}"#, r#"{"type":"hello","protocol":"29"}"#, r#"{"type":"desk"}"#] {
+    assert!(hello(r#"{"type":"hello","protocol":30,"state":"idle","commands":[]}"#));
+    for raw in [r#"{"type":"hello","protocol":29}"#, r#"{"type":"hello","protocol":"30"}"#, r#"{"type":"desk"}"#] {
         assert!(!hello(raw));
     }
 }

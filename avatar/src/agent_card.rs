@@ -7,7 +7,9 @@ use std::rc::{Rc, Weak};
 use gtk::prelude::*;
 use gtk4 as gtk;
 
-use crate::desk::{too_much, Card};
+mod picker;
+
+use crate::desk::{too_much, Ask, Card, Origin};
 use crate::desk_list::{flat, retext};
 use crate::icons::icon;
 use crate::sheet::{self, Sheet};
@@ -15,6 +17,7 @@ use crate::sheet::{self, Sheet};
 pub const CSS: &str = "
 .abel-sheet-card button.abel-choice { padding: 7px 12px 7px 10px; border-radius: 9px; background-color: #151a22; }
 .abel-sheet-card button.abel-choice:hover { background-color: #1a1f28; }
+.abel-sheet-card button.abel-choice:disabled { opacity: 0.79; }
 .abel-sheet-card button.abel-choice.on { background-color: #1a1f28; box-shadow: inset 0 0 0 1px alpha(@abel_accent, 0.55); }
 .abel-sheet-card button.abel-choice .abel-icon { color: #8c94a3; }
 .abel-sheet-card button.abel-choice.on .abel-icon { color: @abel_accent; }
@@ -84,7 +87,11 @@ pub fn why_not(card: &Card, agent: usize, own_branch: bool, prompt: &str) -> Str
     if !own_branch && !card.taken.is_empty() {
         return card.taken.clone();
     }
-    if !agent.prompt || prompt.trim().is_empty() {
+    prompt_problem(agent.prompt, prompt)
+}
+
+fn prompt_problem(accepts: bool, prompt: &str) -> String {
+    if !accepts || prompt.trim().is_empty() {
         return String::new();
     }
     if prompt.trim().len() > FIRST {
@@ -115,14 +122,18 @@ pub fn branch(card: &Card, agent: usize, title: &str) -> String {
     format!("{}{}", card.under, if made.is_empty() { "agent" } else { &made })
 }
 
-/// What is started: the agent's key, whether on a branch of its own, the first prompt, and what it is for.
-type Start = Box<dyn Fn(String, bool, String, String)>;
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Place {
+    New,
+    Existing,
+    Folder,
+}
 
 /// What the owner had chosen and written on a card that is looked at again.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Kept {
     agent: String,
-    own_branch: bool,
+    place: Place,
     title: String,
     prompt: String,
 }
@@ -130,12 +141,14 @@ pub struct Kept {
 pub struct AgentCard {
     card: Card,
     agent: Cell<usize>,
-    own_branch: Cell<bool>,
+    place: Cell<Place>,
+    picker: picker::Picker,
+    send: Box<dyn Fn(&Ask)>,
     asked: Cell<bool>,
     /// Why what it shows is no longer so. Empty: it is. Nothing can be started from it then: it has to be looked at again.
     old: RefCell<String>,
     agents: Vec<gtk::Button>,
-    places: [gtk::Button; 2],
+    places: [gtk::Button; 3],
     naming: gtk::Box,
     title: gtk::Entry,
     branch: gtk::Label,
@@ -205,8 +218,7 @@ pub fn text_of(buffer: &gtk::TextBuffer) -> String {
 }
 
 impl AgentCard {
-    pub fn show(sheet: &Rc<Sheet>, project: &str, card: Card, kept: Option<Kept>, start: impl Fn(String, bool, String, String) + 'static, look: impl Fn() + 'static) -> Rc<AgentCard> {
-        let start: Start = Box::new(start);
+    pub fn show(sheet: &Rc<Sheet>, project: &str, card: Card, kept: Option<Kept>, send: impl Fn(&Ask) + 'static) -> Rc<AgentCard> {
         let root = sheet::card();
         root.append(&sheet::label(&format!("Start an agent in {project}"), "abel-sheet-title"));
         let group = |buttons: &[gtk::Button]| {
@@ -215,7 +227,12 @@ impl AgentCard {
             group
         };
         let agents: Vec<gtk::Button> = card.agents.iter().map(|agent| choice(&agent.name, &agent.why, agent.why.is_empty())).collect();
-        let places = [choice("A branch of its own", no_branch(&card), card.own_branch), choice("This folder", &card.taken, card.taken.is_empty())];
+        let places = [
+            choice("New branch", no_branch(&card), card.own_branch),
+            choice("Existing worktree", "", true),
+            choice("Project folder", &card.taken, card.taken.is_empty()),
+        ];
+        let picker = picker::Picker::new();
         let naming = gtk::Box::new(gtk::Orientation::Vertical, 6);
         naming.append(&sheet::label("What is it for? (may stay empty)", "abel-sheet-name"));
         let title = gtk::Entry::new();
@@ -238,15 +255,30 @@ impl AgentCard {
         buttons.append(&no);
         buttons.append(&yes);
         let inside = gtk::Box::new(gtk::Orientation::Vertical, 10);
-        inside.append(&group(&agents));
+        let who = group(&agents);
+        if agents.len() <= 3 && card.agents.iter().all(|agent| agent.name.len() <= 12 && agent.why.len() <= 14) {
+            who.set_orientation(gtk::Orientation::Horizontal);
+            for button in &agents {
+                button.set_hexpand(true);
+            }
+        }
+        inside.append(&who);
         inside.append(&sheet::label("Where", "abel-sheet-name"));
         if card.beside.is_empty() {
-            inside.append(&group(&places));
+            let where_to = group(&places);
+            if card.own_branch && card.taken.is_empty() {
+                where_to.set_orientation(gtk::Orientation::Horizontal);
+                for button in &places {
+                    button.set_hexpand(true);
+                }
+            }
+            inside.append(&where_to);
         } else {
             let only = [choice(if card.branch.is_empty() { "No branch" } else { &card.branch }, "The worktree you chose", true)];
             choose(&only, 0);
             inside.append(&only[0]);
         }
+        inside.append(&picker.root);
         inside.append(&naming);
         inside.append(&notes);
         inside.append(&writing_place);
@@ -254,13 +286,17 @@ impl AgentCard {
         scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
         scroller.set_propagate_natural_height(true);
         scroller.set_child(Some(&inside));
-        root.set_size_request(430, -1); // a window is at least 500 wide
+        root.set_size_request(460, -1); // a window is at least 500 wide
         root.append(&scroller);
+        root.append(&picker.summary);
+        root.append(&picker.confirm);
         root.append(&why);
         root.append(&buttons);
         let (agent, own_branch) = first(&card);
+        let place = if own_branch { Place::New } else { Place::Folder };
         let made = Rc::new(AgentCard {
-            card, agent: Cell::new(agent), own_branch: Cell::new(own_branch), asked: Cell::new(false), old: RefCell::default(), agents, places, naming, title, branch, notes, writing: writing_place, buffer: view.buffer(), why, start: yes,
+            card, agent: Cell::new(agent), place: Cell::new(place), picker, send: Box::new(send), asked: Cell::new(false), old: RefCell::default(),
+            agents, places, naming, title, branch, notes, writing: writing_place, buffer: view.buffer(), why, start: yes,
         });
         let on = |button: &gtk::Button, act: Box<dyn Fn(&AgentCard)>| {
             let weak: Weak<AgentCard> = Rc::downgrade(&made);
@@ -272,20 +308,28 @@ impl AgentCard {
             });
         };
         for (at, button) in made.agents.iter().enumerate() {
-            on(button, Box::new(move |card| card.agent.set(at)));
+            on(button, Box::new(move |card| {
+                if !card.asked.get() && card.agent.replace(at) != at {
+                    card.refresh();
+                }
+            }));
         }
-        for (at, button) in made.places.iter().enumerate() {
-            on(button, Box::new(move |card| card.own_branch.set(at == 0)));
+        for (place, button) in [Place::New, Place::Existing, Place::Folder].into_iter().zip(&made.places) {
+            on(button, Box::new(move |card| {
+                if !card.asked.get() && card.place.replace(place) != place {
+                    card.picker.reset("");
+                    card.refresh();
+                }
+            }));
         }
-        on(&made.start, Box::new(move |card| {
-            card.asked.set(true);
-            if !card.old.borrow().is_empty() {
-                return look();
+        on(&made.picker.refresh, Box::new(AgentCard::refresh));
+        on(&made.start, Box::new(AgentCard::submit));
+        let weak = Rc::downgrade(&made);
+        made.picker.confirm.connect_toggled(move |_| {
+            if let Some(card) = weak.upgrade() {
+                card.draw();
             }
-            let agent = &card.card.agents[card.agent.get()];
-            start(agent.key.clone(), card.own_branch.get(), if agent.prompt { text_of(&card.buffer) } else { String::new() },
-                  if card.own_branch.get() { card.title.text().to_string() } else { String::new() }); // fmt: skip
-        }));
+        });
         let weak = Rc::downgrade(sheet);
         no.connect_clicked(move |_| {
             if let Some(sheet) = weak.upgrade() {
@@ -322,19 +366,67 @@ impl AgentCard {
         made
     }
 
+    fn submit(&self) {
+        if !self.start.is_sensitive() || self.asked.replace(true) {
+            return;
+        }
+        let (project, beside) = (self.card.project, self.card.beside.clone());
+        if self.place.get() != Place::Existing && !self.old.borrow().is_empty() {
+            return (self.send)(&Ask::AgentCard(project, beside));
+        }
+        let offered = &self.card.agents[self.agent.get()];
+        let agent = offered.key.clone();
+        let prompt = if offered.prompt { text_of(&self.buffer) } else { String::new() };
+        let ask = if self.place.get() == Place::Existing {
+            let Some(tree) = self.picker.selected() else {
+                self.asked.set(false);
+                return;
+            };
+            Ask::StartExisting { project, agent, prompt, selection: tree.selection, adopt: self.picker.confirm.is_active() }
+        } else {
+            let own_branch = self.place.get() == Place::New;
+            let title = if own_branch { self.title.text().to_string() } else { String::new() };
+            Ask::AgentStart { project, agent, own_branch, prompt, title, beside, seen: self.card.seen.clone() }
+        };
+        (self.send)(&ask);
+    }
+
     fn draw(&self) {
-        let (agent, own, asked) = (self.agent.get(), self.own_branch.get(), self.asked.get());
+        let (agent, place, asked) = (self.agent.get(), self.place.get(), self.asked.get());
+        let (own, existing) = (place == Place::New, place == Place::Existing);
+        let tree = if existing { self.picker.selected() } else { None };
+        let adopt = tree.as_ref().is_some_and(|tree| tree.origin == Origin::Unknown);
         choose(&self.agents, agent);
-        choose(&self.places, if own { 0 } else { 1 });
+        choose(&self.places, place as usize);
+        self.picker.draw(existing, tree.as_ref());
         self.naming.set_visible(own);
         retext(&self.branch, &format!("Its branch: {}, with a number if that name is taken.", branch(&self.card, agent, &self.title.text())));
-        retext(&self.notes, &notes(&self.card, own).join("\n"));
+        let mut lines = notes(&self.card, own);
+        if existing {
+            lines = vec!["The agent can edit these files and send what it reads and your prompt to its maker. Your staged changes stay separate and can block import.".into()];
+        } else if !own && !self.card.folder.is_empty() {
+            lines.insert(0, self.card.folder.clone());
+        }
+        retext(&self.notes, &lines.join("\n"));
         self.writing.set_visible(self.card.agents.get(agent).is_some_and(|agent| agent.prompt));
-        let old = self.old.borrow().clone();
-        let why = if old.is_empty() { why_not(&self.card, agent, own, &text_of(&self.buffer)) } else { old.clone() };
+        let old = if existing { String::new() } else { self.old.borrow().clone() };
+        let why = if !old.is_empty() {
+            old.clone()
+        } else if existing {
+            prompt_problem(self.card.agents.get(agent).is_some_and(|agent| agent.prompt), &text_of(&self.buffer))
+        } else {
+            why_not(&self.card, agent, own, &text_of(&self.buffer))
+        };
         self.say(&why);
-        self.start.set_sensitive((why.is_empty() || !old.is_empty()) && !asked);
-        self.start.set_label(match (old.is_empty(), asked) { (true, true) => "Starting…", (true, _) => "Start", (_, true) => "Looking…", _ => "Look again" });
+        let ready = !existing || (tree.is_some() && (!adopt || self.picker.confirm.is_active()));
+        self.start.set_sensitive(((ready && why.is_empty()) || !old.is_empty()) && !asked);
+        self.start.set_label(match (old.is_empty(), asked) {
+            (true, true) => "Starting…",
+            (true, _) if adopt => "Adopt and start",
+            (true, _) => "Start",
+            (_, true) => "Looking…",
+            _ => "Look again",
+        });
     }
 
     fn say(&self, why: &str) {
@@ -353,14 +445,14 @@ impl AgentCard {
     }
 
     pub fn kept(&self) -> Kept {
-        Kept { agent: self.card.agents.get(self.agent.get()).map(|agent| agent.key.clone()).unwrap_or_default(), own_branch: self.own_branch.get(), title: self.title.text().to_string(), prompt: text_of(&self.buffer) }
+        Kept { agent: self.card.agents.get(self.agent.get()).map(|agent| agent.key.clone()).unwrap_or_default(), place: self.place.get(), title: self.title.text().to_string(), prompt: text_of(&self.buffer) }
     }
 
     fn take_back(&self, kept: &Kept) {
         if let Some(at) = self.card.agents.iter().position(|agent| agent.key == kept.agent && agent.why.is_empty()) {
             self.agent.set(at);
         }
-        self.own_branch.set(kept.own_branch && self.card.own_branch);
+        self.place.set(if kept.place == Place::New && !self.card.own_branch { Place::Folder } else { kept.place });
         self.title.set_text(&kept.title);
         self.buffer.set_text(&kept.prompt);
     }
@@ -369,7 +461,9 @@ impl AgentCard {
     /// here any more, so the next press looks again and only the one after that starts.
     pub fn failed(&self, code: &str, why: &str) {
         self.asked.set(false);
-        if code == "old_card" {
+        if self.place.get() == Place::Existing {
+            self.picker.reset("Refresh the worktrees to try again.");
+        } else if code == "old_card" {
             self.old.replace(why.to_string());
         }
         self.draw();
@@ -453,10 +547,7 @@ mod by_hand {
     use super::*;
     use crate::plan_view::by_hand::{save, wait};
 
-    /// The real card, worked with its own signals. Needs a `gtk4-broadwayd`.
-    #[test]
-    #[ignore]
-    fn by_hand() {
+    fn setup(height: i32) -> (Rc<Sheet>, gtk::Overlay, gtk::Window) {
         assert_eq!(std::env::var("GDK_BACKEND").as_deref(), Ok("broadway"), "never on the screen that is worked on");
         gtk::init().unwrap();
         let behind = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -467,17 +558,31 @@ mod by_hand {
         frame.add_css_class("abel-app");
         frame.set_child(Some(&behind));
         frame.add_overlay(&sheet.root);
-        let window = gtk::Window::builder().default_width(700).default_height(720).child(&frame).build();
+        let window = gtk::Window::builder().default_width(700).default_height(height).child(&frame).build();
         let css = gtk::CssProvider::new();
         css.load_from_string(&format!("@define-color abel_accent #45e0a0; .abel-app {{ background: #07090c; color: #eceff4; }} {}{}{}{}", crate::chat::CSS, crate::desk_list::CSS, crate::sheet::CSS, CSS));
         gtk::style_context_add_provider_for_display(&WidgetExt::display(&window), &css, 900);
-        type Submission = (String, bool, String, String);
-        let sent: Rc<RefCell<Vec<Submission>>> = Rc::default();
-        let looks = Rc::new(Cell::new(0));
+        (sheet, frame, window)
+    }
+
+    fn example() -> Card {
+        let mut card = tests::card();
+        for (agent, name) in card.agents.iter_mut().zip(["Claude Code", "Codex", "Antigravity"]) {
+            agent.name = name.into();
+        }
+        card.folder = "/test-data/Projects/ABEL".into();
+        card
+    }
+
+    /// The real card, worked with its own signals. Needs a `gtk4-broadwayd`.
+    #[test]
+    #[ignore]
+    fn by_hand() {
+        let (sheet, frame, window) = setup(720);
+        let sent: Rc<RefCell<Vec<Ask>>> = Rc::default();
         let show = |kept| {
             let into = sent.clone();
-            let seen = looks.clone();
-            AgentCard::show(&sheet, "ABEL", tests::card(), kept, move |agent, own, prompt, title| into.borrow_mut().push((agent, own, prompt, title)), move || seen.set(seen.get() + 1))
+            AgentCard::show(&sheet, "ABEL", example(), kept, move |ask| into.borrow_mut().push(ask.clone()))
         };
         let card = show(None);
         assert!(card.branch.text().contains("abel/codex,"));
@@ -492,11 +597,11 @@ mod by_hand {
         card.title.emit_activate(); // it starts once
         let card = show(None);
         card.title.set_text("Dark mode");
-        card.places[1].emit_clicked();
+        card.places[2].emit_clicked();
         wait(100);
         assert!(!card.naming.is_mapped(), "the project's folder makes no branch");
         card.start.emit_clicked();
-        assert_eq!(*sent.borrow(), [("codex".into(), true, String::new(), "Dark mode".into()), ("codex".into(), false, String::new(), String::new())]);
+        assert!(matches!(sent.borrow().as_slice(), [Ask::AgentStart { own_branch: true, title, .. }, Ask::AgentStart { own_branch: false, .. }] if title == "Dark mode"));
         card.failed("busy_folder", "Someone works there.");
         assert!(card.start.is_sensitive() && card.start.label().as_deref() == Some("Start"));
         card.buffer.set_text("go on");
@@ -505,8 +610,67 @@ mod by_hand {
         card.buffer.set_text("go on, then"); // writing on does not make it the folder that was shown
         assert!(card.start.label().as_deref() == Some("Look again") && card.why.text() == "That folder is on other now.");
         card.start.emit_clicked();
-        assert!((looks.get(), sent.borrow().len()) == (1, 3) && !card.start.is_sensitive(), "it looked, and started nothing");
+        assert!(matches!(sent.borrow().as_slice(), [_, _, _, Ask::AgentCard(1, _)]) && !card.start.is_sensitive());
         let card = show(Some(card.kept()));
-        assert!(text_of(&card.buffer) == "go on, then" && !card.own_branch.get() && card.start.label().as_deref() == Some("Start"));
+        assert!(text_of(&card.buffer) == "go on, then" && card.place.get() == Place::Folder && card.start.label().as_deref() == Some("Start"));
+    }
+
+    #[test]
+    #[ignore]
+    fn existing_worktree() {
+        let (sheet, frame, window) = setup(960);
+        let sent: Rc<RefCell<Vec<Ask>>> = Rc::default();
+        let into = sent.clone();
+        let card = AgentCard::show(&sheet, "ABEL", example(), None, move |ask| into.borrow_mut().push(ask.clone()));
+        card.buffer.set_text("Check the CI test matrix.");
+        card.places[1].emit_clicked();
+        assert!(!card.start.is_sensitive() && card.picker.status.text().contains("Looking"));
+        let response = || {
+            let last = sent.borrow().last().unwrap().clone();
+            let Ask::AgentWorktrees { project, agent, request } = last else { panic!("no request") };
+            crate::desk::Worktrees { project, agent, request, items: vec![], problem: String::new(), more: 0 }
+        };
+        let old = response();
+        card.worktrees(old.clone());
+        assert!(!card.start.is_sensitive() && card.picker.status.text().contains("No linked"));
+        card.picker.refresh.emit_clicked();
+        card.worktrees(old);
+        assert!(card.picker.status.text().contains("Looking"));
+        card.worktrees(crate::desk::Worktrees { problem: "Git is unavailable.".into(), ..response() });
+        assert_eq!(card.picker.status.text(), "Git is unavailable.");
+        card.picker.refresh.emit_clicked();
+        let tree = crate::desk::Worktree {
+            folder: "/test-data/.local/state/abel/worktrees/ci maintenance".into(), branch: "abel/ci".into(), modified: Some(true),
+            origin: Origin::Unknown, detached: false, terminals: vec![], selection: "a".repeat(32), why: String::new(),
+        };
+        let busy = crate::desk::Worktree {
+            folder: "/test-data/.local/state/abel/worktrees/lab-map".into(), branch: "abel/map".into(), modified: None, origin: Origin::Created,
+            terminals: vec!["Codex 1 (t7, open)".into()], why: "Codex 1 works in that folder already.".into(), selection: String::new(), ..tree.clone()
+        };
+        card.worktrees(crate::desk::Worktrees { items: vec![tree.clone(), busy], ..response() });
+        assert!(!card.picker.list.last_child().unwrap().is_sensitive());
+        card.picker.list.first_child().and_downcast::<gtk::Button>().unwrap().emit_clicked();
+        assert!(!card.start.is_sensitive());
+        assert_eq!(card.picker.destination.text(), format!("abel/ci\n{}", tree.folder));
+        card.picker.confirm.set_active(true);
+        window.present();
+        wait(500);
+        assert!(card.start.is_sensitive() && card.picker.destination.is_mapped() && card.picker.confirm.is_mapped());
+        if let Ok(folder) = std::env::var("PLAN_SHOTS") {
+            save(&frame, &format!("{folder}/existing.png"));
+        }
+        card.start.emit_clicked();
+        assert!(matches!(sent.borrow().last(), Some(Ask::StartExisting { agent, prompt, selection, adopt: true, .. })
+            if agent == "codex" && prompt == "Check the CI test matrix." && selection == &tree.selection));
+        card.failed("old_card", "The checkout changed.");
+        assert!(!card.start.is_sensitive() && !card.picker.confirm.is_active());
+        card.picker.refresh.emit_clicked();
+        card.worktrees(crate::desk::Worktrees { items: vec![crate::desk::Worktree { origin: Origin::Adopted, ..tree }], ..response() });
+        card.picker.list.first_child().and_downcast::<gtk::Button>().unwrap().emit_clicked();
+        assert!(card.start.is_sensitive() && !card.picker.confirm.is_visible());
+        card.agents[2].emit_clicked();
+        assert!(!card.start.is_sensitive() && response().agent == "mute");
+        card.disconnected();
+        assert!(card.picker.status.text().contains("Connection lost"));
     }
 }

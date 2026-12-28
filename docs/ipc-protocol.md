@@ -1,6 +1,6 @@
 # IPC protocol: avatar ↔ core
 
-Version 29. The core (Python) owns every decision; the avatar (Rust) shows things and passes on what the
+Version 30. The core (Python) owns every decision. The avatar (Rust) shows things and passes on what the
 user typed or clicked. They talk over a Unix socket.
 
 - **Socket:** `$XDG_RUNTIME_DIR/abel/abel.sock`, in a folder of its own (mode 700, hidden from the coding agents ABEL starts), created by the core with mode 600. Start the core with
@@ -237,7 +237,7 @@ can be confirmed.
 ## Example
 
 ```json
-← {"type": "hello", "protocol": 29, "state": "idle", "commands": []}
+← {"type": "hello", "protocol": 30, "state": "idle", "commands": []}
 → {"type": "user_message", "text": "How much RAM is free?"}
 ← {"type": "state", "value": "thinking"}
 ← {"type": "assistant_message", "text": "About 16 GB of 30 GB.", "request_id": "61ff…", "source": "local",
@@ -555,7 +555,7 @@ They exist only beside a connected avatar, at most eight of them, and end when i
 
 ### Observing an offline pilot Run (protocol 29)
 
-Version 29 requires a matching core and rebuilt avatar. Restart both together on deployment. The avatar checks the primary hello before opening any side connection. A version 28 hello fails this check. The notice, voice and terminal formats are unchanged.
+Version 30 requires a matching core and rebuilt avatar. Restart both together on deployment. The avatar checks the primary hello before opening any side connection. A version 29 hello fails this check. The observer, notice, voice and terminal formats are unchanged.
 
 The first line on a dedicated desk side connection may instead select the read-only observer. The usual one-second handover, executable and Linux peer credentials, same PID, current primary generation, eight-connection limit and shutdown with the primary all apply. This line cannot open a subscription or a general desk session. Only further `run_observe` requests are valid on it. The ordinary desk line rejects them. There is no notice, model, terminal or primary conversation route.
 
@@ -624,10 +624,10 @@ an `error` (`code`, `message`, and the `terminal` or `project` it is about).
  "terminals": [{"id": "t8", "tree": "/state/worktrees/lab-o2", "task": {"key": "O2", "title": "Find names", "status": "in-progress"}}]}
 ```
 
-`trees`: the project's own checkout first (`main`), then each one a terminal of it is in. A worktree with no terminal is not looked
-for. `id` is the checkout's top folder and stays when the branch changes. `commit`: the first characters, only when no branch is checked
+`trees` lists the project's own checkout first (`main`), then each one a terminal of it is in. Only the on-demand picker looks
+for other worktrees. `id` is the checkout's top folder and stays when the branch changes. `commit`: the first characters, only when no branch is checked
 out. `git`: false for a folder in no repository. `linked`: a git worktree. `there`: false when the folder is gone; a terminal in it keeps its `tree`.
-`made`: ABEL made it for an agent. That is told by where it is, so it holds when no agent of it is listed any more.
+`made` is the legacy location flag for the protected worktree area. It cannot establish who created a checkout.
 They are read from git's own small files at each look, and no git is started (except where a repository keeps its refs in a table).
 `plans`: every plan of the project, archived ones too, counted as in `oplan`. `task`: the objective the terminal was given last,
 also once that is done; null for none. With `plan_id` it is the whole address: two plans may each have an O1.
@@ -669,8 +669,9 @@ is. It works where `here` is true; else `bad_folder`. Only the compositor's list
 
 | Message | Fields | Does |
 |---|---|---|
-| `agent_card` | `project`, `beside` (optional, since version 28: a terminal in a worktree made for an agent) | what can be started there, or in that worktree: answered with `agent_card` |
-| `agent_start` | `project`, `agent`, `place` (`worktree`, `folder` or, since version 28, `beside`), `prompt` (may be empty), `title` (optional: what it is for), `beside` (a terminal, for that place), `seen` (the card's, since version 28) | starts one, on a branch named after `title`, else after the agent. `beside`: in the worktree that terminal is in, on the branch that is out there; `busy_folder` while an agent works there, `no_branch` when none is checked out. `old_card` when the folder is not what `seen` stands for. The answer is `desk` with `new`, its id |
+| `agent_card` | `project`, optional `beside` terminal | what can be started there, answered with `agent_card`. With `beside`, `folder` is that terminal's destination |
+| `agent_worktrees` | `project`, `agent`, `request` | one snapshot of linked checkouts. See version 30 below |
+| `agent_start` | `project`, `agent`, `place`, optional `prompt`, `title`, `beside`, `seen`, `selection`, `adopt` | `worktree` makes a new branch named after `title` or the agent. `folder` uses the project's folder. `beside` uses a terminal's current checkout. `existing` uses a picker selection. All return `desk` with `new`, the terminal id |
 | `worktree_remove` | `terminal`, `sure` (false) | removes the worktree this ended terminal is in, and its row; the branch stays. An agent's, or a shell's: the worktree may have outlived its agent's row. Never forced: `unsaved` when there is work in it, and `still_running` while any terminal runs in that worktree. Without `sure`: `not_sure`, whose message says what stays and which ignored files go |
 | `desk_files` | `terminal` | answered with `desk_files`: for an agent, what differs from the commit it began at; for a shell, what is not committed in its folder (`branch` is then ""), or, in a worktree whose agent was closed, what changed since that was made |
 | `desk_diff` | `terminal`, `path`, `commit` (optional) | (since version 23) one file of that list, its lines as they changed: answered with `desk_diff`. `commit`: one of `commits`' (its own change), "" (what is not committed yet), or left out (all since it began). `unknown` for a path the list does not hold, `private` for a file the denylist names (never shown), `not_text` |
@@ -689,10 +690,22 @@ is. It works where `here` is true; else `bad_folder`. Only the compositor's list
 {"type": "compose_sent", "terminal": "t7", "sent": true, "why": ""}
 ```
 
+**Existing worktrees (version 30).** Only on the ordinary authenticated desk connection. Selecting **Existing worktree**, changing the agent there or pressing **Refresh** requests a snapshot. The avatar ignores replies for another project, agent or request. No discovery runs on a watch tick or a handoff.
+
+```json
+{"type":"agent_worktrees","project":1,"agent":"codex","request":3}
+{"type":"agent_worktrees","project":1,"agent":"codex","request":3,"items":[{"folder":"/state/abel/worktrees/ci","branch":"abel/ci","detached":false,"modified":true,"origin":"unknown","terminals":[],"why":"","selection":"0123456789abcdef0123456789abcdef"}],"problem":"","more":0}
+{"type":"agent_start","project":1,"agent":"codex","place":"existing","prompt":"","selection":"0123456789abcdef0123456789abcdef","adopt":true}
+```
+
+`request` is a positive integer below 2⁵³. `problem` explains a failed listing. Otherwise `items` can be empty, with at most 64 rows and `more` counting omitted rows. `folder` is the exact launch directory for an available row. An unavailable row can show the registered checkout path. `modified` describes Git status against the linked owner index, or null if unavailable. `terminals` gives up to four associated titles, ids and open or ended states. `why` explains a disabled row. Only available rows have a nonempty `selection`.
+
+The core holds one snapshot. A selection is 32 lowercase hex characters, scoped to project, agent, checkout, branch, tip, destination and provenance. Refresh, restart or consumption invalidates it. No path is accepted from GTK. `existing` requires this selection and empty or omitted `title`, `beside` and `seen`. With `origin` equal to `unknown`, the owner must check adoption and send `adopt: true`. For `created` or `adopted` it must be false or absent. Other places cannot use a selection or request adoption. A failed start leaves the prompt available for refresh. See [eligibility and storage](workflow/git-security.md#choosing-an-existing-worktree).
+
 **`seen`** is the core's mark of the checkout the card shows: which worktree of which repository, and which branch (or, with none out, which
 commit). It is sent back as it came. The core asks git again when the start is asked for and once more right before the program runs; another branch,
 another worktree or another repository in that folder by then gives `old_card`, and nothing is started. A new commit on the same branch does not
-change it. `seen` is "" for a folder in no repository. For `beside` it has to be there; for the other places it is checked when it is.
+change it. `seen` is "" for a folder in no repository. It is required for `beside` and checked when supplied for `worktree` and `folder`.
 
 With `beside`, `agent_card` also has `beside` and `branch` (what is checked out there now, "" for none), and `taken` is about that worktree: also why git does not take it for the one that was made. `agents[].why` says why one cannot be started. `taken`: why the real folder cannot be used now. `missing`: instruction files git ignores, which a worktree will not
 have (`AGENTS.md` and `CLAUDE.md` are copied into it, and are named only when they are links). `unsaved`: changes that are not committed, which it will not have either (-1: git was too slow to count them). `submodules`: how many the

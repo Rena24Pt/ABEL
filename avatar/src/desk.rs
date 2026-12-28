@@ -108,7 +108,7 @@ pub struct Tree {
     pub there: bool,
     /// The project's own folder is in it.
     pub main: bool,
-    /// ABEL made it for an agent, whether or not a terminal of one is still listed.
+    /// Inside the protected worktree area. Creation and adoption are reported separately by the picker.
     pub made: bool,
 }
 
@@ -251,6 +251,7 @@ pub struct Diff {
 #[serde(default)]
 pub struct Card {
     pub project: i64,
+    pub folder: String,
     pub agents: Vec<Offered>,
     /// A branch and a folder of its own can be made.
     pub own_branch: bool,
@@ -274,6 +275,36 @@ pub struct Card {
     pub seen: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Origin {
+    Created,
+    Adopted,
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Worktree {
+    pub folder: String,
+    pub branch: String,
+    pub detached: bool,
+    pub modified: Option<bool>,
+    pub origin: Origin,
+    pub terminals: Vec<String>,
+    pub why: String,
+    pub selection: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Worktrees {
+    pub project: i64,
+    pub agent: String,
+    pub request: u64,
+    pub items: Vec<Worktree>,
+    pub problem: String,
+    pub more: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(default)]
 pub struct Offered {
@@ -290,6 +321,7 @@ pub struct Offered {
 pub enum Message {
     Desk(Desk),
     AgentCard(Card),
+    AgentWorktrees(Worktrees),
     DeskFiles(Changes),
     DeskDiff(Diff),
     /// `sent`: Enter was pressed after it.
@@ -336,6 +368,8 @@ pub enum Ask {
     Close { terminal: String, sure: bool },
     /// What can be started in this project? With a terminal: in the worktree that one is in.
     AgentCard(i64, String),
+    AgentWorktrees { project: i64, agent: String, request: u64 },
+    StartExisting { project: i64, agent: String, prompt: String, selection: String, adopt: bool },
     /// `title`: what it is for, which names its branch.
     AgentStart { project: i64, agent: String, own_branch: bool, prompt: String, title: String, beside: String, seen: String },
     WorktreeRemove { terminal: String, sure: bool },
@@ -394,6 +428,9 @@ pub fn line(ask: &Ask) -> String {
         Ask::Outside(terminal) => json!({ "type": "terminal_outside", "terminal": terminal }),
         Ask::Close { terminal, sure } => json!({ "type": "terminal_close", "terminal": terminal, "sure": sure }),
         Ask::AgentCard(project, beside) => json!({ "type": "agent_card", "project": project, "beside": beside }),
+        Ask::AgentWorktrees { project, agent, request } => json!({ "type": "agent_worktrees", "project": project, "agent": agent, "request": request }),
+        Ask::StartExisting { project, agent, prompt, selection, adopt } => json!({ "type": "agent_start", "project": project, "agent": agent, "place": "existing",
+            "prompt": prompt, "selection": selection, "adopt": adopt }),
         Ask::AgentStart { project, agent, own_branch, prompt, title, beside, seen } => json!({ "type": "agent_start", "project": project, "agent": agent, "prompt": prompt, "title": title, "beside": beside, "seen": seen,
              "place": match (own_branch, beside.is_empty()) { (true, _) => "worktree", (_, true) => "folder", _ => "beside" } }),
         Ask::WorktreeRemove { terminal, sure } => json!({ "type": "worktree_remove", "terminal": terminal, "sure": sure }),
@@ -579,6 +616,9 @@ mod tests {
         assert!(matches!(grouped, Some(Message::DeskFiles(Changes { commits, .. })) if commits[0].files[0].new && commits[0].commit.is_empty()));
         let card = parse(r#"{"type":"agent_card","project":1,"folder":"/x","agents":[{"key":"codex","name":"Codex","prompt":true,"why":""}],"own_branch":true,"repository":true,"from":"main","missing":[],"unsaved":0,"taken":"","room":3}"#);
         assert!(matches!(card, Some(Message::AgentCard(Card { room: 3, own_branch: true, agents, .. })) if agents[0].prompt));
+        let listed = parse(r#"{"type":"agent_worktrees","project":1,"agent":"codex","request":3,"items":[{"branch":"abel/ci","folder":"/x/CI work","origin":"unknown","modified":true,"detached":false,"terminals":[],"why":"","selection":"0123456789abcdef0123456789abcdef"}],"problem":"","more":0}"#);
+        assert!(matches!(listed, Some(Message::AgentWorktrees(Worktrees { request: 3, items, .. }))
+            if items[0].folder == "/x/CI work" && items[0].origin == Origin::Unknown && items[0].modified == Some(true)));
     }
 
     #[test]
@@ -604,6 +644,9 @@ mod tests {
     fn every_ask_is_the_line_the_core_takes() {
         let t = || "t7".to_string();
         for (ask, wanted) in [
+            (Ask::AgentWorktrees { project: 2, agent: "codex".into(), request: 9 }, r#"{"type":"agent_worktrees","project":2,"agent":"codex","request":9}"#),
+            (Ask::StartExisting { project: 2, agent: "codex".into(), prompt: "go".into(), selection: "a".repeat(32), adopt: true },
+             r#"{"type":"agent_start","project":2,"agent":"codex","place":"existing","prompt":"go","selection":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","adopt":true}"#),
             (Ask::Watch(true), r#"{"type":"desk_watch","on":true}"#),
             (Ask::ProjectNew("/srv/a \"b\"".into()), r#"{"type":"project_new","folder":"/srv/a \"b\"","name":""}"#), (Ask::ProjectForget(2), r#"{"type":"project_forget","project":2}"#),
             (Ask::New { project: 1, title: "box".into(), command: "ssh pve".into(), beside: String::new() }, r#"{"type":"terminal_new","project":1,"kind":"shell","title":"box","command":"ssh pve","beside":""}"#),

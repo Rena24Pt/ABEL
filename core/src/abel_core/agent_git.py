@@ -40,27 +40,39 @@ def private(at, *args, initialize=False, inspect=False, root=None, **kwargs):
     return out
 
 
-def prepare(folder, repo, expected=""):
+def assigned(branch):
+    return bool(re.fullmatch(r"refs/heads/abel[/-]" + box.NAME, branch))
+
+
+def _check_commit(tip, expected_commit):
+    if expected_commit is not None and tip != expected_commit:
+        raise box.Unsafe("The selected commit changed. Refresh the worktrees and choose again.")
+
+
+def prepare(folder, repo, expected="", *, expected_commit=None):
     at = box.layout(folder)
     if not at or at.own == at.common or at.common != Path(repo).resolve(strict=True) / ".git":
         raise box.Unsafe("Cannot identify the agent worktree.")
     box.require_full(at)
     branch = owner(at, "symbolic-ref", "HEAD")
-    if not re.fullmatch(r"refs/heads/abel[/-]" + box.NAME, branch) or (expected and branch != "refs/heads/" + expected):
+    if not assigned(branch) or (expected and branch != "refs/heads/" + expected):
         raise box.Unsafe("Only the assigned ABEL branch can receive agent commits.")
     root = state(at)
     if root.exists():
-        require_current(at)
+        require_current(at, expected_commit=expected_commit)
         if not (at.own / "abel-private").exists():
             _bind(at, git_state.locate(at))
         return at
     tip = owner(at, "rev-parse", "--verify", "HEAD^{commit}")
+    _check_commit(tip, expected_commit)
     if not box.OID.fullmatch(tip):
         raise box.Unsafe("Invalid starting commit.")
     root.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     pending = root.parent / (".initializing-" + secrets.token_hex(16))
     _build(at, pending, branch, tip)
-    if _current(at, branch) != tip or git_state.expected(at) != root or git_state.exists(root):
+    current = _current(at, branch)
+    _check_commit(current, expected_commit)
+    if current != tip or git_state.expected(at) != root or git_state.exists(root):
         raise box.Unsafe(_CHANGED)
     pending.rename(root)
     _flush(root.parent)
@@ -120,6 +132,32 @@ def _save(path, value):
     _flush(path.parent)
 
 
+def origin(at, *, record=None, expected=None):
+    """Private provenance, never a permission or a substitute for the publication record."""
+    directory = at.top.parent.parent / "worktree-origins"
+    if directory.is_symlink():
+        raise box.Unsafe("Cannot verify worktree origins.")
+    if git_state.exists(directory):
+        info = directory.stat()
+        if not directory.is_dir() or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise box.Unsafe("Keep worktree origins in a private directory.")
+    key = git_state.checkout_id(at)
+    if expected and key != expected:
+        raise box.Unsafe("The checkout changed before adoption.")
+    path = directory / key
+    if git_state.exists(path):
+        value = json.loads(box.regular(path, 256))
+        if value not in ([key, "created"], [key, "adopted"]):
+            raise box.Unsafe("Cannot verify this worktree's origin.")
+        return value[1]
+    if record:
+        if not git_state.exists(directory):
+            directory.mkdir(mode=0o700, exist_ok=True)
+            _flush(directory.parent)
+        _save(path, [key, record])
+    return record or "unknown"
+
+
 @dataclass
 class Publication:
     own: str
@@ -156,7 +194,7 @@ def _record(at, root=None):
     if not git_state.exists(path):
         raise box.Unsafe("Incomplete private Git setup. Keep the directory and run abel git-sync WORKTREE.")
     own, branch, old = json.loads(box.regular(path))
-    if (own != str(at.own) or not re.fullmatch(r"refs/heads/abel[/-]" + box.NAME, branch)
+    if (own != str(at.own) or not assigned(branch)
             or not box.OID.fullmatch(old) or owner(at, "symbolic-ref", "HEAD") != branch):
         raise box.Unsafe(_CHANGED)
     return branch, old
@@ -168,6 +206,11 @@ def _current(at, branch):
     return owner(at, "rev-parse", "--verify", "HEAD")
 
 
+def check_start(at, branch, expected_commit):
+    """Recheck the picker's starting point after private setup, just before starting the sandbox."""
+    _check_commit(_current(at, "refs/heads/" + branch), expected_commit)
+
+
 def _tip(at, branch):
     if private(at, "symbolic-ref", "HEAD") != (branch + "\n").encode():
         raise box.Unsafe(_CHANGED)
@@ -177,11 +220,12 @@ def _tip(at, branch):
     return tip
 
 
-def plan(at):
+def plan(at, *, expected_commit=None):
     """Read-only. A recovery always finishes the saved tip, never a later one."""
     branch, recorded = _record(at)
     job = _journal(at)
     current = _current(at, branch)
+    _check_commit(current, expected_commit)
     if job:
         if (branch != job.branch or recorded not in (job.old, job.tip) or current not in (job.old, job.tip)
                 or (job.advanced or recorded == job.tip) and current != job.tip):
@@ -196,8 +240,8 @@ def plan(at):
     return branch, recorded, tip, False
 
 
-def require_current(at, *, removing=False):
-    branch, old, tip, recovering = plan(at)
+def require_current(at, *, removing=False, expected_commit=None):
+    branch, old, tip, recovering = plan(at, expected_commit=expected_commit)
     if recovering == "owner":
         if removing:
             return

@@ -75,7 +75,7 @@ class Place:
     git: bool
     linked: bool  # a worktree beside the repository's main checkout
     there: bool
-    made: bool = False  # in the folder where ABEL makes worktrees for agents
+    made: bool = False  # in the protected worktree area, regardless of provenance
 
 
 @dataclass(frozen=True)
@@ -354,6 +354,13 @@ class Worktrees:
         copied = self._carry(folder, ground.repo, place)
         made = self.checkout(str(place))
         if made and made.branch == branch and made.commit == ground.commit:
+            try:
+                layout = gitbox.layout(place)
+                if not layout or layout.top != place or layout.own == layout.common or str(layout.own) != made.own:
+                    raise ValueError
+                agent_git.origin(layout, record="created")
+            except (OSError, ValueError):
+                raise DeskError("git", "Cannot record the new worktree's origin. Its folder and branch were kept.") from None
             self._created[str(place)] = (made, copied)
         inside = place / os.path.relpath(os.path.realpath(folder), os.path.realpath(ground.repo))
         if inside.is_dir() and inside.resolve() != inside:
