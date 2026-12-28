@@ -123,7 +123,8 @@ def _check_socket(path: Path) -> None:
         raise ValueError("The private display is unavailable.")
 
 
-def mounts(program: Path, folder: Path, home: Path, display: Path, hook: Path, repo: str) -> list[str]:
+def mounts(program: Path, folder: Path, home: Path, display: Path, hook: Path, repo: str, *,
+           expected_commit: str | None = None) -> list[str]:
     """Only explicit host paths. Keep the worktree path valid for Git's absolute references."""
     _check_socket(display)
     if folder == Path("/") or not folder.is_dir() or home.is_symlink():
@@ -148,7 +149,7 @@ def mounts(program: Path, folder: Path, home: Path, display: Path, hook: Path, r
     if repo:
         if ".git" in folder.parts:
             raise ValueError("Cannot start inside Git metadata.")
-        at = agent_git.prepare(folder, repo, os.environ.get("ABEL_GIT_BRANCH", ""))
+        at = agent_git.prepare(folder, repo, os.environ.get("ABEL_GIT_BRANCH", ""), expected_commit=expected_commit)
         args += agent_git.mounts(at)
     else:
         args += protect_project(folder)
@@ -293,12 +294,22 @@ def run(kind, slirp, repo, program, *args):
     executable = Path(program).resolve(strict=True)
     lease = git_state.exclusive(checkout) if repo and checkout and checkout.own != checkout.common else nullcontext()
     with lease, socket.socket(socket.AF_UNIX) as listener:
+        expected = os.environ.get("ABEL_GIT_CHECKOUT")
+        commit = os.environ.get("ABEL_GIT_COMMIT")
+        if expected is not None or commit is not None:
+            if (not repo or not checkout or checkout.own == checkout.common or checkout.top.parent != state / "worktrees"
+                    or git_state.checkout_id(checkout) != expected or not os.environ.get("ABEL_GIT_BRANCH")
+                    or not gitbox.OID.fullmatch(commit or "")):
+                raise gitbox.Unsafe("The selected worktree changed before launch. Refresh the worktrees and choose again.")
         listener.bind(str(hook))
         try:
             listener.listen(4)
             threading.Thread(target=_relay, args=(listener, runtime / "abel-notify.sock", marker,
                              os.environ.get("ABEL_LAUNCH", "")), daemon=True).start()
-            options = mounts(executable, folder, home, display, hook, repo)
+            options = mounts(executable, folder, home, display, hook, repo, expected_commit=commit)
+            if commit is not None:
+                # The checkout lease excludes other ABEL sessions, but an owner Git writer can still advance HEAD.
+                agent_git.check_start(checkout, os.environ["ABEL_GIT_BRANCH"], commit)
             code = _sandbox(options, slirp, marker, [str(executable), *args], display)
             if repo:
                 try:

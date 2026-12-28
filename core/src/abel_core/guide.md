@@ -863,14 +863,18 @@ with a login of its own: sign in once per program, by code (a device code, or a 
 own browser or on another device, since a browser sign-in opens in the agents' desktop with none of your accounts. ABEL starts it, shows what it is doing, and helps you write to it. She never answers its questions.
 
 - **Start one:** the **+** beside a project, "Start an agent". The card asks which one and where:
-  - **A branch of its own:** a second folder of the repository (a git worktree) under `~/.local/state/abel/worktrees`, on a new branch. **What is it for?** names it: "dark mode" makes `abel/dark-mode`; left empty it is `abel/codex`, then `abel/codex-2` (`abel-...` where a branch is called `abel` already). Your folder stays as it is. It
+  - **New branch** makes a second folder of the repository (a git worktree) under `~/.local/state/abel/worktrees`. **What is it for?** names it. "dark mode" makes `abel/dark-mode`. Left empty it is `abel/codex`, then `abel/codex-2` (`abel-...` where a branch is called `abel` already). Your folder stays as it is. It
     starts from your last commit, without changes you have not committed and without files git ignores; the card names both. `AGENTS.md` and `CLAUDE.md` are
     copied into it when git ignores them (and so can reach the agent's maker). ABEL never copies an ignored `.env` or `.claude`.
     At session start ABEL tells the agent to stay in that worktree on its assigned branch. If you ask for independent review first or
     give no delivery instructions, the agent should leave changes unstaged and uncommitted. A commit needs explicit authorisation
     from you or an applicable workflow policy you approved. Merging and pushing each need separate permission.
     These instructions cannot prevent a commit. Check **Files** before accepting the work.
-  - **The project's folder:** the agent edits your real files. Git metadata is read-only here. You commit. One at a time.
+  - **Existing worktree** lists the repository's linked checkouts, including ones with no terminal. Use **Refresh** after changes.
+    Check the branch and destination. The agent can edit the files already there. Your staged changes stay separate and may block import.
+    A checkout without a creation or adoption record needs your explicit **Adopt and start**. Only managed folders with an
+    assigned `abel/…` or `abel-…` branch can use private Git here. Unavailable rows explain why.
+  - **Project folder** lets the agent edit your real files. Git metadata is read-only here. You commit. One at a time.
   - A first prompt, if you like. The agent may ask first whether it can trust the folder: answer that in its terminal.
 - **What it is doing** stands under its name, and under that the branch it works on: starting, working, **needs you** (it asks you something), your turn, stopped with an error, ended. This comes
   from its hooks (see SESSIONS); without them its terminal works all the same, but she cannot tell and you cannot send from the composer. "Not known" comes after

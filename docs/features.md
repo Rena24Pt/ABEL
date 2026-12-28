@@ -149,6 +149,9 @@ material cannot. Design: [`docs/teaching-mode-design.md`](teaching-mode-design.m
 starts one from any terminal.
 
 Claude Code, Codex and Antigravity can run in those terminals too, each in a git worktree of its own if you like.
+Choose **New branch**, **Existing worktree** or **Project folder** on the project's Start card.
+The [worktree picker](workflow/git-security.md#choosing-an-existing-worktree) finds linked checkouts even without a terminal or plan.
+This [Start card example](screenshots/worktree-picker.png) shows a modified checkout awaiting adoption and a second one already in use.
 The list shows each agent's last reported state. Check Antigravity's terminal for permission questions even while it says **working**.
 **Open again** needs the exact saved Antigravity conversation ID. If it is missing, ABEL keeps the old terminal and explains how to recover manually.
 Files shows what each has changed. A prompt can be written with the local model's help. It is sent by your click and only

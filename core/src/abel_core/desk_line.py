@@ -12,7 +12,7 @@ import threading
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from abel_core import attachments
 from abel_core.desk import Desk
@@ -126,15 +126,33 @@ class AgentCard(_Strict):
     beside: str = _BESIDE
 
 
+class AgentWorktrees(_Strict):
+    type: Literal["agent_worktrees"]
+    project: int = Field(gt=0, lt=2**63)
+    agent: str = Field(min_length=1, max_length=20)
+    request: int = Field(gt=0, lt=2**53)
+
+
 class AgentStart(_Strict):
     type: Literal["agent_start"]
     project: int
     agent: str = Field(max_length=20)
-    place: Literal["worktree", "folder", "beside"]
+    place: Literal["worktree", "folder", "beside", "existing"]
     beside: str = _BESIDE
     prompt: str = Field(default="", max_length=20000)  # what is too long is said, not dropped
     title: str = Field(default="", max_length=200)  # what it is for: names its branch
     seen: str = _SEEN
+    selection: str = Field(default="", pattern=r"^([0-9a-f]{32})?\z")
+    adopt: bool = False
+
+    @model_validator(mode="after")
+    def destination(self):
+        if self.place == "existing":
+            if not self.selection or self.beside or self.title or self.seen:
+                raise ValueError("Select exactly one worktree.")
+        elif self.selection or self.adopt:
+            raise ValueError("Only an existing worktree can be adopted.")
+        return self
 
 
 class PlanRequest(_Strict):
@@ -319,7 +337,7 @@ _KINDS: dict[str, type[_Strict]] = {
     "run_observe": RunObserve,
     "desk_get": DeskGet, "desk_watch": DeskWatch, "project_new": ProjectNew, "project_forget": ProjectForget, "terminal_new": TerminalNew,
     "terminal_again": TerminalAct, "terminal_outside": TerminalAct, "terminal_like": TerminalAct, "terminal_folder": TerminalAct, "worktree_remove": TerminalClose, "desk_files": TerminalAct, "desk_diff": DeskDiff, "terminal_image": TerminalImage, "terminal_move": TerminalMove,
-    "agent_card": AgentCard, "agent_start": AgentStart, "terminal_rename": TerminalRename, "terminal_close": TerminalClose,
+    "agent_card": AgentCard, "agent_worktrees": AgentWorktrees, "agent_start": AgentStart, "terminal_rename": TerminalRename, "terminal_close": TerminalClose,
     "compose_send": ComposeSend, "compose_improve": ComposeImprove, "compose_stop": ComposeStop,
     "terminal_stream": StreamOpen, "windows_get": WindowsGet, "window_go": WindowGo, "window_here": WindowGo,
     "plan_manage": PlanManage, "plan_get": PlanGet, "plan_goal": PlanGoal, "plan_clear": PlanClear, "objective_save": ObjectiveSave, "objective_drop": ObjectiveDrop,
@@ -409,6 +427,9 @@ class DeskLine:
             if isinstance(asked, AgentCard):
                 self._send(self.desk.agent_card(asked.project, asked.beside))
                 return
+            if isinstance(asked, AgentWorktrees):
+                self._send(self.desk.agent_worktrees(asked.project, asked.agent, asked.request))
+                return
             if isinstance(asked, ComposeSend):
                 self._send(self.desk.compose_send(asked.terminal, asked.text, asked.sure, asked.helped))
                 return
@@ -436,7 +457,8 @@ class DeskLine:
             elif isinstance(asked, TerminalNew):
                 more["new"] = self.desk.terminal_new(asked.project, asked.title, asked.command, beside=asked.beside).name
             elif isinstance(asked, AgentStart):
-                more["new"] = self.desk.agent_start(asked.project, asked.agent, asked.place, asked.prompt, title=asked.title, beside=asked.beside, seen=asked.seen).name
+                more["new"] = self.desk.agent_start(asked.project, asked.agent, asked.place, asked.prompt, title=asked.title,
+                                                    beside=asked.beside, seen=asked.seen, selection=asked.selection, adopt=asked.adopt).name
             elif isinstance(asked, WindowGo):
                 more["new"] = self.desk.terminal_in(self.desk.windows.folder(asked.window)).name
             elif isinstance(asked, TerminalImage):

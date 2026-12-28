@@ -341,7 +341,10 @@ def run(folder, args, *, writing=False, home=None, snapshot=None, local=None, ne
         if network:
             git_runtime.network(home, ssh, options, files, env)
     options += ["--ro-bind", at.top, at.top]
-    if args[0] == "worktree":
+    if tuple(args) == ("worktree", "list", "--porcelain", "-z"):
+        if writing:
+            raise Unsafe("Worktree discovery is read-only.")
+    elif args[0] == "worktree":
         if not writing:
             raise Unsafe("Unexpected worktree operation.")
         match list(args):

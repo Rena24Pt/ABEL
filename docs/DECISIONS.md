@@ -1195,3 +1195,9 @@ I split Core into general, Phase D and Phase E jobs. Each keeps the 30-minute li
 I found repeated path ancestry checks took almost half the time in the simulated policy comparison. I now compare whole POSIX components and anchors for each denied folder. This keeps both the written path and the resolved target checks without caching a permission decision or building every parent path.
 
 For Phase E process loss I start a fresh interpreter on the same private fixture. It receives the Run, grant, clock, guest mode and any pending choice on standard input. It exits abruptly at the selected checkpoint, so the recovery tests still check the durable records and external counter without continuing Python in a fork of a multithreaded test runner.
+
+## 2026-12-28 · Choosing a worktree from the original project
+
+I kept the terminal list cheap. The [Start card](ipc-protocol.md#ordinary-desk-messages) asks protected Git for one repository's linked checkouts on demand. A short-lived selection tells the core which checkout I saw. I check adoption explicitly when there is no creation or adoption receipt. I keep those receipts outside the working files and independent of terminal and plan rows. This supersedes the earlier use of a folder location to infer who made a worktree.
+
+I kept the existing private Git, hook, publication and recovery rules. [Eligibility and proposed extensions](workflow/git-security.md#choosing-an-existing-worktree) explain why external paths and other branch names stay unavailable. The core and avatar use protocol 30. Manual plan handoffs and their starting points stay as they were.

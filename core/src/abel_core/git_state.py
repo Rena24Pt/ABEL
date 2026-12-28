@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import re
 from contextlib import contextmanager
@@ -34,6 +35,13 @@ def exists(path):
 def expected(at):
     stamp = (at.own / "commondir").stat()
     return at.top.parent.parent / "agent-git" / f"{at.top.name}-{stamp.st_ino}-{stamp.st_mtime_ns}"
+
+
+def checkout_id(at):
+    """Bind provenance to this linked checkout, independent of branch, terminal and mount device."""
+    stamp = at.own / "commondir"
+    parts = [(str(path), path.lstat().st_ino) for path in (at.top, at.top / ".git", at.common, at.own, stamp)]
+    return hashlib.sha256(json.dumps([parts, stamp.lstat().st_mtime_ns]).encode()).hexdigest()
 
 
 def binding(at, root):
