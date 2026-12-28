@@ -349,7 +349,7 @@ mod tests {
     #[test]
     fn two_lines_into_one_station_from_one_side_never_lie_on_each_other() {
         let slope = |path: Vec<(f64, f64)>| {
-            let last = path.windows(2).filter(|p| (p[1].1 - p[0].1).abs() > 0.5).last().unwrap().to_vec();
+            let last = path.windows(2).rfind(|p| (p[1].1 - p[0].1).abs() > 0.5).unwrap();
             (last[1].1 - last[0].1) / (last[1].0 - last[0].0)
         };
         for early in [false, true] {

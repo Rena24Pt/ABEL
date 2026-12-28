@@ -1187,3 +1187,11 @@ I kept the application, Manual handoffs, live confirmation rules and Git publica
 I kept [the observer](workflow/phase-e.md#read-only-mission-control) on a dedicated authenticated desk side connection. A normal desk has no source. The offline driver binds a single Run in its own locked desk. The window can request pages, refresh and reconnect. Only the driver can make a synthetic decision or advance the fixture.
 
 I kept the public projection at v1 and changed the avatar hello to 29. A clock tick can reduce the remaining time without changing an event. I keep rollback protection and existing evidence retirement on inspection. GTK checks the whole observation before showing a current verdict. Independent review of this integration, authenticated desktop verification and all live gates remain open.
+
+## 2026-12-28 · Core test time and crash recovery
+
+I split Core into general, Phase D and Phase E jobs. Each keeps the 30-minute limit and runs the same three isolation checks first. General excludes only the files selected for the two phase jobs. The shared `core (Python)` check requires success across the matrix. Preparing Arch three times can cost more runner minutes.
+
+I found repeated path ancestry checks took almost half the time in the simulated policy comparison. I now compare whole POSIX components and anchors for each denied folder. This keeps both the written path and the resolved target checks without caching a permission decision or building every parent path.
+
+For Phase E process loss I start a fresh interpreter on the same private fixture. It receives the Run, grant, clock, guest mode and any pending choice on standard input. It exits abruptly at the selected checkpoint, so the recovery tests still check the durable records and external counter without continuing Python in a fork of a multithreaded test runner.

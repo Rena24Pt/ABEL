@@ -3,34 +3,53 @@
 import json
 import os
 import sqlite3
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
 from abel_core import run_delivery, run_sandbox
 from abel_core.audit import AuditError
 from abel_core.desk_store import DeskError
+from abel_core.run_pilot_state import Choice
 from adapter_lab import wire
 from phase_e_lab import LabE, answer
 from test_phase_d_recovery import simulated_reply
 from test_runs import observe, pending, refused, token
 
 
-def crash(p, label, choice=None):
+def _crash_child():
+    """Reopen only the durable fixture in a fresh interpreter, as after process loss."""
+    state = json.load(sys.stdin)
+    if state["guest"] == "simulated":
+        run_sandbox.execute = simulated_reply
+    elif state["guest"] != "isolated":
+        raise ValueError("Unknown guest mode")
+
+    def fault(point):
+        if point == "consumed":
+            p.count("consumed")
+        if point == state["label"]:
+            os._exit(77)
+
+    p = LabE(Path.cwd(), existing=True, now=state["now"], grants={state["grant"]}, checkpoint=fault)
+    p.run = state["run"]
+    if state["choice"] is None:
+        p.advance()
+    else:
+        p.api.decide(Choice.model_validate(state["choice"]))
+    raise AssertionError(f"checkpoint not reached: {state['label']}")
+
+
+def crash(p, label, choice=None, *, guest):
     p.d.close()
-    pid = os.fork()
-    if not pid:
-        try:
-            def fault(point):
-                if point == "consumed":
-                    p.count("consumed")
-                if point == label:
-                    os._exit(77)
-            p.open(grants={p.grant}, checkpoint=fault)
-            p.advance() if choice is None else p.api.decide(choice)
-        finally:
-            os._exit(78)
-    _, status = os.waitpid(pid, 0)
-    assert os.waitstatus_to_exitcode(status) == 77
+    # pytest may have active threads. Never run Python in a forked copy of that process.
+    state = dict(run=p.run, grant=p.grant, now=p.now, label=label, guest=guest,
+                 choice=None if choice is None else choice.model_dump(mode="json"))
+    result = subprocess.run([sys.executable, str(Path(__file__).resolve())], cwd=p.home,
+                            input=json.dumps(state), text=True, timeout=60)
+    assert result.returncode == 77
 
 
 @pytest.mark.parametrize("guest", ["simulated", "isolated"])
@@ -46,7 +65,7 @@ def test_correction_death(tmp_path, monkeypatch, fault, guest):
     assert p.advance() == "failed"
     if not fault.startswith("approved"):
         assert p.advance() == "correct"
-    crash(p, fault)
+    crash(p, fault, guest=guest)
     charged = fault not in ("approved", "approved_uncommitted", "sending_uncommitted")
     consumed = fault in ("consumed", "returned", "result_uncommitted", "result")
     for _ in range(2):
@@ -76,10 +95,10 @@ def test_request_reservation_and_acceptance_death(tmp_path, monkeypatch, guest):
     p = LabE(tmp_path)
     p.request("scoped")
     choice = answer(p.api.show(p.run))
-    crash(p, "reserved_uncommitted", choice)
+    crash(p, "reserved_uncommitted", choice, guest=guest)
     with p.restart():
         assert p.api.view(p.run).stage == "requested" and not p.calls
-    crash(p, "reserved", choice)
+    crash(p, "reserved", choice, guest=guest)
     with p.restart():
         assert p.api.decide(choice).code == "ok"
         assert not p.calls
@@ -90,11 +109,11 @@ def test_request_reservation_and_acceptance_death(tmp_path, monkeypatch, guest):
                      "review", "changes", "correct", "revised", "capture", "verify", "pass", "review", "clean"):
             assert p.advance() == step
         choice = answer(p.api.show(p.run))
-    crash(p, "accept_uncommitted", choice)
+    crash(p, "accept_uncommitted", choice, guest=guest)
     with p.restart():
         assert p.api.view(p.run).stage == "awaiting_owner"
         assert not p.api.view(p.run).acceptance
-    crash(p, "accepted", choice)
+    crash(p, "accepted", choice, guest=guest)
     for _ in range(2):
         with p.restart():
             assert p.api.view(p.run).acceptance == p.api.decide(choice).receipt
@@ -969,3 +988,7 @@ def test_r3_local_exit_before_reconciled_turn(tmp_path, cancel_first):
         ledger = r2_ledger(p)
         assert ledger[-1][5] == slot.event and ledger[0][5] == writers.event
         assert ledger[-2][2] == "reserved"
+
+
+if __name__ == "__main__":
+    _crash_child()

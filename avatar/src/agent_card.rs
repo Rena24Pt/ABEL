@@ -471,7 +471,8 @@ mod by_hand {
         let css = gtk::CssProvider::new();
         css.load_from_string(&format!("@define-color abel_accent #45e0a0; .abel-app {{ background: #07090c; color: #eceff4; }} {}{}{}{}", crate::chat::CSS, crate::desk_list::CSS, crate::sheet::CSS, CSS));
         gtk::style_context_add_provider_for_display(&WidgetExt::display(&window), &css, 900);
-        let sent: Rc<RefCell<Vec<(String, bool, String, String)>>> = Rc::default();
+        type Submission = (String, bool, String, String);
+        let sent: Rc<RefCell<Vec<Submission>>> = Rc::default();
         let looks = Rc::new(Cell::new(0));
         let show = |kept| {
             let into = sent.clone();

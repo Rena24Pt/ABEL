@@ -30,8 +30,12 @@ jobs:
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
           echo "Arch image $ref" >> "$GITHUB_STEP_SUMMARY"
 
-  core:
-    name: core (Python)
+  core-tests:
+    name: core (${{ matrix.suite }})
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [general, phase-d, phase-e]
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     needs: image
@@ -63,11 +67,14 @@ jobs:
       # systemd sets up the mounts and drops privileges before unpacking the source.
       # Check the real sandbox before running the full suite.
       - name: Run the tests as an ordinary user
+        env:
+          SUITE: ${{ matrix.suite }}
         shell: bash
         run: |
           git archive HEAD | sudo systemd-run --wait --pipe --collect --uid=abel-ci --expand-environment=no \
             -p RootDirectory="$RUNNER_TEMP/arch" -p MountAPIVFS=yes \
             -p PrivateDevices=yes -p PrivatePIDs=yes -p NoNewPrivileges=yes \
+            --setenv=SUITE="$SUITE" --setenv=ABEL_LIVE_TESTS=0 --setenv=ABEL_LIVE_CLOUD=0 \
             --setenv=HOME=/ci --setenv=LANG=C.UTF-8 /bin/bash -ec '
               test "$(id -u)" -ne 0
               stat -c "%n uid=%u gid=%g mode=%a" / /tmp /ci
@@ -82,8 +89,36 @@ jobs:
                 tests/test_git_remediation.py::test_private_shell_runtime \
                 tests/test_git_isolation.py::test_git_queries_have_no_home_or_sockets \
                 tests/test_worktrees.py::test_a_branch_of_its_own
-              uv run --locked pytest -q
+              # Use the same file lists for selection and exclusion. New unrelated
+              # modules stay in general. Run the isolation checks above on every VM.
+              phase_d=(tests/test_phase_d*.py)
+              phase_e=(tests/test_phase_e*.py)
+              case "$SUITE" in
+                general)
+                  args=()
+                  for file in "${phase_d[@]}" "${phase_e[@]}"; do
+                    args+=("--ignore=$file")
+                  done
+                  ;;
+                phase-d) args=("${phase_d[@]}") ;;
+                phase-e) args=("${phase_e[@]}") ;;
+                *) exit 2 ;;
+              esac
+              uv run --locked pytest --durations=20 "${args[@]}"
             '
+
+  # Preserve the existing check name. A skipped or failed suite cannot pass it.
+  core:
+    name: core (Python)
+    needs: core-tests
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require all core suites
+        env:
+          RESULT: ${{ needs.core-tests.result }}
+        run: test "$RESULT" = success
 
   voice:
     name: voice (Python)
@@ -120,4 +155,5 @@ jobs:
           cd avatar
           cargo clippy --version
           cargo test --locked
+          cargo clippy --locked --tests -- -D warnings
           cargo clippy --locked --release -- -D warnings

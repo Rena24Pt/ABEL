@@ -101,7 +101,7 @@ mod tests {
     use super::*;
 
     fn sum(picture: &Picture) -> u64 {
-        picture.pixels.chunks_exact(4).map(|pixel| u64::from(pixel[1])).sum()
+        picture.pixels.as_chunks::<4>().0.iter().map(|pixel| u64::from(pixel[1])).sum()
     }
 
     #[test]
@@ -132,14 +132,14 @@ mod tests {
             picture.add(&glow, corner, 6.0, (1.0, 1.0, 1.0), 1.0);
         }
         picture.add(&glow, (10.0, 5.0), 500.0, (1.0, 1.0, 1.0), 1.0); // larger than the picture
-        assert!(picture.pixels.chunks_exact(4).all(|pixel| pixel[1] > 0 && pixel[3] == 255));
+        assert!(picture.pixels.as_chunks::<4>().0.iter().all(|pixel| pixel[1] > 0 && pixel[3] == 255));
         Picture::new(0, 0, (0, 0, 0)).add(&glow, (0.0, 0.0), 5.0, (1.0, 1.0, 1.0), 1.0);
     }
 
     #[test]
     fn a_stretched_picture_is_the_same_one_larger_and_soft() {
         let mut small = Picture::new(6, 5, (10, 20, 30));
-        assert!(small.stretched(4, 20, 16).pixels.chunks_exact(4).all(|pixel| pixel.iter().zip([30u8, 20, 10, 255]).all(|(is, was)| is.abs_diff(was) <= 1)));
+        assert!(small.stretched(4, 20, 16).pixels.as_chunks::<4>().0.iter().all(|pixel| pixel.iter().zip([30u8, 20, 10, 255]).all(|(is, was)| is.abs_diff(was) <= 1)));
         small.pixels[(2 * 6 + 2) * 4 + 1] = 220;
         let large = small.stretched(4, 20, 16);
         assert_eq!((large.wide, large.high, large.pixels.len()), (20, 16, 20 * 16 * 4));

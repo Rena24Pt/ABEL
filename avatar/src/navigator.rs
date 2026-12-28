@@ -512,7 +512,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn agent(id: &str, at: &str, state: State, plan: i64, task: Option<(&str, &str, &str)>) -> Terminal {
-        let branch = if at.starts_with("/w/") { format!("abel/{}", &at[3..]) } else { String::new() };
+        let branch = at.strip_prefix("/w/").map(|name| format!("abel/{name}")).unwrap_or_default();
         let task = task.map(|(key, title, status)| Task { key: key.into(), title: title.into(), status: status.into() });
         Terminal { agent: "claude".into(), title: format!("Claude Code {id}"), state, branch, plan_id: plan, objective: task.as_ref().filter(|one| one.status == "in-progress").map(|one| one.key.clone()).unwrap_or_default(), task, ..shell(id, at) }
     }
